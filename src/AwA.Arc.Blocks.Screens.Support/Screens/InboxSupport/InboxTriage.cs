@@ -351,6 +351,21 @@ public sealed partial class InboxTriage : Component
     // ---- TextLayout & avatar caches ----
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
+    private readonly record struct RowsCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        int ScrollYTenths,
+        bool IsDark,
+        int RowsVersion,
+        string? ActiveId,
+        string? HoveredId,
+        int SelectedCount,
+        bool SurfaceFocused,
+        bool KeyboardModality);
+    private readonly DrawingContext _rowsCacheDc = new(0);
+    private int _rowsVersion;
+    private RowsCacheKey _rowsCacheKey;
+    private DisplayList? _cachedRowsList;
     private readonly Dictionary<string, AvatarPalette> _customerAvatarPalettes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AvatarPalette> _agentAvatarPalettes = new(StringComparer.Ordinal);
     private Color _urgentRoseColor;
@@ -1270,6 +1285,7 @@ public sealed partial class InboxTriage : Component
 
     private void RecomputeVisible()
     {
+        _rowsVersion++;
         string q = _searchQuery.Trim();
         bool hasQ = q.Length > 0;
 
@@ -1786,45 +1802,94 @@ public sealed partial class InboxTriage : Component
             }
         }
 
-        for (int i = 0; i < count; i++)
+        // Fast path during 60Hz active-band spring animation: replay cached rows DisplayList in 1 command!
+        bool canReplayRowsCache = _hasActiveBand
+            && _selectedIds.Count == 0
+            && Math.Abs(_activeBandY - _activeBandTargetY) > 0.01
+            && MathF.Abs(_targetScrollY - _scrollY) < 0.5f;
+        var rowsKey = new RowsCacheKey(
+            (int)MathF.Round(w * 10f),
+            (int)MathF.Round(h * 10f),
+            (int)MathF.Round(_scrollY * 10f),
+            isDark,
+            _rowsVersion,
+            _activeConversationId,
+            _hoveredRowId,
+            _selectedIds.Count,
+            _surfaceFocused,
+            BlockFocusModality.Current == BlockFocusModalityKind.Keyboard);
+
+        if (canReplayRowsCache && _cachedRowsList is not null && _rowsCacheKey == rowsKey)
         {
-            var conv = _visibleConversations[i];
-            float localY = RowPadTop + i * (RowHeight + RowGap) - _scrollY;
-            var rowLocal = new Rect(RowPadX, localY, rowW, RowHeight);
-            var checkLocal = new Rect(RowPadX + 6f, localY + 6f, 34f, 34f);
-            _rowHits.Add(new RowHit(conv.Id, rowLocal, checkLocal));
-
-            // Vertical viewport culling
-            if (localY + RowHeight < -8f || localY > h + 8f) continue;
-
-            var rowDraw = new Rect(bounds.Left + RowPadX, bounds.Top + localY, rowW, RowHeight);
-            bool isActive = string.Equals(conv.Id, _activeConversationId, StringComparison.Ordinal);
-            bool isHovered = string.Equals(conv.Id, _hoveredRowId, StringComparison.Ordinal);
-            bool isChecked = _selectedIds.Contains(conv.Id);
-            bool isFocused = _surfaceFocused && isActive && BlockFocusModality.Current == BlockFocusModalityKind.Keyboard;
-
-            if (isChecked)
+            // Keep hit boxes in sync for pointer tests while skipping all row vector/text recording
+            for (int i = 0; i < count; i++)
             {
-                dc.FillRoundRect(new RoundRect(rowDraw, 12f), checkedBg);
+                var conv = _visibleConversations[i];
+                float localY = RowPadTop + i * (RowHeight + RowGap) - _scrollY;
+                _rowHits.Add(new RowHit(conv.Id, new Rect(RowPadX, localY, rowW, RowHeight), new Rect(RowPadX + 6f, localY + 6f, 34f, 34f)));
             }
-            else if (isHovered && !isActive)
+            dc.Save();
+            dc.Translate(bounds.Left, bounds.Top);
+            dc.DrawDisplayList(_cachedRowsList);
+            dc.Restore();
+        }
+        else
+        {
+            DrawingContext rowDc = canReplayRowsCache ? _rowsCacheDc : dc;
+            float baseLeft = canReplayRowsCache ? 0f : bounds.Left;
+            float baseTop = canReplayRowsCache ? 0f : bounds.Top;
+            if (canReplayRowsCache) rowDc.Reset(2048);
+
+            for (int i = 0; i < count; i++)
             {
-                dc.FillRoundRect(new RoundRect(rowDraw, 12f), hoverBg);
-            }
-            else if (isActive && !_hasActiveBand)
-            {
-                dc.FillRoundRect(new RoundRect(rowDraw, 12f), activeBg);
+                var conv = _visibleConversations[i];
+                float localY = RowPadTop + i * (RowHeight + RowGap) - _scrollY;
+                var rowLocal = new Rect(RowPadX, localY, rowW, RowHeight);
+                var checkLocal = new Rect(RowPadX + 6f, localY + 6f, 34f, 34f);
+                _rowHits.Add(new RowHit(conv.Id, rowLocal, checkLocal));
+
+                // Vertical viewport culling
+                if (localY + RowHeight < -8f || localY > h + 8f) continue;
+
+                var rowDraw = new Rect(baseLeft + RowPadX, baseTop + localY, rowW, RowHeight);
+                bool isActive = string.Equals(conv.Id, _activeConversationId, StringComparison.Ordinal);
+                bool isHovered = string.Equals(conv.Id, _hoveredRowId, StringComparison.Ordinal);
+                bool isChecked = _selectedIds.Contains(conv.Id);
+                bool isFocused = _surfaceFocused && isActive && BlockFocusModality.Current == BlockFocusModalityKind.Keyboard;
+
+                if (isChecked)
+                {
+                    rowDc.FillRoundRect(new RoundRect(rowDraw, 12f), checkedBg);
+                }
+                else if (isHovered && !isActive)
+                {
+                    rowDc.FillRoundRect(new RoundRect(rowDraw, 12f), hoverBg);
+                }
+                else if (isActive && !_hasActiveBand)
+                {
+                    rowDc.FillRoundRect(new RoundRect(rowDraw, 12f), activeBg);
+                }
+
+                if (isFocused)
+                {
+                    rowDc.StrokeRoundRect(new RoundRect(rowDraw.Inflate(-1f), 11f), tokens.FocusRing, s_focusStroke);
+                }
+
+                PaintConversationRow(
+                    rowDc, engine, tokens, isDark, conv, i, rowDraw,
+                    isActive, isHovered, isChecked, selectingMode,
+                    paintFg, paintSec, paintMuted, paintAccent, paintDanger, paintWarning);
             }
 
-            if (isFocused)
+            if (canReplayRowsCache)
             {
-                dc.StrokeRoundRect(new RoundRect(rowDraw.Inflate(-1f), 11f), tokens.FocusRing, s_focusStroke);
+                _cachedRowsList = _rowsCacheDc.Finish();
+                _rowsCacheKey = rowsKey;
+                dc.Save();
+                dc.Translate(bounds.Left, bounds.Top);
+                dc.DrawDisplayList(_cachedRowsList);
+                dc.Restore();
             }
-
-            PaintConversationRow(
-                dc, engine, tokens, isDark, conv, i, rowDraw,
-                isActive, isHovered, isChecked, selectingMode,
-                paintFg, paintSec, paintMuted, paintAccent, paintDanger, paintWarning);
         }
 
         // Subtle scrollbar thumb when scrollable

@@ -7,6 +7,7 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class IndustrialControlsTests
 {
     [Fact]

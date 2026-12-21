@@ -80,6 +80,7 @@ internal sealed class FoldingController : ICodeEditorContribution
     private readonly IDisposable _afterStyle;
     private readonly Dictionary<int, FoldRange> _byStartLine = [];
     private string[] _decorationIds = [];
+    private bool _hasHiddenAreas;
     private IDisposable? _debounceTimer;
     private bool _rangesDirty;
 
@@ -102,6 +103,7 @@ internal sealed class FoldingController : ICodeEditorContribution
         {
             Draw = DrawChevron,
             PointerPressed = OnGutterClick,
+            IsInteractive = IsFoldableLine,
         };
         _columnReg = editor.Gutter.Add(_column);
         _editor.DidChangeModelContent += OnContentChanged;
@@ -331,12 +333,13 @@ internal sealed class FoldingController : ICodeEditorContribution
                     AfterContentClassName = FoldedAfterClass,
                 }));
         }
-        if (hidden.Count == 0 && _decorationIds.Length == 0)
+        if (hidden.Count == 0 && _decorationIds.Length == 0 && !_hasHiddenAreas)
         {
             _column.Invalidate();
             return;
         }
         vm.SetHiddenAreas(hidden, Id);
+        _hasHiddenAreas = hidden.Count > 0;
         _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, decs)];
         _column.Invalidate();
     }
@@ -362,8 +365,17 @@ internal sealed class FoldingController : ICodeEditorContribution
         dc.StrokePath(pb.ToPath(), _editor.Surface.Palette.GutterGlyph, new Stroke(1.3f, StrokeCap.Round, StrokeJoin.Round));
     }
 
+    private bool IsFoldableLine(int modelLine, bool isFirstOfModelLine)
+    {
+        if (!isFirstOfModelLine) return false;
+        EnsureUpToDate();
+        return _byStartLine.ContainsKey(modelLine);
+    }
+
     private bool OnGutterClick(CodeEditorGutterPointerEvent e)
     {
+        if (!e.IsFirstOfModelLine) return false;
+        EnsureUpToDate();
         if (!_byStartLine.ContainsKey(e.ModelLineNumber)) return false;
         ToggleLine(e.ModelLineNumber);
         return true;

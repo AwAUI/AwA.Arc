@@ -560,6 +560,30 @@ public sealed partial class ProductDetail : Component
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
     private readonly PathBuilder _pathBuilder = new();
 
+    // ---- Retained DisplayList Caches (zero per-frame PathBuilder/Gradient/Grid recording) ----
+    private readonly record struct StudioSceneKey(
+        string SceneId,
+        string FinishId,
+        string SizeId,
+        int WidthTenths,
+        int HeightTenths,
+        bool ShowSceneBadge);
+
+    private readonly record struct StudioSceneLayers(DisplayList Back, DisplayList Front);
+
+    private readonly record struct AnalyticsBackdropKey(
+        int WidthTenths,
+        int HeightTenths,
+        bool IsDark,
+        int Days,
+        string Metric,
+        double AxisMaxRounded);
+
+    private readonly DrawingContext _cacheDc = new(0);
+    private readonly Dictionary<StudioSceneKey, StudioSceneLayers> _studioSceneCache = new(16);
+    private AnalyticsBackdropKey _analyticsBackdropKey;
+    private DisplayList? _cachedAnalyticsBackdrop;
+
     // ---- Paint & Query Caches (zero per-frame LINQ / array / Stroke allocations) ----
     private AnalyticsSeriesData? _cachedAnalyticsSeries;
     private int _cachedAnalyticsDays;
@@ -2025,26 +2049,72 @@ public sealed partial class ProductDetail : Component
         Color barDim = ArcColor.LerpOklab(tokens.Surface, sky, 0.30);
 
         dc.Save();
-        dc.FillRect(bounds, tokens.Surface);
 
-        // Y-axis ticks & 3 horizontal gridlines (100%, 50%, 0%)
-        ReadOnlySpan<double> tickFracs = [1.0, 0.5, 0.0];
-        for (int t = 0; t < tickFracs.Length; t++)
+        // 1. Cached static chart backdrop (surface + batched Y-gridlines + Y-axis & X-axis labels)
+        var backdropKey = new AnalyticsBackdropKey(
+            (int)MathF.Round(w * 10f),
+            (int)MathF.Round(h * 10f),
+            isDark,
+            n,
+            _analyticsMetric,
+            Math.Round(axisMax, 2));
+        if (_cachedAnalyticsBackdrop is null || _analyticsBackdropKey != backdropKey)
         {
-            float gy = plotY + plotH * (float)(1.0 - tickFracs[t]);
-            dc.FillRect(new Rect(plotX, gy, plotW, 1f), tokens.BorderSubtle);
+            _cacheDc.Reset(1024);
+            var localBounds = new Rect(0f, 0f, w, h);
+            float localPlotX = leftGutter;
+            float localPlotY = topPad;
+            _cacheDc.FillRect(localBounds, tokens.Surface);
 
-            double tickVal = Math.Round(axisMax * tickFracs[t], MidpointRounding.AwayFromZero);
-            string tickStr = FormatMetricValue(tickVal, _analyticsMetric);
-            var layout = GetCachedText(engine, tickStr, 10.5f, FontWeight.Normal, tabular: true, maxWidth: leftGutter - 8f, ellipsis: true);
-            layout.Paint(dc, new Point(plotX - 8f - layout.Width, gy - layout.Height * 0.5f), paintMuted);
+            // Batch all 3 horizontal gridlines in a single FillRects command
+            ReadOnlySpan<double> tickFracs = [1.0, 0.5, 0.0];
+            Span<Rect> gridRects = stackalloc Rect[3];
+            for (int t = 0; t < tickFracs.Length; t++)
+            {
+                float gy = localPlotY + plotH * (float)(1.0 - tickFracs[t]);
+                gridRects[t] = new Rect(localPlotX, gy, plotW, 1f);
+                double tickVal = Math.Round(axisMax * tickFracs[t], MidpointRounding.AwayFromZero);
+                string tickStr = FormatMetricValue(tickVal, _analyticsMetric);
+                var layout = GetCachedText(engine, tickStr, 10.5f, FontWeight.Normal, tabular: true, maxWidth: leftGutter - 8f, ellipsis: true);
+                layout.Paint(_cacheDc, new Point(localPlotX - 8f - layout.Width, gy - layout.Height * 0.5f), paintMuted);
+            }
+            _cacheDc.FillRects(gridRects, tokens.BorderSubtle);
+
+            // X-axis date ticks (stride matches official: 1 for 7d, 7 for 30d, 21 for 90d)
+            float xGap = n <= 7 ? 14f : n <= 30 ? 3.5f : 1.5f;
+            float xBarW = MathF.Max(1.5f, (plotW - xGap * (n - 1)) / n);
+            int stride = n <= 7 ? 1 : n <= 30 ? 7 : 21;
+            for (int i = 0; i < n; i++)
+            {
+                if ((n - 1 - i) % stride != 0) continue;
+                float cx = localPlotX + i * (xBarW + xGap) + xBarW * 0.5f;
+                var xLbl = GetCachedText(engine, series.Labels[i], 10.5f, FontWeight.Normal, tabular: false, maxWidth: 68f, ellipsis: false);
+                float lx = Math.Clamp(cx - xLbl.Width * 0.5f, localPlotX, localPlotX + plotW - xLbl.Width);
+                xLbl.Paint(_cacheDc, new Point(lx, localPlotY + plotH + 6f), paintMuted);
+            }
+
+            _cachedAnalyticsBackdrop = _cacheDc.Finish();
+            _analyticsBackdropKey = backdropKey;
         }
 
-        // Daily bars
+        dc.Save();
+        dc.Translate(bounds.Left, bounds.Top);
+        dc.DrawDisplayList(_cachedAnalyticsBackdrop);
+        dc.Restore();
+
+        // 2. Daily bars — batched into a single FillRoundRects call (+1 FillRoundRect for active bar)
         float gap = n <= 7 ? 14f : n <= 30 ? 3.5f : 1.5f;
         float barW = MathF.Max(1.5f, (plotW - gap * (n - 1)) / n);
         int? activeIdx = _hoveredBarIndex ?? _pinnedBarIndex;
         float reveal = (float)_chartReveal;
+        float barRadius = n <= 30 ? 3f : 1.5f;
+        float hitStep = plotW / n;
+
+        Rect[]? rentedBars = n > 128 ? System.Buffers.ArrayPool<Rect>.Shared.Rent(n) : null;
+        Span<Rect> batchBars = rentedBars is not null ? rentedBars.AsSpan(0, n) : stackalloc Rect[n];
+        int batchCount = 0;
+        Rect activeBarRect = default;
+        bool hasActiveBar = false;
 
         for (int i = 0; i < n; i++)
         {
@@ -2052,27 +2122,33 @@ public sealed partial class ProductDetail : Component
             float frac = (float)Math.Clamp(series.Values[i] / axisMax, 0.0, 1.0) * reveal;
             float bh = MathF.Max(2f, plotH * frac);
             float by = plotY + plotH - bh;
+            var barRect = new Rect(bx, by, barW, bh);
 
-            bool isActive = activeIdx.HasValue && activeIdx.Value == i;
-            bool isDim = activeIdx.HasValue && activeIdx.Value != i;
-            Color fill = isActive ? sky : isDim ? barDim : barBase;
-            float r = n <= 30 ? 3f : 1.5f;
-            dc.FillRoundRect(new RoundRect(new Rect(bx, by, barW, bh), r, r, 1f, 1f), fill);
+            if (activeIdx.HasValue && activeIdx.Value == i)
+            {
+                activeBarRect = barRect;
+                hasActiveBar = true;
+            }
+            else
+            {
+                batchBars[batchCount++] = barRect;
+            }
 
             // Store hit rect in surface-local coordinates (full column height for easy scrubbing)
-            float hitStep = plotW / n;
             _analyticsBarRects.Add(new Rect((plotX - bounds.Left) + i * hitStep, plotY - bounds.Top, hitStep, plotH));
         }
 
-        // X-axis date ticks (stride matches official: 1 for 7d, 7 for 30d, 21 for 90d)
-        int stride = n <= 7 ? 1 : n <= 30 ? 7 : 21;
-        for (int i = 0; i < n; i++)
+        if (batchCount > 0)
         {
-            if ((n - 1 - i) % stride != 0) continue;
-            float cx = plotX + i * (barW + gap) + barW * 0.5f;
-            var xLbl = GetCachedText(engine, series.Labels[i], 10.5f, FontWeight.Normal, tabular: false, maxWidth: 68f, ellipsis: false);
-            float lx = Math.Clamp(cx - xLbl.Width * 0.5f, plotX, plotX + plotW - xLbl.Width);
-            xLbl.Paint(dc, new Point(lx, plotY + plotH + 6f), paintMuted);
+            dc.FillRoundRects(batchBars[..batchCount], barRadius, activeIdx.HasValue ? barDim : barBase);
+        }
+        if (hasActiveBar)
+        {
+            dc.FillRoundRect(new RoundRect(activeBarRect, barRadius, barRadius, 1f, 1f), sky);
+        }
+        if (rentedBars is not null)
+        {
+            System.Buffers.ArrayPool<Rect>.Shared.Return(rentedBars);
         }
 
         // Floating tooltip card for hovered or pinned bar
@@ -2326,13 +2402,69 @@ public sealed partial class ProductDetail : Component
     {
         float w = bounds.Width;
         float h = bounds.Height;
+        if (w <= 1f || h <= 1f) return;
+
+        var key = new StudioSceneKey(
+            sceneId,
+            finishId,
+            sizeId,
+            (int)MathF.Round(w * 10f),
+            (int)MathF.Round(h * 10f),
+            showSceneBadge);
+
+        if (!_studioSceneCache.TryGetValue(key, out var layers))
+        {
+            if (_studioSceneCache.Count >= 32) _studioSceneCache.Clear();
+            layers = RecordStudioSceneLayers(engine, w, h, sceneId, finishId, sizeId, showSceneBadge);
+            _studioSceneCache[key] = layers;
+        }
+
+        var (wallTop, _, _, _, _) = GetScenePalette(sceneId);
+
+        dc.Save();
+        dc.Translate(bounds.Left, bounds.Top);
+        dc.DrawDisplayList(layers.Back);
+
+        // Diagonal pointer-reactive soft studio light beam (dynamic per-frame layer)
+        var localBounds = new Rect(0f, 0f, w, h);
+        var beamBrush = new RadialGradientBrush(
+            new Point(w * lightX, h * lightY),
+            MathF.Max(w, h) * 0.72f,
+            [
+                new GradientStop(0f, ArcColor.WithOpacity(Color.FromRgb(255, 248, 232), 0.22)),
+                new GradientStop(1f, ArcColor.WithOpacity(Color.FromRgb(255, 248, 232), 0.0)),
+            ]);
+        dc.FillRect(localBounds, new Paint(beamBrush));
+
+        dc.DrawDisplayList(layers.Front);
+
+        // Crossfade veil during active transition
+        if (fadeAlpha < 0.99f)
+        {
+            dc.FillRect(localBounds, ArcColor.WithOpacity(wallTop, Math.Clamp(1.0 - fadeAlpha, 0.0, 0.35)));
+        }
+
+        dc.Restore();
+    }
+
+    private StudioSceneLayers RecordStudioSceneLayers(
+        TextEngine engine,
+        float w,
+        float h,
+        string sceneId,
+        string finishId,
+        string sizeId,
+        bool showSceneBadge)
+    {
+        var bounds = new Rect(0f, 0f, w, h);
         bool isLarge = string.Equals(sizeId, "large", StringComparison.Ordinal);
 
         // 1. Finish stoneware palette (Clay terracotta, Oat warm stoneware, Charcoal matte basalt)
         var (baseCol, baseHi, baseDark, glazeSpec) = GetFinishPalette(finishId);
 
-        // 2. Scene wall + studio environment backdrop
+        // 2. Scene wall + studio environment backdrop (Back DisplayList)
         var (wallTop, wallBot, tableTop, tableFront, warmGlow) = GetScenePalette(sceneId);
+        _cacheDc.Reset(1024);
         var wallBrush = new LinearGradientBrush(
             new Point(bounds.Left, bounds.Top),
             new Point(bounds.Right, bounds.Bottom),
@@ -2340,7 +2472,7 @@ public sealed partial class ProductDetail : Component
                 new GradientStop(0f, wallTop),
                 new GradientStop(1f, wallBot),
             ]);
-        dc.FillRect(bounds, new Paint(wallBrush));
+        _cacheDc.FillRect(bounds, new Paint(wallBrush));
 
         // Architectural background details per scene
         if (sceneId is "living-room" or "sunroom")
@@ -2360,53 +2492,50 @@ public sealed partial class ProductDetail : Component
                 .LineTo(winX + winW, winY + winH)
                 .Close()
                 .ToPath();
-            dc.FillPath(winPath, ArcColor.WithOpacity(Color.FromRgb(255, 250, 240), 0.34));
-            dc.DrawLine(new Point(winX + winW * 0.5f, winY), new Point(winX + winW * 0.5f, winY + winH), ArcColor.WithOpacity(wallBot, 0.55), s_medStroke);
-            dc.DrawLine(new Point(winX, winY + winH * 0.52f), new Point(winX + winW, winY + winH * 0.52f), ArcColor.WithOpacity(wallBot, 0.55), s_medStroke);
+            _cacheDc.FillPath(winPath, ArcColor.WithOpacity(Color.FromRgb(255, 250, 240), 0.34));
+            Span<LineSegment> winMullions =
+            [
+                new LineSegment(new Point(winX + winW * 0.5f, winY), new Point(winX + winW * 0.5f, winY + winH)),
+                new LineSegment(new Point(winX, winY + winH * 0.52f), new Point(winX + winW, winY + winH * 0.52f)),
+            ];
+            _cacheDc.DrawLines(winMullions, ArcColor.WithOpacity(wallBot, 0.55), s_medStroke);
         }
         else if (sceneId == "bedroom")
         {
             // Warm oak headboard horizontal band
             float hbY = bounds.Top + h * 0.42f;
-            dc.FillRoundRect(new RoundRect(new Rect(bounds.Left - 8f, hbY, w * 0.62f, h * 0.36f), 10f), Color.FromRgb(183, 146, 108));
-            dc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.04f, hbY + h * 0.14f, w * 0.36f, h * 0.22f), 14f), Color.FromRgb(236, 230, 220));
+            _cacheDc.FillRoundRect(new RoundRect(new Rect(bounds.Left - 8f, hbY, w * 0.62f, h * 0.36f), 10f), Color.FromRgb(183, 146, 108));
+            _cacheDc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.04f, hbY + h * 0.14f, w * 0.36f, h * 0.22f), 14f), Color.FromRgb(236, 230, 220));
         }
         else if (sceneId == "reading-chair")
         {
             // Moody architectural reading chair silhouette on left
             float chX = bounds.Left + w * 0.04f;
             float chY = bounds.Top + h * 0.44f;
-            dc.FillRoundRect(new RoundRect(new Rect(chX, chY, w * 0.34f, h * 0.34f), 22f), Color.FromRgb(78, 86, 82));
-            dc.FillRoundRect(new RoundRect(new Rect(chX + w * 0.04f, chY + h * 0.16f, w * 0.28f, h * 0.14f), 12f), Color.FromRgb(196, 184, 166));
+            _cacheDc.FillRoundRect(new RoundRect(new Rect(chX, chY, w * 0.34f, h * 0.34f), 22f), Color.FromRgb(78, 86, 82));
+            _cacheDc.FillRoundRect(new RoundRect(new Rect(chX + w * 0.04f, chY + h * 0.16f, w * 0.28f, h * 0.14f), 12f), Color.FromRgb(196, 184, 166));
         }
+        var backList = _cacheDc.Finish();
 
-        // Diagonal pointer-reactive soft studio light beam
-        var beamBrush = new RadialGradientBrush(
-            new Point(bounds.Left + w * lightX, bounds.Top + h * lightY),
-            MathF.Max(w, h) * 0.72f,
-            [
-                new GradientStop(0f, ArcColor.WithOpacity(Color.FromRgb(255, 248, 232), 0.22)),
-                new GradientStop(1f, ArcColor.WithOpacity(Color.FromRgb(255, 248, 232), 0.0)),
-            ]);
-        dc.FillRect(bounds, new Paint(beamBrush));
-
+        // 3. Foreground studio subject + badge (Front DisplayList)
+        _cacheDc.Reset(2048);
         if (sceneId == "stacked-bowls")
         {
-            PaintGlazeDetailScene(dc, bounds, baseCol, baseHi, baseDark, glazeSpec);
+            PaintGlazeDetailScene(_cacheDc, bounds, baseCol, baseHi, baseDark, glazeSpec);
         }
         else if (sceneId == "linen-throw")
         {
-            PaintBlueprintDimensionsScene(dc, engine, bounds, baseCol, baseHi, baseDark, isLarge);
+            PaintBlueprintDimensionsScene(_cacheDc, engine, bounds, baseCol, baseHi, baseDark, isLarge);
         }
         else if (sceneId is "stoneware-cups" or "glass-carafe")
         {
-            PaintStillLifeScene(dc, bounds, sceneId, baseCol, baseHi, baseDark, tableTop, tableFront);
+            PaintStillLifeScene(_cacheDc, bounds, sceneId, baseCol, baseHi, baseDark, tableTop, tableFront);
         }
         else
         {
             // Walnut sideboard / oak desk / studio plinth surface
             float surfaceY = bounds.Top + h * 0.76f;
-            dc.FillRect(new Rect(bounds.Left, surfaceY, w, h * 0.03f), tableTop);
+            _cacheDc.FillRect(new Rect(bounds.Left, surfaceY, w, h * 0.03f), tableTop);
             var plankBrush = new LinearGradientBrush(
                 new Point(bounds.Left, surfaceY),
                 new Point(bounds.Left, bounds.Bottom),
@@ -2415,33 +2544,27 @@ public sealed partial class ProductDetail : Component
                     new GradientStop(0.25f, tableFront),
                     new GradientStop(1f, ArcColor.LerpOklab(tableFront, Color.Black, 0.24)),
                 ]);
-            dc.FillRect(new Rect(bounds.Left, surfaceY, w, bounds.Bottom - surfaceY), new Paint(plankBrush));
-            dc.FillRect(new Rect(bounds.Left, surfaceY, w, 1f), ArcColor.WithOpacity(Color.White, 0.18));
+            _cacheDc.FillRect(new Rect(bounds.Left, surfaceY, w, bounds.Bottom - surfaceY), new Paint(plankBrush));
+            _cacheDc.FillRect(new Rect(bounds.Left, surfaceY, w, 1f), ArcColor.WithOpacity(Color.White, 0.18));
 
             // Optional styling props on sideboard for table-lamp & home-office scenes
             if (sceneId == "table-lamp")
             {
                 // Stacked design books on the left
-                dc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.08f, surfaceY - 12f, w * 0.22f, 12f), 2f), Color.FromRgb(220, 212, 198));
-                dc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.10f, surfaceY - 22f, w * 0.18f, 10f), 2f), Color.FromRgb(148, 120, 98));
+                _cacheDc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.08f, surfaceY - 12f, w * 0.22f, 12f), 2f), Color.FromRgb(220, 212, 198));
+                _cacheDc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.10f, surfaceY - 22f, w * 0.18f, 10f), 2f), Color.FromRgb(148, 120, 98));
             }
             else if (sceneId == "home-office")
             {
                 // Minimal leather notebook & brass pen on desk
-                dc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.08f, surfaceY + 8f, w * 0.24f, 10f), 3f), Color.FromRgb(64, 52, 44));
-                dc.DrawLine(new Point(bounds.Left + w * 0.12f, surfaceY + 4f), new Point(bounds.Left + w * 0.28f, surfaceY + 4f), Color.FromRgb(204, 174, 114), s_medStroke);
+                _cacheDc.FillRoundRect(new RoundRect(new Rect(bounds.Left + w * 0.08f, surfaceY + 8f, w * 0.24f, 10f), 3f), Color.FromRgb(64, 52, 44));
+                _cacheDc.DrawLine(new Point(bounds.Left + w * 0.12f, surfaceY + 4f), new Point(bounds.Left + w * 0.28f, surfaceY + 4f), Color.FromRgb(204, 174, 114), s_medStroke);
             }
 
             // Sculptural Arch Ceramic Lamp centered on the sideboard
             float cx = bounds.Left + w * (sceneId is "living-room" or "reading-chair" or "bedroom" ? 0.62f : 0.50f);
             float scale = MathF.Min(w, h) * (isLarge ? 0.00335f : 0.00285f);
-            PaintArchCeramicLamp(dc, cx, surfaceY + 2f, scale, baseCol, baseHi, baseDark, glazeSpec, warmGlow, wallBot);
-        }
-
-        // Crossfade veil during active transition
-        if (fadeAlpha < 0.99f)
-        {
-            dc.FillRect(bounds, ArcColor.WithOpacity(wallTop, Math.Clamp(1.0 - fadeAlpha, 0.0, 0.35)));
+            PaintArchCeramicLamp(_cacheDc, cx, surfaceY + 2f, scale, baseCol, baseHi, baseDark, glazeSpec, warmGlow, wallBot);
         }
 
         // Subtle scene caption pill top-left (in Storefront or Overview)
@@ -2453,9 +2576,12 @@ public sealed partial class ProductDetail : Component
             float pw = lay.Width + 16f;
             float ph = 20f;
             var pRect = new Rect(bounds.Left + 10f, bounds.Top + 10f, pw, ph);
-            dc.FillRoundRect(new RoundRect(pRect, 10f), ArcColor.WithOpacity(Color.FromRgb(22, 20, 18), 0.56));
-            lay.Paint(dc, new Point(pRect.Left + 8f, pRect.Top + (ph - lay.Height) * 0.5f), new Paint(Color.FromRgb(248, 245, 240)));
+            _cacheDc.FillRoundRect(new RoundRect(pRect, 10f), ArcColor.WithOpacity(Color.FromRgb(22, 20, 18), 0.56));
+            lay.Paint(_cacheDc, new Point(pRect.Left + 8f, pRect.Top + (ph - lay.Height) * 0.5f), new Paint(Color.FromRgb(248, 245, 240)));
         }
+        var frontList = _cacheDc.Finish();
+
+        return new StudioSceneLayers(backList, frontList);
     }
 
     private void PaintArchCeramicLamp(

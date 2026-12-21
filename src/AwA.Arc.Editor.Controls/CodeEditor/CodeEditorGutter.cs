@@ -7,7 +7,7 @@ namespace AwA.Arc;
 
 internal readonly record struct CodeEditorGutterLine(int ViewLineNumber, int ModelLineNumber, bool IsFirstOfModelLine, Rect Bounds, bool HasCursor);
 
-internal sealed record CodeEditorGutterPointerEvent(PointerEvent Event, int ViewLineNumber, int ModelLineNumber, Rect Bounds);
+internal sealed record CodeEditorGutterPointerEvent(PointerEvent Event, int ViewLineNumber, int ModelLineNumber, Rect Bounds, bool IsFirstOfModelLine = true);
 
 internal sealed class CodeEditorGutterColumn
 {
@@ -55,6 +55,7 @@ internal sealed class CodeEditorGutterColumn
     public Action<DrawingContext, CodeEditorGutterLine>? Draw { get; set; }
     public Func<CodeEditorGutterPointerEvent, bool>? PointerPressed { get; set; }
     public Action<CodeEditorGutterPointerEvent?>? PointerMoved { get; set; }
+    public Func<int, bool, bool>? IsInteractive { get; set; }
 
     internal event Action? Changed;
     public void Invalidate() => Invalidated?.Invoke();

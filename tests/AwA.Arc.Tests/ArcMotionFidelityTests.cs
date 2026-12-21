@@ -4,6 +4,7 @@ using AwA.Arc.Gallery.Shell;
 using AwAUI;
 using AwAUI.Css;
 using AwAUI.Css.Values;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Tests;
@@ -243,6 +244,18 @@ public sealed class ArcMotionFidelityTests
         var panel = host.FindBySlot("gallery-playground-panel");
         Assert.NotNull(panel);
         Assert.Contains("Playground", panel!.TextContent, StringComparison.Ordinal);
+
+        // The playground can stack below the preview. Scroll the document before hit testing.
+        float panelY = panel.GetBoundingClientRect().Center.Y;
+        float height = host.Pipeline.Viewport.Height;
+        if (panelY > height)
+        {
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Wheel, PointerType.Mouse, 1, new Point(host.Pipeline.Viewport.Width / 2, height / 2),
+                PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(16),
+                wheelDeltaY: height / 2 - panelY, preciseWheel: true));
+            for (int frame = 0; frame < 12; frame++) host.AdvanceClock(16);
+        }
 
         // Click the "Large" Size segmented button inside the playground panel
         var largeBtn = FindDescendants(panel!).First(e => e.Tag == "button" && e.TextContent == "Large");
@@ -677,6 +690,33 @@ public sealed class ArcMotionFidelityTests
 
         host.AdvanceClock(1300);
         Assert.Null(segments[1].GetAttribute("data-done"));
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void ToastStack_DismissingLastToastDoesNotPauseNextToast()
+    {
+        using var host = new ArcTestHost();
+        var store = new ToastStore();
+        host.Mount(new ToastStack { Store = store, Position = ToastPosition.TopCenter });
+
+        store.Show(new ToastOptions { Id = "result", Title = "Save failed" });
+        host.Frame();
+        var dismiss = Assert.Single(host.FindAll(e => e.GetAttribute("aria-label") == "Dismiss notification"));
+        host.MoveTo(dismiss);
+        Assert.Equal("true", host.FindBySlot("arc-toast-stack")!.GetAttribute("data-paused"));
+        host.Click(dismiss);
+        Assert.Null(host.FindBySlot("arc-toast-stack"));
+
+        host.ClickAt(new Point(8, 8));
+        store.Show(new ToastOptions { Id = "result", Title = "Saved" });
+        host.Frame();
+        Assert.Equal("false", host.FindBySlot("arc-toast-stack")!.GetAttribute("data-paused"));
+        host.AdvanceClock(4999);
+        Assert.Single(store.Peek());
+        host.AdvanceClock(1);
+        Assert.Empty(store.Peek());
+        Assert.Null(host.FindBySlot("arc-toast-stack"));
         Assert.Empty(host.Diagnostics);
     }
 

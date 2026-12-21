@@ -243,6 +243,29 @@ public sealed partial class MonthCalendar : Component
     private readonly List<ChipHit> _chipHits = new(96);
     private readonly List<MoreHit> _moreHits = new(16);
     private bool _weeksDirty = true;
+    private int _weeksVersion;
+    private readonly List<CircleInstance> _scratchChipDots = new(48);
+
+    // Retained DisplayList cache for static month grid during active drag-to-reschedule
+    private readonly record struct DragGridCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        bool IsDark,
+        int WeeksVersion,
+        int VisibleMonthDay,
+        int SelectedDay,
+        int FocusedDay,
+        bool SurfaceFocused,
+        string? ActiveEventId,
+        RightPaneMode RightPaneMode,
+        string SearchQuery,
+        string? DraggedEventId,
+        int DropStartDay,
+        int DropEndDay);
+
+    private readonly DrawingContext _gridCacheDc = new(0);
+    private DragGridCacheKey _dragGridKey;
+    private DisplayList? _cachedDragGrid;
     private float _lastGridColW;
     private float _lastGridRowH;
     private int _lastGridColCount;
@@ -1489,6 +1512,49 @@ public sealed partial class MonthCalendar : Component
         (DateOnly Start, DateOnly End)? selectRange = ComputeSelectRange();
         bool hasSearch = _trimmedSearchQuery.Length > 0;
 
+        // Fast path during active drag-to-reschedule: replay cached static grid DisplayList + floating ghost only!
+        if (draggedEv is not null && Math.Abs(_monthSlideX) < 0.1)
+        {
+            var dragKey = new DragGridCacheKey(
+                (int)MathF.Round(w * 10f),
+                (int)MathF.Round(h * 10f),
+                isDark,
+                _weeksVersion,
+                _visibleMonth.DayNumber,
+                _selectedDate.DayNumber,
+                _focusedDate.DayNumber,
+                _surfaceFocused,
+                _activeEventId,
+                _rightPaneMode,
+                _trimmedSearchQuery,
+                draggedEv.Id,
+                dropRange?.Start.DayNumber ?? -1,
+                dropRange?.End.DayNumber ?? -1);
+            if (_cachedDragGrid is null || _dragGridKey != dragKey)
+            {
+                _gridCacheDc.Reset(2048);
+                RecordMonthGridBody(
+                    _gridCacheDc, engine, tokens, isDark,
+                    new Rect(0f, 0f, w, h),
+                    dotMode, colCount, weekCount, colW, WeekdayHeaderH, gridH, rowH,
+                    dropRange, selectRange, hasSearch,
+                    paintForeground, paintSecondary, paintMuted, paintAccentFg,
+                    recordHits: false);
+                _cachedDragGrid = _gridCacheDc.Finish();
+                _dragGridKey = dragKey;
+            }
+
+            dc.Save();
+            dc.ClipRect(new Rect(bounds.Left, gridTop, w, gridH), antiAlias: false);
+            dc.Save();
+            dc.Translate(bounds.Left, bounds.Top);
+            dc.DrawDisplayList(_cachedDragGrid);
+            dc.Restore();
+            PaintDragGhost(dc, engine, tokens, isDark, bounds, draggedEv);
+            dc.Restore();
+            return;
+        }
+
         _cellHits.Clear();
         _chipHits.Clear();
         _moreHits.Clear();
@@ -1500,6 +1566,46 @@ public sealed partial class MonthCalendar : Component
             dc.Translate((float)_monthSlideX, 0f);
         }
 
+        RecordMonthGridBody(
+            dc, engine, tokens, isDark,
+            bounds,
+            dotMode, colCount, weekCount, colW, gridTop, gridH, rowH,
+            dropRange, selectRange, hasSearch,
+            paintForeground, paintSecondary, paintMuted, paintAccentFg,
+            recordHits: true);
+
+        // 5. Floating Drag Ghost Chip (rendered directly on DrawingSurface -> 60fps, 0 DOM rebuilds!)
+        if (draggedEv is not null)
+        {
+            PaintDragGhost(dc, engine, tokens, isDark, bounds, draggedEv);
+        }
+
+        dc.Restore();
+    }
+
+    private void RecordMonthGridBody(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        Rect bounds,
+        bool dotMode,
+        int colCount,
+        int weekCount,
+        float colW,
+        float gridTop,
+        float gridH,
+        float rowH,
+        (DateOnly Start, DateOnly End)? dropRange,
+        (DateOnly Start, DateOnly End)? selectRange,
+        bool hasSearch,
+        Paint paintForeground,
+        Paint paintSecondary,
+        Paint paintMuted,
+        Paint paintAccentFg,
+        bool recordHits)
+    {
+        float w = bounds.Width;
         // Compute max visible lanes per week row
         int maxLanes = dotMode ? 0 : Math.Max(1, (int)MathF.Floor((rowH - LaneTopOffset - 4f) / LaneStride));
 
@@ -1512,17 +1618,12 @@ public sealed partial class MonthCalendar : Component
 
         Span<bool> colOverflows = stackalloc bool[7];
         Span<int> visiblePerDay = stackalloc int[7];
+        _scratchChipDots.Clear();
 
         for (int r = 0; r < weekCount; r++)
         {
             var week = _weeks[r];
             float y = gridTop + r * rowH;
-
-            // Horizontal divider between weeks
-            if (r > 0 && !dotMode)
-            {
-                dc.FillRect(new Rect(bounds.Left, y, w, 1f), tokens.BorderSubtle);
-            }
 
             // 2. Day Cells
             for (int c = 0; c < colCount; c++)
@@ -1530,7 +1631,10 @@ public sealed partial class MonthCalendar : Component
                 var date = week.Days[c];
                 float x = bounds.Left + c * colW;
                 var cellRect = new Rect(x, y, colW, rowH);
-                _cellHits.Add(new CellHit(date, new Rect(x - bounds.Left, y - bounds.Top, colW, rowH)));
+                if (recordHits)
+                {
+                    _cellHits.Add(new CellHit(date, new Rect(x - bounds.Left, y - bounds.Top, colW, rowH)));
+                }
 
                 bool isOutside = date.Month != _visibleMonth.Month || date.Year != _visibleMonth.Year;
                 bool isToday = date == _today;
@@ -1688,11 +1792,14 @@ public sealed partial class MonthCalendar : Component
                 float chipY = y + LaneTopOffset + seg.Lane * LaneStride;
                 var chipRect = new Rect(chipX, chipY, chipW, ChipHeight);
 
-                _chipHits.Add(new ChipHit(
-                    ev.Id,
-                    week.Days[seg.FromCol],
-                    new Rect(chipX - bounds.Left, chipY - bounds.Top, chipW, ChipHeight),
-                    isBar));
+                if (recordHits)
+                {
+                    _chipHits.Add(new ChipHit(
+                        ev.Id,
+                        week.Days[seg.FromCol],
+                        new Rect(chipX - bounds.Left, chipY - bounds.Top, chipW, ChipHeight),
+                        isBar));
+                }
 
                 float rL = seg.ClipStart ? 0f : 5f;
                 float rR = seg.ClipEnd ? 0f : 5f;
@@ -1745,8 +1852,11 @@ public sealed partial class MonthCalendar : Component
 
                 if (!isBar)
                 {
-                    // Color dot for single-day timed event
-                    dc.FillCircle(new Point(textX + 2.5f, chipY + ChipHeight * 0.5f), 2.5f, ArcColor.WithOpacity(calColor, isPending ? 0.55 * alpha : alpha));
+                    // Collect color dot for single batched FillCircles call across entire month
+                    _scratchChipDots.Add(new CircleInstance(
+                        new Point(textX + 2.5f, chipY + ChipHeight * 0.5f),
+                        2.5f,
+                        ArcColor.WithOpacity(calColor, isPending ? 0.55 * alpha : alpha)));
                     textX += 9f;
 
                     if (ev.StartMinute.HasValue && textRight - textX > 48f)
@@ -1795,7 +1905,10 @@ public sealed partial class MonthCalendar : Component
                 float my = y + LaneTopOffset + (maxLanes - 1) * LaneStride;
                 var moreRect = new Rect(mx, my, mw, ChipHeight);
 
-                _moreHits.Add(new MoreHit(date, new Rect(mx - bounds.Left, my - bounds.Top, mw, ChipHeight)));
+                if (recordHits)
+                {
+                    _moreHits.Add(new MoreHit(date, new Rect(mx - bounds.Left, my - bounds.Top, mw, ChipHeight)));
+                }
 
                 bool moreHovered = _hoveredMoreDate == date && !_drag.IsActive;
                 if (moreHovered)
@@ -1811,22 +1924,31 @@ public sealed partial class MonthCalendar : Component
             }
         }
 
-        // Single-pass vertical column separators across full grid height (replaces row*col FillRects)
+        // Batched single-day event indicator dots (1 command for entire month!)
+        if (_scratchChipDots.Count > 0)
+        {
+            dc.FillCircles(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_scratchChipDots));
+        }
+
+        // Batched horizontal week dividers + vertical column separators (1 FillRects command for entire grid!)
         if (!dotMode)
         {
-            for (int c = 1; c < colCount; c++)
+            int dividerCap = Math.Max(0, weekCount - 1) + Math.Max(0, colCount - 1);
+            if (dividerCap > 0)
             {
-                dc.FillRect(new Rect(bounds.Left + c * colW, gridTop, 1f, gridH), tokens.BorderSubtle);
+                Span<Rect> dividers = stackalloc Rect[dividerCap];
+                int di = 0;
+                for (int r = 1; r < weekCount; r++)
+                {
+                    dividers[di++] = new Rect(bounds.Left, gridTop + r * rowH, w, 1f);
+                }
+                for (int c = 1; c < colCount; c++)
+                {
+                    dividers[di++] = new Rect(bounds.Left + c * colW, gridTop, 1f, gridH);
+                }
+                dc.FillRects(dividers[..di], tokens.BorderSubtle);
             }
         }
-
-        // 5. Floating Drag Ghost Chip (rendered directly on DrawingSurface -> 60fps, 0 DOM rebuilds!)
-        if (draggedEv is not null)
-        {
-            PaintDragGhost(dc, engine, tokens, isDark, bounds, draggedEv);
-        }
-
-        dc.Restore();
     }
 
     private void PaintDragGhost(
@@ -2272,6 +2394,7 @@ public sealed partial class MonthCalendar : Component
     {
         if (!_weeksDirty) return;
         _weeksDirty = false;
+        _weeksVersion++;
         _weeks.Clear();
 
         var firstOfMonth = _visibleMonth;

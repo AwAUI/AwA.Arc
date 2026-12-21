@@ -218,6 +218,7 @@ public sealed partial class MeetingSummary : Component
     internal int BuildCount { get; private set; }
     internal bool IsStreaming => _streamSession;
     internal MeetingSummaryStream Stream => _stream;
+    internal Task SummarizerCompletion { get; private set; } = Task.CompletedTask;
     internal MeetingSummaryStatus EffectiveStatus => Status ?? _ownStatus;
     internal string? ExpandedQuoteId => _expandedQuoteId;
     internal string? LastAnnouncement => _announcementHistory.Count > 0 ? _announcementHistory[^1] : null;
@@ -466,7 +467,7 @@ public sealed partial class MeetingSummary : Component
 
         if (Summarizer is { } summarizer)
         {
-            RunSummarizerAsync(summarizer, _lifetime.Token);
+            SummarizerCompletion = RunSummarizerAsync(summarizer, _lifetime.Token);
             return;
         }
 
@@ -486,7 +487,7 @@ public sealed partial class MeetingSummary : Component
         });
     }
 
-    private async void RunSummarizerAsync(Func<CancellationToken, IAsyncEnumerable<MeetingSummaryData>> summarizer, CancellationToken token)
+    private async Task RunSummarizerAsync(Func<CancellationToken, IAsyncEnumerable<MeetingSummaryData>> summarizer, CancellationToken token)
     {
         bool first = true;
         _summarizerRunning = true;

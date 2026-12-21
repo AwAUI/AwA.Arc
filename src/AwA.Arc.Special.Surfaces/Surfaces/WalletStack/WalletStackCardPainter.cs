@@ -33,8 +33,10 @@ internal static class WalletStackCardPainter
     private static readonly Stroke s_guillocheStroke = new(1.7f);
     private static readonly Stroke s_edgeHairlineStroke = new(0.5f);
     private static readonly Stroke s_chipLineStroke = new(0.7f);
+    private static readonly Stroke s_focusStroke = new(2f);
     private static readonly Stroke s_contactlessStroke = new(1.7f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly VectorPath s_contactlessPath = BuildContactlessPath();
+    private static readonly ConcurrentDictionary<int, Stroke> s_orbitStrokes = new();
 
     private readonly record struct TextCacheKey(
         string Text,
@@ -205,7 +207,7 @@ internal static class WalletStackCardPainter
         if (isFocusVisible)
         {
             var ring = new RoundRect(rect.Inflate(3f), corner + 3f);
-            dc.StrokeRoundRect(ring, focusColor, new Stroke(2f));
+            dc.StrokeRoundRect(ring, focusColor, s_focusStroke);
         }
     }
 
@@ -318,13 +320,15 @@ internal static class WalletStackCardPainter
         TextEngine engine,
         WalletStackTransaction tx,
         Color surfaceMuted,
-        Color iconInk)
+        Color iconInk,
+        float alpha = 1f)
     {
         float d = MathF.Min(rect.Width, rect.Height);
-        if (d < 2f)
+        if (d < 2f || alpha <= 0.002f)
         {
             return;
         }
+        float clampedAlpha = Math.Clamp(alpha, 0f, 1f);
         var circleRect = new Rect(rect.Left + (rect.Width - d) * 0.5f, rect.Top + (rect.Height - d) * 0.5f, d, d);
         var center = circleRect.Center;
         float r = d * 0.5f;
@@ -333,7 +337,7 @@ internal static class WalletStackCardPainter
         {
             dc.Save();
             dc.ClipRoundRect(new RoundRect(circleRect, r));
-            DrawCoverImage(dc, avatar, circleRect);
+            DrawCoverImage(dc, avatar, circleRect, clampedAlpha);
             dc.Restore();
             return;
         }
@@ -357,13 +361,14 @@ internal static class WalletStackCardPainter
                 circleRect.TopLeft,
                 circleRect.BottomRight,
                 [
-                    new GradientStop(0f, Oklch.ToColor(0.72, 0.11, hue)),
-                    new GradientStop(1f, Oklch.ToColor(0.55, 0.13, (hue + 40.0) % 360.0)),
+                    new GradientStop(0f, Oklch.ToColor(0.72, 0.11, hue, clampedAlpha)),
+                    new GradientStop(1f, Oklch.ToColor(0.55, 0.13, (hue + 40.0) % 360.0, clampedAlpha)),
                 ]);
             dc.FillCircle(center, r, new Paint(disc));
 
             var layout = GetText(engine, initials, display: false, FontWeight.SemiBold, 12f, 0f, d, tabular: false);
-            layout.Paint(dc, new Point(center.X - layout.Width * 0.5f, center.Y - layout.Height * 0.5f), new Paint(Color.White));
+            Color whiteFaded = clampedAlpha >= 0.995f ? Color.White : ArcSpecialParts.WithAlpha(Color.White, clampedAlpha);
+            layout.Paint(dc, new Point(center.X - layout.Width * 0.5f, center.Y - layout.Height * 0.5f), new Paint(whiteFaded));
             return;
         }
 
@@ -628,12 +633,14 @@ internal static class WalletStackCardPainter
         float cy = box.Center.Y;
         float leftX = box.Center.X - box.Width * 0.18f;
         float rightX = box.Center.X + box.Width * 0.18f;
-        var stroke = new Stroke(strokeWidth);
+        int swKey = Math.Max(1, (int)MathF.Round(strokeWidth * 10f));
+        if (s_orbitStrokes.Count > 64) s_orbitStrokes.Clear();
+        var stroke = s_orbitStrokes.GetOrAdd(swKey, static k => new Stroke(k * 0.1f));
         ArcSpecialParts.StrokeCircle(dc, leftX, cy, r, ink, stroke);
         ArcSpecialParts.StrokeCircle(dc, rightX, cy, r, Oklch.WithAlpha(ink, 0.7 * ink.A), stroke);
     }
 
-    private static void DrawCoverImage(DrawingContext dc, Bitmap image, Rect dest)
+    private static void DrawCoverImage(DrawingContext dc, Bitmap image, Rect dest, float opacity = 1f)
     {
         float sw = image.Width;
         float sh = image.Height;
@@ -645,7 +652,7 @@ internal static class WalletStackCardPainter
         float cw = dest.Width / scale;
         float ch = dest.Height / scale;
         var src = new Rect((sw - cw) * 0.5f, (sh - ch) * 0.5f, cw, ch);
-        dc.DrawImage(image, src, dest, ImageSampling.Linear, 1f);
+        dc.DrawImage(image, src, dest, ImageSampling.Linear, opacity);
     }
 
     private static TextLayout GetText(

@@ -314,6 +314,49 @@ public sealed partial class KanbanBoard : Component
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
+    // ---- Static zero-alloc status icon paths (origin-centered, translated via dc.Translate) ----
+    private static readonly VectorPath s_doneCheckPath = new PathBuilder()
+        .MoveTo(-2.6f, 0.2f)
+        .LineTo(-0.8f, 2.1f)
+        .LineTo(2.8f, -2.1f)
+        .ToPath();
+    private static readonly VectorPath s_backlogCirclePath = new PathBuilder()
+        .AddCircle(default, 5.5f)
+        .ToPath();
+    private static readonly VectorPath s_startedPiePath = new PathBuilder()
+        .MoveTo(0f, 0f)
+        .AddArc(default, 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI, connect: true)
+        .Close()
+        .ToPath();
+    private static readonly VectorPath s_reviewPiePath = new PathBuilder()
+        .MoveTo(0f, 0f)
+        .AddArc(default, 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI * 1.5f, connect: true)
+        .Close()
+        .ToPath();
+
+    // ---- Retained DisplayList cache for static board during 60fps card drag ----
+    private readonly record struct DragBoardCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        int ScrollXTenths,
+        int ScrollYTenths,
+        bool IsDark,
+        int BoardVersion,
+        string ActiveView,
+        KanbanGroupBy GroupBy,
+        string? SelectedCardId,
+        string DraggedCardId,
+        string TargetColumnId,
+        string? TargetLaneKey,
+        int TargetIndex,
+        bool IsDropping,
+        int DragCardHeightTenths);
+
+    private readonly DrawingContext _dragBoardCacheDc = new(0);
+    private int _boardVersion;
+    private DragBoardCacheKey _dragBoardKey;
+    private DisplayList? _cachedDragBoard;
+
     // ---- Text layout, avatar & scratch paint caches (zero per-paint allocations) ----
     private readonly PathBuilder _pathBuilder = new();
     private readonly Dictionary<string, int> _colCountsScratch = new(8, StringComparer.Ordinal);
@@ -1058,6 +1101,7 @@ public sealed partial class KanbanBoard : Component
 
     private void RecomputeVisibleCards()
     {
+        _boardVersion++;
         string q = _searchQuery.Trim();
         bool hasQ = q.Length > 0;
         bool hasPrio = _priorityFilters.Count > 0;
@@ -1542,6 +1586,114 @@ public sealed partial class KanbanBoard : Component
         var paintWarning = new Paint(tokens.Warning);
         var paintSuccess = new Paint(tokens.Success);
 
+        bool showProjectDot = !_activeView.StartsWith("p-", StringComparison.Ordinal);
+
+        // Fast path during 60–120Hz active card drag: replay cached static board DisplayList (1 op!) + floating card only!
+        KanbanCardItem? draggedCardModel = null;
+        if (_activeDrag is not null)
+        {
+            int dIdx = FindCardIndex(_cards, _activeDrag.CardId);
+            if (dIdx >= 0) draggedCardModel = _cards[dIdx];
+        }
+        else
+        {
+            _cachedDragBoard = null;
+        }
+
+        if (_activeDrag is { } activeDrag && draggedCardModel is not null)
+        {
+            var dragKey = new DragBoardCacheKey(
+                (int)MathF.Round(w * 10f),
+                (int)MathF.Round(h * 10f),
+                (int)MathF.Round(_scrollX * 10f),
+                (int)MathF.Round(_scrollY * 10f),
+                isDark,
+                _boardVersion,
+                _activeView,
+                _groupBy,
+                _selectedCardId,
+                activeDrag.CardId,
+                activeDrag.TargetColumnId,
+                activeDrag.TargetLaneKey,
+                activeDrag.TargetIndex,
+                activeDrag.IsDropping,
+                (int)MathF.Round(activeDrag.CardHeight * 10f));
+
+            if (_cachedDragBoard is not null && _dragBoardKey == dragKey)
+            {
+                dc.Save();
+                dc.Translate(bounds.Left, bounds.Top);
+                dc.DrawDisplayList(_cachedDragBoard);
+                dc.Restore();
+
+                PaintFloatingDraggedCard(
+                    dc, engine, tokens, isDark, bounds, activeDrag, draggedCardModel, showProjectDot,
+                    cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder, cardBadgeBg,
+                    paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
+                return;
+            }
+
+            _dragBoardCacheDc.Reset(4096);
+            RecordStaticBoard(
+                _dragBoardCacheDc, engine, tokens, isDark, new Rect(0f, 0f, w, h), cols, colCount, colW, showProjectDot,
+                colBg, cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
+                cardBadgeBg, cardSelectedBadgeBg, wellOverBg, wellOverBorder, wellTargetBg, wellTargetBorder,
+                paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
+            _cachedDragBoard = _dragBoardCacheDc.Finish();
+            _dragBoardKey = dragKey;
+
+            dc.Save();
+            dc.Translate(bounds.Left, bounds.Top);
+            dc.DrawDisplayList(_cachedDragBoard);
+            dc.Restore();
+
+            PaintFloatingDraggedCard(
+                dc, engine, tokens, isDark, bounds, activeDrag, draggedCardModel, showProjectDot,
+                cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder, cardBadgeBg,
+                paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
+            return;
+        }
+
+        RecordStaticBoard(
+            dc, engine, tokens, isDark, bounds, cols, colCount, colW, showProjectDot,
+            colBg, cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
+            cardBadgeBg, cardSelectedBadgeBg, wellOverBg, wellOverBorder, wellTargetBg, wellTargetBorder,
+            paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
+    }
+
+    private void RecordStaticBoard(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        Rect bounds,
+        IReadOnlyList<KanbanColumn> cols,
+        int colCount,
+        float colW,
+        bool showProjectDot,
+        Color colBg,
+        Color cardBg,
+        Color cardBorder,
+        Color cardSelectedBg,
+        Color cardSelectedBorder,
+        Color cardHoverBorder,
+        Color cardFloatingBorder,
+        Color cardBadgeBg,
+        Color cardSelectedBadgeBg,
+        Color wellOverBg,
+        Color wellOverBorder,
+        Color wellTargetBg,
+        Color wellTargetBorder,
+        Paint paintFg,
+        Paint paintSec,
+        Paint paintMuted,
+        Paint paintDanger,
+        Paint paintWarning,
+        Paint paintSuccess)
+    {
+        float w = bounds.Width;
+        float h = bounds.Height;
+
         // Compute live column counts (reusing scratch dictionary — 0 allocations)
         var colCounts = _colCountsScratch;
         colCounts.Clear();
@@ -1567,7 +1719,6 @@ public sealed partial class KanbanBoard : Component
 
         PopulateActiveLanes(_lanesScratch);
         var lanes = _lanesScratch;
-        bool showProjectDot = !_activeView.StartsWith("p-", StringComparison.Ordinal);
 
         // Pre-measure every visible card height ONCE into reusable scratch array
         float cardMeasureW = colW - WellPad * 2f;
@@ -1639,12 +1790,6 @@ public sealed partial class KanbanBoard : Component
         dc.ClipRect(new Rect(bounds.Left, bodyClipTop, w, MathF.Max(0f, h - (BoardPadTop + ColHeadH))), antiAlias: false);
 
         float curLocalY = contentStartY - _scrollY;
-        KanbanCardItem? draggedCardModel = null;
-        if (_activeDrag is not null)
-        {
-            int dIdx = FindCardIndex(_cards, _activeDrag.CardId);
-            if (dIdx >= 0) draggedCardModel = _cards[dIdx];
-        }
 
         for (int l = 0; l < lanes.Count; l++)
         {
@@ -1824,8 +1969,12 @@ public sealed partial class KanbanBoard : Component
             Color plusColor = addHovered ? tokens.Foreground : tokens.TextMuted;
             float px = addDrawRect.Center.X;
             float py = addDrawRect.Center.Y;
-            dc.DrawLine(new Point(px - 4.5f, py), new Point(px + 4.5f, py), plusColor, s_stroke15);
-            dc.DrawLine(new Point(px, py - 4.5f), new Point(px, py + 4.5f), plusColor, s_stroke15);
+            Span<LineSegment> plusLines =
+            [
+                new LineSegment(new Point(px - 4.5f, py), new Point(px + 4.5f, py)),
+                new LineSegment(new Point(px, py - 4.5f), new Point(px, py + 4.5f)),
+            ];
+            dc.DrawLines(plusLines, plusColor, s_stroke15);
         }
 
         // 3. Empty filtered state overlay
@@ -1850,46 +1999,66 @@ public sealed partial class KanbanBoard : Component
             float thumbX = bounds.Left + 12f + (_scrollX / _maxScrollX) * (trackW - thumbW);
             dc.FillRoundRect(new RoundRect(new Rect(thumbX, bounds.Bottom - 6f, thumbW, 3.5f), 2f), ArcColor.WithOpacity(tokens.Foreground, 0.16));
         }
+    }
 
-        // 5. Floating dragged overlayCard (rendered last, on top of all columns, with spring tilt + scale + shadow!)
-        if (_activeDrag is { } drag && draggedCardModel is not null)
+    private void PaintFloatingDraggedCard(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        Rect bounds,
+        ActiveDrag drag,
+        KanbanCardItem draggedCardModel,
+        bool showProjectDot,
+        Color cardBg,
+        Color cardBorder,
+        Color cardSelectedBg,
+        Color cardSelectedBorder,
+        Color cardHoverBorder,
+        Color cardFloatingBorder,
+        Color cardBadgeBg,
+        Paint paintFg,
+        Paint paintSec,
+        Paint paintMuted,
+        Paint paintDanger,
+        Paint paintWarning,
+        Paint paintSuccess)
+    {
+        float ox = bounds.Left + drag.CurrentX;
+        float oy = bounds.Top + drag.CurrentY;
+        float ow = drag.CardWidth;
+        float oh = drag.CardHeight;
+        var floatRect = new Rect(ox, oy, ow, oh);
+        float cx = floatRect.Center.X;
+        float cy = floatRect.Center.Y;
+        float rad = (float)(drag.TiltDeg * Math.PI / 180.0);
+        float sc = (float)drag.Scale;
+
+        dc.Save();
+        if (MathF.Abs(rad) > 0.0005f || MathF.Abs(sc - 1f) > 0.0005f)
         {
-            float ox = bounds.Left + drag.CurrentX;
-            float oy = bounds.Top + drag.CurrentY;
-            float ow = drag.CardWidth;
-            float oh = drag.CardHeight;
-            var floatRect = new Rect(ox, oy, ow, oh);
-            float cx = floatRect.Center.X;
-            float cy = floatRect.Center.Y;
-            float rad = (float)(drag.TiltDeg * Math.PI / 180.0);
-            float sc = (float)drag.Scale;
-
-            dc.Save();
-            if (MathF.Abs(rad) > 0.0005f || MathF.Abs(sc - 1f) > 0.0005f)
-            {
-                dc.Translate(cx, cy);
-                var transform = Matrix3x2.CreateRotation(rad) * Matrix3x2.CreateScale(sc);
-                dc.Transform(in transform);
-                dc.Translate(-cx, -cy);
-            }
-
-            // Multi-pass soft elevation shadow (no FBO/PushLayer needed!)
-            if (!drag.IsDropping)
-            {
-                dc.FillRoundRect(new RoundRect(new Rect(ox - 2f, oy + 10f, ow + 4f, oh + 2f), 12f), ArcColor.WithOpacity(Color.Black, isDark ? 0.34 : 0.10));
-                dc.FillRoundRect(new RoundRect(new Rect(ox - 1f, oy + 4f, ow + 2f, oh + 1f), 11f), ArcColor.WithOpacity(Color.Black, isDark ? 0.24 : 0.07));
-            }
-
-            PaintCard(
-                dc, engine, tokens, isDark, draggedCardModel,
-                floatRect, showProjectDot,
-                isSelected: false, isHovered: false, isFocused: false, isFloating: !drag.IsDropping,
-                cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
-                cardBadgeBg,
-                paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
-
-            dc.Restore();
+            dc.Translate(cx, cy);
+            var transform = Matrix3x2.CreateRotation(rad) * Matrix3x2.CreateScale(sc);
+            dc.Transform(in transform);
+            dc.Translate(-cx, -cy);
         }
+
+        // Multi-pass soft elevation shadow (no FBO/PushLayer needed!)
+        if (!drag.IsDropping)
+        {
+            dc.FillRoundRect(new RoundRect(new Rect(ox - 2f, oy + 10f, ow + 4f, oh + 2f), 12f), ArcColor.WithOpacity(Color.Black, isDark ? 0.34 : 0.10));
+            dc.FillRoundRect(new RoundRect(new Rect(ox - 1f, oy + 4f, ow + 2f, oh + 1f), 11f), ArcColor.WithOpacity(Color.Black, isDark ? 0.24 : 0.07));
+        }
+
+        PaintCard(
+            dc, engine, tokens, isDark, draggedCardModel,
+            floatRect, showProjectDot,
+            isSelected: false, isHovered: false, isFocused: false, isFloating: !drag.IsDropping,
+            cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
+            cardBadgeBg,
+            paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
+
+        dc.Restore();
     }
 
     private float MeasureCardHeight(TextEngine engine, KanbanCardItem card, float cardW)
@@ -2203,52 +2372,47 @@ public sealed partial class KanbanBoard : Component
         initialsLayout.Paint(dc, new Point(cx - initialsLayout.Width * 0.5f, cy - initialsLayout.Height * 0.5f), pal.FgPaint);
     }
 
-    private void PaintStatusIcon(DrawingContext dc, ArcDesignTokens tokens, bool isDark, string kind, float cx, float cy)
+    private static void PaintStatusIcon(DrawingContext dc, ArcDesignTokens tokens, bool isDark, string kind, float cx, float cy)
     {
         const float r = 5.5f;
+        var circleRr = new RoundRect(new Rect(cx - r, cy - r, r * 2f, r * 2f), r);
         if (string.Equals(kind, "done", StringComparison.Ordinal))
         {
             Color green = ResolveToneColor("green", isDark);
             dc.FillCircle(new Point(cx, cy), r + 0.5f, green);
-            _pathBuilder.Clear()
-                .MoveTo(cx - 2.6f, cy + 0.2f)
-                .LineTo(cx - 0.8f, cy + 2.1f)
-                .LineTo(cx + 2.8f, cy - 2.1f);
-            dc.StrokePath(_pathBuilder.ToPath(), tokens.Surface, s_stroke15);
+            dc.Save();
+            dc.Translate(cx, cy);
+            dc.StrokePath(s_doneCheckPath, tokens.Surface, s_stroke15);
+            dc.Restore();
         }
         else if (string.Equals(kind, "backlog", StringComparison.Ordinal))
         {
-            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
-            dc.StrokePath(_pathBuilder.ToPath(), tokens.TextMuted, s_dashedBacklog);
+            dc.Save();
+            dc.Translate(cx, cy);
+            dc.StrokePath(s_backlogCirclePath, tokens.TextMuted, s_dashedBacklog);
+            dc.Restore();
         }
         else if (string.Equals(kind, "started", StringComparison.Ordinal))
         {
             Color amber = ResolveToneColor("amber", isDark);
-            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
-            dc.StrokePath(_pathBuilder.ToPath(), amber, s_stroke15);
-            // Right half pie filled
-            _pathBuilder.Clear()
-                .MoveTo(cx, cy)
-                .AddArc(new Point(cx, cy), 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI, connect: true)
-                .Close();
-            dc.FillPath(_pathBuilder.ToPath(), amber);
+            dc.StrokeRoundRect(circleRr, amber, s_stroke15);
+            dc.Save();
+            dc.Translate(cx, cy);
+            dc.FillPath(s_startedPiePath, amber);
+            dc.Restore();
         }
         else if (string.Equals(kind, "review", StringComparison.Ordinal))
         {
             Color sky = ResolveToneColor("sky", isDark);
-            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
-            dc.StrokePath(_pathBuilder.ToPath(), sky, s_stroke15);
-            // 3/4 pie filled
-            _pathBuilder.Clear()
-                .MoveTo(cx, cy)
-                .AddArc(new Point(cx, cy), 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI * 1.5f, connect: true)
-                .Close();
-            dc.FillPath(_pathBuilder.ToPath(), sky);
+            dc.StrokeRoundRect(circleRr, sky, s_stroke15);
+            dc.Save();
+            dc.Translate(cx, cy);
+            dc.FillPath(s_reviewPiePath, sky);
+            dc.Restore();
         }
         else
         {
-            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
-            dc.StrokePath(_pathBuilder.ToPath(), tokens.TextSecondary, s_stroke15);
+            dc.StrokeRoundRect(circleRr, tokens.TextSecondary, s_stroke15);
         }
     }
 
@@ -2293,15 +2457,21 @@ public sealed partial class KanbanBoard : Component
         const float r = 4.6f;
         bool complete = done >= total && total > 0;
         Color baseColor = complete ? tokens.Success : tokens.TextSecondary;
-        _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
-        dc.StrokePath(_pathBuilder.ToPath(), ArcColor.WithOpacity(baseColor, 0.24), s_stroke175);
+        var ringRr = new RoundRect(new Rect(cx - r, cy - r, r * 2f, r * 2f), r);
+        dc.StrokeRoundRect(ringRr, ArcColor.WithOpacity(baseColor, 0.24), s_stroke175);
 
         if (done > 0 && total > 0)
         {
             float frac = Math.Clamp((float)done / total, 0f, 1f);
-            float sweep = frac >= 0.999f ? MathF.PI * 1.999f : MathF.PI * 2f * frac;
-            _pathBuilder.Clear().AddArc(new Point(cx, cy), r, r, -MathF.PI * 0.5f, sweep);
-            dc.StrokePath(_pathBuilder.ToPath(), baseColor, s_stroke175);
+            if (frac >= 0.999f)
+            {
+                dc.StrokeRoundRect(ringRr, baseColor, s_stroke175);
+            }
+            else
+            {
+                _pathBuilder.Clear().AddArc(new Point(cx, cy), r, r, -MathF.PI * 0.5f, MathF.PI * 2f * frac);
+                dc.StrokePath(_pathBuilder.ToPath(), baseColor, s_stroke175);
+            }
         }
     }
 

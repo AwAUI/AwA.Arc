@@ -37,6 +37,8 @@ public sealed partial class NumberField : Component
     public double Step { get; set; } = 1;
     public string? Format { get; set; }
     public ControlSize Size { get; set; } = ControlSize.Medium;
+    /// <summary>When false, hides the +/- stepper buttons for compact numeric inputs (e.g. IP octets or ports) while keeping keyboard stepping and clamping.</summary>
+    public bool ShowSteppers { get; set; } = true;
     public bool Disabled { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -60,9 +62,16 @@ public sealed partial class NumberField : Component
 
         string btnSize = Size switch
         {
-            ControlSize.Small => "size-7",
+            ControlSize.Small => "size-6",
             ControlSize.Large => "size-9",
             _ => "size-8",
+        };
+        string iconSize = Size == ControlSize.Small ? "size-3.5" : "size-4";
+        string inputPadding = Size switch
+        {
+            ControlSize.Small => "px-1",
+            ControlSize.Large => "px-2",
+            _ => "px-1.5",
         };
 
         var decBtn = new UIButton
@@ -74,7 +83,7 @@ public sealed partial class NumberField : Component
                 "focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-35 cursor-pointer",
                 btnSize),
             OnClick = _ => StepBy(current, -step),
-            Children = [ArcParts.Glyph(ArcIcons.Minus, "size-4 pointer-events-none")],
+            Children = [ArcParts.Glyph(ArcIcons.Minus, iconSize + " pointer-events-none")],
         };
         decBtn.Attributes["type"] = "button";
         decBtn.Attributes["aria-label"] = "Decrease value";
@@ -89,7 +98,7 @@ public sealed partial class NumberField : Component
                 "focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-35 cursor-pointer",
                 btnSize),
             OnClick = _ => StepBy(current, step),
-            Children = [ArcParts.Glyph(ArcIcons.Plus, "size-4 pointer-events-none")],
+            Children = [ArcParts.Glyph(ArcIcons.Plus, iconSize + " pointer-events-none")],
         };
         incBtn.Attributes["type"] = "button";
         incBtn.Attributes["aria-label"] = "Increase value";
@@ -102,7 +111,9 @@ public sealed partial class NumberField : Component
             Value = display,
             InputMode = "decimal",
             Disabled = Disabled,
-            Class = "h-full min-w-0 flex-1 border-0 bg-transparent px-2 text-center font-medium tabular-nums text-foreground outline-none disabled:cursor-not-allowed",
+            Class = ArcParts.Cn(
+                "h-full w-full min-w-0 flex-1 border-0 bg-transparent py-0 text-center font-medium tabular-nums text-foreground outline-none disabled:cursor-not-allowed",
+                inputPadding),
             OnInput = e =>
             {
                 _draft.Value = e.Value;
@@ -183,8 +194,12 @@ public sealed partial class NumberField : Component
             Children = [incBtn],
         };
 
+        NodeList children = ShowSteppers
+            ? [decWrap, input, incWrap]
+            : [input];
+
         var root = ArcParts.Style(
-            new Div { Children = [decWrap, input, incWrap] },
+            new Div { Children = children },
             "arc-number-field",
             SizeVariants.Of(
                 Size,
@@ -193,6 +208,7 @@ public sealed partial class NumberField : Component
                     shaking ? "animate-arc-limit-shake" : null)),
             Class,
             Rest);
+        if (!ShowSteppers) root.Attributes["data-steppers"] = "false";
         if (Disabled) root.Attributes["data-disabled"] = "true";
         if (shaking)
         {

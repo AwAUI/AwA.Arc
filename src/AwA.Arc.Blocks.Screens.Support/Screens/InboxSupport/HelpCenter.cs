@@ -1631,6 +1631,7 @@ public sealed partial class HelpCenter : Component
         float chipGap = w >= 520f ? 6f : 4f;
         float chipW = MathF.Max(48f, (leftWidth - chipGap * 3f) / 4f);
 
+        Span<CircleInstance> chipDots = stackalloc CircleInstance[4];
         for (int i = 0; i < 4; i++)
         {
             var seg = segs[i];
@@ -1653,7 +1654,7 @@ public sealed partial class HelpCenter : Component
                 }
             }
 
-            dc.FillCircle(new Point(cx + 8f, chipY + chipH * 0.5f), 3f, seg.Col);
+            chipDots[i] = new CircleInstance(new Point(cx + 8f, chipY + chipH * 0.5f), 3f, seg.Col);
 
             float tx = cx + 15f;
             float rightPad = 6f;
@@ -1676,6 +1677,7 @@ public sealed partial class HelpCenter : Component
 
             _segmentHits.Add(new SegmentHit(seg.Key, new Rect(cx - bounds.Left, chipY - bounds.Top, chipW, chipH)));
         }
+        dc.FillCircles(chipDots);
 
         // 2. Bottom row: Proportional spring-animated status distribution bar
         float barY = bounds.Top + 42f;
@@ -1745,7 +1747,7 @@ public sealed partial class HelpCenter : Component
                 : tokens.TextMuted;
             pctLbl.Paint(dc, new Point(sx + sw - pctLbl.Width, bounds.Top + 8f), new Paint(badgeColor));
 
-            // 14 vertical bars
+            // 14 vertical bars — batched base bars in 1 FillRoundRects command + accent/hovered bar
             float plotTop = bounds.Top + 26f;
             float plotH = 26f;
             float barGapX = 3f;
@@ -1753,21 +1755,39 @@ public sealed partial class HelpCenter : Component
             Color baseBar = ArcColor.WithOpacity(tokens.Foreground, isDark ? 0.22 : 0.16);
             Color hoverBar = tokens.Foreground;
 
+            Span<Rect> baseBars = stackalloc Rect[SparklineDays];
+            int baseCount = 0;
+            Rect lastBarRect = default;
+            Rect hoveredBarRect = default;
+            bool hasHoveredNonLast = false;
+
             for (int i = 0; i < SparklineDays; i++)
             {
                 float bx = sx + i * (bw + barGapX);
                 float bh = MathF.Max(3f, (float)_animSpark[i] * plotH);
                 float by = plotTop + (plotH - bh);
-                bool isLast = i == SparklineDays - 1;
-                bool isHovered = i == _hoveredSparkIndex;
+                var rect = new Rect(bx, by, bw, bh);
 
-                Color fill = isHovered
-                    ? (isLast ? tokens.Accent : hoverBar)
-                    : (isLast ? tokens.Accent : baseBar);
+                if (i == SparklineDays - 1)
+                {
+                    lastBarRect = rect;
+                }
+                else if (i == _hoveredSparkIndex)
+                {
+                    hoveredBarRect = rect;
+                    hasHoveredNonLast = true;
+                }
+                else
+                {
+                    baseBars[baseCount++] = rect;
+                }
 
-                dc.FillRoundRect(new RoundRect(new Rect(bx, by, bw, bh), 2f), fill);
                 _sparkHits.Add(new SparkHit(i, new Rect(bx - bounds.Left - 1f, plotTop - bounds.Top - 2f, bw + 2f, plotH + 4f)));
             }
+
+            if (baseCount > 0) dc.FillRoundRects(baseBars[..baseCount], 2f, baseBar);
+            if (hasHoveredNonLast) dc.FillRoundRect(new RoundRect(hoveredBarRect, 2f), hoverBar);
+            dc.FillRoundRect(new RoundRect(lastBarRect, 2f), tokens.Accent);
         }
 
         dc.Restore();

@@ -2,6 +2,62 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.17] - 2026-12-18
+
+### 问题修复与体验优化
+
+- **`NumberField` 紧凑布局与 `ShowSteppers` 开关（#22）**：收紧 `NumberField` 默认紧凑内边距与步进按钮尺寸，新增 `ShowSteppers` 属性支持按需隐藏步进按钮，并补充回归测试。
+- **`Toast` 堆栈清空后重置暂停状态（#17）**：在 Toast 队列清空时重置悬停/交互暂停标记，避免后续新弹出的提示消息因残留暂停状态而无法自动关闭。
+- **`ActivityTerrain` 初始化状态合规性修复（#16）**：在组件初始化而非 `Build` 阶段设置默认指标，避免在渲染构建过程中写入响应式状态。
+
+### 测试与稳定性
+
+- **消除异步与并发保真度测试竞态（#19、#20）**：修复 `MeetingSummary` 异步错误通告断言及 `WindRoseChart` 全局主题并发测试竞态；稳定 `ReplyDraft`、`FeedbackMorph`、`ReferralCard`、`ShareSheet` 异步时序与 `GalleryScrollFidelityTests` 滚动验证。
+
+## [0.1.16] - 2026-12-18
+
+### 问题修复与体验优化
+
+- **`CodeEditor` 代码折叠渲染缓存与槽区光标修复（AwA.Code #33）**：
+  - 在 `HiddenAreasChangedEvent`、`ViewFlushed` 与 `ViewLineMappingChanged` 时同步清理 `_viewLineCache`、`_indentGuidesCache` 与 `_activeGuideCache`，并更新最大行宽，彻底消除折叠/展开后文本与缩进参考线错乱的问题。
+  - 修复 `FoldingController.OnGutterClick` 点击前未刷新脏范围及 `_hasHiddenAreas` 状态同步问题；悬停折叠箭头及其他可交互 gutter 列时切换为 `cursor-pointer`，悬停普通 gutter 区域切换为 `cursor-default` 而非文本输入光标。
+- **`CodeEditor` 非等宽字体纯 ASCII 行文字重叠修复（AwA.Code #22）**：
+  - `CodeEditorTextMetrics` 启用 ASCII 等宽快路径前增加全部可打印 ASCII 字形（32..126）步长一致性校验，比例字体（如微软雅黑 / Segoe UI / Helvetica）自动回退至真实 `TextLayout` 排版，避免宽字符与后续字符重叠。
+- **`CodeEditor` 查找面板对比度与窄屏适配修复（AwA.Code #28 / #29）**：
+  - 增强暗色与亮色主题下当前查找匹配（`FindMatch`）与普通匹配（`FindMatchHighlight`）的填充与描边对比度，并在焦点位于查找输入框时不再用 `InactiveSelectionBackground` 覆盖冲淡当前匹配高亮。
+  - 查找面板增加 `max-width: calc(100% - 28px)` 边界约束、容器折行与输入框弹性缩放，避免编辑器较窄或分屏时查找框左侧被裁切。
+- **`DiffEditor` 概览尺 / 滚动条差异标记点击跳转（AwA.Code #26）**：
+  - 支持在 `DiffEditor` 概览尺与滚动条差异标记上点击或拖动，直接跳转到对应变更 hunk（并自动展开已折叠的未变更区域、同步两侧视图），同时扩展垂直滚动条/概览尺命中区域。
+
+### 测试与验证
+
+- 新增 `EditorIssueFixesTests`（14 项回归用例），`AwA.Arc.Editor.Controls` Release（`net10.0` / `net11.0`）0 警告 0 错误，编辑器测试集 127 项全部通过。
+
+## [0.1.15] - 2026-12-18
+
+### 性能优化
+
+- **Showpieces 渲染管线与 3D 离屏层深度优化**：
+  - **`ShowpieceCanvasText` 保留 `DisplayList` 零拷贝录制与文本布局命中优化**：新增 `BeginRetained` / `EndRetained`（复用 `DrawingContext.ResetForRetained` 与 `FinishKeepingBuffer`），并先查询无约束自然宽度缓存以在连续缩放期间保持 O(1) 命中。
+  - **`ActivityTerrain` 顶视图快速投影与免描边拼缝**：轴对齐顶视图仅投影每柱顶部 4 个角点（投影量减半）并跳过深度排序；跳过零高度退化侧面，非零侧面微扩 `0.28px` 消除接缝而无需额外 `StrokePath`。
+  - **`ExplodedView` & `LayoutMorph` 自适应 HiDPI 透视离屏密度**：按实际屏幕投影比例量化至 `1/4` 步长（`0.50` / `0.75`）预缩放离屏层，提升 AwAUI `PushPerspectiveLayer` 精确尺寸 RT 池跨帧命中率并减少 2–3.5× 过采样像素；`LayoutMorph` 在近似平面投影时直接走 2D 仿射快路径。
+  - **`CustomerGalaxy`、`RevenueGlobe` & `SemanticZoom` 热点计算与批处理**：`CustomerGalaxyEngine` 漂移与形变热点改用单精度 `MathF.SinCos` 与局部数组提升；`RevenueGlobeEngine` 预计算每帧共享正交球面基底 `SphereBasis`；`SemanticZoom` 针对不透明项目卡片执行背景点阵遮挡剔除并将任务卡片合批至单次 `FillRoundRects`。
+- **Screens（Commerce / Support / Workspace）保留 `DisplayList` 缓存与合批绘制**：
+  - **Commerce**：`InvoiceStudio` 缓存 3 个月趋势折线 `DisplayList` 并将状态圆点合批至单次 `FillCircles`；`ProductDetail` 为商品预览与分析图表底图引入保留 `DisplayList` 缓存并合批横向网格线；`ProductListing` 缓存商品矢量插画 `DisplayList` 消除每帧 `PathBuilder` 重建。
+  - **Support / Calendars**：`MonthCalendar` 与 `WeekCalendar` 缓存静态网格/拖拽背景 `DisplayList` 并合批事件色点与网格线；`HelpCenter` 将柱状图底柱合批为单次 `FillRoundRects`；`InboxTriage` 在 60Hz 弹簧动画期间直接重放行列表 `DisplayList` 并结合视口裁剪；`SupportConversation` 缓存内嵌周视图截图卡片 `DisplayList`。
+  - **Workspace**：`MarketTerminal` 将静态网格、坐标轴、成交量、均线与 K 线拆分为保留 `DisplayList`，十字准线悬停交互以 O(1) `DrawDisplayList` 零循环重绘；`KanbanBoard` 与 `ProjectBoard` 引入静态零分配状态图标路径及拖拽期背景板保留 `DisplayList` 缓存，浮层阴影不再触发离屏 `PushLayer`。
+- **`WalletStack` 去除离屏层与描边分配**：`WalletStackDetailPainter` 与 `WalletStackCardPainter` 将交易徽标淡入淡出改为直接传递 `alpha`（避免每行 `PushLayer`/`PopLayer` 离屏合成），并缓存复用 `Stroke` 实例。
+
+### 依赖
+
+- 全部 16 个 `AwAUI.*` 框架包由 `0.2.25` 升级至 `0.2.26`（新增 GPU 双源混合 LCD 子像素文字渲染 `#42`，以及 DirectWrite 灰度网格对齐按字体 `gasp` 表决定 `#56`）。
+- `Mermaider` 由 `0.20.0` 升级至 `0.20.2`。
+
+### 测试与验证
+
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误；`AwA.Arc.AgentDocs` 生成与校验通过。
+- `AwA.Arc.BlocksAndMobile.Tests`（246 项）、`AwA.Arc.Special.Tests`（`WalletStack` 及复测项 20 项，全量 1535 项）、`AwA.Arc.MediaAndProtocol.Tests`（35 项）、`AwA.Arc.Core.Tests`（19 项）、`AwA.Arc.Track3.Tests`（31 项）、`AwA.Arc.Productivity.Tests`（34 项）及 `AwA.Arc.Tests` 相关回归测试（22 项）全部通过。
+
 ## [0.1.14] - 2026-12-18
 
 ### 性能优化

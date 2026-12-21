@@ -39,6 +39,7 @@ internal sealed record CodeEditorPalette
     public Color Hint { get; init; }
     public Color Muted { get; init; }
     public Color FindMatch { get; init; }
+    public Color FindMatchBorder { get; init; }
     public Color FindMatchHighlight { get; init; }
     public Color FindRangeHighlight { get; init; }
     public Color WordHighlight { get; init; }
@@ -75,6 +76,7 @@ internal sealed record CodeEditorPalette
         CodeEditorThemeColor.Hint => Hint,
         CodeEditorThemeColor.Muted => Muted,
         CodeEditorThemeColor.FindMatch => FindMatch,
+        CodeEditorThemeColor.FindMatchBorder => FindMatchBorder,
         CodeEditorThemeColor.FindMatchHighlight => FindMatchHighlight,
         CodeEditorThemeColor.FindRangeHighlight => FindRangeHighlight,
         CodeEditorThemeColor.WordHighlight => WordHighlight,
@@ -142,8 +144,9 @@ internal sealed record CodeEditorPalette
             Info = tokens.AccentStrong,
             Hint = tokens.TextMuted,
             Muted = tokens.TextMuted,
-            FindMatch = dark ? Color.FromRgba(0xEA, 0x7A, 0x1A, 0x80) : Color.FromRgba(0xEA, 0x8C, 0x00, 0x66),
-            FindMatchHighlight = dark ? Color.FromRgba(0xEA, 0xB3, 0x08, 0x40) : Color.FromRgba(0xFA, 0xCC, 0x15, 0x55),
+            FindMatch = dark ? Color.FromRgba(0xF5, 0x82, 0x16, 0xC4) : Color.FromRgba(0xF5, 0x82, 0x16, 0xB8),
+            FindMatchBorder = dark ? Color.FromRgba(0xFF, 0xC8, 0x57, 0xFF) : Color.FromRgba(0xC2, 0x41, 0x0C, 0xFF),
+            FindMatchHighlight = dark ? Color.FromRgba(0xEA, 0x5C, 0x00, 0x3D) : Color.FromRgba(0xEA, 0x5C, 0x00, 0x2B),
             FindRangeHighlight = WithAlpha(tokens.Accent, 0.12f),
             WordHighlight = WithAlpha(tokens.Foreground, dark ? 0.13f : 0.10f),
             WordHighlightStrong = WithAlpha(tokens.Accent, dark ? 0.24f : 0.18f),
@@ -202,8 +205,9 @@ internal sealed record CodeEditorPalette
             Info = Color.FromRgba(0x37, 0x94, 0xFF, 0xFF),
             Hint = Color.FromRgba(0xEE, 0xEE, 0xEE, 0xB3),
             Muted = Color.FromRgba(0x8B, 0x94, 0x9E, 0xFF),
-            FindMatch = Color.FromRgba(0xEA, 0x7A, 0x1A, 0xAA),
-            FindMatchHighlight = Color.FromRgba(0xEA, 0x5C, 0x00, 0x55),
+            FindMatch = Color.FromRgba(0xF5, 0x82, 0x16, 0xCC),
+            FindMatchBorder = Color.FromRgba(0xFF, 0xC8, 0x57, 0xFF),
+            FindMatchHighlight = Color.FromRgba(0xEA, 0x5C, 0x00, 0x3D),
             FindRangeHighlight = Color.FromRgba(0x3A, 0x3D, 0x41, 0x66),
             WordHighlight = Color.FromRgba(0x57, 0x57, 0x57, 0xB8),
             WordHighlightStrong = Color.FromRgba(0x00, 0x49, 0x72, 0xB8),

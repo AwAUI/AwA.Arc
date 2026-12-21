@@ -163,7 +163,13 @@ public sealed partial class CodeEditor
         var gitCol = Gutter.GitDiff;
         gitCol.Draw = DrawGitDiffColumn;
         gitCol.PointerPressed = OnGitDiffPointerPressed;
+        gitCol.IsInteractive = IsGitDiffInteractive;
     }
+
+    private bool IsGitDiffInteractive(int modelLine, bool _) =>
+        !Model.IsDisposed()
+        && _gitHunks.Length > 0
+        && TryQueryGitLine(modelLine, out _, out _, out _, out _);
 
     private static bool AreGitHunkListsEqual(NormalizedGitHunk[] current, NormalizedGitHunk[] next)
     {

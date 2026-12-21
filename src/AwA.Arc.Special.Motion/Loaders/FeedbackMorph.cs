@@ -389,11 +389,15 @@ public sealed partial class FeedbackMorph : Component
         CompleteSubmitSuccess(submission);
     }
 
+    // With ManualUIClock the continuation applies the result directly, before this task completes.
+    internal Task SubmitContinuation { get; private set; } = Task.CompletedTask;
+
     private void RunSubmitAsync(
         Func<FeedbackMorphSubmission, CancellationToken, Task> handler,
         FeedbackMorphSubmission submission,
         CancellationTokenSource cts)
     {
+        SubmitContinuation = Task.CompletedTask;
         Task task;
         try
         {
@@ -417,7 +421,7 @@ public sealed partial class FeedbackMorph : Component
         }
 
         bool manualClock = Root?.Clock is ManualUIClock;
-        _ = task.ContinueWith(
+        SubmitContinuation = task.ContinueWith(
             t =>
             {
                 if (manualClock)

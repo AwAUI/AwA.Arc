@@ -74,6 +74,7 @@ internal sealed class CodeEditorTextMetrics
     {
         _engine = null;
         IsPlaceholder = true;
+        IsMonospace = true;
         FontFamilies = fontFamilies;
         FontSize = Math.Max(8, fontSize);
         ExplicitLineHeight = explicitLineHeight;
@@ -111,6 +112,8 @@ internal sealed class CodeEditorTextMetrics
 
             ushort[] ascii = new ushort[128];
             var allAsciiPresent = true;
+            var uniformAsciiAdvances = true;
+            double? referenceAdvance = null;
             double totalWidth = 0;
             int samples = 0;
             for (var c = 32; c <= 126; c++)
@@ -118,9 +121,23 @@ internal sealed class CodeEditorTextMetrics
                 if (Face.TryGetGlyph(c, out var g) && g != 0)
                 {
                     ascii[c] = g;
+                    var adv = Face.GetAdvance(g) * scale;
+                    if (adv <= 0)
+                    {
+                        uniformAsciiAdvances = false;
+                    }
+                    else if (referenceAdvance is null)
+                    {
+                        referenceAdvance = adv;
+                    }
+                    else if (Math.Abs(adv - referenceAdvance.Value) > Math.Max(0.05, referenceAdvance.Value * 0.01))
+                    {
+                        uniformAsciiAdvances = false;
+                    }
+
                     if (c is '0' or 'M' or 'a' or ' ')
                     {
-                        totalWidth += Face.GetAdvance(g) * scale;
+                        totalWidth += adv;
                         samples++;
                     }
                 }
@@ -129,14 +146,20 @@ internal sealed class CodeEditorTextMetrics
                     allAsciiPresent = false;
                 }
             }
-            if (allAsciiPresent)
+            IsMonospace = allAsciiPresent && uniformAsciiAdvances && referenceAdvance is > 0;
+            if (IsMonospace)
             {
                 AsciiGlyphs = ascii;
+                CharWidth = Math.Max(4, referenceAdvance!.Value);
             }
-            CharWidth = samples > 0 ? Math.Max(4, totalWidth / samples) : FontSize * 0.6;
+            else
+            {
+                CharWidth = samples > 0 ? Math.Max(4, totalWidth / samples) : FontSize * 0.6;
+            }
         }
         else
         {
+            IsMonospace = false;
             CharWidth = FontSize * 0.6;
             Baseline = LineHeight * 0.78;
         }
@@ -146,6 +169,7 @@ internal sealed class CodeEditorTextMetrics
 
     public TextEngine Engine => _engine ?? DefaultEngine;
     public bool IsPlaceholder { get; }
+    public bool IsMonospace { get; }
     public IReadOnlyList<string> FontFamilies { get; }
     public double FontSize { get; }
     public double ExplicitLineHeight { get; }
@@ -155,7 +179,7 @@ internal sealed class CodeEditorTextMetrics
     public double Baseline { get; }
     public FontFace? Face { get; }
     public ushort[]? AsciiGlyphs { get; }
-    public bool SupportsFastPath => Face is not null && AsciiGlyphs is not null;
+    public bool SupportsFastPath => IsMonospace && Face is not null && AsciiGlyphs is not null;
 }
 
 /// <summary>

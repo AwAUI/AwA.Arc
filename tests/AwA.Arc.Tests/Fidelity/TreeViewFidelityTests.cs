@@ -7,6 +7,7 @@ using Xunit;
 
 namespace AwA.Arc.Tests.Fidelity;
 
+[Collection("ArcTheme")]
 public sealed partial class TreeViewFidelityTests
 {
     private static readonly TreeNodeItem[] s_sampleTree =

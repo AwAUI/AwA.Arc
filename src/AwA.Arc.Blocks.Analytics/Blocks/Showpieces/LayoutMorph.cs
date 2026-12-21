@@ -547,7 +547,7 @@ public sealed partial class LayoutMorph : Component
             ref readonly var sm = ref _screenMatrices[i];
             float w = (float)pose.Width;
             float h = (float)pose.Height;
-            if (!IsCardVisible(in sm, w, h, bounds)) continue;
+            if (!TryGetCardScreenMetrics(in sm, w, h, bounds, out float projScale)) continue;
 
             bool hovered = i == _hovered;
             bool isOpen = i == _opened;
@@ -558,7 +558,7 @@ public sealed partial class LayoutMorph : Component
                 ? GetOrBuildCardDisplayList(i, te, _items[i], in pose, hovered, isOpen, in metrics, tokens)
                 : null;
 
-            if (TryToAffine2D(in sm, out var mat2d))
+            if (TryToAffine2D(in sm, w, h, out var mat2d))
             {
                 // Zero-offscreen 2D affine fast path (Grid, Masonry, List, settled Stack!)
                 dc.Save();
@@ -579,8 +579,28 @@ public sealed partial class LayoutMorph : Component
             }
             else
             {
-                // True 3D perspective layer with tight card-sized offscreen bounds!
+                // True 3D perspective layer with tight card-sized bounds + adaptive offscreen pixel density:
+                // when projected screen scale < 1 on HiDPI, pre-scale outer CTM so AwAUI allocates the
+                // offscreen RT at native 1:1 projected density instead of oversampled full DPI (2-3.5x fewer pixels!).
                 var m4 = sm.ToPerspectiveMatrix4x4();
+                float ctxScale = ctx.Scale;
+                if (ctxScale > 1.05f && projScale < 0.875f)
+                {
+                    // Quantize to 1/4 steps (0.50, 0.75) so PushPerspectiveLayer's exactSize RT pool hits 100% across frames!
+                    float densityScale = Math.Clamp(MathF.Ceiling(projScale * 4f) * 0.25f, 1f / ctxScale, 1f);
+                    if (densityScale < 0.99f)
+                    {
+                        var adjusted = ScalePerspectiveOutput(in m4, 1f / densityScale);
+                        dc.Save();
+                        dc.Transform(System.Numerics.Matrix3x2.CreateScale(densityScale));
+                        dc.PushPerspectiveLayer(adjusted, new LayerOptions(fOpacity, bounds: localBounds), backfaceHidden: false);
+                        if (cardList is not null) dc.DrawDisplayList(cardList);
+                        else DrawCardLocal(dc, te, _items[i], in pose, hovered, isOpen, in metrics, tokens);
+                        dc.PopLayer();
+                        dc.Restore();
+                        continue;
+                    }
+                }
                 dc.PushPerspectiveLayer(m4, new LayerOptions(fOpacity, bounds: localBounds), backfaceHidden: false);
                 if (cardList is not null) dc.DrawDisplayList(cardList);
                 else DrawCardLocal(dc, te, _items[i], in pose, hovered, isOpen, in metrics, tokens);
@@ -589,9 +609,10 @@ public sealed partial class LayoutMorph : Component
         }
     }
 
-    private static bool TryToAffine2D(in ShowpieceMatrix3x3 m, out System.Numerics.Matrix3x2 affine)
+    private static bool TryToAffine2D(in ShowpieceMatrix3x3 m, float w, float h, out System.Numerics.Matrix3x2 affine)
     {
-        if (Math.Abs(m.M13) < 1e-6 && Math.Abs(m.M23) < 1e-6 && Math.Abs(m.M33) > 1e-6)
+        double absW = Math.Abs(m.M33);
+        if (absW > 1e-6 && (Math.Abs(m.M13) * w + Math.Abs(m.M23) * h) < 1e-4 * absW)
         {
             double invW = 1.0 / m.M33;
             affine = new System.Numerics.Matrix3x2(
@@ -604,7 +625,15 @@ public sealed partial class LayoutMorph : Component
         return false;
     }
 
-    private static bool IsCardVisible(in ShowpieceMatrix3x3 m, float w, float h, Rect bounds)
+    private static System.Numerics.Matrix4x4 ScalePerspectiveOutput(in System.Numerics.Matrix4x4 m, float invScale)
+    {
+        var r = m;
+        r.M11 *= invScale; r.M21 *= invScale; r.M31 *= invScale; r.M41 *= invScale;
+        r.M12 *= invScale; r.M22 *= invScale; r.M32 *= invScale; r.M42 *= invScale;
+        return r;
+    }
+
+    private static bool TryGetCardScreenMetrics(in ShowpieceMatrix3x3 m, float w, float h, Rect bounds, out float projScale)
     {
         var p0 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(0, 0));
         var p1 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(w, 0));
@@ -614,7 +643,23 @@ public sealed partial class LayoutMorph : Component
         double maxX = Math.Max(Math.Max(p0.X, p1.X), Math.Max(p2.X, p3.X));
         double minY = Math.Min(Math.Min(p0.Y, p1.Y), Math.Min(p2.Y, p3.Y));
         double maxY = Math.Max(Math.Max(p0.Y, p1.Y), Math.Max(p2.Y, p3.Y));
-        return maxX >= bounds.Left - 12 && minX <= bounds.Right + 12 && maxY >= bounds.Top - 12 && minY <= bounds.Bottom + 12;
+        if (maxX < bounds.Left - 12 || minX > bounds.Right + 12 || maxY < bounds.Top - 12 || minY > bounds.Bottom + 12)
+        {
+            projScale = 0f;
+            return false;
+        }
+        float top = EdgeLen(p1, p0);
+        float bot = EdgeLen(p2, p3);
+        float left = EdgeLen(p3, p0);
+        float right = EdgeLen(p2, p1);
+        projScale = MathF.Max(MathF.Max(top, bot) / MathF.Max(1f, w), MathF.Max(left, right) / MathF.Max(1f, h));
+        return true;
+
+        static float EdgeLen(in ShowpiecePoint a, in ShowpiecePoint b)
+        {
+            float dx = (float)(a.X - b.X), dy = (float)(a.Y - b.Y);
+            return MathF.Sqrt(dx * dx + dy * dy);
+        }
     }
 
     private DisplayList GetOrBuildCardDisplayList(
@@ -638,9 +683,9 @@ public sealed partial class LayoutMorph : Component
             return entry.List;
         }
 
-        using var cardDc = new DrawingContext(1024);
+        var cardDc = _text.BeginRetained(1024);
         DrawCardLocal(cardDc, te, item, in pose, hovered, isOpen, in metrics, tokens);
-        var built = cardDc.Finish();
+        var built = _text.EndRetained();
         entry = new CardCacheEntry
         {
             List = built,
@@ -748,18 +793,38 @@ public sealed partial class LayoutMorph : Component
             _ => (Color.FromRgb(228, 224, 206), Color.FromRgb(192, 186, 154), Color.FromRgb(82, 78, 56)),
         };
 
-        // Ground fill (clipped cleanly by GPU analytic ClipRoundRect, so inner fills can be fast FillRect!)
-        dc.Save();
-        dc.ClipRoundRect(new RoundRect(r, rad));
-        dc.FillRect(r, pal.Top);
-        var lower = new Rect(r.Left, r.Top + r.Height * 0.55f, r.Width, r.Height * 0.45f);
-        dc.FillRect(lower, ArcColor.WithOpacity(pal.Bottom, 0.72));
-
         float cx = r.Left + r.Width * 0.5f;
         float cy = r.Top + r.Height * 0.5f;
         float s = MathF.Min(r.Width, r.Height);
+        var lower = new Rect(r.Left, r.Top + r.Height * 0.55f, r.Width, r.Height * 0.45f);
+        bool isPortrait = item.VisualKind == "portrait";
+        bool isObject = !isPortrait && item.VisualKind is "lamp" or "chair" or "pourover" or "desk" or "print";
 
-        if (item.VisualKind == "portrait")
+        if (!isPortrait && !isObject)
+        {
+            // Fast clip-free cover card: decorative orb & text are strictly inside r, so skip ClipRoundRect
+            // mask/stencil allocation completely while keeping exact rounded corners!
+            var botRad = new Size(rad, rad);
+            dc.FillRoundRect(new RoundRect(r, rad), pal.Top);
+            dc.FillRoundRect(new RoundRect(lower, default, default, botRad, botRad), ArcColor.WithOpacity(pal.Bottom, 0.72));
+            dc.FillCircle(new Point(r.Right - s * 0.22f, r.Top + s * 0.24f), s * 0.16f, ArcColor.WithOpacity(pal.Shape, 0.14));
+            if (te is not null && r.Width >= 60f)
+            {
+                float pad = MathF.Max(7f, s * 0.11f);
+                float tsz = Math.Clamp(s * 0.125f, 10f, 18f);
+                _text.Draw(dc, te, item.Title, new Point(r.Left + pad, r.Top + pad), pal.Shape, tsz, FontWeight.SemiBold, false, r.Width - pad * 2f);
+                _text.Draw(dc, te, item.Metric, new Point(r.Left + pad, r.Bottom - pad - tsz * 0.9f), ArcColor.WithOpacity(pal.Shape, 0.78), tsz * 0.88f, FontWeight.Medium, true);
+            }
+            return;
+        }
+
+        // Ground fill (portrait/object silhouettes overlap media edge -> clip cleanly via ClipRoundRect)
+        dc.Save();
+        dc.ClipRoundRect(new RoundRect(r, rad));
+        dc.FillRect(r, pal.Top);
+        dc.FillRect(lower, ArcColor.WithOpacity(pal.Bottom, 0.72));
+
+        if (isPortrait)
         {
             // Abstract designer portrait (matches LayoutMorphDemoData.DrawPortrait)
             dc.FillCircle(new Point(cx, r.Top + r.Height * 0.88f), s * 0.36f, ArcColor.WithOpacity(pal.Shape, 0.78));
@@ -767,7 +832,7 @@ public sealed partial class LayoutMorph : Component
             dc.FillCircle(new Point(cx, r.Top + r.Height * 0.35f), s * 0.175f, ArcColor.WithOpacity(pal.Shape, 0.90));
             dc.FillCircle(new Point(cx, r.Top + r.Height * 0.42f), s * 0.155f, Color.FromRgb(210, 200, 188));
         }
-        else if (item.VisualKind is "lamp" or "chair" or "pourover" or "desk" or "print")
+        else
         {
             // Soft sunlit orb + dark table band + clean object silhouette
             dc.FillCircle(new Point(r.Left + r.Width * 0.35f, r.Top + r.Height * 0.28f), s * 0.34f, Color.FromRgba(255, 250, 238, 110));
@@ -786,18 +851,6 @@ public sealed partial class LayoutMorph : Component
             else
             {
                 dc.FillRoundRect(new RoundRect(new Rect(cx - s * 0.24f, r.Top + r.Height * 0.44f, s * 0.48f, r.Height * 0.28f), 6f), pal.Shape);
-            }
-        }
-        else
-        {
-            // Minimalist typographic cover (like Arc's cover cards)
-            dc.FillCircle(new Point(r.Right - s * 0.22f, r.Top + s * 0.24f), s * 0.16f, ArcColor.WithOpacity(pal.Shape, 0.14));
-            if (te is not null && r.Width >= 60f)
-            {
-                float pad = MathF.Max(7f, s * 0.11f);
-                float tsz = Math.Clamp(s * 0.125f, 10f, 18f);
-                _text.Draw(dc, te, item.Title, new Point(r.Left + pad, r.Top + pad), pal.Shape, tsz, FontWeight.SemiBold, false, r.Width - pad * 2f);
-                _text.Draw(dc, te, item.Metric, new Point(r.Left + pad, r.Bottom - pad - tsz * 0.9f), ArcColor.WithOpacity(pal.Shape, 0.78), tsz * 0.88f, FontWeight.Medium, true);
             }
         }
         dc.Restore();

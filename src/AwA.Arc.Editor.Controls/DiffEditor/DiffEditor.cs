@@ -54,6 +54,8 @@ public sealed class DiffEditor : Component
     private int _diffGeneration;
     private bool _syncingScroll;
     private bool _syncingModified;
+    private bool _draggingOverview;
+    private long _overviewCapturedPointerId = long.MinValue;
     private bool _attached;
 
     private string _lastOrig = string.Empty;
@@ -213,6 +215,7 @@ public sealed class DiffEditor : Component
     protected override void OnUnmount()
     {
         _attached = false;
+        ReleaseOverviewDrag();
         CancelDiff();
         DetachEditors();
     }
@@ -281,14 +284,20 @@ public sealed class DiffEditor : Component
         });
 
         // Unified diff overview ruler on right edge
-        children.Add(new DrawingSurface
+        var overview = new DrawingSurface
         {
             Key = "diff-overview",
             Ref = _overviewRef,
+            Class = "cursor-pointer",
             Style = "width:14px;height:100%;flex-shrink:0;",
             ClipToBounds = true,
             Draw = RenderOverviewRuler,
-        });
+            OnPointerDown = HandleOverviewPointerDown,
+            OnPointerMove = HandleOverviewPointerMove,
+            OnPointerUp = HandleOverviewPointerUp,
+        };
+        overview.Attributes["data-slot"] = "arc-diff-overview";
+        children.Add(overview);
 
         return new Div
         {
@@ -329,6 +338,7 @@ public sealed class DiffEditor : Component
         {
             Draw = DrawRevertArrow,
             PointerPressed = OnRevertArrowClicked,
+            IsInteractive = (modelLine, isFirst) => isFirst && RenderSideBySide && !IsReadOnly && GetRevertableChangeAt(modelLine) is not null,
         };
         _revertColumnReg = editor.Gutter.Add(_revertColumn);
         TryFinishAttach();
@@ -660,15 +670,178 @@ public sealed class DiffEditor : Component
             ? diff.Changes.FirstOrDefault(c => c.Modified.StartLineNumber > cur) ?? diff.Changes[0]
             : diff.Changes.LastOrDefault(c => c.Modified.StartLineNumber < cur) ?? diff.Changes[^1];
 
-        var line = Math.Clamp(target.Modified.StartLineNumber, 1, mod.Model.GetLineCount());
+        RevealDiffChange(target);
+        return true;
+    }
+
+    private void RevealDiffChange(DetailedLineRangeMapping target)
+    {
+        if (_modifiedEditor is not { } mod) return;
+        var modLineCount = Math.Max(1, mod.Model.GetLineCount());
+        var line = Math.Clamp(target.Modified.StartLineNumber, 1, modLineCount);
         foreach (var r in _unchangedRegions)
         {
-            if (r.GetHiddenModifiedRange().Contains(line)) r.ShowModifiedLine(line, RevealPreference.FromCloserSide);
+            if (r.GetHiddenModifiedRange().Contains(line))
+            {
+                r.ShowModifiedLine(line, RevealPreference.FromCloserSide);
+            }
+            if (!target.Original.IsEmpty && r.GetHiddenOriginalRange().Contains(target.Original.StartLineNumber))
+            {
+                r.ShowOriginalLine(target.Original.StartLineNumber, RevealPreference.FromCloserSide);
+            }
         }
         ApplyUnchangedRegions();
         mod.SetPosition(new TextPosition(line, 1), "diffNav");
-        mod.RevealLineInCenter(line);
-        return true;
+        if (target.Modified.IsEmpty && !target.Original.IsEmpty && RenderSideBySide && _originalEditor is { } orig)
+        {
+            var origLine = Math.Clamp(target.Original.StartLineNumber, 1, Math.Max(1, orig.Model.GetLineCount()));
+            orig.RevealLineInCenter(origLine);
+        }
+        else
+        {
+            mod.RevealLineInCenter(line);
+        }
+        (_overviewRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_movedStripRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void HandleOverviewPointerDown(PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Mouse && e.Button != PointerButtons.None && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+        if (_overviewRef.Current is not { } overviewEl || _originalEditor is not { } orig || _modifiedEditor is not { } mod)
+        {
+            return;
+        }
+        var rect = overviewEl.GetBoundingClientRect();
+        if (rect.Height <= 0) return;
+
+        var localX = e.Position.X - rect.X;
+        var localY = Math.Clamp(e.Position.Y - rect.Y, 0f, rect.Height);
+
+        if (TryHitTestOverviewDiffChange(localX, localY, rect.Width, rect.Height, orig, mod) is { } hitChange)
+        {
+            RevealDiffChange(hitChange);
+            e.StopPropagation();
+            return;
+        }
+
+        _draggingOverview = true;
+        _overviewCapturedPointerId = e.PointerId;
+        overviewEl.SetPointerCapture(e.PointerId);
+        ScrollOverviewToY(localY, rect.Height, mod);
+        e.StopPropagation();
+    }
+
+    private void HandleOverviewPointerMove(PointerEvent e)
+    {
+        if (!_draggingOverview) return;
+        if (e.PointerType == PointerType.Mouse && e.Buttons == PointerButtons.None)
+        {
+            ReleaseOverviewDrag();
+            return;
+        }
+        if (_overviewRef.Current is not { } overviewEl || _modifiedEditor is not { } mod) return;
+        var rect = overviewEl.GetBoundingClientRect();
+        if (rect.Height <= 0) return;
+        var localY = Math.Clamp(e.Position.Y - rect.Y, 0f, rect.Height);
+        ScrollOverviewToY(localY, rect.Height, mod);
+        e.StopPropagation();
+    }
+
+    private void HandleOverviewPointerUp(PointerEvent e)
+    {
+        if (!_draggingOverview) return;
+        ReleaseOverviewDrag();
+        e.StopPropagation();
+    }
+
+    private void ReleaseOverviewDrag()
+    {
+        _draggingOverview = false;
+        if (_overviewCapturedPointerId != long.MinValue)
+        {
+            var id = _overviewCapturedPointerId;
+            _overviewCapturedPointerId = long.MinValue;
+            _overviewRef.Current?.ReleasePointerCapture(id);
+        }
+    }
+
+    private DetailedLineRangeMapping? TryHitTestOverviewDiffChange(
+        float localX,
+        float localY,
+        float width,
+        float height,
+        CodeEditor orig,
+        CodeEditor mod)
+    {
+        if (_diff is not { Changes.Count: > 0 } diff || height <= 0) return null;
+
+        const double hitTolerancePx = 5.0;
+        var oCount = Math.Max(1, orig.Model.GetLineCount());
+        var mCount = Math.Max(1, mod.Model.GetLineCount());
+        var halfW = (width - 3f) * 0.5f;
+        var preferOriginal = localX < 2f + halfW;
+
+        DetailedLineRangeMapping? best = null;
+        var bestDist = double.MaxValue;
+        var bestPreferred = false;
+
+        foreach (var c in diff.Changes)
+        {
+            double oDist = double.MaxValue;
+            if (!c.Original.IsEmpty)
+            {
+                var oy = (c.Original.StartLineNumber - 1) / (double)oCount * height;
+                var oh = Math.Max(2.0, c.Original.Length / (double)oCount * height);
+                oDist = localY < oy ? oy - localY : (localY > oy + oh ? localY - (oy + oh) : 0.0);
+            }
+
+            double mDist = double.MaxValue;
+            if (!c.Modified.IsEmpty)
+            {
+                var my = (c.Modified.StartLineNumber - 1) / (double)mCount * height;
+                var mh = Math.Max(2.0, c.Modified.Length / (double)mCount * height);
+                mDist = localY < my ? my - localY : (localY > my + mh ? localY - (my + mh) : 0.0);
+            }
+
+            var preferredDist = preferOriginal ? oDist : mDist;
+            var fallbackDist = preferOriginal ? mDist : oDist;
+            var matchedPreferred = preferredDist <= hitTolerancePx;
+            var dist = matchedPreferred ? preferredDist : fallbackDist;
+            if (dist > hitTolerancePx) continue;
+
+            if (best is null
+                || (matchedPreferred && !bestPreferred)
+                || (matchedPreferred == bestPreferred && dist < bestDist))
+            {
+                best = c;
+                bestDist = dist;
+                bestPreferred = matchedPreferred;
+            }
+        }
+
+        return best;
+    }
+
+    private void ScrollOverviewToY(float localY, float height, CodeEditor mod)
+    {
+        var mCount = Math.Max(1, mod.Model.GetLineCount());
+        var ratio = Math.Clamp(localY / Math.Max(1f, height), 0f, 1f);
+        var targetLine = Math.Clamp((int)Math.Floor(ratio * mCount) + 1, 1, mCount);
+        foreach (var r in _unchangedRegions)
+        {
+            if (r.GetHiddenModifiedRange().Contains(targetLine))
+            {
+                r.ShowModifiedLine(targetLine, RevealPreference.FromCloserSide);
+            }
+        }
+        ApplyUnchangedRegions();
+        mod.RevealLineInCenter(targetLine);
+        (_overviewRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_movedStripRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private bool Revert(LineRangeMapping change)
@@ -810,6 +983,17 @@ public sealed class DiffEditor : Component
         var oCount = Math.Max(1, _originalEditor.Model.GetLineCount());
         var mCount = Math.Max(1, _modifiedEditor.Model.GetLineCount());
         var halfW = (size.Width - 3f) * 0.5f;
+
+        // Subtle viewport band showing current visible line window
+        if (_modifiedEditor.ViewModel is { } mvm)
+        {
+            var vp = mvm.ViewLayout.GetLinesViewportData();
+            var startModel = mvm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(Math.Max(1, vp.StartLineNumber), 1)).LineNumber;
+            var endModel = mvm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(Math.Clamp(vp.EndLineNumber, 1, Math.Max(1, mvm.GetLineCount())), 1)).LineNumber;
+            var vy = (float)((startModel - 1) / (double)mCount * size.Height);
+            var vh = MathF.Max(8f, (float)((Math.Max(startModel, endModel) - startModel + 1) / (double)mCount * size.Height));
+            dc.FillRect(new Rect(1f, vy, MathF.Max(1f, size.Width - 1f), vh), pal.MinimapSlider);
+        }
 
         foreach (var c in _diff.Changes)
         {

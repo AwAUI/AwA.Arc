@@ -577,6 +577,11 @@ internal sealed class RevenueGlobeEngine
 
         // 1-3. Globe disc + 14,850 Natural Earth Fibonacci dots (FillCircles -> Metal CircleRun / FillRects) + city dots.
         // When camera is stationary (e.g. live arcs or hover without drift), replay the retained DisplayList in O(1)!
+        // Precompute float orthographic basis ONCE per frame (shared across base, arcs, rings!)
+        var (sinLonF, cosLonF) = MathF.SinCos((float)view.CenterLongitude);
+        var (sinLatF, cosLatF) = MathF.SinCos((float)view.CenterLatitude);
+        var basis = new SphereBasis(cosLonF, sinLonF, cosLatF, sinLatF, (float)view.Center.X, (float)view.Center.Y, (float)r);
+
         bool cameraMoving = _dragging || _camera.IsMoving;
         int progBucket = (int)Math.Round(_progress * 48.0);
         if (!cameraMoving
@@ -592,9 +597,9 @@ internal sealed class RevenueGlobeEngine
         }
         else if (!cameraMoving)
         {
-            using var baseDc = new DrawingContext(8192);
-            RecordGlobeBase(baseDc, in view, r, scale, center, tokens);
-            _baseCache = baseDc.Finish();
+            var baseDc = _text.BeginRetained(16384);
+            RecordGlobeBase(baseDc, in view, in basis, r, scale, center, tokens);
+            _baseCache = _text.EndRetained();
             _baseCacheLon = _camera.Yaw;
             _baseCacheLat = _camera.Pitch;
             _baseCacheZoom = _camera.Zoom;
@@ -610,7 +615,7 @@ internal sealed class RevenueGlobeEngine
         else
         {
             _baseCache = null;
-            RecordGlobeBase(dc, in view, r, scale, center, tokens);
+            RecordGlobeBase(dc, in view, in basis, r, scale, center, tokens);
         }
 
         // 4. Still arcs under Reduced/Off motion (top 6 cities)
@@ -623,7 +628,7 @@ internal sealed class RevenueGlobeEngine
                 var c = _cities[i];
                 if (c.IsHq) continue;
                 if (ActiveRegion != "All" && !string.Equals(c.Flow.Region, ActiveRegion, StringComparison.OrdinalIgnoreCase)) continue;
-                DrawPolyline(dc, view, c.LiftedArc, 0, last, tokens.Accent, RevenueGlobeMath.StillArcAlpha, (float)RevenueGlobeMath.StillArcWidth, ground: false, out _);
+                DrawPolyline(dc, in basis, c.LiftedArc, 0, last, tokens.Accent, RevenueGlobeMath.StillArcAlpha, (float)RevenueGlobeMath.StillArcWidth, ground: false, out _);
                 drawn++;
             }
         }
@@ -637,8 +642,8 @@ internal sealed class RevenueGlobeEngine
             double dim = CityDim(c.Flow.Region);
             float width = (float)(1.0 + arc.Weight);
 
-            DrawPolyline(dc, view, c.GroundArc, tail, head, tokens.Foreground, (0.04 + 0.06 * arc.Weight) * fade * dim, 1f, ground: true, out _);
-            double headDepth = DrawPolyline(dc, view, c.LiftedArc, tail, head, tokens.Accent, RevenueGlobeMath.ArcAlpha * fade * dim, width, ground: false, out var headPt);
+            DrawPolyline(dc, in basis, c.GroundArc, tail, head, tokens.Foreground, (0.04 + 0.06 * arc.Weight) * fade * dim, 1f, ground: true, out _);
+            double headDepth = DrawPolyline(dc, in basis, c.LiftedArc, tail, head, tokens.Accent, RevenueGlobeMath.ArcAlpha * fade * dim, width, ground: false, out var headPt);
             if (flying)
             {
                 int tier = RevenueGlobeMath.ArcTier(headDepth);
@@ -658,13 +663,21 @@ internal sealed class RevenueGlobeEngine
             double alpha = (ring.Arrival ? 0.84 : 0.45) * RevenueGlobeMath.RingFade(t);
             if (alpha <= 0.01) continue;
 
-            double cos = Math.Cos(angle);
-            double sin = Math.Sin(angle);
+            var (sin, cos) = MathF.SinCos((float)angle);
+            float rcx = (float)ring.Center.X * cos, rcy = (float)ring.Center.Y * cos, rcz = (float)ring.Center.Z * cos;
+            float ux = (float)ring.U.X * sin, uy = (float)ring.U.Y * sin, uz = (float)ring.U.Z * sin;
+            float vx = (float)ring.V.X * sin, vy = (float)ring.V.Y * sin, vz = (float)ring.V.Z * sin;
             for (int j = 0; j <= RingSegments; j++)
             {
-                var p = ring.Center * cos + ring.U * (s_ringCos[j] * sin) + ring.V * (s_ringSin[j] * sin);
-                view.Project(p.ToShowpieceVec3(), out var sp);
-                _ringPts[j] = sp.ToPoint();
+                float sc = (float)s_ringCos[j];
+                float ss = (float)s_ringSin[j];
+                float px = rcx + ux * sc + vx * ss;
+                float py = rcy + uy * sc + vy * ss;
+                float pz = rcz + uz * sc + vz * ss;
+                float av = px * basis.CosLon + py * basis.SinLon;
+                float bv = -px * basis.SinLon + py * basis.CosLon;
+                float up = pz * basis.CosLat - av * basis.SinLat;
+                _ringPts[j] = new Point(basis.Cx + basis.R * bv, basis.Cy - basis.R * up);
             }
             var ringColor = ArcColor.WithOpacity(ring.Arrival ? tokens.Accent : tokens.Foreground, alpha);
             dc.DrawPolyline(_ringPts.AsSpan(0, RingSegments + 1), ringColor, ring.Arrival ? ShowpieceCanvasText.StrokeRound14 : ShowpieceCanvasText.StrokeRound1);
@@ -729,9 +742,11 @@ internal sealed class RevenueGlobeEngine
     private double CityDim(string region) =>
         ActiveRegion == "All" || string.Equals(region, ActiveRegion, StringComparison.OrdinalIgnoreCase) ? 1.0 : 0.2;
 
+    private readonly record struct SphereBasis(float CosLon, float SinLon, float CosLat, float SinLat, float Cx, float Cy, float R);
+
     private double DrawPolyline(
         DrawingContext dc,
-        in ShowpieceSphereView view,
+        in SphereBasis basis,
         float[] points,
         double tail,
         double head,
@@ -750,13 +765,13 @@ internal sealed class RevenueGlobeEngine
         int runTier = -1;
         double headDepth = 0;
 
-        float cosLon = (float)Math.Cos(view.CenterLongitude);
-        float sinLon = (float)Math.Sin(view.CenterLongitude);
-        float cosLat = (float)Math.Cos(view.CenterLatitude);
-        float sinLat = (float)Math.Sin(view.CenterLatitude);
-        float cx = (float)view.Center.X;
-        float cy = (float)view.Center.Y;
-        float fr = (float)view.Radius;
+        float cosLon = basis.CosLon;
+        float sinLon = basis.SinLon;
+        float cosLat = basis.CosLat;
+        float sinLat = basis.SinLat;
+        float cx = basis.Cx;
+        float cy = basis.Cy;
+        float fr = basis.R;
 
         for (int k = first; k <= lastIndex; k++)
         {
@@ -796,7 +811,7 @@ internal sealed class RevenueGlobeEngine
         return headDepth;
     }
 
-    private void RecordGlobeBase(DrawingContext dc, in ShowpieceSphereView view, double r, double scale, Point center, ArcDesignTokens tokens)
+    private void RecordGlobeBase(DrawingContext dc, in ShowpieceSphereView view, in SphereBasis basis, double r, double scale, Point center, ArcDesignTokens tokens)
     {
         // 1. Subtle globe disc + Ring outline (QuadShape.Ring with hollow-strip skipping)
         dc.FillCircle(center, (float)r, ArcColor.WithOpacity(tokens.Foreground, 0.03));
@@ -811,13 +826,13 @@ internal sealed class RevenueGlobeEngine
         for (int b = 0; b < RevenueGlobeMath.Buckets; b++)
             landRadii[b] = (float)(RevenueGlobeMath.LandDotRadius(b) * scale);
 
-        float cosLon = (float)Math.Cos(view.CenterLongitude);
-        float sinLon = (float)Math.Sin(view.CenterLongitude);
-        float cosLat = (float)Math.Cos(view.CenterLatitude);
-        float sinLat = (float)Math.Sin(view.CenterLatitude);
-        float cx = (float)view.Center.X;
-        float cy = (float)view.Center.Y;
-        float fr = (float)r;
+        float cosLon = basis.CosLon;
+        float sinLon = basis.SinLon;
+        float cosLat = basis.CosLat;
+        float sinLat = basis.SinLat;
+        float cx = basis.Cx;
+        float cy = basis.Cy;
+        float fr = basis.R;
 
         var land = RevenueGlobeLand.Default;
         var landSpan = land.LandPoints.Span;
@@ -846,7 +861,8 @@ internal sealed class RevenueGlobeEngine
 
         var oceanSpan = land.OceanPoints.Span;
         float sqSize = (float)(RevenueGlobeMath.OceanSquareSize * scale);
-        float halfSq = sqSize * 0.5f;
+        float ox = cx - sqSize * 0.5f;
+        float oy = cy - sqSize * 0.5f;
         for (int i = 0; i < oceanSpan.Length; i += 3)
         {
             float ux = oceanSpan[i], uy = oceanSpan[i + 1], uz = oceanSpan[i + 2];
@@ -866,7 +882,7 @@ internal sealed class RevenueGlobeEngine
                 Array.Resize(ref arr, arr.Length * 2);
                 _oceanRects[b] = arr;
             }
-            arr[idx] = new Rect(cx + fr * bv - halfSq, cy - fr * up - halfSq, sqSize, sqSize);
+            arr[idx] = new Rect(ox + fr * bv, oy - fr * up, sqSize, sqSize);
             _oceanCounts[b] = idx + 1;
         }
 

@@ -403,6 +403,29 @@ public sealed partial class MarketTerminal : Component
     private Rect[] _barDownRects = new Rect[512];
     private Point[] _maPointsBuf = new Point[320];
 
+    // Retained DisplayList caches for static gridlines + candlesticks/volume/MAs (zero candle/grid/MA loops on crosshair scrub!)
+    private readonly record struct ChartBaseCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        bool IsDark,
+        int BarsIdentity,
+        string Symbol,
+        int RangeCount,
+        double ViewS,
+        double ViewE,
+        double Lo,
+        double Hi,
+        double VMax,
+        double ShownPrice,
+        double ChartAlpha,
+        bool ShowMa20,
+        bool ShowMa50);
+
+    private readonly DrawingContext _chartCacheDc = new(0);
+    private ChartBaseCacheKey _chartBaseKey;
+    private DisplayList? _cachedGridLayer;
+    private DisplayList? _cachedPlotLayer;
+
     private bool _initialized;
     private bool _themeSubscribed;
     private bool _readyFired;
@@ -1673,14 +1696,216 @@ public sealed partial class MarketTerminal : Component
 
         var mutedPaint = new Paint(tokens.TextMuted);
         var secPaint = new Paint(tokens.TextSecondary);
+        bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
+
+        // 2+3+5. Retained DisplayList cache for static gridlines/time ticks/borders + clipped volume/MAs/candlesticks.
+        // Crosshair hover scrubbing reuses both DisplayLists with O(1) DrawDisplayList calls (zero candle/grid/MA loops!).
+        var chartKey = new ChartBaseCacheKey(
+            (int)MathF.Round(w * 10f),
+            (int)MathF.Round(h * 10f),
+            isDark,
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_activeBars),
+            _activeTicker,
+            _rangeCount,
+            _viewS,
+            _viewE,
+            _lo,
+            _hi,
+            _vMax,
+            _shownPrice,
+            _chartAlpha,
+            _showMa20,
+            _showMa50);
 
         double startTick = Math.Ceiling(_lo / niceStep) * niceStep;
+
+        if (_cachedGridLayer is null || _cachedPlotLayer is null || _chartBaseKey != chartKey)
+        {
+            float LocalXFor(double idx) => (float)((idx - _viewS + 0.5) * slotW);
+            float LocalYFor(double price) => priceBottom - (float)((price - _lo) / ySpan) * (priceBottom - priceTop);
+
+            // 2a. Record Gridlines + Time Axis Ticks + Axis Borders into _cachedGridLayer (batched via DrawLines!)
+            _chartCacheDc.Reset(1024);
+            Span<LineSegment> gridSegs = stackalloc LineSegment[96];
+            int gridSegCount = 0;
+
+            for (double p = startTick; p <= _hi + niceStep * 0.001; p += niceStep)
+            {
+                float y = MathF.Round(LocalYFor(p)) + 0.5f;
+                if (y < priceTop - 6f || y > priceBottom + 4f) continue;
+                if (gridSegCount < gridSegs.Length)
+                {
+                    gridSegs[gridSegCount++] = new LineSegment(new Point(0f, y), new Point(plotW, y));
+                }
+            }
+
+            // Time Axis Vertical Gridlines & Bottom Ticks (rank 2 boundaries first, then rank 1; zero heap alloc!)
+            int stride = 384;
+            for (int s = 0; s < s_timeStrides.Length; s++)
+            {
+                if (s_timeStrides[s] * slotW >= 76f)
+                {
+                    stride = s_timeStrides[s];
+                    break;
+                }
+            }
+
+            Span<float> placedTickXs = stackalloc float[64];
+            int placedTickCount = 0;
+            for (int pass = 2; pass >= 1; pass--)
+            {
+                float minGap = pass == 2 ? 60.8f : 76f;
+                for (int i = firstIdx; i <= lastIdx; i++)
+                {
+                    var bar = _activeBars[i];
+                    bool match = pass == 2 ? bar.Rank == 2 : (bar.Rank < 2 && i % stride == 0);
+                    if (!match) continue;
+
+                    float tx = LocalXFor(i);
+                    if (tx < 24f || tx > plotW - 24f) continue;
+
+                    bool tooClose = false;
+                    for (int k = 0; k < placedTickCount; k++)
+                    {
+                        if (MathF.Abs(placedTickXs[k] - tx) < minGap)
+                        {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+                    if (tooClose) continue;
+
+                    if (placedTickCount < placedTickXs.Length)
+                    {
+                        placedTickXs[placedTickCount++] = tx;
+                    }
+                    float lineX = MathF.Round(tx) + 0.5f;
+                    if (gridSegCount < gridSegs.Length)
+                    {
+                        gridSegs[gridSegCount++] = new LineSegment(new Point(lineX, priceTop - 6f), new Point(lineX, plotBottom));
+                    }
+
+                    var tickLayout = GetText(engine, bar.Tick, 11.5f, pass == 2 ? FontWeight.Medium : FontWeight.Normal, 72f, tabular: true);
+                    tickLayout.Paint(_chartCacheDc, new Point(tx - tickLayout.Width * 0.5f, plotBottom + 7f), pass == 2 ? secPaint : mutedPaint);
+                }
+            }
+
+            if (gridSegCount > 0)
+            {
+                _chartCacheDc.DrawLines(gridSegs[..gridSegCount], tokens.BorderSubtle, s_gridStroke);
+            }
+
+            // Axis borders (1 batched DrawLines call)
+            Span<LineSegment> axisBorders =
+            [
+                new LineSegment(new Point(0f, plotBottom + 0.5f), new Point(plotW, plotBottom + 0.5f)),
+                new LineSegment(new Point(plotW + 0.5f, priceTop - 6f), new Point(plotW + 0.5f, plotBottom)),
+            ];
+            _chartCacheDc.DrawLines(axisBorders, tokens.Border, s_gridStroke);
+            _cachedGridLayer = _chartCacheDc.Finish();
+
+            // 2b. Record Clipped Plot Area (Volume Histogram + MA20/MA50 + Candlesticks) into _cachedPlotLayer
+            _chartCacheDc.Reset(2048);
+            _chartCacheDc.Save();
+            _chartCacheDc.ClipRect(new Rect(0f, priceTop - 8f, plotW, plotBottom - priceTop + 9f), antiAlias: false);
+
+            float alpha = (float)Math.Clamp(_chartAlpha, 0.0, 1.0);
+            float bodyW = MathF.Max(1f, MathF.Min(slotW * 0.66f, 16f));
+            Color volUp = ArcColor.WithOpacity(tokens.Success, 0.34 * alpha);
+            Color volDown = ArcColor.WithOpacity(tokens.Danger, 0.34 * alpha);
+            Color barUp = ArcColor.WithOpacity(tokens.Success, alpha);
+            Color barDown = ArcColor.WithOpacity(tokens.Danger, alpha);
+
+            int visCount = Math.Max(0, lastIdx - firstIdx + 1);
+            if (_volUpRects.Length < visCount) _volUpRects = new Rect[Math.Max(visCount, _volUpRects.Length * 2)];
+            if (_volDownRects.Length < visCount) _volDownRects = new Rect[Math.Max(visCount, _volDownRects.Length * 2)];
+            int maxCandleRects = visCount * 2;
+            if (_barUpRects.Length < maxCandleRects) _barUpRects = new Rect[Math.Max(maxCandleRects, _barUpRects.Length * 2)];
+            if (_barDownRects.Length < maxCandleRects) _barDownRects = new Rect[Math.Max(maxCandleRects, _barDownRects.Length * 2)];
+
+            int volUpCount = 0, volDownCount = 0, barUpCount = 0, barDownCount = 0;
+            double safeVMax = Math.Max(1.0, _vMax);
+            float volScale = (volH - 4f) / (float)safeVMax;
+            float bwVol = MathF.Max(1f, MathF.Round(bodyW));
+            int roundedBodyW = Math.Max(2, (int)MathF.Round(bodyW));
+            float wickOffset = bodyW > 3f ? 0.5f : 0f;
+            bool drawBody = bodyW > 1.5f;
+            int halfBodyW = roundedBodyW / 2;
+
+            for (int i = firstIdx; i <= lastIdx; i++)
+            {
+                var bar = _activeBars[i];
+                double o = bar.Open;
+                double c = CloseAt(i);
+                double hi = HighAt(i);
+                double lo = LowAt(i);
+                bool upBar = c >= o;
+
+                float xCenter = LocalXFor(i);
+                float vh = MathF.Max(1f, (float)bar.Volume * volScale);
+                float bx = MathF.Round(xCenter - bodyW * 0.5f);
+                var volRect = new Rect(bx, plotBottom - vh, bwVol, vh);
+                if (upBar) _volUpRects[volUpCount++] = volRect;
+                else _volDownRects[volDownCount++] = volRect;
+
+                float cx = MathF.Round(xCenter);
+                float yHi = LocalYFor(hi);
+                float yLo = LocalYFor(lo);
+                var wickRect = new Rect(cx - wickOffset, yHi, 1f, MathF.Max(1f, yLo - yHi));
+
+                if (upBar)
+                {
+                    _barUpRects[barUpCount++] = wickRect;
+                    if (drawBody)
+                    {
+                        float yo = LocalYFor(o);
+                        float yc = LocalYFor(c);
+                        _barUpRects[barUpCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
+                    }
+                }
+                else
+                {
+                    _barDownRects[barDownCount++] = wickRect;
+                    if (drawBody)
+                    {
+                        float yo = LocalYFor(o);
+                        float yc = LocalYFor(c);
+                        _barDownRects[barDownCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
+                    }
+                }
+            }
+
+            if (volUpCount > 0) _chartCacheDc.FillRects(_volUpRects.AsSpan(0, volUpCount), volUp);
+            if (volDownCount > 0) _chartCacheDc.FillRects(_volDownRects.AsSpan(0, volDownCount), volDown);
+
+            if (_showMa20)
+            {
+                DrawMovingAverage(_chartCacheDc, _ma20, 20, firstIdx, lastIdx, n, 0f, 0f, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series1, alpha));
+            }
+            if (_showMa50)
+            {
+                DrawMovingAverage(_chartCacheDc, _ma50, 50, firstIdx, lastIdx, n, 0f, 0f, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series3, alpha));
+            }
+
+            if (barUpCount > 0) _chartCacheDc.FillRects(_barUpRects.AsSpan(0, barUpCount), barUp);
+            if (barDownCount > 0) _chartCacheDc.FillRects(_barDownRects.AsSpan(0, barDownCount), barDown);
+
+            _chartCacheDc.Restore();
+            _cachedPlotLayer = _chartCacheDc.Finish();
+            _chartBaseKey = chartKey;
+        }
+
+        // Replay cached gridlines + time ticks + axis borders (1 DrawDisplayList op!)
+        dc.Save();
+        dc.Translate(ox, oy);
+        dc.DrawDisplayList(_cachedGridLayer);
+        dc.Restore();
+
+        // Dynamic right price-axis labels (skip only those colliding with liveY or crosshair pill)
         for (double p = startTick; p <= _hi + niceStep * 0.001; p += niceStep)
         {
             float y = MathF.Round(YFor(p)) + 0.5f;
             if (y < oy + priceTop - 6f || y > oy + priceBottom + 4f) continue;
-
-            dc.DrawLine(new Point(ox, y), new Point(ox + plotW, y), tokens.BorderSubtle, s_gridStroke);
 
             bool collides = MathF.Abs(y - liveY) < 16f || (crossTagY.HasValue && MathF.Abs(y - crossTagY.Value) < 16f);
             if (!collides)
@@ -1690,59 +1915,7 @@ public sealed partial class MarketTerminal : Component
             }
         }
 
-        // 3. Time Axis Vertical Gridlines & Bottom Ticks (rank 2 boundaries first, then rank 1; zero heap alloc!)
-        int stride = 384;
-        for (int s = 0; s < s_timeStrides.Length; s++)
-        {
-            if (s_timeStrides[s] * slotW >= 76f)
-            {
-                stride = s_timeStrides[s];
-                break;
-            }
-        }
-
-        Span<float> placedTickXs = stackalloc float[64];
-        int placedTickCount = 0;
-        for (int pass = 2; pass >= 1; pass--)
-        {
-            float minGap = pass == 2 ? 60.8f : 76f;
-            for (int i = firstIdx; i <= lastIdx; i++)
-            {
-                var bar = _activeBars[i];
-                bool match = pass == 2 ? bar.Rank == 2 : (bar.Rank < 2 && i % stride == 0);
-                if (!match) continue;
-
-                float tx = XFor(i);
-                if (tx < ox + 24f || tx > ox + plotW - 24f) continue;
-
-                bool tooClose = false;
-                for (int k = 0; k < placedTickCount; k++)
-                {
-                    if (MathF.Abs(placedTickXs[k] - tx) < minGap)
-                    {
-                        tooClose = true;
-                        break;
-                    }
-                }
-                if (tooClose) continue;
-
-                if (placedTickCount < placedTickXs.Length)
-                {
-                    placedTickXs[placedTickCount++] = tx;
-                }
-                float lineX = MathF.Round(tx) + 0.5f;
-                dc.DrawLine(new Point(lineX, oy + priceTop - 6f), new Point(lineX, oy + plotBottom), tokens.BorderSubtle, s_gridStroke);
-
-                var tickLayout = GetText(engine, bar.Tick, 11.5f, pass == 2 ? FontWeight.Medium : FontWeight.Normal, 72f, tabular: true);
-                tickLayout.Paint(dc, new Point(tx - tickLayout.Width * 0.5f, oy + plotBottom + 7f), pass == 2 ? secPaint : mutedPaint);
-            }
-        }
-
-        // Axis borders
-        dc.DrawLine(new Point(ox, oy + plotBottom + 0.5f), new Point(ox + plotW, oy + plotBottom + 0.5f), tokens.Border, s_gridStroke);
-        dc.DrawLine(new Point(ox + plotW + 0.5f, oy + priceTop - 6f), new Point(ox + plotW + 0.5f, oy + plotBottom), tokens.Border, s_gridStroke);
-
-        // 4. Crosshair vertical highlight band
+        // 4. Crosshair vertical highlight band (behind candles, above gridlines)
         if (_hoveredCandleIdx >= 0 && _hoveredCandleIdx < n)
         {
             float bandX = XFor(_hoveredCandleIdx) - slotW * 0.5f;
@@ -1751,95 +1924,10 @@ public sealed partial class MarketTerminal : Component
                 ArcColor.WithOpacity(tokens.Foreground, 0.06));
         }
 
-        // 5. Clipped Plot Area: Batched Volume Histogram + Zero-Alloc Polyline MAs + Batched Candlesticks (NO PushLayer!)
+        // 5. Replay cached clipped plot area: volume + MAs + candlesticks (1 DrawDisplayList op!)
         dc.Save();
-        dc.ClipRect(new Rect(ox, oy + priceTop - 8f, plotW, plotBottom - priceTop + 9f), antiAlias: false);
-
-        float alpha = (float)Math.Clamp(_chartAlpha, 0.0, 1.0);
-        float bodyW = MathF.Max(1f, MathF.Min(slotW * 0.66f, 16f));
-        Color volUp = ArcColor.WithOpacity(tokens.Success, 0.34 * alpha);
-        Color volDown = ArcColor.WithOpacity(tokens.Danger, 0.34 * alpha);
-        Color barUp = ArcColor.WithOpacity(tokens.Success, alpha);
-        Color barDown = ArcColor.WithOpacity(tokens.Danger, alpha);
-
-        int visCount = Math.Max(0, lastIdx - firstIdx + 1);
-        if (_volUpRects.Length < visCount) _volUpRects = new Rect[Math.Max(visCount, _volUpRects.Length * 2)];
-        if (_volDownRects.Length < visCount) _volDownRects = new Rect[Math.Max(visCount, _volDownRects.Length * 2)];
-        int maxCandleRects = visCount * 2;
-        if (_barUpRects.Length < maxCandleRects) _barUpRects = new Rect[Math.Max(maxCandleRects, _barUpRects.Length * 2)];
-        if (_barDownRects.Length < maxCandleRects) _barDownRects = new Rect[Math.Max(maxCandleRects, _barDownRects.Length * 2)];
-
-        int volUpCount = 0, volDownCount = 0, barUpCount = 0, barDownCount = 0;
-        double safeVMax = Math.Max(1.0, _vMax);
-        float volScale = (volH - 4f) / (float)safeVMax;
-        float bwVol = MathF.Max(1f, MathF.Round(bodyW));
-        int roundedBodyW = Math.Max(2, (int)MathF.Round(bodyW));
-        float wickOffset = bodyW > 3f ? 0.5f : 0f;
-        bool drawBody = bodyW > 1.5f;
-        int halfBodyW = roundedBodyW / 2;
-
-        // Single pass builds batched volume & candlestick geometry (4 FillRects calls instead of ~900 FillRects!)
-        for (int i = firstIdx; i <= lastIdx; i++)
-        {
-            var bar = _activeBars[i];
-            double o = bar.Open;
-            double c = CloseAt(i);
-            double hi = HighAt(i);
-            double lo = LowAt(i);
-            bool upBar = c >= o;
-
-            float xCenter = XFor(i);
-            float vh = MathF.Max(1f, (float)bar.Volume * volScale);
-            float bx = MathF.Round(xCenter - bodyW * 0.5f);
-            var volRect = new Rect(bx, oy + plotBottom - vh, bwVol, vh);
-            if (upBar) _volUpRects[volUpCount++] = volRect;
-            else _volDownRects[volDownCount++] = volRect;
-
-            float cx = MathF.Round(xCenter);
-            float yHi = YFor(hi);
-            float yLo = YFor(lo);
-            var wickRect = new Rect(cx - wickOffset, yHi, 1f, MathF.Max(1f, yLo - yHi));
-
-            if (upBar)
-            {
-                _barUpRects[barUpCount++] = wickRect;
-                if (drawBody)
-                {
-                    float yo = YFor(o);
-                    float yc = YFor(c);
-                    _barUpRects[barUpCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
-                }
-            }
-            else
-            {
-                _barDownRects[barDownCount++] = wickRect;
-                if (drawBody)
-                {
-                    float yo = YFor(o);
-                    float yc = YFor(c);
-                    _barDownRects[barDownCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
-                }
-            }
-        }
-
-        // 5a. Volume bars (2 batched draw calls)
-        if (volUpCount > 0) dc.FillRects(_volUpRects.AsSpan(0, volUpCount), volUp);
-        if (volDownCount > 0) dc.FillRects(_volDownRects.AsSpan(0, volDownCount), volDown);
-
-        // 5b. Moving Averages (MA 20 & MA 50 — zero-alloc DrawPolyline!)
-        if (_showMa20)
-        {
-            DrawMovingAverage(dc, _ma20, 20, firstIdx, lastIdx, n, ox, oy, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series1, alpha));
-        }
-        if (_showMa50)
-        {
-            DrawMovingAverage(dc, _ma50, 50, firstIdx, lastIdx, n, ox, oy, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series3, alpha));
-        }
-
-        // 5c. OHLC Candlesticks (2 batched draw calls)
-        if (barUpCount > 0) dc.FillRects(_barUpRects.AsSpan(0, barUpCount), barUp);
-        if (barDownCount > 0) dc.FillRects(_barDownRects.AsSpan(0, barDownCount), barDown);
-
+        dc.Translate(ox, oy);
+        dc.DrawDisplayList(_cachedPlotLayer);
         dc.Restore();
 
         // 6. Live Price Dashed Rule & Right-Axis Pill Tag
@@ -1870,11 +1958,14 @@ public sealed partial class MarketTerminal : Component
         {
             float cx = MathF.Round(XFor(_hoveredCandleIdx)) + 0.5f;
             float cy = MathF.Round(crossTagY.Value) + 0.5f;
+            Span<LineSegment> crossSegs = stackalloc LineSegment[2];
+            int crossSegCount = 0;
             if (cx >= ox && cx <= ox + plotW)
             {
-                dc.DrawLine(new Point(cx, oy + priceTop - 6f), new Point(cx, oy + plotBottom), tokens.TextMuted, s_crosshairStroke);
+                crossSegs[crossSegCount++] = new LineSegment(new Point(cx, oy + priceTop - 6f), new Point(cx, oy + plotBottom));
             }
-            dc.DrawLine(new Point(ox, cy), new Point(ox + plotW, cy), tokens.TextMuted, s_crosshairStroke);
+            crossSegs[crossSegCount++] = new LineSegment(new Point(ox, cy), new Point(ox + plotW, cy));
+            dc.DrawLines(crossSegs[..crossSegCount], tokens.TextMuted, s_crosshairStroke);
 
             string crossValText;
             if (crossTagY.Value <= oy + priceBottom + 6f)

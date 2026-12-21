@@ -541,12 +541,25 @@ public sealed partial class SemanticZoom : Component
         _text.BeginFrame();
         dc.FillRect(bounds, tokens.Surface);
 
-        // 1. Multi-scale infinite background dot grid (96 · 4^n · k) batched into 3 paths
+        // 1. Multi-scale infinite background dot grid (96 · 4^n · k) with opaque-project occlusion culling
         DrawBackgroundDots(dc, bounds, tokens);
 
         _checklistHits.Clear();
         var lay = _layout!;
         double k = _camera.Scale;
+        float fk = (float)k;
+        float fCx = (float)_camera.Center.X;
+        float fCy = (float)_camera.Center.Y;
+        float fHalfW = bounds.Width * 0.5f;
+        float fHalfH = bounds.Height * 0.5f;
+        float bLeft = bounds.Left, bTop = bounds.Top, bRight = bounds.Right, bBottom = bounds.Bottom;
+
+        static Rect ProjectBox(ShowpieceRect r, float cx, float cy, float scale, float hw, float hh)
+        {
+            float x0 = ((float)r.Left - cx) * scale + hw;
+            float y0 = ((float)r.Top - cy) * scale + hh;
+            return new Rect(x0, y0, (float)r.Width * scale, (float)r.Height * scale);
+        }
 
         double teamLineA = _lod[(int)SemanticZoomLayer.TeamLine];
         double tilesA = _lod[(int)SemanticZoomLayer.Tiles];
@@ -567,8 +580,8 @@ public sealed partial class SemanticZoom : Component
         for (int t = 0; t < lay.TeamCount; t++)
         {
             var box = lay.Boxes[t];
-            var sr = WorldToScreenRect(box.Rect);
-            if (!sr.Intersects(bounds)) continue;
+            var sr = ProjectBox(box.Rect, fCx, fCy, fk, fHalfW, fHalfH);
+            if (sr.Right <= bLeft || sr.Left >= bRight || sr.Bottom <= bTop || sr.Top >= bBottom) continue;
             var team = lay.Teams[t];
             double dim = _boxDim[t];
             bool hovered = _hoveredBox == t;
@@ -599,8 +612,8 @@ public sealed partial class SemanticZoom : Component
         for (int pi = lay.FirstProject; pi < lay.FirstTask; pi++)
         {
             var box = lay.Boxes[pi];
-            var sr = WorldToScreenRect(box.Rect);
-            if (!sr.Intersects(bounds)) continue;
+            var sr = ProjectBox(box.Rect, fCx, fCy, fk, fHalfW, fHalfH);
+            if (sr.Right <= bLeft || sr.Left >= bRight || sr.Bottom <= bTop || sr.Top >= bBottom) continue;
             var proj = lay.Projects[box.EntityIndex];
             double dim = _boxDim[pi];
             bool hovered = _hoveredBox == pi;
@@ -676,15 +689,16 @@ public sealed partial class SemanticZoom : Component
 
         // 4. Task chips / tiles / full detail & interactive checklists
         // Low-zoom overview fast path: batch all ~150 colored task chips into <= 5 FillRoundRects calls!
-        bool batchOverviewChips = tilesA <= 0.02 && _focusedBox.Peek() < 0;
+        bool noFocusDim = _focusedBox.Peek() < 0;
+        bool batchOverviewChips = tilesA <= 0.02 && noFocusDim;
         if (batchOverviewChips)
         {
             Array.Clear(_chipCounts);
             for (int ki = lay.FirstTask; ki < lay.Boxes.Length; ki++)
             {
                 var box = lay.Boxes[ki];
-                var sr = WorldToScreenRect(box.Rect);
-                if (!sr.Intersects(bounds)) continue;
+                var sr = ProjectBox(box.Rect, fCx, fCy, fk, fHalfW, fHalfH);
+                if (sr.Right <= bLeft || sr.Left >= bRight || sr.Bottom <= bTop || sr.Top >= bBottom) continue;
                 var task = lay.Tasks[box.EntityIndex];
                 int sk = task.StatusKind;
                 if ((uint)sk >= 5u) sk = 4;
@@ -708,11 +722,32 @@ public sealed partial class SemanticZoom : Component
             return;
         }
 
+        // Batch uniform opaque task tile backgrounds into ONE FillRoundRects when no focus dimming is active
+        bool batchTileShells = tilesA >= 0.99 && noFocusDim;
+        if (batchTileShells)
+        {
+            int shellCount = 0;
+            var shellArr = _chipBuckets[0];
+            for (int ki = lay.FirstTask; ki < lay.Boxes.Length; ki++)
+            {
+                var sr = ProjectBox(lay.Boxes[ki].Rect, fCx, fCy, fk, fHalfW, fHalfH);
+                if (sr.Right <= bLeft || sr.Left >= bRight || sr.Bottom <= bTop || sr.Top >= bBottom) continue;
+                if (shellCount == shellArr.Length)
+                {
+                    Array.Resize(ref shellArr, shellArr.Length * 2);
+                    _chipBuckets[0] = shellArr;
+                }
+                shellArr[shellCount++] = sr;
+            }
+            if (shellCount > 0)
+                dc.FillRoundRects(shellArr.AsSpan(0, shellCount), tileRadius, ArcColor.WithOpacity(tokens.Surface, tilesA));
+        }
+
         for (int ki = lay.FirstTask; ki < lay.Boxes.Length; ki++)
         {
             var box = lay.Boxes[ki];
-            var sr = WorldToScreenRect(box.Rect);
-            if (!sr.Intersects(bounds)) continue;
+            var sr = ProjectBox(box.Rect, fCx, fCy, fk, fHalfW, fHalfH);
+            if (sr.Right <= bLeft || sr.Left >= bRight || sr.Bottom <= bTop || sr.Top >= bBottom) continue;
             var task = lay.Tasks[box.EntityIndex];
             double dim = _boxDim[box.Parent];
             bool hovered = _hoveredBox == ki;
@@ -727,7 +762,8 @@ public sealed partial class SemanticZoom : Component
 
             if (tilesA > 0.02)
             {
-                dc.FillRoundRect(new RoundRect(sr, tileRadius), ArcColor.WithOpacity(tokens.Surface, tilesA * dim));
+                if (!batchTileShells)
+                    dc.FillRoundRect(new RoundRect(sr, tileRadius), ArcColor.WithOpacity(tokens.Surface, tilesA * dim));
                 dc.StrokeRoundRect(new RoundRect(sr, tileRadius),
                     ArcColor.WithOpacity(hovered ? tokens.Accent : tokens.Border, (hovered ? 0.95 : 0.85) * tilesA * dim),
                     hovered ? ShowpieceCanvasText.Stroke15 : ShowpieceCanvasText.Stroke1);
@@ -838,6 +874,33 @@ public sealed partial class SemanticZoom : Component
         double halfH = bounds.Height * 0.5;
         var dotBuf = _dotBuf;
 
+        // Collect large opaque project interiors (96% over 72% team = 98.9% opaque) to skip invisible dots behind them.
+        Span<Rect> occluders = stackalloc Rect[8];
+        int occCount = 0;
+        if (_layout is { } lay)
+        {
+            float cardPad = (float)SemanticZoomLod.CardRadius(k) + dotR + 2f;
+            float fk = (float)k;
+            float fCx = (float)cx0, fCy = (float)cy0;
+            float fHw = (float)halfW, fHh = (float)halfH;
+            for (int pi = lay.FirstProject; pi < lay.FirstTask && occCount < occluders.Length; pi++)
+            {
+                if (_boxDim[pi] < 0.95) continue;
+                var r = lay.Boxes[pi].Rect;
+                float sw = (float)r.Width * fk;
+                float sh = (float)r.Height * fk;
+                if (sw < 160f || sh < 120f) continue;
+                float sx0p = ((float)r.Left - fCx) * fk + fHw + cardPad;
+                float sy0p = ((float)r.Top - fCy) * fk + fHh + cardPad;
+                float ow = sw - cardPad * 2f;
+                float oh = sh - cardPad * 2f;
+                if (ow <= 0f || oh <= 0f) continue;
+                var occ = new Rect(sx0p, sy0p, ow, oh);
+                if (occ.Right > bounds.Left && occ.Left < bounds.Right && occ.Bottom > bounds.Top && occ.Top < bounds.Bottom)
+                    occluders[occCount++] = occ;
+            }
+        }
+
         // Batched FillCircles -> Metal CircleRun (16B/circle) / GPU FillSolidCircleRun / Software FillCircleBatch (0 PathOps!)
         for (int n = n0; n <= n0 + 2; n++)
         {
@@ -848,14 +911,45 @@ public sealed partial class SemanticZoom : Component
 
             double startX = Math.Floor(vis.Left / worldStep) * worldStep;
             double startY = Math.Floor(vis.Top / worldStep) * worldStep;
+            float fStep = (float)screenStep;
+            float sx0 = (float)((startX - cx0) * k + halfW);
+            float sy0 = (float)((startY - cy0) * k + halfH);
+            float sxMax = bounds.Width + dotR;
+            float syMax = bounds.Height + dotR;
             int count = 0;
 
-            for (double wx = startX; wx <= vis.Right && count < dotBuf.Length; wx += worldStep)
+            if (occCount == 0)
             {
-                float sx = (float)((wx - cx0) * k + halfW);
-                for (double wy = startY; wy <= vis.Bottom && count < dotBuf.Length; wy += worldStep)
+                for (float sx = sx0; sx <= sxMax && count < dotBuf.Length; sx += fStep)
                 {
-                    dotBuf[count++] = new Point(sx, (float)((wy - cy0) * k + halfH));
+                    if (sx < -dotR) continue;
+                    for (float sy = sy0; sy <= syMax && count < dotBuf.Length; sy += fStep)
+                    {
+                        if (sy < -dotR) continue;
+                        dotBuf[count++] = new Point(sx, sy);
+                    }
+                }
+            }
+            else
+            {
+                for (float sx = sx0; sx <= sxMax && count < dotBuf.Length; sx += fStep)
+                {
+                    if (sx < -dotR) continue;
+                    for (float sy = sy0; sy <= syMax && count < dotBuf.Length; sy += fStep)
+                    {
+                        if (sy < -dotR) continue;
+                        bool occluded = false;
+                        for (int oi = 0; oi < occCount; oi++)
+                        {
+                            ref readonly var o = ref occluders[oi];
+                            if (sx >= o.Left && sx <= o.Right && sy >= o.Top && sy <= o.Bottom)
+                            {
+                                occluded = true;
+                                break;
+                            }
+                        }
+                        if (!occluded) dotBuf[count++] = new Point(sx, sy);
+                    }
                 }
             }
 
@@ -898,7 +992,7 @@ public sealed partial class SemanticZoom : Component
             || _minimapCacheSurface != tokens.SurfaceRaised || _minimapCacheFg != tokens.Foreground
             || !ReferenceEquals(_minimapCacheLayout, lay))
         {
-            using var mdc = new DrawingContext(1024);
+            var mdc = _text.BeginRetained(1024);
             mdc.FillRoundRect(new RoundRect(bounds, 8f), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.94));
             mdc.StrokeRoundRect(new RoundRect(bounds, 8f), tokens.Border, ShowpieceCanvasText.Stroke1);
 
@@ -921,7 +1015,7 @@ public sealed partial class SemanticZoom : Component
                 mdc.FillRects(projRects, ArcColor.WithOpacity(tokens.Foreground, 0.22));
             }
 
-            _minimapStaticCache = mdc.Finish();
+            _minimapStaticCache = _text.EndRetained();
             _minimapCacheW = bounds.Width;
             _minimapCacheH = bounds.Height;
             _minimapCacheSurface = tokens.SurfaceRaised;

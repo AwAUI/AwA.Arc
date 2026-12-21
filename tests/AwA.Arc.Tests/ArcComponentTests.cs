@@ -573,6 +573,47 @@ public sealed class ArcComponentTests
     }
 
     [Fact]
+    public void NumberField_CanHideSteppersForCompactInputsAndStillStepByKeyboard()
+    {
+        using var host = new ArcTestHost();
+        double latest = 192;
+
+        host.Mount(new Div
+        {
+            Class = "flex items-center gap-1 w-[260px]",
+            Children =
+            [
+                new NumberField
+                {
+                    Class = "w-14 shrink-0",
+                    Size = ControlSize.Small,
+                    ShowSteppers = false,
+                    DefaultValue = 192,
+                    Min = 0,
+                    Max = 255,
+                    Step = 1,
+                    Format = "0",
+                    ValueChanged = v => latest = v,
+                },
+            ],
+        });
+
+        var root = host.FindBySlot("arc-number-field")!;
+        Assert.Equal("false", root.GetAttribute("data-steppers"));
+        Assert.Null(host.FindBySlot("arc-number-decrement"));
+        Assert.Null(host.FindBySlot("arc-number-increment"));
+
+        var input = host.FindBySlot("arc-number-input")!;
+        Assert.Equal("192", input.GetAttribute("aria-valuenow"));
+        Assert.True(input.HasClass("w-full"));
+        Assert.True(input.HasClass("py-0"));
+
+        host.KeyDown(input, PhysicalKey.ArrowUp);
+        Assert.Equal(193, latest);
+        Assert.Equal("193", input.GetAttribute("aria-valuenow"));
+    }
+
+    [Fact]
     public void TagInput_AddsAndRemovesTags()
     {
         using var host = new ArcTestHost();
