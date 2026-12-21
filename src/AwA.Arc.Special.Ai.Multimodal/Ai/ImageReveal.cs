@@ -112,7 +112,7 @@ public sealed partial class ImageReveal : Component
     private int _seed = 1;
     private ImageRevealGenerator? _generator;
     private ImageRevealSimulation? _simulation;
-    private ImageRevealLabels _labels = ImageRevealLabels.Default;
+    private ImageRevealLabels? _labels;
     private ArcMotionLevel? _motionLevelOverride;
 
     private enum Mode
@@ -505,14 +505,14 @@ public sealed partial class ImageReveal : Component
     }
 
     /// <summary>Customizable localized labels and format functions.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ImageRevealLabels Labels
     {
-        get => _labels;
+        get => _labels ?? ImageRevealLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            ImageRevealLabels next = value ?? ImageRevealLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (_begun)
             {
                 _shownStep = -1;
@@ -522,6 +522,9 @@ public sealed partial class ImageReveal : Component
             }
         }
     }
+
+    private ImageRevealLabels EffectiveLabels =>
+        _labels ?? ImageRevealLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to active <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -606,14 +609,14 @@ public sealed partial class ImageReveal : Component
 
     /// <summary>The canvas's accessible name: state while working, alt text once done, "No image" while empty.</summary>
     internal string CanvasName => CurrentMode == Mode.Empty
-        ? _labels.NoImage
+        ? EffectiveLabels.NoImage
         : _engine.Status switch
         {
-            ImageRevealStatus.Idle => _labels.Idle,
-            ImageRevealStatus.Queued => _queueLabel ?? _labels.Queued,
-            ImageRevealStatus.Generating => _labels.GeneratingImage,
-            ImageRevealStatus.Error => _errorMessage ?? _labels.Failed,
-            _ => _altText ?? (CurrentMode == Mode.Auto ? _simulation?.Current?.AltText : null) ?? _labels.GeneratedImage,
+            ImageRevealStatus.Idle => EffectiveLabels.Idle,
+            ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating => EffectiveLabels.GeneratingImage,
+            ImageRevealStatus.Error => _errorMessage ?? EffectiveLabels.Failed,
+            _ => _altText ?? (CurrentMode == Mode.Auto ? _simulation?.Current?.AltText : null) ?? EffectiveLabels.GeneratedImage,
         };
 
     /// <summary>
@@ -729,6 +732,8 @@ public sealed partial class ImageReveal : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? ImageRevealLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         _ = _chromeVersion.Value;
 
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
@@ -777,7 +782,7 @@ public sealed partial class ImageReveal : Component
             pillA11y.Attributes["aria-valuemin"] = "0";
             pillA11y.Attributes["aria-valuemax"] = _steps.ToString(CultureInfo.InvariantCulture);
             pillA11y.Attributes["aria-valuenow"] = step.ToString(CultureInfo.InvariantCulture);
-            pillA11y.AriaLabel = _labels.StepOf(step, _steps);
+            pillA11y.AriaLabel = labels.StepOf(step, _steps);
         }
         else
         {
@@ -806,7 +811,7 @@ public sealed partial class ImageReveal : Component
                     HandleRetry();
                 }
             },
-            Children = [new UIText(_labels.Retry)],
+            Children = [new UIText(labels.Retry)],
         };
         retryBtn.Attributes["data-slot"] = "arc-image-reveal-retry";
 
@@ -815,7 +820,7 @@ public sealed partial class ImageReveal : Component
             Class = _size == ControlSize.Small
                 ? "max-w-[260px] text-center text-[11px] leading-snug text-secondary"
                 : "max-w-[260px] text-center text-xs leading-snug text-secondary",
-            Children = [new UIText(_errorMessage ?? _labels.Failed)],
+            Children = [new UIText(_errorMessage ?? labels.Failed)],
         };
         errorText.Attributes["data-slot"] = "arc-image-reveal-error-text";
 
@@ -869,7 +874,7 @@ public sealed partial class ImageReveal : Component
                     Children =
                     [
                         ArcSpecialAiParts.Glyph(EffectivePaused ? ArcIcons.Play : ArcIcons.Pause, "size-3 shrink-0 pointer-events-none"),
-                        new UIText(EffectivePaused ? _labels.Resume : _labels.Pause),
+                        new UIText(EffectivePaused ? labels.Resume : labels.Pause),
                     ],
                 };
                 pauseBtn.Attributes["data-slot"] = "arc-image-reveal-pause";
@@ -883,7 +888,7 @@ public sealed partial class ImageReveal : Component
                 Children =
                 [
                     ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0 pointer-events-none"),
-                    new UIText(ActualStatus == ImageRevealStatus.Error ? _labels.Retry : _labels.Replay),
+                    new UIText(ActualStatus == ImageRevealStatus.Error ? labels.Retry : labels.Replay),
                 ],
             };
             replayBtn.Attributes["data-slot"] = ActualStatus == ImageRevealStatus.Error ? "arc-image-reveal-retry" : "arc-image-reveal-replay";
@@ -1248,9 +1253,9 @@ public sealed partial class ImageReveal : Component
         RefreshStatusParts();
         Announce(newStatus switch
         {
-            ImageRevealStatus.Queued => _queueLabel ?? _labels.Queued,
-            ImageRevealStatus.Generating => _labels.GeneratingImage,
-            ImageRevealStatus.Error => _errorMessage ?? _labels.Failed,
+            ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating => EffectiveLabels.GeneratingImage,
+            ImageRevealStatus.Error => _errorMessage ?? EffectiveLabels.Failed,
             _ => null,
         });
         OnStatusChanged?.Invoke(newStatus);
@@ -1260,7 +1265,7 @@ public sealed partial class ImageReveal : Component
     private void OnEngineCompleted()
     {
         RefreshStatusParts();
-        Announce(_labels.ImageReady);
+        Announce(EffectiveLabels.ImageReady);
         OnCompleted?.Invoke();
         Completed?.Invoke(this, EventArgs.Empty);
     }
@@ -1268,7 +1273,7 @@ public sealed partial class ImageReveal : Component
     private void Announce(string? text)
     {
         if (text is null || CurrentMode == Mode.Empty) return;
-        string said = CurrentMode == Mode.Auto ? text + " (" + _labels.Simulated + ")" : text;
+        string said = CurrentMode == Mode.Auto ? text + " (" + EffectiveLabels.Simulated + ")" : text;
         if (!string.Equals(said, Announcement, StringComparison.Ordinal))
         {
             Announcement = said;
@@ -1301,9 +1306,9 @@ public sealed partial class ImageReveal : Component
 
         string? text = status switch
         {
-            ImageRevealStatus.Queued => _queueLabel ?? _labels.Queued,
-            ImageRevealStatus.Generating => small ? null : _labels.Generating,
-            ImageRevealStatus.Done => small ? null : _labels.Done,
+            ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating => small ? null : EffectiveLabels.Generating,
+            ImageRevealStatus.Done => small ? null : EffectiveLabels.Done,
             _ => null,
         };
         PillText = text;
@@ -1315,8 +1320,8 @@ public sealed partial class ImageReveal : Component
             int max = Math.Max(0, _steps);
             int step = _engine.StepOf(max);
             _shownStep = step;
-            CountReserveText = _labels.Count(max, max);
-            CountText = _labels.Count(step, max);
+            CountReserveText = EffectiveLabels.Count(max, max);
+            CountText = EffectiveLabels.Count(step, max);
             _pill.IsProgress = true;
             _pill.Maximum = max;
             _pill.Value = step;
@@ -1351,7 +1356,7 @@ public sealed partial class ImageReveal : Component
                 pillEl.SetAttributeOverride("aria-valuemin", "0");
                 pillEl.SetAttributeOverride("aria-valuemax", max.ToString(CultureInfo.InvariantCulture));
                 pillEl.SetAttributeOverride("aria-valuenow", step.ToString(CultureInfo.InvariantCulture));
-                pillEl.SetAttributeOverride("aria-label", _labels.StepOf(step, max));
+                pillEl.SetAttributeOverride("aria-label", EffectiveLabels.StepOf(step, max));
             }
             else
             {
@@ -1384,12 +1389,12 @@ public sealed partial class ImageReveal : Component
             if (step != _shownStep)
             {
                 _shownStep = step;
-                CountText = _labels.Count(step, _steps);
+                CountText = EffectiveLabels.Count(step, _steps);
                 _pill.Value = step;
                 if (_pillA11yRef.Current is { } pillEl)
                 {
                     pillEl.SetAttributeOverride("aria-valuenow", step.ToString(CultureInfo.InvariantCulture));
-                    pillEl.SetAttributeOverride("aria-label", _labels.StepOf(step, _steps));
+                    pillEl.SetAttributeOverride("aria-label", EffectiveLabels.StepOf(step, _steps));
                 }
             }
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -13,6 +14,71 @@ public sealed class EnrichColumnLabels
 
     /// <summary>The English defaults.</summary>
     public static EnrichColumnLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static EnrichColumnLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static EnrichColumnLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static EnrichColumnLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new EnrichColumnLabels
+        {
+            RowHeader = ArcLocalization.Text(localization, "arc.EnrichColumn.RowHeader", d.RowHeader),
+            Rows = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.EnrichColumn.RowsOne", "{0} row", n)
+                : ArcLocalization.Text(localization, "arc.EnrichColumn.Rows", "{0} rows", n),
+            SampleNote = ArcLocalization.Text(localization, "arc.EnrichColumn.SampleNote", d.SampleNote),
+            RunColumn = ArcLocalization.Text(localization, "arc.EnrichColumn.RunColumn", d.RunColumn),
+            Stop = ArcLocalization.Text(localization, "arc.EnrichColumn.Stop", d.Stop),
+            Rerun = ArcLocalization.Text(localization, "arc.EnrichColumn.Rerun", d.Rerun),
+            Reset = ArcLocalization.Text(localization, "arc.EnrichColumn.Reset", d.Reset),
+            RetryFailed = ArcLocalization.Text(localization, "arc.EnrichColumn.RetryFailed", d.RetryFailed),
+            EditColumn = ArcLocalization.Text(localization, "arc.EnrichColumn.EditColumn", d.EditColumn),
+            ColumnName = ArcLocalization.Text(localization, "arc.EnrichColumn.ColumnName", d.ColumnName),
+            Prompt = ArcLocalization.Text(localization, "arc.EnrichColumn.Prompt", d.Prompt),
+            SaveHint = OperatingSystem.IsMacOS()
+                ? ArcLocalization.Text(localization, "arc.EnrichColumn.SaveHintMac", "⌘ + Enter to save and run")
+                : ArcLocalization.Text(localization, "arc.EnrichColumn.SaveHint", "Ctrl + Enter to save and run"),
+            SaveAndRun = ArcLocalization.Text(localization, "arc.EnrichColumn.SaveAndRun", d.SaveAndRun),
+            Cancel = ArcLocalization.Text(localization, "arc.EnrichColumn.Cancel", d.Cancel),
+            NotRun = ArcLocalization.Text(localization, "arc.EnrichColumn.NotRun", d.NotRun),
+            Queued = ArcLocalization.Text(localization, "arc.EnrichColumn.Queued", d.Queued),
+            Working = row => ArcLocalization.Text(localization, "arc.EnrichColumn.Working", "Researching {0}", row.Primary),
+            Failed = ArcLocalization.Text(localization, "arc.EnrichColumn.Failed", d.Failed),
+            UnknownError = ArcLocalization.Text(localization, "arc.EnrichColumn.UnknownError", d.UnknownError),
+            RunRow = name => ArcLocalization.Text(localization, "arc.EnrichColumn.RunRow", "Run {0}", name),
+            RetryRow = name => ArcLocalization.Text(localization, "arc.EnrichColumn.RetryRow", "Retry {0}", name),
+            OpenSource = label => ArcLocalization.Text(localization, "arc.EnrichColumn.OpenSource",
+                "{0}, opens in a new tab", label),
+            Progress = (done, total) => ArcLocalization.Text(localization, "arc.EnrichColumn.Progress",
+                "{0} of {1} enriched", done, total),
+            FailedCount = n => ArcLocalization.Text(localization, "arc.EnrichColumn.FailedCount", "{0} failed", n),
+            AnnounceRun = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceRunOne", "Enriching {0} row.", n)
+                : ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceRun", "Enriching {0} rows.", n),
+            AnnounceStopped = (done, total) => ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceStopped",
+                "Stopped. {0} of {1} rows enriched.", done, total),
+            AnnounceFinished = (done, failed, total) => failed > 0
+                ? ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceFinishedWithFailures",
+                    "Done. {0} of {1} rows enriched, {2} failed.", done, total, failed)
+                : ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceFinished",
+                    "Done. {0} of {1} rows enriched.", done, total),
+            AnnounceSimulated = ArcLocalization.Text(localization, "arc.EnrichColumn.AnnounceSimulated", d.AnnounceSimulated),
+        };
+    }
 
     /// <summary>The header of the row column.</summary>
     public string RowHeader { get; init; } = "Company";

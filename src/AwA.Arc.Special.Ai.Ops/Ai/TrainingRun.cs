@@ -110,7 +110,7 @@ public sealed partial class TrainingRun : Component
     private TrainingRunSimulation? _simulation;
     private bool _simulationExplicit;
     private TrainingRunSimulation? _defaultSimulation;
-    private TrainingRunLabels _labels = TrainingRunLabels.Default;
+    private TrainingRunLabels? _labels;
     private IReadOnlyList<TrainingRunLossPoint>? _curveProp;
     private IReadOnlyList<TrainingRunEvent>? _eventsProp;
     private bool _autoPlay = true;
@@ -467,15 +467,20 @@ public sealed partial class TrainingRun : Component
     }
 
     /// <summary>Localization &amp; formatting strings (defaults to <see cref="TrainingRunLabels.Default"/>).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public TrainingRunLabels Labels
     {
-        get => _labels;
+        get => _labels ?? TrainingRunLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            _labels = value ?? TrainingRunLabels.Default;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted) SyncAll(instant: false);
         }
     }
+
+    private TrainingRunLabels EffectiveLabels =>
+        _labels ?? TrainingRunLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Backward-compatible loss curve samples list (oldest first).</summary>
     public IReadOnlyList<TrainingRunLossPoint>? Curve
@@ -799,7 +804,7 @@ public sealed partial class TrainingRun : Component
     internal string DisplayName =>
         (_jobNameExplicit ? _jobName : null)
         ?? (IsSimulated ? EffectiveSimulation?.JobName : null)
-        ?? _labels.DefaultName;
+        ?? EffectiveLabels.DefaultName;
 
     internal TrainingRunModel? DisplayModel =>
         _model
@@ -818,12 +823,12 @@ public sealed partial class TrainingRun : Component
 
     internal string StatusText => EffectiveStatus switch
     {
-        TrainingRunStatus.Queued => _labels.Queued,
-        TrainingRunStatus.Running => IsStartingUp ? _labels.Starting : _labels.Training,
-        TrainingRunStatus.Paused => _labels.Paused,
-        TrainingRunStatus.Completed => _labels.Completed,
-        TrainingRunStatus.Failed => _labels.Failed,
-        _ => _labels.Cancelled,
+        TrainingRunStatus.Queued => EffectiveLabels.Queued,
+        TrainingRunStatus.Running => IsStartingUp ? EffectiveLabels.Starting : EffectiveLabels.Training,
+        TrainingRunStatus.Paused => EffectiveLabels.Paused,
+        TrainingRunStatus.Completed => EffectiveLabels.Completed,
+        TrainingRunStatus.Failed => EffectiveLabels.Failed,
+        _ => EffectiveLabels.Cancelled,
     };
 
     private int CurrentLossVersion => IsSimulated ? Player.LossVersion : _lossVersion;
@@ -978,7 +983,7 @@ public sealed partial class TrainingRun : Component
 
     internal void SyncAll(bool instant)
     {
-        var labels = _labels;
+        var labels = EffectiveLabels;
         var status = EffectiveStatus;
         var motion = EffectiveMotionLevel;
         bool mounted = IsMounted;
@@ -1222,7 +1227,7 @@ public sealed partial class TrainingRun : Component
                     }
                 });
             }
-            Announce(_labels.ConfirmCancelNotice);
+            Announce(EffectiveLabels.ConfirmCancelNotice);
             if (IsMounted) SyncAll(instant: false);
             return;
         }
@@ -1366,7 +1371,7 @@ public sealed partial class TrainingRun : Component
                 SyncAll(instant: false);
                 UpdateClock();
             }
-            Announce(_deployError ?? _labels.DeployFailed);
+            Announce(_deployError ?? EffectiveLabels.DeployFailed);
         }
     }
 
@@ -1380,7 +1385,7 @@ public sealed partial class TrainingRun : Component
             SyncAll(instant: false);
             UpdateClock();
         }
-        Announce(_labels.Deployed);
+        Announce(EffectiveLabels.Deployed);
         OnDeployed?.Invoke(endpoint);
     }
 
@@ -1578,6 +1583,7 @@ public sealed partial class TrainingRun : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? TrainingRunLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         if (_containerWidthOverride is > 0)
         {
@@ -1587,7 +1593,7 @@ public sealed partial class TrainingRun : Component
         SyncAll(instant: !_shown);
 
         var status = EffectiveStatus;
-        var labels = _labels;
+        var labels = EffectiveLabels;
         _builtStructureHash = ComputeStructureHash(status);
 
         // 1. Header DrawingSurface

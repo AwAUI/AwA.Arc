@@ -688,7 +688,7 @@ public sealed partial class AgentCursor
         }
         var view = block.View;
         string text = edit.NewText;
-        SetEditStatus(string.IsNullOrEmpty(edit.Description) ? _labels.Rewriting : edit.Description);
+        SetEditStatus(string.IsNullOrEmpty(edit.Description) ? EffectiveLabels.Rewriting : edit.Description);
         yield return Wait(FlyAgent(() => PointIn(block, 0)));
         _inFlight = (block, block.Text);
 
@@ -770,7 +770,7 @@ public sealed partial class AgentCursor
         var after = _doc.Find(edit.BlockId) ?? (_doc.Blocks.Count > 0 ? _doc.Blocks[^1] : null);
         SetEditStatus(!string.IsNullOrEmpty(edit.Description)
             ? edit.Description
-            : edit.InsertKind == AgentCursorBlockKind.Paragraph ? _labels.AddingParagraph : _labels.AddingHeading);
+            : edit.InsertKind == AgentCursorBlockKind.Paragraph ? EffectiveLabels.AddingParagraph : EffectiveLabels.AddingHeading);
 
         if (after is not null)
         {
@@ -809,7 +809,7 @@ public sealed partial class AgentCursor
         // Backward compatibility: legacy Fix edits without Word perform a block replacement
         if (string.IsNullOrEmpty(edit.Word))
         {
-            foreach (var beat in Rewrite(edit with { Note = string.IsNullOrEmpty(edit.Description) ? _labels.FixingTypo : edit.Description }))
+            foreach (var beat in Rewrite(edit with { Note = string.IsNullOrEmpty(edit.Description) ? EffectiveLabels.FixingTypo : edit.Description }))
             {
                 yield return beat;
             }
@@ -825,7 +825,7 @@ public sealed partial class AgentCursor
         }
 
         var view = block.View;
-        SetEditStatus(string.IsNullOrEmpty(edit.Description) ? _labels.FixingTypo : edit.Description);
+        SetEditStatus(string.IsNullOrEmpty(edit.Description) ? EffectiveLabels.FixingTypo : edit.Description);
         yield return Wait(FlyAgent(() => PointIn(block, at)));
         _inFlight = (block, block.Text);
 

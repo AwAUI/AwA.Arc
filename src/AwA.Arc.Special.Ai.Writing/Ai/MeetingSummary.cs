@@ -93,7 +93,6 @@ public sealed partial class MeetingSummary : Component
     private bool _simulationExplicit;
     private MeetingSummarySimulation? _cachedDefaultSim;
     private MeetingSummaryData? _snapshot;
-
     // ---- Runtime state (no per-frame State<T>!) ----
     private readonly State<int> _structuralRevision = new(0);
     private MeetingSummaryStatus _ownStatus = MeetingSummaryStatus.Ready;
@@ -185,7 +184,16 @@ public sealed partial class MeetingSummary : Component
     }
 
     /// <summary>Localizable labels and announcement formatters.</summary>
-    public MeetingSummaryLabels Labels { get; set; } = MeetingSummaryLabels.Default;
+    private MeetingSummaryLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MeetingSummaryLabels Labels
+    {
+        get => _labelsOverride ?? MeetingSummaryLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private MeetingSummaryLabels EffectiveLabels =>
+        _labelsOverride ?? MeetingSummaryLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override (defaults to current <see cref="ArcThemeManager.Current"/> motion level).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -381,7 +389,7 @@ public sealed partial class MeetingSummary : Component
             row.CheckBtnRef?.Current?.SetAttributeOverride("aria-checked", done ? "true" : "false");
             for (int s = 0; s < row.Sends.Count; s++)
             {
-                row.Sends[s].Engine.SetState(MeetingSummarySendState.Idle, null, Labels, EffectiveMotionLevel);
+                row.Sends[s].Engine.SetState(MeetingSummarySendState.Idle, null, EffectiveLabels, EffectiveMotionLevel);
                 UpdateSendButtonDom(row.Sends[s]);
             }
         }
@@ -398,12 +406,12 @@ public sealed partial class MeetingSummary : Component
             return;
         }
         _interacted = true;
-        string plain = MeetingSummaryFormat.PlainText(data, Labels, item => _doneIds.Contains(item.Id));
+        string plain = MeetingSummaryFormat.PlainText(data, EffectiveLabels, item => _doneIds.Contains(item.Id));
         _lastCopiedText = plain;
         _copyEngine.Trigger(EffectiveMotionLevel);
         InvalidateSurface(_copySurfaceRef);
         EnsureAnimLoop();
-        Announce(Labels.AnnounceCopied);
+        Announce(EffectiveLabels.AnnounceCopied);
         OnCopy?.Invoke(plain);
     }
 
@@ -459,10 +467,10 @@ public sealed partial class MeetingSummary : Component
         var before = EffectiveStatus;
         _ownError = null;
         _ownStatus = MeetingSummaryStatus.Summarizing;
-        _loadingEngine.Label = Labels.Summarizing;
+        _loadingEngine.Label = EffectiveLabels.Summarizing;
         _loadingEngine.Reset();
         ApplyStatusToDom(animate: before != MeetingSummaryStatus.Summarizing);
-        Announce(Labels.AnnounceSummarizing);
+        Announce(EffectiveLabels.AnnounceSummarizing);
         EnsureAnimLoop();
 
         if (Summarizer is { } summarizer)
@@ -544,7 +552,7 @@ public sealed partial class MeetingSummary : Component
             _ownError = ex.Message;
             _ownStatus = MeetingSummaryStatus.Error;
             ApplyStatusToDom(animate: true);
-            Announce(Labels.AnnounceError);
+            Announce(EffectiveLabels.AnnounceError);
         }
     }
 
@@ -787,7 +795,7 @@ public sealed partial class MeetingSummary : Component
         {
             OnActionItemChanged?.Invoke(item, next);
         }
-        Announce(Labels.AnnounceChecked(item.Text, next));
+        Announce(EffectiveLabels.AnnounceChecked(item.Text, next));
     }
 
     private void TriggerSend(SendButtonController ctrl)
@@ -849,7 +857,7 @@ public sealed partial class MeetingSummary : Component
         SetSendState(ctrl, key, MeetingSummarySendState.Sent, result, EffectiveMotionLevel);
         OnSendActionItem?.Invoke(ctrl.Item, refKey);
         OnActionItemSent?.Invoke(ctrl.Item, target, result, true);
-        Announce(Labels.AnnounceSent(target.Name, refKey) + " " + Labels.AnnounceSimulated);
+        Announce(EffectiveLabels.AnnounceSent(target.Name, refKey) + " " + EffectiveLabels.AnnounceSimulated);
     }
 
     private async void RunCustomSendAsync(
@@ -863,17 +871,17 @@ public sealed partial class MeetingSummary : Component
             var result = await handler(ctrl.Item, ctrl.Engine.Target, token);
             if (token.IsCancellationRequested || !IsMounted) return;
             SetSendState(ctrl, key, MeetingSummarySendState.Sent, result, EffectiveMotionLevel);
-            string refStr = result?.Reference ?? Labels.Sent;
+            string refStr = result?.Reference ?? EffectiveLabels.Sent;
             OnSendActionItem?.Invoke(ctrl.Item, refStr);
             OnActionItemSent?.Invoke(ctrl.Item, ctrl.Engine.Target, result, false);
-            Announce(Labels.AnnounceSent(ctrl.Engine.Target.Name, result?.Reference));
+            Announce(EffectiveLabels.AnnounceSent(ctrl.Engine.Target.Name, result?.Reference));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             _sendStates.Remove(key);
             if (IsMounted)
             {
-                ctrl.Engine.SetState(MeetingSummarySendState.Idle, null, Labels, EffectiveMotionLevel);
+                ctrl.Engine.SetState(MeetingSummarySendState.Idle, null, EffectiveLabels, EffectiveMotionLevel);
                 UpdateSendButtonDom(ctrl);
             }
         }
@@ -881,7 +889,7 @@ public sealed partial class MeetingSummary : Component
         {
             if (token.IsCancellationRequested || !IsMounted) return;
             SetSendState(ctrl, key, MeetingSummarySendState.Failed, null, EffectiveMotionLevel);
-            Announce(Labels.AnnounceFailed(ctrl.Engine.Target.Name));
+            Announce(EffectiveLabels.AnnounceFailed(ctrl.Engine.Target.Name));
         }
     }
 
@@ -893,7 +901,7 @@ public sealed partial class MeetingSummary : Component
         ArcMotionLevel level)
     {
         _sendStates[key] = (state, result);
-        ctrl.Engine.SetState(state, result, Labels, level);
+        ctrl.Engine.SetState(state, result, EffectiveLabels, level);
         UpdateSendButtonDom(ctrl);
         EnsureAnimLoop();
     }
@@ -1017,7 +1025,7 @@ public sealed partial class MeetingSummary : Component
 
         if (_errorMessageRef.Current is { } errEl)
         {
-            errEl.SetAttributeOverride("data-error", ErrorText ?? _ownError ?? Labels.ErrorFallback);
+            errEl.SetAttributeOverride("data-error", ErrorText ?? _ownError ?? EffectiveLabels.ErrorFallback);
         }
 
         if (_regenBtnRef.Current is { } regenEl)
@@ -1079,8 +1087,8 @@ public sealed partial class MeetingSummary : Component
     {
         var data = EffectiveMeeting;
         Announce(data.IsEmpty
-            ? Labels.AnnounceEmpty
-            : Labels.AnnounceReady(data.Summary.Count, data.Decisions.Count, data.ActionItems.Count));
+            ? EffectiveLabels.AnnounceEmpty
+            : EffectiveLabels.AnnounceReady(data.Summary.Count, data.Decisions.Count, data.ActionItems.Count));
     }
 
     private void Announce(string message)
@@ -1296,9 +1304,10 @@ public sealed partial class MeetingSummary : Component
     {
         _ = _structuralRevision.Value;
         BuildCount++;
+        _ = _labelsOverride is null ? MeetingSummaryLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         var data = EffectiveMeeting;
-        var labels = Labels;
+        var labels = EffectiveLabels;
         var status = EffectiveStatus;
         bool isEmpty = status == MeetingSummaryStatus.Ready && data.IsEmpty;
         var targets = EffectiveSendTargets;

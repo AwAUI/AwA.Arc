@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,53 @@ public sealed class GhostTextLabels
 {
     /// <summary>The English defaults.</summary>
     public static GhostTextLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static GhostTextLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static GhostTextLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static GhostTextLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new GhostTextLabels
+        {
+            DefaultModelName = ArcLocalization.Text(localization, "arc.GhostText.DefaultModelName", d.DefaultModelName),
+            Thinking = ArcLocalization.Text(localization, "arc.GhostText.Thinking", d.Thinking),
+            ToAccept = ArcLocalization.Text(localization, "arc.GhostText.ToAccept", d.ToAccept),
+            TapToAccept = ArcLocalization.Text(localization, "arc.GhostText.TapToAccept", d.TapToAccept),
+            Accepted = ArcLocalization.Text(localization, "arc.GhostText.Accepted", d.Accepted),
+            NoSuggestion = ArcLocalization.Text(localization, "arc.GhostText.NoSuggestion", d.NoSuggestion),
+            Retry = ArcLocalization.Text(localization, "arc.GhostText.Retry", d.Retry),
+            TabKey = ArcLocalization.Text(localization, "arc.GhostText.TabKey", d.TabKey),
+            EscapeKey = ArcLocalization.Text(localization, "arc.GhostText.EscapeKey", d.EscapeKey),
+            MacWordModifier = ArcLocalization.Text(localization, "arc.GhostText.MacWordModifier", d.MacWordModifier),
+            WordModifier = ArcLocalization.Text(localization, "arc.GhostText.WordModifier", d.WordModifier),
+            WordHint = ArcLocalization.Text(localization, "arc.GhostText.WordHint", d.WordHint),
+            DismissHint = ArcLocalization.Text(localization, "arc.GhostText.DismissHint", d.DismissHint),
+            NextKey = ArcLocalization.Text(localization, "arc.GhostText.NextKey", d.NextKey),
+            NextHint = ArcLocalization.Text(localization, "arc.GhostText.NextHint", d.NextHint),
+            AcceptSuggestion = ArcLocalization.Text(localization, "arc.GhostText.AcceptSuggestion", d.AcceptSuggestion),
+            RetrySuggestion = ArcLocalization.Text(localization, "arc.GhostText.RetrySuggestion", d.RetrySuggestion),
+            ModelChip = model => ArcLocalization.Text(localization, "arc.GhostText.ModelChip", "Suggestions by {0}", model),
+            KeysDescription = ArcLocalization.Text(localization, "arc.GhostText.KeysDescription", d.KeysDescription),
+            SuggestionAnnouncement = suggestion => ArcLocalization.Text(localization, "arc.GhostText.SuggestionAnnouncement", "Suggestion: {0}. Press Tab to accept.", suggestion),
+            AcceptedAnnouncement = ArcLocalization.Text(localization, "arc.GhostText.AcceptedAnnouncement", d.AcceptedAnnouncement),
+            DismissedAnnouncement = ArcLocalization.Text(localization, "arc.GhostText.DismissedAnnouncement", d.DismissedAnnouncement),
+            ErrorAnnouncement = ArcLocalization.Text(localization, "arc.GhostText.ErrorAnnouncement", d.ErrorAnnouncement),
+        };
+    }
 
     /// <summary>The model name the idle chip shows when no model name is set.</summary>
     public string DefaultModelName { get; init; } = "Autocomplete";

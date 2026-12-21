@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,127 @@ public sealed class ModelCardLabels
 {
     /// <summary>The English defaults.</summary>
     public static ModelCardLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ModelCardLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ModelCardLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ModelCardLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ModelCardLabels
+        {
+            NoModel = ArcLocalization.Text(localization, "arc.ModelCard.NoModel", d.NoModel),
+            Details = ArcLocalization.Text(localization, "arc.ModelCard.Details", d.Details),
+            Compare = ArcLocalization.Text(localization, "arc.ModelCard.Compare", d.Compare),
+            Text = ArcLocalization.Text(localization, "arc.ModelCard.Text", d.Text),
+            Image = ArcLocalization.Text(localization, "arc.ModelCard.Image", d.Image),
+            Pdf = ArcLocalization.Text(localization, "arc.ModelCard.Pdf", d.Pdf),
+            Audio = ArcLocalization.Text(localization, "arc.ModelCard.Audio", d.Audio),
+            Video = ArcLocalization.Text(localization, "arc.ModelCard.Video", d.Video),
+            Tools = ArcLocalization.Text(localization, "arc.ModelCard.Tools", d.Tools),
+            Reasoning = ArcLocalization.Text(localization, "arc.ModelCard.Reasoning", d.Reasoning),
+            Supported = ArcLocalization.Text(localization, "arc.ModelCard.Supported", d.Supported),
+            NotSupported = ArcLocalization.Text(localization, "arc.ModelCard.NotSupported", d.NotSupported),
+            ContextWindow = ArcLocalization.Text(localization, "arc.ModelCard.ContextWindow", d.ContextWindow),
+            MaxOutput = ArcLocalization.Text(localization, "arc.ModelCard.MaxOutput", d.MaxOutput),
+            KnowledgeCutoff = ArcLocalization.Text(localization, "arc.ModelCard.KnowledgeCutoff", d.KnowledgeCutoff),
+            Pages = ArcLocalization.Text(localization, "arc.ModelCard.Pages", d.Pages),
+            PricesHeading = ArcLocalization.Text(localization, "arc.ModelCard.PricesHeading", d.PricesHeading),
+            Input = ArcLocalization.Text(localization, "arc.ModelCard.Input", d.Input),
+            Output = ArcLocalization.Text(localization, "arc.ModelCard.Output", d.Output),
+            CachedInput = ArcLocalization.Text(localization, "arc.ModelCard.CachedInput", d.CachedInput),
+            EstimateHeading = ArcLocalization.Text(localization, "arc.ModelCard.EstimateHeading", d.EstimateHeading),
+            MonthlyVolume = ArcLocalization.Text(localization, "arc.ModelCard.MonthlyVolume", d.MonthlyVolume),
+            InputMix = share =>
+            {
+                double clamped = Math.Clamp(double.IsFinite(share) ? share : 0.75, 0.0, 1.0);
+                double inputPct = Math.Round(clamped * 100.0);
+                double outputPct = 100.0 - inputPct;
+                return ArcLocalization.Text(
+                    localization, "arc.ModelCard.InputMix",
+                    "Billed as {0:0}% input, {1:0}% output", inputPct, outputPct);
+            },
+            EstimateName = (cost, volume) => ArcLocalization.Text(
+                localization, "arc.ModelCard.EstimateName",
+                "Estimated {0} a month at {1} tokens", cost, volume),
+            PerMonth = ArcLocalization.Text(localization, "arc.ModelCard.PerMonth", d.PerMonth),
+            BenchmarksHeading = ArcLocalization.Text(localization, "arc.ModelCard.BenchmarksHeading", d.BenchmarksHeading),
+            BenchmarkSwitcher = ArcLocalization.Text(localization, "arc.ModelCard.BenchmarkSwitcher", d.BenchmarkSwitcher),
+            SampleScores = ArcLocalization.Text(localization, "arc.ModelCard.SampleScores", d.SampleScores),
+            NotListed = ArcLocalization.Text(localization, "arc.ModelCard.NotListed", d.NotListed),
+            None = ArcLocalization.Text(localization, "arc.ModelCard.None", d.None),
+            Rank = (rank, count) =>
+            {
+                var (key, template) = OrdinalFormat(rank);
+                string ordinal = ArcLocalization.Text(localization, key, template, rank);
+                return ArcLocalization.Text(localization, "arc.ModelCard.Rank", "{0} of {1}", ordinal, count);
+            },
+            Leads = (margin, name) => ArcLocalization.Text(
+                localization, "arc.ModelCard.Leads", "leads {1} by {0}", margin, name),
+            Behind = (margin, name) => ArcLocalization.Text(
+                localization, "arc.ModelCard.Behind", "{0} behind {1}", margin, name),
+            Readout = (name, score, rank, gap) => gap.Length > 0
+                ? ArcLocalization.Text(localization, "arc.ModelCard.Readout", "{0}: {1}, {2}, {3}", name, score, rank, gap)
+                : ArcLocalization.Text(localization, "arc.ModelCard.ReadoutNoGap", "{0}: {1}, {2}", name, score, rank),
+            NoScore = name => ArcLocalization.Text(
+                localization, "arc.ModelCard.NoScore", "{0} has no score on this benchmark", name),
+            CompareWith = ArcLocalization.Text(localization, "arc.ModelCard.CompareWith", d.CompareWith),
+            InputPrice = ArcLocalization.Text(localization, "arc.ModelCard.InputPrice", d.InputPrice),
+            OutputPrice = ArcLocalization.Text(localization, "arc.ModelCard.OutputPrice", d.OutputPrice),
+            CachedPrice = ArcLocalization.Text(localization, "arc.ModelCard.CachedPrice", d.CachedPrice),
+            CostAt = volume => ArcLocalization.Text(localization, "arc.ModelCard.CostAt", "Cost at {0}/mo", volume),
+            Better = ArcLocalization.Text(localization, "arc.ModelCard.Better", d.Better),
+            Tally = (name, wins, rows) => ArcLocalization.Text(
+                localization, "arc.ModelCard.Tally", "{0} leads on {1} of {2}", name, wins, rows),
+            Tied = (wins, rows) => ArcLocalization.Text(
+                localization, "arc.ModelCard.Tied", "Tied, {0} each of {1}", wins, rows),
+            SampleFootnote = ArcLocalization.Text(localization, "arc.ModelCard.SampleFootnote", d.SampleFootnote),
+            CopyId = ArcLocalization.Text(localization, "arc.ModelCard.CopyId", d.CopyId),
+            Copied = ArcLocalization.Text(localization, "arc.ModelCard.Copied", d.Copied),
+            UseModel = ArcLocalization.Text(localization, "arc.ModelCard.UseModel", d.UseModel),
+            Selected = ArcLocalization.Text(localization, "arc.ModelCard.Selected", d.Selected),
+            Retry = ArcLocalization.Text(localization, "arc.ModelCard.Retry", d.Retry),
+            Loading = ArcLocalization.Text(localization, "arc.ModelCard.Loading", d.Loading),
+            Comparing = (model, rival) => ArcLocalization.Text(
+                localization, "arc.ModelCard.Comparing", "Comparing {0} with {1}", model, rival),
+            ShowingDetails = model => ArcLocalization.Text(
+                localization, "arc.ModelCard.ShowingDetails", "Showing details for {0}", model),
+            ShowingBenchmark = benchmark => ArcLocalization.Text(
+                localization, "arc.ModelCard.ShowingBenchmark", "Showing {0}", benchmark),
+        };
+    }
+
+    private static (string Key, string Template) OrdinalFormat(int n)
+    {
+        int tens = Math.Abs(n) % 100;
+        string suffix = tens is >= 11 and <= 13 ? "th" : (Math.Abs(n) % 10) switch
+        {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        };
+        return suffix switch
+        {
+            "st" => ("arc.ModelCard.OrdinalSt", "{0}st"),
+            "nd" => ("arc.ModelCard.OrdinalNd", "{0}nd"),
+            "rd" => ("arc.ModelCard.OrdinalRd", "{0}rd"),
+            _ => ("arc.ModelCard.OrdinalTh", "{0}th"),
+        };
+    }
 
     /// <summary>The name the header shows while the card has no model.</summary>
     public string NoModel { get; init; } = "No model selected";

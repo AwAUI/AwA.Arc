@@ -114,7 +114,7 @@ public sealed partial class AiTranslate : Component
     private bool? _autoPlay;
     private AiTranslateSimulation? _simulation;
     private bool? _isSimulated;
-    private AiTranslateLabels _labels = AiTranslateLabels.Default;
+    private AiTranslateLabels? _labels;
     private ArcMotionLevel? _motionLevelOverride;
     private double _narrowWidth = AiTranslateToken.NarrowBreakpoint;
     private double _compactWidth = AiTranslateToken.CompactBreakpoint;
@@ -313,15 +313,19 @@ public sealed partial class AiTranslate : Component
     }
 
     /// <summary>Localized labels for all UI text and screen-reader announcements.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public AiTranslateLabels Labels
     {
-        get => _labels;
+        get => _labels ?? AiTranslateLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            _labels = value ?? AiTranslateLabels.Default;
+            _labels = value;
             if (IsMounted) RefreshImperative(animate: false);
         }
     }
+
+    private AiTranslateLabels EffectiveLabels =>
+        _labels ?? AiTranslateLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override for demos and deterministic tests.</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -473,18 +477,18 @@ public sealed partial class AiTranslate : Component
     {
         get
         {
-            string name = _labels.LanguageName(_source);
+            string name = EffectiveLabels.LanguageName(_source);
             if (_compact) return name;
-            return GivenSourceLanguage is null ? _labels.Detected(name) : _labels.WrittenIn(name);
+            return GivenSourceLanguage is null ? EffectiveLabels.Detected(name) : EffectiveLabels.WrittenIn(name);
         }
     }
 
     internal string StatusText => _state switch
     {
-        AiTranslateState.Translating when _run is { } run => _labels.TranslatingTo(_labels.LanguageName(run.To)),
-        AiTranslateState.Failed => _labels.Failed,
-        AiTranslateState.Translated => _labels.TranslatedFrom(_labels.LanguageName(_source)),
-        _ => _hasTranslated ? _labels.ShowingOriginal : EffectiveModelName,
+        AiTranslateState.Translating when _run is { } run => EffectiveLabels.TranslatingTo(EffectiveLabels.LanguageName(run.To)),
+        AiTranslateState.Failed => EffectiveLabels.Failed,
+        AiTranslateState.Translated => EffectiveLabels.TranslatedFrom(EffectiveLabels.LanguageName(_source)),
+        _ => _hasTranslated ? EffectiveLabels.ShowingOriginal : EffectiveModelName,
     };
 
     internal string Announcement
@@ -497,7 +501,7 @@ public sealed partial class AiTranslate : Component
                 text += ". " + failure.Message;
             }
             return EffectiveSimulated && (_hasTranslated || _state != AiTranslateState.Original)
-                ? text + ". " + _labels.Simulated
+                ? text + ". " + EffectiveLabels.Simulated
                 : text;
         }
     }
@@ -708,7 +712,7 @@ public sealed partial class AiTranslate : Component
                     Finish(run);
                     return;
                 }
-                Fail(run, _labels.Missing(_labels.LanguageName(target)), null);
+                Fail(run, EffectiveLabels.Missing(EffectiveLabels.LanguageName(target)), null);
                 return;
             }
             run.Delay = EffectiveMotion == ArcMotionLevel.Off ? 0.0 : AiTranslateToken.SimulatedLatency;
@@ -721,7 +725,7 @@ public sealed partial class AiTranslate : Component
                     Finish(run);
                     return;
                 }
-                Fail(run, _labels.Missing(_labels.LanguageName(target)), null);
+                Fail(run, EffectiveLabels.Missing(EffectiveLabels.LanguageName(target)), null);
                 return;
             }
         }
@@ -922,7 +926,7 @@ public sealed partial class AiTranslate : Component
                     }
                     else
                     {
-                        Fail(run, _labels.Missing(_labels.LanguageName(run.To)), null);
+                        Fail(run, EffectiveLabels.Missing(EffectiveLabels.LanguageName(run.To)), null);
                     }
                 }
             }
@@ -1002,7 +1006,7 @@ public sealed partial class AiTranslate : Component
             MarkSurfaceDirty(_copySurfaceRef);
             if (_copyBtnRef.Current is { } copyBtn)
             {
-                copyBtn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? _labels.Copied : _labels.Copy);
+                copyBtn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? EffectiveLabels.Copied : EffectiveLabels.Copy);
             }
         }
     }
@@ -1123,7 +1127,7 @@ public sealed partial class AiTranslate : Component
         {
             root.SetAttributeOverride("data-state", _state.ToString().ToLowerInvariant());
             root.SetAttributeOverride("data-lang", AiTranslateText.Code(onScreen));
-            root.SetAttributeOverride("aria-label", _labels.Region(EffectiveAuthor?.Name));
+            root.SetAttributeOverride("aria-label", EffectiveLabels.Region(EffectiveAuthor?.Name));
         }
 
         // Source chip
@@ -1165,7 +1169,7 @@ public sealed partial class AiTranslate : Component
         // Original <-> Translation toggle
         bool showsTranslation = _run is not null || _shown != _source;
         bool toggleEnabled = showsTranslation || _lastTranslated is not null;
-        string toggleLabel = showsTranslation || _lastTranslated is null ? _labels.ShowOriginal : _labels.ShowTranslation;
+        string toggleLabel = showsTranslation || _lastTranslated is null ? EffectiveLabels.ShowOriginal : EffectiveLabels.ShowTranslation;
         bool togglePressed = !showsTranslation && _lastTranslated is not null;
 
         _toggleSlotEngine.Show(toggleLabel, AiTranslateSlotGlyph.Eye, AiTranslateSlotTone.Secondary, pulse: false, motion, animate);
@@ -1187,7 +1191,7 @@ public sealed partial class AiTranslate : Component
         // Copy button
         if (_copyBtnRef.Current is { } copyBtn)
         {
-            copyBtn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? _labels.Copied : _labels.Copy);
+            copyBtn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? EffectiveLabels.Copied : EffectiveLabels.Copy);
             copyBtn.SetStyleOverride("opacity", hasText ? "1" : "0.45");
             copyBtn.SetStyleOverride("pointer-events", hasText ? "auto" : "none");
         }
@@ -1309,6 +1313,7 @@ public sealed partial class AiTranslate : Component
     protected override Node Build()
     {
         BuildCount++;
+        _ = _labels is null ? AiTranslateLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var langs = EffectiveLanguages;
@@ -1410,8 +1415,8 @@ public sealed partial class AiTranslate : Component
             var lang = langs[i];
             bool active = lang == onScreen;
             string label = lang == _source
-                ? _labels.NativeName(lang)
-                : _labels.NativeName(lang);
+                ? EffectiveLabels.NativeName(lang)
+                : EffectiveLabels.NativeName(lang);
             var btn = new UIButton(label)
             {
                 Key = lang.ToString(),
@@ -1434,7 +1439,7 @@ public sealed partial class AiTranslate : Component
         };
         pillStrip.Attributes["data-slot"] = "arc-ai-translate-langs";
         pillStrip.Attributes["role"] = "group";
-        pillStrip.Attributes["aria-label"] = _labels.TranslateTo;
+        pillStrip.Attributes["aria-label"] = EffectiveLabels.TranslateTo;
 
         // 4. Footer: Toggle (Show original / Show translation), Retry, Copy -> Check, Status slot
         var toggleSurface = new DrawingSurface(_paintToggle)
@@ -1463,7 +1468,7 @@ public sealed partial class AiTranslate : Component
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 text-secondary"),
-                new UIText(_labels.Retry) { Class = "text-[13px] font-medium" },
+                new UIText(EffectiveLabels.Retry) { Class = "text-[13px] font-medium" },
             ],
         };
         retryBtn.Attributes["type"] = "button";
@@ -1486,7 +1491,7 @@ public sealed partial class AiTranslate : Component
         };
         copyBtn.Attributes["type"] = "button";
         copyBtn.Attributes["data-slot"] = "arc-ai-translate-copy";
-        copyBtn.Attributes["aria-label"] = _labels.Copy;
+        copyBtn.Attributes["aria-label"] = EffectiveLabels.Copy;
 
         var actionsRow = new Div
         {

@@ -108,7 +108,7 @@ public sealed partial class ProviderStatus : Component
     private ProviderStatusSimulation? _simulation;
     private bool _simulationExplicit;
     private ProviderStatusSimulation? _defaultSimulation;
-    private ProviderStatusLabels _labels = ProviderStatusLabels.Default;
+    private ProviderStatusLabels? _labels;
     private int _historyDays = ProviderStatusFormat.WindowDays;
     private bool _autoPlay = true;
     private ArcMotionLevel? _motionLevelOverride;
@@ -347,14 +347,14 @@ public sealed partial class ProviderStatus : Component
     }
 
     /// <summary>All localized/customizable strings and formatters.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ProviderStatusLabels Labels
     {
-        get => _labels;
+        get => _labels ?? ProviderStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            var next = value ?? ProviderStatusLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted)
             {
                 SyncAll(instant: false);
@@ -765,6 +765,7 @@ public sealed partial class ProviderStatus : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? ProviderStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         if (!_initialSynced)
         {
@@ -1105,7 +1106,8 @@ public sealed partial class ProviderStatus : Component
 
     // ------------------------------------------------------------------ Data & visual synchronization (zero unnecessary DOM rebuilds)
 
-    private ProviderStatusLabels EffectiveLabels => _labels ?? ProviderStatusLabels.Default;
+    private ProviderStatusLabels EffectiveLabels =>
+        _labels ?? ProviderStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
 
     private bool ShouldShowIncidentLink(ProviderStatusIncident? incident)

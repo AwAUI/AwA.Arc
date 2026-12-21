@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,130 @@ public sealed class ProviderKeysLabels
 {
     /// <summary>The English defaults.</summary>
     public static ProviderKeysLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ProviderKeysLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ProviderKeysLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ProviderKeysLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ProviderKeysLabels
+        {
+            Connected = ArcLocalization.Text(localization, "arc.ProviderKeys.Connected", d.Connected),
+            Invalid = ArcLocalization.Text(localization, "arc.ProviderKeys.Invalid", d.Invalid),
+            NotSet = ArcLocalization.Text(localization, "arc.ProviderKeys.NotSet", d.NotSet),
+            Testing = ArcLocalization.Text(localization, "arc.ProviderKeys.Testing", d.Testing),
+            NoKey = ArcLocalization.Text(localization, "arc.ProviderKeys.NoKey", d.NoKey),
+            KeyRemoved = ArcLocalization.Text(localization, "arc.ProviderKeys.KeyRemoved", d.KeyRemoved),
+            NeverUsed = ArcLocalization.Text(localization, "arc.ProviderKeys.NeverUsed", d.NeverUsed),
+            LastUsed = age => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.LastUsed", "Used {0}", LocalizedAgo(localization, age)),
+            Rejected = ArcLocalization.Text(localization, "arc.ProviderKeys.Rejected", d.Rejected),
+            AddKey = ArcLocalization.Text(localization, "arc.ProviderKeys.AddKey", d.AddKey),
+            Undo = ArcLocalization.Text(localization, "arc.ProviderKeys.Undo", d.Undo),
+            Cancel = ArcLocalization.Text(localization, "arc.ProviderKeys.Cancel", d.Cancel),
+            Save = ArcLocalization.Text(localization, "arc.ProviderKeys.Save", d.Save),
+            InputLabel = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.InputLabel", "{0} API key", provider),
+            FormHint = (provider, prefix) => prefix.Length > 0
+                ? ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.FormHintWithPrefix",
+                    "Paste a {0} key. It starts with {1}", provider, prefix)
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.FormHint", "Paste a {0} key.", provider),
+            WrongPrefix = (provider, prefix) => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.WrongPrefix", "{0} keys start with {1}", provider, prefix),
+            BadCharacters = ArcLocalization.Text(localization, "arc.ProviderKeys.BadCharacters", d.BadCharacters),
+            TooShort = ArcLocalization.Text(localization, "arc.ProviderKeys.TooShort", d.TooShort),
+            LooksRight = ArcLocalization.Text(localization, "arc.ProviderKeys.LooksRight", d.LooksRight),
+            TestingConnection = ArcLocalization.Text(localization, "arc.ProviderKeys.TestingConnection", d.TestingConnection),
+            ConnectedDetail = detail => string.IsNullOrEmpty(detail)
+                ? ArcLocalization.Text(localization, "arc.ProviderKeys.Connected", d.Connected)
+                : ArcLocalization.Text(localization, "arc.ProviderKeys.ConnectedDetail", "Connected · {0}", detail),
+            RejectedDetail = error => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RejectedDetail", "Rejected: {0}", error),
+            UnknownError = ArcLocalization.Text(localization, "arc.ProviderKeys.UnknownError", d.UnknownError),
+            NoKeyTest = ArcLocalization.Text(localization, "arc.ProviderKeys.NoKeyTest", d.NoKeyTest),
+            RevealName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RevealName", "Reveal the {0} key", provider),
+            CopyName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.CopyName", "Copy the {0} key", provider),
+            RotateName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RotateName", "Rotate the {0} key", provider),
+            RemoveName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RemoveName", "Remove the {0} key", provider),
+            AddName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.AddName", "Add a {0} key", provider),
+            UndoName = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.UndoName", "Undo removing the {0} key", provider),
+            RetestName = (provider, status, error) => string.IsNullOrEmpty(error)
+                ? ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.RetestName", "{0} key: {1}. Test again", provider, status)
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.RetestNameWithError", "{0} key: {1}, {2}. Test again",
+                    provider, status, error),
+            ValueHidden = ArcLocalization.Text(localization, "arc.ProviderKeys.ValueHidden", d.ValueHidden),
+            RevealedAnnouncement = (provider, seconds) => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RevealedAnnouncement",
+                "{0} key shown for {1} seconds", provider, seconds),
+            HiddenAnnouncement = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.HiddenAnnouncement", "{0} key hidden", provider),
+            CopiedAnnouncement = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.CopiedAnnouncement", "{0} key copied", provider),
+            PassedAnnouncement = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.PassedAnnouncement", "{0} key connected", provider),
+            FailedAnnouncement = (provider, error) => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.FailedAnnouncement", "{0} key rejected: {1}", provider, error),
+            SavedAnnouncement = (provider, mode) => mode == ProviderKeySaveMode.Add
+                ? ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.SavedAnnouncementAdd",
+                    "{0} key added and connected", provider)
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderKeys.SavedAnnouncementRotate",
+                    "{0} key rotated and connected", provider),
+            RemovedAnnouncement = (provider, seconds) => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RemovedAnnouncement",
+                "{0} key removed. Undo is available for {1} seconds", provider, seconds),
+            RestoredAnnouncement = provider => ArcLocalization.Text(
+                localization, "arc.ProviderKeys.RestoredAnnouncement", "{0} key restored", provider),
+            Simulated = ArcLocalization.Text(localization, "arc.ProviderKeys.Simulated", d.Simulated),
+        };
+    }
+
+    private static string LocalizedAgo(LocalizationManager localization, TimeSpan age)
+    {
+        if (age < TimeSpan.FromMinutes(1))
+        {
+            return ArcLocalization.Text(localization, "arc.ProviderKeys.AgoJustNow", "just now");
+        }
+        if (age < TimeSpan.FromHours(1))
+        {
+            return ArcLocalization.Text(
+                localization, "arc.ProviderKeys.AgoMinutes", "{0} min ago", (int)age.TotalMinutes);
+        }
+        if (age < TimeSpan.FromDays(1))
+        {
+            return ArcLocalization.Text(
+                localization, "arc.ProviderKeys.AgoHours", "{0} h ago", (int)age.TotalHours);
+        }
+        int days = (int)age.TotalDays;
+        return days == 1
+            ? ArcLocalization.Text(localization, "arc.ProviderKeys.AgoYesterday", "yesterday")
+            : ArcLocalization.Text(localization, "arc.ProviderKeys.AgoDays", "{0} days ago", days);
+    }
 
     /// <summary>The status of a key that passed its last test.</summary>
     public string Connected { get; init; } = "Connected";

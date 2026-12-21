@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special.Ai;
@@ -180,6 +181,104 @@ public sealed class ContextWindowItemsChangedEventArgs : EventArgs
 public sealed class ContextWindowLabels
 {
     public static readonly ContextWindowLabels Default = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ContextWindowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ContextWindowLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ContextWindowLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ContextWindowLabels
+        {
+            Region = ArcLocalization.Text(localization, "arc.ContextWindow.Region", d.Region),
+            OfTokens = window => ArcLocalization.Text(localization, "arc.ContextWindow.OfTokens", "of {0} tokens", window),
+            Used = ArcLocalization.Text(localization, "arc.ContextWindow.Used", d.Used),
+            FreeTokens = free => ArcLocalization.Text(localization, "arc.ContextWindow.FreeTokens", "{0} free", free),
+            CellSize = perCell => ArcLocalization.Text(localization, "arc.ContextWindow.CellSize", "Each cell is {0} tokens", perCell),
+            CompactsAt = percent => ArcLocalization.Text(localization, "arc.ContextWindow.CompactsAt", "Compacts at {0}%", percent),
+            SystemPrompt = ArcLocalization.Text(localization, "arc.ContextWindow.SystemPrompt", d.SystemPrompt),
+            Tools = ArcLocalization.Text(localization, "arc.ContextWindow.Tools", d.Tools),
+            Files = ArcLocalization.Text(localization, "arc.ContextWindow.Files", d.Files),
+            Summary = ArcLocalization.Text(localization, "arc.ContextWindow.Summary", d.Summary),
+            Messages = ArcLocalization.Text(localization, "arc.ContextWindow.Messages", d.Messages),
+            Free = ArcLocalization.Text(localization, "arc.ContextWindow.Free", d.Free),
+            Reserve = ArcLocalization.Text(localization, "arc.ContextWindow.Reserve", d.Reserve),
+            NoSummary = ArcLocalization.Text(localization, "arc.ContextWindow.NoSummary", d.NoSummary),
+            SummaryItem = ArcLocalization.Text(localization, "arc.ContextWindow.SummaryItem", d.SummaryItem),
+            Legend = ArcLocalization.Text(localization, "arc.ContextWindow.Legend", d.Legend),
+            LegendRow = (name, tokens, percent) => percent.Length == 0
+                ? ArcLocalization.Text(localization, "arc.ContextWindow.LegendRow", "{0}, {1}", name, tokens)
+                : ArcLocalization.Text(localization, "arc.ContextWindow.LegendRowWithPercent", "{0}, {1}, {2}", name, tokens, percent),
+            Send = ArcLocalization.Text(localization, "arc.ContextWindow.Send", d.Send),
+            Attach = ArcLocalization.Text(localization, "arc.ContextWindow.Attach", d.Attach),
+            Compact = ArcLocalization.Text(localization, "arc.ContextWindow.Compact", d.Compact),
+            Trim = ArcLocalization.Text(localization, "arc.ContextWindow.Trim", d.Trim),
+            Clear = ArcLocalization.Text(localization, "arc.ContextWindow.Clear", d.Clear),
+            ModelPill = (name, window) => ArcLocalization.Text(localization, "arc.ContextWindow.ModelPill",
+                "Model {0}, {1} window. Change model", name, window),
+            ModelOption = (name, window) => ArcLocalization.Text(localization, "arc.ContextWindow.ModelOption",
+                "{0}, {1} window", name, window),
+            ModelMenu = ArcLocalization.Text(localization, "arc.ContextWindow.ModelMenu", d.ModelMenu),
+            GridPart = (name, tokens) => ArcLocalization.Text(localization, "arc.ContextWindow.GridPart",
+                "{0} {1}", name, tokens),
+            GridDescription = (model, used, window, parts, threshold) => model.Length == 0
+                ? ArcLocalization.Text(localization, "arc.ContextWindow.GridDescription",
+                    "Context window: {0} of {1} tokens used. {2}. Compacts at {3}%.", used, window, parts, threshold)
+                : ArcLocalization.Text(localization, "arc.ContextWindow.GridDescriptionWithModel",
+                    "{0} context window: {1} of {2} tokens used. {3}. Compacts at {4}%.", model, used, window, parts, threshold),
+            Idle = percent => ArcLocalization.Text(localization, "arc.ContextWindow.Idle", "Auto-compacts at {0}%", percent),
+            Sent = (message, tokens) => ArcLocalization.Text(localization, "arc.ContextWindow.Sent",
+                "Added “{0}” (+{1})", message, tokens),
+            Attached = (file, tokens) => ArcLocalization.Text(localization, "arc.ContextWindow.Attached",
+                "Attached {0} (+{1})", file, tokens),
+            Added = (label, tokens) => ArcLocalization.Text(localization, "arc.ContextWindow.Added",
+                "Added {0} (+{1})", label, tokens),
+            NearThreshold = percent => ArcLocalization.Text(localization, "arc.ContextWindow.NearThreshold",
+                " · compacts at {0}%", percent),
+            PastThreshold = percent => ArcLocalization.Text(localization, "arc.ContextWindow.PastThreshold",
+                " · past {0}%", percent),
+            Folding = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ContextWindow.FoldingOne", "Folding 1 earlier message…")
+                : ArcLocalization.Text(localization, "arc.ContextWindow.Folding", "Folding {0} earlier messages…", count),
+            FoldingPastThreshold = (percent, count) => count == 1
+                ? ArcLocalization.Text(localization, "arc.ContextWindow.FoldingPastThresholdOne",
+                    "Past {0}%: folding 1 earlier message…", percent)
+                : ArcLocalization.Text(localization, "arc.ContextWindow.FoldingPastThreshold",
+                    "Past {0}%: folding {1} earlier messages…", percent, count),
+            FoldingForModel = (model, count) => count == 1
+                ? ArcLocalization.Text(localization, "arc.ContextWindow.FoldingForModelOne",
+                    "Too full for {0}: folding 1 earlier message…", model)
+                : ArcLocalization.Text(localization, "arc.ContextWindow.FoldingForModel",
+                    "Too full for {0}: folding {1} earlier messages…", model, count),
+            Folded = (folded, summary) => ArcLocalization.Text(localization, "arc.ContextWindow.Folded",
+                "Folded {0} into a {1} summary", folded, summary),
+            StillOver = (folded, percent) => ArcLocalization.Text(localization, "arc.ContextWindow.StillOver",
+                "Folded {0}; still over {1}%. Remove files to make room", folded, percent),
+            NothingToFold = ArcLocalization.Text(localization, "arc.ContextWindow.NothingToFold", d.NothingToFold),
+            Switched = (model, window) => ArcLocalization.Text(localization, "arc.ContextWindow.Switched",
+                "Now on {0} ({1} window)", model, window),
+            OverModel = (used, percent, model) => ArcLocalization.Text(localization, "arc.ContextWindow.OverModel",
+                "{0} is over {1}% of {2}", used, percent, model),
+            Trimmed = (label, tokens) => ArcLocalization.Text(localization, "arc.ContextWindow.Trimmed",
+                "Trimmed “{0}” (−{1})", label, tokens),
+            Cleared = tokens => ArcLocalization.Text(localization, "arc.ContextWindow.Cleared",
+                "Cleared {0} of conversation context", tokens),
+            NothingToClear = ArcLocalization.Text(localization, "arc.ContextWindow.NothingToClear", d.NothingToClear),
+        };
+    }
 
     public string Region { get; init; } = "Context window";
     public Func<string, string> OfTokens { get; init; } = static window => $"of {window} tokens";

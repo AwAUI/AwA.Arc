@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,89 @@ public sealed class ToneTunerLabels
 {
     /// <summary>The English defaults.</summary>
     public static ToneTunerLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ToneTunerLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ToneTunerLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ToneTunerLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ToneTunerLabels
+        {
+            Voice = ArcLocalization.Text(localization, "arc.ToneTuner.Voice", d.Voice),
+            Formality = ArcLocalization.Text(localization, "arc.ToneTuner.Formality", d.Formality),
+            Detail = ArcLocalization.Text(localization, "arc.ToneTuner.Detail", d.Detail),
+            FormalityLevels = new[]
+            {
+                ArcLocalization.Text(localization, "arc.ToneTuner.FormalityLevelCasual", "Casual"),
+                ArcLocalization.Text(localization, "arc.ToneTuner.FormalityLevelBalanced", "Balanced"),
+                ArcLocalization.Text(localization, "arc.ToneTuner.FormalityLevelFormal", "Formal"),
+            },
+            DetailLevels = new[]
+            {
+                ArcLocalization.Text(localization, "arc.ToneTuner.DetailLevelBrief", "Brief"),
+                ArcLocalization.Text(localization, "arc.ToneTuner.DetailLevelStandard", "Standard"),
+                ArcLocalization.Text(localization, "arc.ToneTuner.DetailLevelDetailed", "Detailed"),
+            },
+            VoiceName = voice => voice switch
+            {
+                ToneVoice.Friendly => ArcLocalization.Text(localization, "arc.ToneTuner.VoiceNameFriendly", "Friendly"),
+                ToneVoice.Confident => ArcLocalization.Text(localization, "arc.ToneTuner.VoiceNameConfident", "Confident"),
+                ToneVoice.Empathetic => ArcLocalization.Text(localization, "arc.ToneTuner.VoiceNameEmpathetic", "Empathetic"),
+                _ => ArcLocalization.Text(localization, "arc.ToneTuner.VoiceNameNeutral", "Neutral"),
+            },
+            Changes = ArcLocalization.Text(localization, "arc.ToneTuner.Changes", d.Changes),
+            Reset = ArcLocalization.Text(localization, "arc.ToneTuner.Reset", d.Reset),
+            Copy = ArcLocalization.Text(localization, "arc.ToneTuner.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.ToneTuner.Copied", d.Copied),
+            OriginalDraft = ArcLocalization.Text(localization, "arc.ToneTuner.OriginalDraft", d.OriginalDraft),
+            Rewriting = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.ToneTuner.RewritingNoModel", "Rewriting")
+                : ArcLocalization.Text(localization, "arc.ToneTuner.Rewriting", "Rewriting with {0}", model),
+            Rewritten = ArcLocalization.Text(localization, "arc.ToneTuner.Rewritten", d.Rewritten),
+            Failed = ArcLocalization.Text(localization, "arc.ToneTuner.Failed", d.Failed),
+            Retry = ArcLocalization.Text(localization, "arc.ToneTuner.Retry", d.Retry),
+            ChangedWords = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ToneTuner.ChangedWordsOne", "1 word changed")
+                : ArcLocalization.Text(localization, "arc.ToneTuner.ChangedWords", "{0} words changed", count),
+            Settings = (value, labels) =>
+            {
+                string f = value.F < labels.FormalityLevels.Count
+                    ? labels.FormalityLevels[value.F]
+                    : value.F.ToString(CultureInfo.InvariantCulture);
+                string detail = value.D < labels.DetailLevels.Count
+                    ? labels.DetailLevels[value.D]
+                    : value.D.ToString(CultureInfo.InvariantCulture);
+                string text = ArcLocalization.Text(localization, "arc.ToneTuner.SettingsPair", "{0} · {1}", f, detail);
+                return value.Voice == ToneVoice.Neutral
+                    ? text
+                    : ArcLocalization.Text(localization, "arc.ToneTuner.SettingsWithVoice", "{0} · {1}", text, labels.VoiceName(value.Voice));
+            },
+            Landed = (settings, simulated) => simulated
+                ? ArcLocalization.Text(localization, "arc.ToneTuner.LandedSimulated",
+                    "Rewritten: {0}. Sample rewrite, nothing was sent.", settings)
+                : ArcLocalization.Text(localization, "arc.ToneTuner.Landed", "Rewritten: {0}.", settings),
+            BackToOriginal = ArcLocalization.Text(localization, "arc.ToneTuner.BackToOriginal", d.BackToOriginal),
+            FailedAnnouncement = reason => string.IsNullOrWhiteSpace(reason)
+                ? ArcLocalization.Text(localization, "arc.ToneTuner.FailedAnnouncementNoReason",
+                    "Couldn't rewrite. Press Retry to try again.")
+                : ArcLocalization.Text(localization, "arc.ToneTuner.FailedAnnouncement",
+                    "Couldn't rewrite: {0} Press Retry to try again.", reason),
+        };
+    }
 
     /// <summary>The name of the voice chip group.</summary>
     public string Voice { get; init; } = "Voice";

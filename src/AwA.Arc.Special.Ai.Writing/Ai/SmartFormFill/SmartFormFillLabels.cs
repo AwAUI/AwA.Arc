@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,91 @@ public sealed class SmartFormFillLabels
 {
     /// <summary>The English defaults.</summary>
     public static SmartFormFillLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SmartFormFillLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static SmartFormFillLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static SmartFormFillLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SmartFormFillLabels
+        {
+            PasteHeading = ArcLocalization.Text(localization, "arc.SmartFormFill.PasteHeading", d.PasteHeading),
+            PastePlaceholder = ArcLocalization.Text(localization, "arc.SmartFormFill.PastePlaceholder", d.PastePlaceholder),
+            PastedText = ArcLocalization.Text(localization, "arc.SmartFormFill.PastedText", d.PastedText),
+            ReadBy = model => string.IsNullOrWhiteSpace(model)
+                ? string.Empty
+                : ArcLocalization.Text(localization, "arc.SmartFormFill.ReadBy", "Read by {0}", model),
+            TrySample = ArcLocalization.Text(localization, "arc.SmartFormFill.TrySample", d.TrySample),
+            TrySampleNamed = sample => ArcLocalization.Text(localization, "arc.SmartFormFill.TrySampleNamed", "Try sample: {0}", sample),
+            Fill = ArcLocalization.Text(localization, "arc.SmartFormFill.Fill", d.Fill),
+            Stop = ArcLocalization.Text(localization, "arc.SmartFormFill.Stop", d.Stop),
+            EditText = ArcLocalization.Text(localization, "arc.SmartFormFill.EditText", d.EditText),
+            Undo = ArcLocalization.Text(localization, "arc.SmartFormFill.Undo", d.Undo),
+            Reset = ArcLocalization.Text(localization, "arc.SmartFormFill.Reset", d.Reset),
+            Review = ArcLocalization.Text(localization, "arc.SmartFormFill.Review", d.Review),
+            Checked = ArcLocalization.Text(localization, "arc.SmartFormFill.Checked", d.Checked),
+            Edited = ArcLocalization.Text(localization, "arc.SmartFormFill.Edited", d.Edited),
+            Confidence = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.Confidence", "{0}%",
+                Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture)),
+            CheckField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.CheckField", "Mark {0} as checked", field),
+            ClearField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.ClearField", "Clear {0}", field),
+            ConfidenceDescription = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.ConfidenceDescription",
+                "Filled by AI, {0}% confident",
+                Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture)),
+            ReviewDescription = (confidence, note) =>
+            {
+                string pct = Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture);
+                return string.IsNullOrEmpty(note)
+                    ? ArcLocalization.Text(localization, "arc.SmartFormFill.ReviewDescriptionNoNote",
+                        "Needs review, {0}% confident", pct)
+                    : ArcLocalization.Text(localization, "arc.SmartFormFill.ReviewDescription",
+                        "Needs review, {0}% confident. {1}", pct, note);
+            },
+            ReviewNote = ArcLocalization.Text(localization, "arc.SmartFormFill.ReviewNote", d.ReviewNote),
+            Ready = ArcLocalization.Text(localization, "arc.SmartFormFill.Ready", d.Ready),
+            Reading = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.SmartFormFill.ReadingNoModel", "Reading")
+                : ArcLocalization.Text(localization, "arc.SmartFormFill.Reading", "Reading with {0}", model),
+            Filling = ArcLocalization.Text(localization, "arc.SmartFormFill.Filling", d.Filling),
+            Filled = (filled, review) =>
+            {
+                string head = filled == 1
+                    ? ArcLocalization.Text(localization, "arc.SmartFormFill.FilledOne", "Filled 1 field")
+                    : ArcLocalization.Text(localization, "arc.SmartFormFill.Filled", "Filled {0} fields", filled);
+                return review > 0
+                    ? ArcLocalization.Text(localization, "arc.SmartFormFill.FilledWithReview", "{0}, {1} to review", head, review)
+                    : head;
+            },
+            AllChecked = ArcLocalization.Text(localization, "arc.SmartFormFill.AllChecked", d.AllChecked),
+            CheckedField = (field, left) => ArcLocalization.Text(
+                localization, "arc.SmartFormFill.CheckedField", "{0} checked, {1} left to review", field, left),
+            NothingFound = ArcLocalization.Text(localization, "arc.SmartFormFill.NothingFound", d.NothingFound),
+            Stopped = ArcLocalization.Text(localization, "arc.SmartFormFill.Stopped", d.Stopped),
+            ReadFailed = ArcLocalization.Text(localization, "arc.SmartFormFill.ReadFailed", d.ReadFailed),
+            Undone = ArcLocalization.Text(localization, "arc.SmartFormFill.Undone", d.Undone),
+            SaveBlocked = review => review == 1
+                ? ArcLocalization.Text(localization, "arc.SmartFormFill.SaveBlockedOne", "Check {0} field before saving", review)
+                : ArcLocalization.Text(localization, "arc.SmartFormFill.SaveBlocked", "Check {0} fields before saving", review),
+            Saving = ArcLocalization.Text(localization, "arc.SmartFormFill.Saving", d.Saving),
+            Saved = ArcLocalization.Text(localization, "arc.SmartFormFill.Saved", d.Saved),
+            SaveFailed = ArcLocalization.Text(localization, "arc.SmartFormFill.SaveFailed", d.SaveFailed),
+            Simulated = ArcLocalization.Text(localization, "arc.SmartFormFill.Simulated", d.Simulated),
+        };
+    }
 
     /// <summary>The heading of the paste well.</summary>
     public string PasteHeading { get; init; } = "Paste text";

@@ -89,7 +89,9 @@ public sealed partial class AgentTimeline : Component
     private IReadOnlyList<double>? _speeds;
     private bool _isLive;
     private AgentTimelineSpan? _pinnedSpan;
-    private AgentTimelineLabels _labels = AgentTimelineLabels.Default;
+    private AgentTimelineLabels? _labels;
+    private AgentTimelineLabels EffectiveLabels =>
+        _labels ?? AgentTimelineLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
     private bool _isPaused;
@@ -318,14 +320,14 @@ public sealed partial class AgentTimeline : Component
     }
 
     /// <summary>Localization strings &amp; formatters.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public AgentTimelineLabels Labels
     {
-        get => _labels;
+        get => _labels ?? AgentTimelineLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            var next = value ?? AgentTimelineLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted)
             {
                 UpdateTexts();
@@ -663,9 +665,9 @@ public sealed partial class AgentTimeline : Component
         var run = EffectiveRun();
         _actualTitle = !string.IsNullOrEmpty(_title)
             ? _title!
-            : (!string.IsNullOrEmpty(run?.Title) ? run!.Title! : _labels.DefaultTitle);
-        _status.SetWords(_labels);
-        _legend.SetLabels(_labels);
+            : (!string.IsNullOrEmpty(run?.Title) ? run!.Title! : EffectiveLabels.DefaultTitle);
+        _status.SetWords(EffectiveLabels);
+        _legend.SetLabels(EffectiveLabels);
         SyncButtonAttributes();
     }
 
@@ -673,18 +675,18 @@ public sealed partial class AgentTimeline : Component
     {
         double length = _isLive ? Math.Max(_now, _model.DataEnd) : _model.Duration;
         _summary = _model.Summary(length, OpenEnd);
-        string agents = _labels.Agents(_summary.AgentCount);
-        string time = _labels.Time(_summary.Duration);
-        string speedup = _labels.Speedup(_summary.Speedup);
-        string cost = _labels.Cost(_summary.Cost);
-        _status.SetSummary(agents, time, speedup, cost, $"{_labels.FinishedPrefix} {agents}, {time}, {speedup}, {cost}");
+        string agents = EffectiveLabels.Agents(_summary.AgentCount);
+        string time = EffectiveLabels.Time(_summary.Duration);
+        string speedup = EffectiveLabels.Speedup(_summary.Speedup);
+        string cost = EffectiveLabels.Cost(_summary.Cost);
+        _status.SetSummary(agents, time, speedup, cost, $"{EffectiveLabels.FinishedPrefix} {agents}, {time}, {speedup}, {cost}");
         if (_isLive)
         {
             _status.SetFinals(string.Empty, string.Empty, string.Empty);
         }
         else
         {
-            _status.SetFinals(_labels.Time(_model.Duration), AgentTimelineMath.Tokens(_summary.Tokens), _labels.Cost(_summary.Cost));
+            _status.SetFinals(EffectiveLabels.Time(_model.Duration), AgentTimelineMath.Tokens(_summary.Tokens), EffectiveLabels.Cost(_summary.Cost));
         }
     }
 
@@ -697,18 +699,18 @@ public sealed partial class AgentTimeline : Component
         }
 
         var counts = _model.CountsAt(_now, OpenEnd);
-        string time = _labels.Time(_now);
+        string time = EffectiveLabels.Time(_now);
         string tokens = AgentTimelineMath.Tokens(counts.Tokens);
-        string cost = _labels.Cost(counts.Cost);
+        string cost = EffectiveLabels.Cost(counts.Cost);
         string word = _phase switch
         {
-            AgentTimelinePhase.Running => _labels.Running,
-            AgentTimelinePhase.Paused => _labels.Paused,
-            AgentTimelinePhase.Live => _labels.Live,
-            _ => _labels.Ready,
+            AgentTimelinePhase.Running => EffectiveLabels.Running,
+            AgentTimelinePhase.Paused => EffectiveLabels.Paused,
+            AgentTimelinePhase.Live => EffectiveLabels.Live,
+            _ => EffectiveLabels.Ready,
         };
-        string name = $"{word}, {time}, {tokens} {_labels.TokensUnit}, {cost}"
-            + (counts.Working > 0 ? _labels.AgentsWorking(counts.Working) : string.Empty);
+        string name = $"{word}, {time}, {tokens} {EffectiveLabels.TokensUnit}, {cost}"
+            + (counts.Working > 0 ? EffectiveLabels.AgentsWorking(counts.Working) : string.Empty);
         _status.SetCounters(time, tokens, cost, name);
 
         if (_scrubberRef.Current is { } scrubber)
@@ -716,7 +718,7 @@ public sealed partial class AgentTimeline : Component
             scrubber.SetAttributeOverride("aria-valuemin", "0");
             scrubber.SetAttributeOverride("aria-valuemax", _duration.ToString("0.#", CultureInfo.InvariantCulture));
             scrubber.SetAttributeOverride("aria-valuenow", _now.ToString("0.#", CultureInfo.InvariantCulture));
-            scrubber.SetAttributeOverride("aria-valuetext", _labels.ScrubberValue(_now, _duration));
+            scrubber.SetAttributeOverride("aria-valuetext", EffectiveLabels.ScrubberValue(_now, _duration));
         }
         if (_statusSurfaceRef.Current is { } statusEl)
         {
@@ -762,8 +764,8 @@ public sealed partial class AgentTimeline : Component
     private void SyncButtonAttributes()
     {
         string playLabel = _phase == AgentTimelinePhase.Running
-            ? _labels.Pause
-            : _phase == AgentTimelinePhase.Finished ? _labels.Replay : _labels.Play;
+            ? EffectiveLabels.Pause
+            : _phase == AgentTimelinePhase.Finished ? EffectiveLabels.Replay : EffectiveLabels.Play;
         bool playable = _model.Rows.Length > 0 || _isLive;
 
         if (_playBtnRef.Current is { } playBtn)
@@ -774,8 +776,8 @@ public sealed partial class AgentTimeline : Component
         }
         if (_restartBtnRef.Current is { } restartBtn)
         {
-            restartBtn.SetAttributeOverride("aria-label", _labels.Restart);
-            restartBtn.SetAttributeOverride("title", _labels.Restart);
+            restartBtn.SetAttributeOverride("aria-label", EffectiveLabels.Restart);
+            restartBtn.SetAttributeOverride("title", EffectiveLabels.Restart);
             restartBtn.SetAttributeOverride("disabled", playable ? null : "true");
         }
         if (_rootRef.Current is { } root)
@@ -992,7 +994,7 @@ public sealed partial class AgentTimeline : Component
             OnCompleted?.Invoke();
             if (_userDriven)
             {
-                Announce(_labels.RunComplete(_summary));
+                Announce(EffectiveLabels.RunComplete(_summary));
             }
         }
     }
@@ -1029,7 +1031,7 @@ public sealed partial class AgentTimeline : Component
         }
         _isPlaying = true;
         AfterJump();
-        if (announce) Announce(_labels.PlayingAt(_speed));
+        if (announce) Announce(EffectiveLabels.PlayingAt(_speed));
         if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Play, _now, _speed));
     }
 
@@ -1040,7 +1042,7 @@ public sealed partial class AgentTimeline : Component
         _isPlaying = false;
         SyncView(animate: _effectiveMotionLevel == ArcMotionLevel.Full);
         UpdateLoop();
-        if (announce) Announce(_labels.PausedAt(_now));
+        if (announce) Announce(EffectiveLabels.PausedAt(_now));
         if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Pause, _now, _speed));
     }
 
@@ -1051,7 +1053,7 @@ public sealed partial class AgentTimeline : Component
         _now = 0.0;
         _isPlaying = true;
         AfterJump();
-        if (announce) Announce(_labels.PlayingAt(_speed));
+        if (announce) Announce(EffectiveLabels.PlayingAt(_speed));
         if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Restart, _now, _speed));
     }
 
@@ -1070,7 +1072,7 @@ public sealed partial class AgentTimeline : Component
     private void AnnouncePosition()
     {
         bool atEnd = _duration <= 1e-9 || _now >= _duration - 1e-9;
-        Announce(atEnd ? _labels.RunComplete(_summary) : _labels.PausedAt(_now));
+        Announce(atEnd ? EffectiveLabels.RunComplete(_summary) : EffectiveLabels.PausedAt(_now));
     }
 
     private void SelectSpeed(double value, bool userInitiated)
@@ -1081,7 +1083,7 @@ public sealed partial class AgentTimeline : Component
         if (userInitiated)
         {
             _userDriven = true;
-            if (_isPlaying) Announce(_labels.PlayingAt(_speed));
+            if (_isPlaying) Announce(EffectiveLabels.PlayingAt(_speed));
             OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Speed, _now, _speed));
         }
         Invalidate();
@@ -1122,7 +1124,7 @@ public sealed partial class AgentTimeline : Component
         UpdateSummary();
         AfterJump();
         OnCompleted?.Invoke();
-        Announce(_labels.RunComplete(_summary));
+        Announce(EffectiveLabels.RunComplete(_summary));
     }
 
     private void UpdateLiveAxis(bool animate)
@@ -1208,11 +1210,11 @@ public sealed partial class AgentTimeline : Component
         {
             var info = _model.Spans[spanIndex];
             var agent = _model.Rows[info.Row].Agent;
-            plotEl.SetAttributeOverride("aria-label", _labels.DescribeSpan(agent, info.Span));
+            plotEl.SetAttributeOverride("aria-label", EffectiveLabels.DescribeSpan(agent, info.Span));
         }
         else
         {
-            plotEl.SetAttributeOverride("aria-label", _labels.Spans);
+            plotEl.SetAttributeOverride("aria-label", EffectiveLabels.Spans);
         }
     }
 
@@ -1277,16 +1279,16 @@ public sealed partial class AgentTimeline : Component
         var notes = new List<AgentTimelineCardNote>(2);
         if (info.IsFailed)
         {
-            notes.Add(new AgentTimelineCardNote(ArcIcons.CircleX, _labels.FailedNote(span.Detail), IsDanger: true));
+            notes.Add(new AgentTimelineCardNote(ArcIcons.CircleX, EffectiveLabels.FailedNote(span.Detail), IsDanger: true));
         }
         else if (info.IsRetry)
         {
-            notes.Add(new AgentTimelineCardNote(ArcIcons.RotateCw, span.Detail ?? _labels.RetryNote, IsDanger: false));
+            notes.Add(new AgentTimelineCardNote(ArcIcons.RotateCw, span.Detail ?? EffectiveLabels.RetryNote, IsDanger: false));
         }
 
         if (info.Handoffs.Count >= 2)
         {
-            notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, _labels.HandoffsDuring(info.Handoffs.Count), IsDanger: false));
+            notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, EffectiveLabels.HandoffsDuring(info.Handoffs.Count), IsDanger: false));
         }
         else if (info.Handoffs.Count == 1)
         {
@@ -1294,12 +1296,12 @@ public sealed partial class AgentTimeline : Component
             if (handoff.FromRow == info.Row)
             {
                 string to = _model.Rows[handoff.ToRow].Agent.Name;
-                notes.Add(new AgentTimelineCardNote(AgentTimelineIcons.CornerUpLeft, _labels.HandoffTo(to, handoff.Handoff.Label), IsDanger: false));
+                notes.Add(new AgentTimelineCardNote(AgentTimelineIcons.CornerUpLeft, EffectiveLabels.HandoffTo(to, handoff.Handoff.Label), IsDanger: false));
             }
             else
             {
                 string from = _model.Rows[handoff.FromRow].Agent.Name;
-                notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, _labels.HandoffFrom(from, handoff.Handoff.Label), IsDanger: false));
+                notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, EffectiveLabels.HandoffFrom(from, handoff.Handoff.Label), IsDanger: false));
             }
         }
         else if (!info.IsFailed && !info.IsRetry && !string.IsNullOrEmpty(span.Detail))
@@ -1308,8 +1310,8 @@ public sealed partial class AgentTimeline : Component
         }
 
         bool isTool = info.Kind == AgentTimelineSpanKind.Tool;
-        string duration = _labels.Time(Math.Max(0.0, end - info.Start));
-        string? tokens = info.Kind == AgentTimelineSpanKind.Waiting || info.Tokens <= 0 ? null : _labels.Tokens(info.Tokens);
+        string duration = EffectiveLabels.Time(Math.Max(0.0, end - info.Start));
+        string? tokens = info.Kind == AgentTimelineSpanKind.Waiting || info.Tokens <= 0 ? null : EffectiveLabels.Tokens(info.Tokens);
         string notesKey = notes.Count == 0 ? string.Empty : string.Join("/", notes.Select(n => n.Text));
         string key = string.Join("|", agent.Name, span.Label, duration, tokens, span.Tool, notesKey);
 
@@ -1321,9 +1323,9 @@ public sealed partial class AgentTimeline : Component
             Agent = agent.Name,
             Model = string.IsNullOrEmpty(agent.Model) ? null : agent.Model,
             Label = span.Label,
-            Tool = isTool ? (span.Tool ?? _labels.ToolCall) : null,
+            Tool = isTool ? (span.Tool ?? EffectiveLabels.ToolCall) : null,
             ToolMark = span.ToolMark,
-            Kind = _labels.KindOf(info.Kind),
+            Kind = EffectiveLabels.KindOf(info.Kind),
             Duration = duration,
             Tokens = tokens,
             Notes = notes,
@@ -1551,6 +1553,8 @@ public sealed partial class AgentTimeline : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? AgentTimelineLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         RefreshPalette();
         _effectiveMotionLevel = ResolveMotionLevel();
 
@@ -1611,7 +1615,7 @@ public sealed partial class AgentTimeline : Component
             LayoutVersion = _plotLayoutVersion,
             ClipToBounds = false,
             Role = Role.Image,
-            AriaLabel = _labels.Spans,
+            AriaLabel = labels.Spans,
             TabIndex = 0,
             Class = "block shrink-0 select-none outline-none cursor-pointer",
             OnPointerMove = OnPlotPointerMove,
@@ -1646,7 +1650,7 @@ public sealed partial class AgentTimeline : Component
             {
                 Ref = _scrubberRef,
                 Role = Role.Slider,
-                AriaLabel = _labels.RunTime,
+                AriaLabel = labels.RunTime,
                 TabIndex = 0,
                 Style = FormattableString.Invariant(
                     $"position: absolute; left: 0px; right: 0px; bottom: 0px; height: {AgentTimelineLayout.AxisHeight:0}px;"),
@@ -1672,7 +1676,7 @@ public sealed partial class AgentTimeline : Component
             scrubberBand.Attributes["aria-valuemin"] = "0";
             scrubberBand.Attributes["aria-valuemax"] = _duration.ToString("0.#", CultureInfo.InvariantCulture);
             scrubberBand.Attributes["aria-valuenow"] = _now.ToString("0.#", CultureInfo.InvariantCulture);
-            scrubberBand.Attributes["aria-valuetext"] = _labels.ScrubberValue(_now, _duration);
+            scrubberBand.Attributes["aria-valuetext"] = labels.ScrubberValue(_now, _duration);
             plotChildren.Add(scrubberBand);
         }
 
@@ -1701,8 +1705,8 @@ public sealed partial class AgentTimeline : Component
         if (!_isLive)
         {
             string playAria = _phase == AgentTimelinePhase.Running
-                ? _labels.Pause
-                : _phase == AgentTimelinePhase.Finished ? _labels.Replay : _labels.Play;
+                ? labels.Pause
+                : _phase == AgentTimelinePhase.Finished ? labels.Replay : labels.Play;
 
             var playIconSurface = new DrawingSurface(_paintPlayIcon)
             {
@@ -1736,7 +1740,7 @@ public sealed partial class AgentTimeline : Component
             var restartBtn = new UIButton
             {
                 Ref = _restartBtnRef,
-                AriaLabel = _labels.Restart,
+                AriaLabel = labels.Restart,
                 Class = ArcSpecialAiParts.Cn(
                     "inline-flex size-9 shrink-0 items-center justify-center rounded-pill border-0 bg-transparent text-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     playable ? "hover:bg-surface-muted hover:text-foreground cursor-pointer" : "opacity-40 cursor-not-allowed"),
@@ -1749,7 +1753,7 @@ public sealed partial class AgentTimeline : Component
                 Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 shrink-0 pointer-events-none")],
             };
             restartBtn.Attributes["type"] = "button";
-            restartBtn.Attributes["title"] = _labels.Restart;
+            restartBtn.Attributes["title"] = labels.Restart;
             restartBtn.Attributes["data-slot"] = "arc-agent-timeline-restart";
             if (!playable) restartBtn.Attributes["disabled"] = "true";
 
@@ -1763,7 +1767,7 @@ public sealed partial class AgentTimeline : Component
                 {
                     double sp = speeds[i];
                     bool active = Math.Abs(sp - _speed) < 1e-9;
-                    string label = _labels.SpeedOption(sp);
+                    string label = labels.SpeedOption(sp);
                     var spBtn = new UIButton(label)
                     {
                         Key = FormattableString.Invariant($"spd-{i}-{sp:0.##}"),
@@ -1784,7 +1788,7 @@ public sealed partial class AgentTimeline : Component
                 var speedGroup = new Div
                 {
                     Role = Role.Group,
-                    AriaLabel = _labels.PlaybackSpeed,
+                    AriaLabel = labels.PlaybackSpeed,
                     Style = "height: 34px; padding: 3px;",
                     Class = "inline-flex items-center gap-0.5 rounded-pill border border-border-subtle bg-surface-muted/70",
                     Children = speedButtons,
@@ -1809,7 +1813,7 @@ public sealed partial class AgentTimeline : Component
             Measure = _measureLegend,
             PaintVersion = _legendPaintVersion,
             Role = Role.Group,
-            AriaLabel = _labels.Legend,
+            AriaLabel = labels.Legend,
             Class = "block select-none",
         };
         legendSurface.Attributes["data-slot"] = "arc-agent-timeline-legend";

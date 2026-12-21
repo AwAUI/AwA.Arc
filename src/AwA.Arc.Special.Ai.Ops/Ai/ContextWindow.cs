@@ -309,14 +309,16 @@ public sealed partial class ContextWindow : Component
     }
 
     /// <summary>Localized labels and formatters (1:1 TKCode.Arc).</summary>
-    public ContextWindowLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ContextWindowLabels Labels
     {
-        get => _labels;
+        get => _labels ?? ContextWindowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
             _labels = value;
             if (IsMounted)
             {
+                _ = _labels is null ? ContextWindowLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
                 ApplyLabelsImperative();
             }
         }
@@ -438,7 +440,8 @@ public sealed partial class ContextWindow : Component
     internal ContextWindowPart? HoveredPart => _hoveredPart;
     internal ContextWindowPart? PinnedPart => _pinnedPart;
 
-    private ContextWindowLabels EffectiveLabels => _labels ?? ContextWindowLabels.Default;
+    private ContextWindowLabels EffectiveLabels =>
+        _labels ?? ContextWindowLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     private bool IsFullMotion => EffectiveMotionLevel == ArcMotionLevel.Full;
     private int ThresholdPercent => ContextWindowFormat.ThresholdPercent(_threshold);
@@ -1788,6 +1791,7 @@ public sealed partial class ContextWindow : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? ContextWindowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureDataInitialized();
 
         if (_containerWidthOverride is > 0)
@@ -1799,6 +1803,12 @@ public sealed partial class ContextWindow : Component
         }
 
         var labels = EffectiveLabels;
+        if (IsMounted)
+        {
+            _legend.SetLabels(labels);
+            UpdateLayoutTexts();
+            if (_statusIsIdle) ShowIdleStatus(announce: false);
+        }
         var layout = _layout!;
         bool idle = _phase == ContextWindowPhase.Idle;
         _renderedModelCount = _models.Count;

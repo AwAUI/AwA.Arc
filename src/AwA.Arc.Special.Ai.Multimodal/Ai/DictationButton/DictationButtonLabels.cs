@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,99 @@ public sealed class DictationButtonLabels
 {
     /// <summary>The English defaults.</summary>
     public static DictationButtonLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static DictationButtonLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static DictationButtonLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DictationButtonLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new DictationButtonLabels
+        {
+            Dictate = ArcLocalization.Text(localization, "arc.DictationButton.Dictate", d.Dictate),
+            Cancel = ArcLocalization.Text(localization, "arc.DictationButton.Cancel", d.Cancel),
+            Insert = ArcLocalization.Text(localization, "arc.DictationButton.Insert", d.Insert),
+            Transcribing = ArcLocalization.Text(localization, "arc.DictationButton.Transcribing", d.Transcribing),
+            TryAgain = ArcLocalization.Text(localization, "arc.DictationButton.TryAgain", d.TryAgain),
+            Send = ArcLocalization.Text(localization, "arc.DictationButton.Send", d.Send),
+            Field = ArcLocalization.Text(localization, "arc.DictationButton.Field", d.Field),
+            Elapsed = ArcLocalization.Text(localization, "arc.DictationButton.Elapsed", d.Elapsed),
+            InsertKey = ArcLocalization.Text(localization, "arc.DictationButton.InsertKey", d.InsertKey),
+            InsertHint = ArcLocalization.Text(localization, "arc.DictationButton.InsertHint", d.InsertHint),
+            CancelKey = ArcLocalization.Text(localization, "arc.DictationButton.CancelKey", d.CancelKey),
+            CancelHint = ArcLocalization.Text(localization, "arc.DictationButton.CancelHint", d.CancelHint),
+            Time = span =>
+            {
+                var seconds = Math.Max(0, (long)Math.Floor(span.TotalSeconds));
+                return ArcLocalization.Text(localization, "arc.DictationButton.Time", "{0}:{1}",
+                    seconds / 60, (seconds % 60).ToString("00", CultureInfo.InvariantCulture));
+            },
+            Error = code => ArcLocalization.Text(localization, ErrorKey(code), ErrorDefault(code)),
+            ErrorShort = code => ArcLocalization.Text(localization, ErrorKey(code) + "Short", ErrorShortDefault(code)),
+            ListeningAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.ListeningAnnouncement", d.ListeningAnnouncement),
+            SimulatedAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.SimulatedAnnouncement", d.SimulatedAnnouncement),
+            TranscribingAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.TranscribingAnnouncement", d.TranscribingAnnouncement),
+            InsertedAnnouncement = words => words == 1
+                ? ArcLocalization.Text(localization, "arc.DictationButton.InsertedOne", "Inserted 1 word")
+                : ArcLocalization.Text(localization, "arc.DictationButton.InsertedMany", "Inserted {0} words", words),
+            CancelledAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.CancelledAnnouncement", d.CancelledAnnouncement),
+            SentAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.SentAnnouncement", d.SentAnnouncement),
+            ErrorAnnouncement = code => ArcLocalization.Text(localization, ErrorKey(code) + "Announcement", ErrorAnnouncementDefault(code)),
+        };
+    }
+
+    static string ErrorKey(DictationErrorCode code) => code switch
+    {
+        DictationErrorCode.NotAllowed => "arc.DictationButton.ErrorNotAllowed",
+        DictationErrorCode.Unsupported => "arc.DictationButton.ErrorUnsupported",
+        DictationErrorCode.NoSpeech => "arc.DictationButton.ErrorNoSpeech",
+        DictationErrorCode.AudioCapture => "arc.DictationButton.ErrorAudioCapture",
+        DictationErrorCode.Network => "arc.DictationButton.ErrorNetwork",
+        _ => "arc.DictationButton.ErrorUnknown",
+    };
+
+    static string ErrorDefault(DictationErrorCode code) => code switch
+    {
+        DictationErrorCode.NotAllowed => "Microphone blocked in system settings",
+        DictationErrorCode.Unsupported => "Dictation isn't available here",
+        DictationErrorCode.NoSpeech => "No speech heard, try again closer to the mic",
+        DictationErrorCode.AudioCapture => "No microphone found",
+        DictationErrorCode.Network => "Speech service unreachable, check your connection",
+        _ => "Dictation stopped unexpectedly",
+    };
+
+    static string ErrorShortDefault(DictationErrorCode code) => code switch
+    {
+        DictationErrorCode.NotAllowed => "Mic blocked",
+        DictationErrorCode.Unsupported => "Unavailable",
+        DictationErrorCode.NoSpeech => "No speech heard",
+        DictationErrorCode.AudioCapture => "No microphone",
+        DictationErrorCode.Network => "Offline",
+        _ => "Dictation failed",
+    };
+
+    static string ErrorAnnouncementDefault(DictationErrorCode code) => code switch
+    {
+        DictationErrorCode.NotAllowed => "Microphone blocked. Allow microphone access in system settings, then try again.",
+        DictationErrorCode.Unsupported => "Dictation isn't available on this device.",
+        DictationErrorCode.NoSpeech => "No speech heard. Move closer to the microphone and try again.",
+        DictationErrorCode.AudioCapture => "No microphone found. Connect one and try again.",
+        DictationErrorCode.Network => "The speech service is unreachable. Check your connection and try again.",
+        _ => "Dictation stopped unexpectedly. Try again.",
+    };
 
     /// <summary>Accessible name and tooltip of the mic.</summary>
     public string Dictate { get; init; } = "Dictate";

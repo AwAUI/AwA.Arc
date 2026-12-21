@@ -108,7 +108,7 @@ public sealed partial class AgentCursor : Component
     private bool? _loopProp;
     private double _speed = 1.0;
     private bool? _isSimulatedProp;
-    private AgentCursorLabels _labels = AgentCursorLabels.Default;
+    private AgentCursorLabels? _labels;
     private bool _showPlaybackControls = true;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
@@ -375,12 +375,13 @@ public sealed partial class AgentCursor : Component
     }
 
     /// <summary>Localized labels and format functions for every visible string and announcement.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public AgentCursorLabels Labels
     {
-        get => _labels;
+        get => _labels ?? AgentCursorLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            _labels = value ?? AgentCursorLabels.Default;
+            _labels = value;
             if (IsMounted && _initialized)
             {
                 RefreshStatus(animate: false);
@@ -534,10 +535,13 @@ public sealed partial class AgentCursor : Component
     internal Color AgentColor => EffectiveAgent.MarkColor ?? _palette.Accent;
     internal Color TeammateColor => EffectiveCollaborator.Color ?? _palette.Series2;
 
+    private AgentCursorLabels EffectiveLabels =>
+        _labels ?? AgentCursorLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+
     private string ResolveAgentName()
     {
         string name = EffectiveAgent.Name;
-        return string.IsNullOrWhiteSpace(name) ? _labels.Agent : name;
+        return string.IsNullOrWhiteSpace(name) ? EffectiveLabels.Agent : name;
     }
 
     // ------------------------------------------------------------------ Lifecycle
@@ -616,6 +620,8 @@ public sealed partial class AgentCursor : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? AgentCursorLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         EnsureInitialized();
         RefreshThemeTokens();
         ApplyIdentityAndColors();
@@ -682,7 +688,7 @@ public sealed partial class AgentCursor : Component
             Measure = _measureDoc,
             ClipToBounds = false,
             Role = Role.Group,
-            AriaLabel = _labels.Document,
+            AriaLabel = labels.Document,
             TabIndex = 0,
             Class = "block w-full select-none outline-none cursor-text",
             OnPointerDown = OnDocumentPointerDown,
@@ -729,7 +735,7 @@ public sealed partial class AgentCursor : Component
         {
             Ref = _reviewBarRef,
             Role = Role.Toolbar,
-            AriaLabel = _labels.Review,
+            AriaLabel = labels.Review,
             Class = "pointer-events-auto inline-flex h-[44px] max-w-full items-center gap-1.5 rounded-pill border border-border bg-surface-raised pl-3.5 pr-1.5 shadow-floating",
             Style = "opacity:0;transform:translateY(8px);pointer-events:none;display:none;",
             Children = [reviewLabelSurface, undoBtn, acceptBtn],
@@ -768,7 +774,7 @@ public sealed partial class AgentCursor : Component
         {
             Ref = _rootRef,
             Role = Role.Region,
-            AriaLabel = _labels.Document,
+            AriaLabel = labels.Document,
             OnPointerEnter = _ => _isPointerOver = true,
             OnPointerLeave = _ => _isPointerOver = false,
             OnFocusIn = _ => _isFocusWithin = true,
@@ -851,11 +857,11 @@ public sealed partial class AgentCursor : Component
 
     private string? ComputeActionLabel() => _phase switch
     {
-        AgentCursorPhase.Idle => _autoPlay ? null : _labels.Ask(ResolveAgentName()),
-        AgentCursorPhase.Thinking or AgentCursorPhase.Editing => _labels.Stop,
+        AgentCursorPhase.Idle => _autoPlay ? null : EffectiveLabels.Ask(ResolveAgentName()),
+        AgentCursorPhase.Thinking or AgentCursorPhase.Editing => EffectiveLabels.Stop,
         AgentCursorPhase.Review => null,
-        AgentCursorPhase.Error => _labels.Retry,
-        _ => _labels.RunAgain,
+        AgentCursorPhase.Error => EffectiveLabels.Retry,
+        _ => EffectiveLabels.RunAgain,
     };
 
     private void RefreshChrome()
@@ -891,7 +897,7 @@ public sealed partial class AgentCursor : Component
 
         // Pause / Resume button (visible while busy when ShowPlaybackControls is enabled and not compact)
         bool showPause = _showPlaybackControls && busy && !_isTakenOver && !_isCompact;
-        string pauseText = _isPaused ? _labels.Resume : _labels.Pause;
+        string pauseText = _isPaused ? EffectiveLabels.Resume : EffectiveLabels.Pause;
         if (_pauseBtnRef.Current is { } pauseEl)
         {
             pauseEl.SetStyleOverride("display", showPause ? "inline-flex" : "none");
@@ -904,7 +910,7 @@ public sealed partial class AgentCursor : Component
         // Take over / Hand back button (visible when busy or in review or taken over, if ShowPlaybackControls & blocks exist)
         bool showTakeOver = _showPlaybackControls && _doc.Blocks.Count > 0 && !_isCompact
             && (busy || _phase == AgentCursorPhase.Review || _isTakenOver);
-        string takeOverText = _isTakenOver ? _labels.Resume : _labels.TakeOver;
+        string takeOverText = _isTakenOver ? EffectiveLabels.Resume : EffectiveLabels.TakeOver;
         if (_takeOverBtnRef.Current is { } toEl)
         {
             toEl.SetStyleOverride("display", showTakeOver ? "inline-flex" : "none");
@@ -925,21 +931,21 @@ public sealed partial class AgentCursor : Component
         InvalidateLabelSurface(_takeOverLabelSurfaceRef);
 
         // Review bar buttons
-        _undoLabel.Text = _labels.Undo;
-        _acceptLabel.Text = _labels.Accept;
-        if (_undoBtnRef.Current is { } undoEl) undoEl.SetAttributeOverride("aria-label", _labels.Undo);
-        if (_acceptBtnRef.Current is { } acceptEl) acceptEl.SetAttributeOverride("aria-label", _labels.Accept);
+        _undoLabel.Text = EffectiveLabels.Undo;
+        _acceptLabel.Text = EffectiveLabels.Accept;
+        if (_undoBtnRef.Current is { } undoEl) undoEl.SetAttributeOverride("aria-label", EffectiveLabels.Undo);
+        if (_acceptBtnRef.Current is { } acceptEl) acceptEl.SetAttributeOverride("aria-label", EffectiveLabels.Accept);
         InvalidateLabelSurface(_undoLabelSurfaceRef);
         InvalidateLabelSurface(_acceptLabelSurfaceRef);
 
         if (_docSurfaceRef.Current is { } docEl)
         {
-            docEl.SetAttributeOverride("aria-label", _labels.Document);
+            docEl.SetAttributeOverride("aria-label", EffectiveLabels.Document);
             docEl.SetAttributeOverride("aria-busy", busy && !_isPaused && !_isTakenOver ? "true" : "false");
         }
         if (_reviewBarRef.Current is { } rbEl)
         {
-            rbEl.SetAttributeOverride("aria-label", _labels.Review);
+            rbEl.SetAttributeOverride("aria-label", EffectiveLabels.Review);
         }
 
         RefreshReviewText();
@@ -950,8 +956,8 @@ public sealed partial class AgentCursor : Component
     {
         int count = Math.Max(_pendingChanges, _shownChanges);
         string text = _isCompact
-            ? _labels.Changes(count)
-            : _labels.Changes(count) + " " + _labels.By(ResolveAgentName());
+            ? EffectiveLabels.Changes(count)
+            : EffectiveLabels.Changes(count) + " " + EffectiveLabels.By(ResolveAgentName());
         if (!string.Equals(_reviewLabel.Text, text, StringComparison.Ordinal))
         {
             _reviewLabel.Text = text;
@@ -968,14 +974,14 @@ public sealed partial class AgentCursor : Component
 
         if (_isTakenOver)
         {
-            text = _labels.TakenOver;
+            text = EffectiveLabels.TakenOver;
             glyph = ArcIcons.PenLine;
             tone = null;
             working = false;
         }
         else if (_isPaused && _phase is AgentCursorPhase.Thinking or AgentCursorPhase.Editing)
         {
-            text = _labels.Paused;
+            text = EffectiveLabels.Paused;
             glyph = ArcIcons.Pause;
             tone = _palette.TextMuted;
             working = false;
@@ -985,15 +991,15 @@ public sealed partial class AgentCursor : Component
             string agentName = ResolveAgentName();
             (text, glyph, tone, working) = _phase switch
             {
-                AgentCursorPhase.Idle => (_labels.Idle(agentName), EffectiveAgent.Mark ?? ArcIcons.Sparkles, (Color?)null, false),
-                AgentCursorPhase.Thinking => (_labels.Reading(agentName), ArcIcons.ScanText, null, true),
-                AgentCursorPhase.Editing => (_editStatus ?? _labels.Rewriting, ArcIcons.PenLine, null, true),
-                AgentCursorPhase.Review => (_labels.Ready(_pendingChanges), ArcIcons.ListChecks, null, false),
-                AgentCursorPhase.Accepted => (_acceptedBy is { } who ? _labels.AcceptedBy(who) : _labels.Accepted, ArcIcons.Check, _palette.Success, false),
-                AgentCursorPhase.Undone => (_labels.Reverted, ArcIcons.Undo2, _palette.TextMuted, false),
-                AgentCursorPhase.Stopped => (_labels.Stopped, ArcIcons.Square, _palette.TextMuted, false),
-                AgentCursorPhase.Empty => (_labels.Empty, ArcIcons.CircleCheck, _palette.TextMuted, false),
-                _ => (_labels.Error, ArcIcons.CircleAlert, _palette.Danger, false),
+                AgentCursorPhase.Idle => (EffectiveLabels.Idle(agentName), EffectiveAgent.Mark ?? ArcIcons.Sparkles, (Color?)null, false),
+                AgentCursorPhase.Thinking => (EffectiveLabels.Reading(agentName), ArcIcons.ScanText, null, true),
+                AgentCursorPhase.Editing => (_editStatus ?? EffectiveLabels.Rewriting, ArcIcons.PenLine, null, true),
+                AgentCursorPhase.Review => (EffectiveLabels.Ready(_pendingChanges), ArcIcons.ListChecks, null, false),
+                AgentCursorPhase.Accepted => (_acceptedBy is { } who ? EffectiveLabels.AcceptedBy(who) : EffectiveLabels.Accepted, ArcIcons.Check, _palette.Success, false),
+                AgentCursorPhase.Undone => (EffectiveLabels.Reverted, ArcIcons.Undo2, _palette.TextMuted, false),
+                AgentCursorPhase.Stopped => (EffectiveLabels.Stopped, ArcIcons.Square, _palette.TextMuted, false),
+                AgentCursorPhase.Empty => (EffectiveLabels.Empty, ArcIcons.CircleCheck, _palette.TextMuted, false),
+                _ => (EffectiveLabels.Error, ArcIcons.CircleAlert, _palette.Danger, false),
             };
         }
 
@@ -1025,7 +1031,7 @@ public sealed partial class AgentCursor : Component
 
     private void Announce(string text)
     {
-        string msg = EffectiveSimulated ? text + ". " + _labels.Simulated : text;
+        string msg = EffectiveSimulated ? text + ". " + EffectiveLabels.Simulated : text;
         _lastAnnouncement = msg;
         _announcements.Add(msg);
         if (_announcements.Count > 64)

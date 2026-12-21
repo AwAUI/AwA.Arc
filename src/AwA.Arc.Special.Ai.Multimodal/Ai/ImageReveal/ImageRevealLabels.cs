@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,46 @@ public sealed class ImageRevealLabels
 {
     /// <summary>The English defaults.</summary>
     public static ImageRevealLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ImageRevealLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ImageRevealLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ImageRevealLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ImageRevealLabels
+        {
+            Queued = ArcLocalization.Text(localization, "arc.ImageReveal.Queued", d.Queued),
+            Generating = ArcLocalization.Text(localization, "arc.ImageReveal.Generating", d.Generating),
+            Done = ArcLocalization.Text(localization, "arc.ImageReveal.Done", d.Done),
+            Failed = ArcLocalization.Text(localization, "arc.ImageReveal.Failed", d.Failed),
+            Retry = ArcLocalization.Text(localization, "arc.ImageReveal.Retry", d.Retry),
+            Replay = ArcLocalization.Text(localization, "arc.ImageReveal.Replay", d.Replay),
+            Pause = ArcLocalization.Text(localization, "arc.ImageReveal.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.ImageReveal.Resume", d.Resume),
+            GeneratedImage = ArcLocalization.Text(localization, "arc.ImageReveal.GeneratedImage", d.GeneratedImage),
+            GeneratingImage = ArcLocalization.Text(localization, "arc.ImageReveal.GeneratingImage", d.GeneratingImage),
+            ImageReady = ArcLocalization.Text(localization, "arc.ImageReveal.ImageReady", d.ImageReady),
+            NoImage = ArcLocalization.Text(localization, "arc.ImageReveal.NoImage", d.NoImage),
+            Idle = ArcLocalization.Text(localization, "arc.ImageReveal.Idle", d.Idle),
+            Simulated = ArcLocalization.Text(localization, "arc.ImageReveal.Simulated", d.Simulated),
+            Count = (step, total) => ArcLocalization.Text(localization, "arc.ImageReveal.Count", "{0} / {1}", step, total),
+            StepOf = (step, total) => ArcLocalization.Text(localization, "arc.ImageReveal.StepOf", "Step {0} of {1}", step, total),
+        };
+    }
 
     /// <summary>The chip while queued.</summary>
     public string Queued { get; init; } = "Queued";
