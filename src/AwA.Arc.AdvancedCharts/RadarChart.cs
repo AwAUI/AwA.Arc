@@ -162,6 +162,9 @@ public sealed partial class RadarChart : Component
     /// <summary>Official Arc alias for <see cref="ShowLegend"/>.</summary>
     public bool? IsLegendVisible { get; set; }
 
+    /// <summary>Shows the comparative floating multi-series tooltip when hovering or focusing axes (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
     /// <summary>Message centered inside the chart when fewer than 3 axes or no series are provided (default "No data").</summary>
     public string EmptyLabel { get; set; } = "No data";
 
@@ -1113,7 +1116,7 @@ public sealed partial class RadarChart : Component
     {
         int idx = ActiveIndex;
         bool full = IsFullMotion;
-        if (idx < 0 || IsEmpty || _surfaceBox.Width <= 1f || idx >= _labels.Count)
+        if (!ShowTooltip || idx < 0 || IsEmpty || _surfaceBox.Width <= 1f || idx >= _labels.Count)
         {
             _tooltipLines.Clear();
             _tooltipRect = default;

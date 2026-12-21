@@ -128,6 +128,9 @@ public sealed partial class DonutChart : Component
     /// <summary>Shows the synchronized interactive legend beside (≥ 460px) or below the ring (default true).</summary>
     public bool ShowLegend { get; set; } = true;
 
+    /// <summary>Shows the live hover readout tooltip preview in the ring center when hovering slices (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
     /// <summary>Optional custom value formatter (defaults to en-US grouped formatting <c>#,0.#</c>).</summary>
     public Func<double, string>? ValueFormatter { get; set; }
 
@@ -557,7 +560,7 @@ public sealed partial class DonutChart : Component
         }
 
         // Exact TKCode.Arc rule: crossing a gap inside the annulus never drops hover!
-        if (hitKey is not null || !insideAnnulus)
+        if (ShowTooltip && (hitKey is not null || !insideAnnulus))
         {
             SetPreviewInternal(hitKey);
         }

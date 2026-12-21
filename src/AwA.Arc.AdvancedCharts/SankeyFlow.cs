@@ -149,6 +149,12 @@ public sealed partial class SankeyFlow : Component
     /// <summary>Label text of the particle toggle switch (default <c>"Particles"</c>).</summary>
     public string ParticleToggleLabel { get; set; } = "Particles";
 
+    /// <summary>Shows the floating tabular tooltip when tracing nodes or ribbons (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
+    /// <summary>Shows a compact node legend strip below the flow diagram (default false).</summary>
+    public bool ShowLegend { get; set; }
+
     /// <summary>Message centered when there are no positive flows (default <c>"No flows yet"</c>).</summary>
     public string EmptyLabel { get; set; } = "No flows yet";
 
@@ -533,6 +539,34 @@ public sealed partial class SankeyFlow : Component
         }
 
         rootChildren.Add(stage);
+
+        if (ShowLegend && !_model.IsEmpty)
+        {
+            var legItems = new NodeList(_model.Nodes.Count);
+            for (int i = 0; i < _model.Nodes.Count; i++)
+            {
+                var n = _model.Nodes[i];
+                Color col = n.ExplicitColor ?? AdvChartParts.SeriesColor(tokens, n.Column);
+                var dot = new Span
+                {
+                    Class = "size-2.5 rounded-[3px] shrink-0",
+                    Style = $"background-color: {AdvChartExport.ToHex(col)};",
+                };
+                dot.Attributes["aria-hidden"] = "true";
+                legItems.Add(new Div
+                {
+                    Class = "inline-flex items-center gap-1.5 text-xs text-secondary",
+                    Children = [dot, new UIText(n.Label)],
+                });
+            }
+            var legend = new Div
+            {
+                Class = "mt-2 flex flex-wrap items-center gap-x-4 gap-y-1",
+                Children = legItems,
+            };
+            legend.Attributes["data-slot"] = "arc-sankey-legend";
+            rootChildren.Add(legend);
+        }
 
         // Particle switch (right-aligned under the plot, hidden automatically when empty or in Reduced/Off motion)
         if (EffectiveShowParticleToggle && !_model.IsEmpty && fullMotion)
@@ -1458,7 +1492,7 @@ public sealed partial class SankeyFlow : Component
 
     private void SyncTooltip(ArcDesignTokens tokens)
     {
-        if (_traced is not { } target || _placement is null || _placedWidth <= 1f)
+        if (!ShowTooltip || _traced is not { } target || _placement is null || _placedWidth <= 1f)
         {
             if (_tooltipOpen)
             {

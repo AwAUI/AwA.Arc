@@ -70,6 +70,10 @@ public readonly record struct DataGridSort(string Key, bool Descending);
 /// multi-column sorting (Shift-click), column header menu (group by / pin / hide), per-column expression
 /// filters, clipboard TSV copy/paste, row deletion with full Undo/Redo, and animated cell flash feedback.
 /// </summary>
+/// <remarks>
+/// For new callers, prefer <c>AwA.Arc.DataGrid</c> (in package <c>AwA.Arc.DataGrid</c>) as the canonical data grid control.
+/// This type remains in <c>AwA.Arc.AdvancedCharts</c> for backwards compatibility with existing callers and tests.
+/// </remarks>
 public sealed partial class DataGrid : Component
 {
     private readonly record struct CellCoord(int RowIdx, int ColIdx);
@@ -693,7 +697,7 @@ public sealed partial class DataGrid : Component
             {
                 OnBulkExport?.Invoke(filtered);
                 CopyCheckedRows(filtered, visibleCols, null, edits, limit: 200);
-                _statusMessage.Value = $"Exported {filtered.Count:N0} rows (CSV copied)";
+                _statusMessage.Value = $"Exported {filtered.Count:N0} rows (TSV copied)";
             },
             Children =
             [

@@ -178,6 +178,12 @@ public sealed partial class Gauge : Component
     /// <summary>Enables interactive pointer hover inspection along the radial arc (default true, zero DOM rebuilds).</summary>
     public bool AllowHoverInspect { get; set; } = true;
 
+    /// <summary>Shows the interactive hover inspection tooltip along the radial arc (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
+    /// <summary>Shows a compact threshold band legend beneath the dial when thresholds are configured (default false).</summary>
+    public bool ShowLegend { get; set; }
+
     /// <summary>Raised when pointer hover inspection enters, moves along, or leaves the arc.</summary>
     public Action<GaugeInspectInfo?>? OnInspectChanged { get; set; }
 
@@ -413,11 +419,48 @@ public sealed partial class Gauge : Component
         };
         surface.Attributes["data-slot"] = "arc-gauge-surface";
 
+        if ((!AllowHoverInspect || !ShowTooltip) && _engine.HoveredInfo is not null)
+        {
+            _engine.ClearHover(ArcMotionLevel.Off);
+        }
+
+        var rootChildren = new NodeList(ShowLegend ? 2 : 1) { surface };
+        if (ShowLegend && _engine.SortedBands.Count > 0)
+        {
+            var legItems = new NodeList(_engine.SortedBands.Count);
+            for (int i = 0; i < _engine.SortedBands.Count; i++)
+            {
+                var band = _engine.SortedBands[i];
+                Color bc = _engine.ResolveBandColor(band, tokens);
+                string bandLabel = !string.IsNullOrEmpty(band.Label)
+                    ? band.Label!
+                    : $">= {band.From.ToString("0.#", CultureInfo.InvariantCulture)}";
+                var dot = new Div
+                {
+                    Class = "size-2 rounded-pill shrink-0",
+                    Style = $"background-color: {ArcChartExporter.ToHex(bc)};",
+                };
+                dot.Attributes["aria-hidden"] = "true";
+                legItems.Add(new Div
+                {
+                    Class = "inline-flex items-center gap-1.5 text-[11px] text-secondary",
+                    Children = [dot, new AwAUI.UI.Text(bandLabel)],
+                });
+            }
+            var legend = new Div
+            {
+                Class = "mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1",
+                Children = legItems,
+            };
+            legend.Attributes["data-slot"] = "arc-gauge-legend";
+            rootChildren.Add(legend);
+        }
+
         var root = new Div
         {
             Ref = _rootRef,
             Class = "inline-flex flex-col items-center justify-center",
-            Children = [surface],
+            Children = rootChildren,
         };
         root.Attributes["role"] = "meter";
         root.Attributes["aria-valuemin"] = _engine.Min.ToString("0.##", CultureInfo.InvariantCulture);
@@ -492,7 +535,7 @@ public sealed partial class Gauge : Component
 
     private void OnSurfacePointerMove(PointerEvent e)
     {
-        if (!AllowHoverInspect || e.PointerType == PointerType.Touch)
+        if (!AllowHoverInspect || !ShowTooltip || e.PointerType == PointerType.Touch)
         {
             return;
         }
@@ -525,7 +568,7 @@ public sealed partial class Gauge : Component
 
     private void OnSurfacePointerLeave(PointerEvent e)
     {
-        if (!AllowHoverInspect)
+        if (!AllowHoverInspect || !ShowTooltip)
         {
             return;
         }

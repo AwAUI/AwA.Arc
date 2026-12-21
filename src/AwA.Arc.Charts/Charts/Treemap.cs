@@ -412,6 +412,12 @@ public sealed partial class Treemap : Component
     /// <summary>Whether to render an outer bordered panel card (defaults to true when Title/Description is set).</summary>
     public bool? ShowFrame { get; set; }
 
+    /// <summary>Shows the floating tabular tooltip when hovering or focusing tiles (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
+    /// <summary>Shows the stepped 5-swatch OKLab color scale legend when color shading is enabled (default true).</summary>
+    public bool ShowLegend { get; set; } = true;
+
     /// <summary>Raised whenever the focused node filling the stage changes (zoom in or out).</summary>
     public Action<string, TreemapNode?>? OnFocusedNodeChanged { get; set; }
 
@@ -512,7 +518,7 @@ public sealed partial class Treemap : Component
         float stageRad = MathF.Max(0f, StageRadius);
         float figGap = MathF.Max(0f, FigureGap);
         float typeXS = (float)(tokens.TypeXS > 0 ? tokens.TypeXS : 12.0);
-        float scaleH = _isColored ? figGap + MathF.Ceiling(typeXS * 1.5f) : 0f;
+        float scaleH = _isColored && ShowLegend ? figGap + MathF.Ceiling(typeXS * 1.5f) : 0f;
         float totalSurfaceH = stageH + scaleH;
 
         bool heightChanged = MathF.Abs(_stageHeight - stageH) > 0.5f;
@@ -1353,7 +1359,7 @@ public sealed partial class Treemap : Component
 
     private void SyncTooltip(bool forceJump)
     {
-        if (_activeId is null || !_flat.TryGetValue(_activeId, out var node) || _stageWidth <= 1f || _stageHeight <= 1f)
+        if (!ShowTooltip || _activeId is null || !_flat.TryGetValue(_activeId, out var node) || _stageWidth <= 1f || _stageHeight <= 1f)
         {
             HideTooltip();
             return;
@@ -1571,12 +1577,12 @@ public sealed partial class Treemap : Component
             IsAnimating = _isMorphing,
             Tiles = _paintTiles,
             ShowStageFocusRing = _keyboardFocus && _stageFocused && _activeId is null,
-            IsColored = _isColored,
+            IsColored = _isColored && ShowLegend,
             ColorLabel = ColorLabel ?? string.Empty,
             ColorLoText = FormatColorMeasure(_colorLo),
             ColorHiText = FormatColorMeasure(_colorHi),
             ColorScaleHue = scaleHue,
-            TooltipOpacity = _tipPresence.Value,
+            TooltipOpacity = ShowTooltip ? _tipPresence.Value : 0.0,
             TooltipOrigin = _tipPosition.Value,
             TooltipSize = _tipSize,
             TooltipLines = _tipLines,

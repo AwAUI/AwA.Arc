@@ -174,6 +174,12 @@ public sealed partial class FunnelChart : Component
     /// <summary>When true, renders built-in view and flow pill controls above the chart (default false).</summary>
     public bool ShowControls { get; set; }
 
+    /// <summary>Shows the floating tabular tooltip when hovering or focusing funnel stages (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
+    /// <summary>Shows a segment color legend beneath the funnel when segments are configured (default false).</summary>
+    public bool ShowLegend { get; set; }
+
     /// <summary>Invoked when a stage column is clicked or activated via Enter/Space.</summary>
     public Action<FunnelStage>? OnStageClick { get; set; }
 
@@ -536,6 +542,34 @@ public sealed partial class FunnelChart : Component
         }
 
         children.Add(plotContainer);
+
+        if (ShowLegend && _model.Segments.Count > 0)
+        {
+            var legItems = new NodeList(_model.Segments.Count);
+            for (int k = 0; k < _model.Segments.Count; k++)
+            {
+                var seg = _model.Segments[k];
+                Color col = seg.Color ?? AdvChartParts.SeriesColor(tokens, k);
+                var dot = new Span
+                {
+                    Class = "size-2.5 rounded-[3px] shrink-0",
+                    Style = $"background-color: {AdvChartExport.ToHex(col)};",
+                };
+                dot.Attributes["aria-hidden"] = "true";
+                legItems.Add(new Div
+                {
+                    Class = "inline-flex items-center gap-1.5 text-xs text-secondary",
+                    Children = [dot, new UIText(seg.Label)],
+                });
+            }
+            var legend = new Div
+            {
+                Class = "mt-2 flex flex-wrap items-center gap-x-4 gap-y-1",
+                Children = legItems,
+            };
+            legend.Attributes["data-slot"] = "arc-funnel-legend";
+            children.Add(legend);
+        }
 
         var root = new Div
         {
@@ -1106,7 +1140,7 @@ public sealed partial class FunnelChart : Component
 
     private void SyncTooltip(ArcDesignTokens tokens, bool fullMotion)
     {
-        if (_activeIndex is not { } index || !IsValidIndex(index) || _metrics.Width <= 0f)
+        if (!ShowTooltip || _activeIndex is not { } index || !IsValidIndex(index) || _metrics.Width <= 0f)
         {
             _tipBox = null;
             if (_tipOpen)

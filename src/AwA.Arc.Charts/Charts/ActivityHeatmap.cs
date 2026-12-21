@@ -320,6 +320,9 @@ public sealed partial class ActivityHeatmap : Component
     /// <summary>Shows the interactive 5-level intensity legend with hover preview &amp; click pin filtering (default true).</summary>
     public bool ShowLegend { get; set; } = true;
 
+    /// <summary>Shows the inverted spring-gliding hover/focus tooltip bubble (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
     /// <summary>Wraps the heatmap in an Arc surface panel even when <see cref="Title"/> and <see cref="Description"/> are empty.</summary>
     public bool ShowCard { get; set; }
 
@@ -699,7 +702,7 @@ public sealed partial class ActivityHeatmap : Component
             RecolorTracksForPalette();
             if (_tipIndex >= 0 && _tipOpen)
             {
-                ShowTooltip(_tipIndex, instant: true);
+                OpenTooltip(_tipIndex, instant: true);
             }
             UpdateLegendCaption(animate: false);
             _paintVersion++;
@@ -708,7 +711,7 @@ public sealed partial class ActivityHeatmap : Component
         {
             if (_tipIndex >= 0 && _tipOpen)
             {
-                ShowTooltip(_tipIndex, instant: true);
+                OpenTooltip(_tipIndex, instant: true);
             }
             UpdateLegendCaption(animate: false);
             _paintVersion++;
@@ -896,7 +899,7 @@ public sealed partial class ActivityHeatmap : Component
         }
         else if (_tipIndex >= 0 && _tipOpen)
         {
-            ShowTooltip(_tipIndex, instant: true);
+            OpenTooltip(_tipIndex, instant: true);
         }
 
         SyncSelectionRing(animate);
@@ -1052,7 +1055,7 @@ public sealed partial class ActivityHeatmap : Component
             TipX = _tipX.Value,
             TipY = _tipY.Value,
             TipWidth = _tipWidth.Value,
-            TipOpacity = _tipOpacity.Value,
+            TipOpacity = ShowTooltip ? _tipOpacity.Value : 0.0,
             TipScale = _tipScale.Value,
             TipRoll = _tipRoll.Value,
             TipDirection = _tipDirection,
@@ -1148,7 +1151,7 @@ public sealed partial class ActivityHeatmap : Component
         {
             if (idx != _tipIndex || !_tipOpen)
             {
-                ShowTooltip(idx);
+                OpenTooltip(idx);
             }
             else
             {
@@ -1173,7 +1176,7 @@ public sealed partial class ActivityHeatmap : Component
     {
         if (_keyboardFocus && _gridFocused && _focusIndex is { } focus)
         {
-            ShowTooltip(focus);
+            OpenTooltip(focus);
             return;
         }
         HideTooltip(pointerType == PointerType.Touch ? 2.4 : 0.11);
@@ -1188,7 +1191,7 @@ public sealed partial class ActivityHeatmap : Component
         }
         _keyboardFocus = false;
         _focusIndex = idx;
-        ShowTooltip(idx);
+        OpenTooltip(idx);
         SelectDay(idx);
         e.StopPropagation();
     }
@@ -1216,7 +1219,7 @@ public sealed partial class ActivityHeatmap : Component
         int selectedIdx = _selectedDate is { } date ? date.DayNumber - _model.Start.DayNumber : -1;
         _focusIndex ??= selectedIdx >= 0 && selectedIdx < _model.Length ? selectedIdx : _model.Length - 1;
         EnsureVisible(_focusIndex.Value);
-        ShowTooltip(_focusIndex.Value);
+        OpenTooltip(_focusIndex.Value);
         InvalidateGridSurface();
     }
 
@@ -1254,7 +1257,7 @@ public sealed partial class ActivityHeatmap : Component
             _keyboardFocus = true;
             _focusIndex = (int)ActivityHeatmapMath.Clamp(target, 0, _model.Length - 1);
             EnsureVisible(_focusIndex.Value);
-            ShowTooltip(_focusIndex.Value);
+            OpenTooltip(_focusIndex.Value);
             InvalidateGridSurface();
         }
         else if (e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.Space)
@@ -1383,10 +1386,16 @@ public sealed partial class ActivityHeatmap : Component
         return (x, y);
     }
 
-    private void ShowTooltip(int index, bool instant = false)
+    private void OpenTooltip(int index, bool instant = false)
     {
-        if (index < 0 || index >= _model.Length)
+        if (!ShowTooltip || index < 0 || index >= _model.Length)
         {
+            if (!ShowTooltip && _tipOpen)
+            {
+                _tipOpen = false;
+                _tipOpacity.Jump(0.0);
+                InvalidateGridSurface();
+            }
             return;
         }
         _tipHidePending = false;

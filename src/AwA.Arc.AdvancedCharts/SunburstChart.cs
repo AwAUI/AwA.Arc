@@ -137,6 +137,9 @@ public sealed partial class SunburstChart : Component
     /// <summary>Official Arc alias for <see cref="ShowLegend"/>.</summary>
     public bool? IsLegendVisible { get; set; }
 
+    /// <summary>Shows the floating 3-row tooltip when hovering or focusing segments (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
     /// <summary>Message shown inside an empty ring when the total is zero (default "No data yet").</summary>
     public string EmptyLabel { get; set; } = "No data yet";
 
@@ -1341,7 +1344,7 @@ public sealed partial class SunburstChart : Component
 
     private void SyncTooltip()
     {
-        if (_active is not { } node || !_showTip || _surfaceBox.Width <= 1f || !IsVisibleInLayout(node))
+        if (!ShowTooltip || _active is not { } node || !_showTip || _surfaceBox.Width <= 1f || !IsVisibleInLayout(node))
         {
             HideTooltip();
             return;

@@ -176,6 +176,9 @@ public sealed partial class LineChart : Component
     /// <summary>Shows interactive legend toggle pills above the plot (default true).</summary>
     public bool ShowLegend { get; set; } = true;
 
+    /// <summary>Shows the spring-gliding floating multi-series tooltip card on hover or focus (default true).</summary>
+    public bool ShowTooltip { get; set; } = true;
+
     /// <summary>Draws crisp horizontal gridlines at the value ticks (default true).</summary>
     public bool ShowGrid { get; set; } = true;
 
@@ -1220,7 +1223,7 @@ public sealed partial class LineChart : Component
         }
 
         // Measure floating tooltip with real TextEngine when active
-        if (_tooltipShown.Value > 0.001 && _tooltipRows.Count > 0)
+        if (ShowTooltip && _tooltipShown.Value > 0.001 && _tooltipRows.Count > 0)
         {
             var measured = _renderer.MeasureTooltip(ctx.TextEngine, tokens, _tooltipTitle, _tooltipRows, plotW);
             if (MathF.Abs(measured.Width - _tooltipSize.Width) > 0.5f || MathF.Abs(measured.Height - _tooltipSize.Height) > 0.5f)
@@ -1260,7 +1263,7 @@ public sealed partial class LineChart : Component
             Labels = _resolvedLabels,
             AxisPicks = _axisPicks,
             ShowFocusRing = _plotFocused && _plotShowFocusRing,
-            TooltipOpacity = _tooltipShown.Value,
+            TooltipOpacity = ShowTooltip ? _tooltipShown.Value : 0.0,
             TooltipOrigin = new Point((float)_tooltipPos[0], (float)_tooltipPos[1]),
             TooltipSize = _tooltipSize,
             TooltipTitle = _tooltipTitle,
@@ -1325,7 +1328,14 @@ public sealed partial class LineChart : Component
 
             _wasScrubbing = true;
             _scrub.AnimateTo(1.0, LineChartMath.FadeInstantSec, AllowOpacityFades);
-            _tooltipShown.AnimateTo(1.0, LineChartMath.FadeFastSec, AllowOpacityFades);
+            if (ShowTooltip)
+            {
+                _tooltipShown.AnimateTo(1.0, LineChartMath.FadeFastSec, AllowOpacityFades);
+            }
+            else
+            {
+                _tooltipShown.Jump(0.0);
+            }
         }
         else
         {
