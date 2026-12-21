@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Reusable, controlled, AOT-safe planning and data visualization controls (GanttChart, Scheduler, KanbanView, PivotGrid, DashboardHost, OrgChart, MindMap, GeoMap) for AwAUI.</Description>
+    <RootNamespace>AwA.Arc.Planning</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Planning.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
+    <ProjectReference Include="../AwA.Arc.Charts/AwA.Arc.Charts.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Svg" />
+    <PackageReference Include="AwAUI.Text" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-planning.css" ClassName="ArcPlanningTailwind" />
+  </ItemGroup>
+</Project>
