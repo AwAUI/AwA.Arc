@@ -375,6 +375,7 @@
   --arc-shadow-raised: 0 6px 18px 0 rgba(0, 0, 0, 0.07), 0 1px 3px 0 rgba(0, 0, 0, 0.04);
   --arc-shadow-floating: 0 20px 48px 0 rgba(0, 0, 0, 0.11), 0 3px 10px 0 rgba(0, 0, 0, 0.04);
   --arc-shadow-thumb: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px 0 rgba(0, 0, 0, 0.14), 0 2px 6px 0 rgba(0, 0, 0, 0.06);
+  --cart-fly-ring: var(--arc-surface);
 
   /* Runtime CSS custom properties for Arc physical spring & bezier curves */
   --ease-arc-enter: cubic-bezier(0.16, 1, 0.3, 1);
@@ -875,6 +876,22 @@
     transition-timing-function: var(--ease-arc-standard);
   }
 
+  .arc-press-965 {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                box-shadow 160ms var(--ease-arc-standard),
+                opacity 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  .arc-press-965:active:not(:disabled) {
+    transform: scale(0.965);
+    transition-duration: 160ms, 160ms, 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
   .arc-press-96 {
     transform: scale(1);
     transform-origin: center center;
@@ -1201,6 +1218,8 @@ button[data-slot=arc-money-currency-option][data-active=true] {
 [data-arc-motion=reduced] div[data-slot=arc-split-button][data-primary-pressed=true],
 [data-arc-motion=reduced] .arc-press-97,
 [data-arc-motion=reduced] .arc-press-97:active,
+[data-arc-motion=reduced] .arc-press-965,
+[data-arc-motion=reduced] .arc-press-965:active,
 [data-arc-motion=reduced] .arc-press-96,
 [data-arc-motion=reduced] .arc-press-96:active,
 [data-arc-motion=reduced] .arc-press-95,
@@ -1241,6 +1260,7 @@ button[data-slot=arc-money-currency-option][data-active=true] {
 /* Motion policy: Off (everything snaps immediately to end state) */
 [data-arc-motion=off] .arc-btn,
 [data-arc-motion=off] .arc-press-97,
+[data-arc-motion=off] .arc-press-965,
 [data-arc-motion=off] .arc-press-96,
 [data-arc-motion=off] .arc-press-95,
 [data-arc-motion=off] .arc-chevron,
@@ -1274,6 +1294,7 @@ button[data-slot=arc-money-currency-option][data-active=true] {
   .arc-btn:active,
   div[data-slot=arc-split-button][data-primary-pressed=true],
   .arc-press-97:active,
+  .arc-press-965:active,
   .arc-press-96:active,
   .arc-press-95:active {
     transform: none;

@@ -109,7 +109,7 @@ public sealed class GallerySmokeTests
         // Verify 100% coverage of Special (71 group demos + 3 standalone pages), Special.Ai (51), Blocks & Screens (154), Apps/Media (11), Mobile (6 groups / 36 controls)
         Assert.Equal(71, ComponentDemoRegistry.SpecialGroups.Values.Sum(items => items.Length));
         Assert.Equal(51, ComponentDemoRegistry.SpecialAiGroups.Values.Sum(items => items.Length));
-        Assert.Equal(154, BlockCatalog.AllBlocks.Count);
+        Assert.Equal(159, BlockCatalog.AllBlocks.Count);
         int SectionEntryCount(string code) => GalleryCatalog.Sections.Single(s => s.Code == code).Categories.Sum(c => c.Entries.Count);
         Assert.Equal(BlockCatalog.AllBlocks.Count, SectionEntryCount("Blocks") + SectionEntryCount("Screens"));
         Assert.Equal(125, SectionEntryCount("Special"));

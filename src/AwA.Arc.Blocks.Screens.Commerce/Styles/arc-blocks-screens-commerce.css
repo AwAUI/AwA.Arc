@@ -56,18 +56,87 @@
   .arc-screen-drawer {
     transition: opacity 160ms var(--ease-arc-standard), transform 200ms var(--ease-arc-snappy);
   }
+  .arc-crm-btn {
+    transition: background-color 140ms var(--ease-arc-standard), border-color 140ms var(--ease-arc-standard), color 140ms var(--ease-arc-standard), transform 120ms var(--ease-arc-snappy);
+  }
+  .arc-crm-btn:active {
+    transform: scale(0.97);
+  }
+  .arc-crm-bar-slot {
+    transition: opacity 160ms var(--ease-arc-standard);
+  }
+  .arc-crm-menu {
+    animation: arc-crm-menu-in 200ms var(--ease-arc-standard) both;
+  }
+  .arc-crm-record-fade {
+    animation: arc-crm-fade-in 180ms var(--ease-arc-standard) both;
+  }
+  .arc-crm-reveal {
+    animation: arc-crm-reveal-in 260ms var(--ease-arc-smooth) both;
+  }
+  .arc-crm-stage-seg {
+    transition: background-color 180ms var(--ease-arc-smooth), transform 120ms var(--ease-arc-snappy);
+  }
+}
+
+@keyframes arc-crm-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes arc-crm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes arc-crm-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 [data-arc-motion=reduced] .arc-screen-tile,
 [data-arc-motion=reduced] .arc-screen-bar,
-[data-arc-motion=reduced] .arc-screen-drawer {
+[data-arc-motion=reduced] .arc-screen-drawer,
+[data-arc-motion=reduced] .arc-crm-btn,
+[data-arc-motion=reduced] .arc-crm-bar-slot,
+[data-arc-motion=reduced] .arc-crm-stage-seg {
   transition: opacity 120ms var(--ease-arc-standard) !important;
+  transform: none !important;
+}
+
+[data-arc-motion=reduced] .arc-crm-menu,
+[data-arc-motion=reduced] .arc-crm-record-fade,
+[data-arc-motion=reduced] .arc-crm-reveal {
+  animation: arc-crm-fade-in 120ms var(--ease-arc-standard) both !important;
   transform: none !important;
 }
 
 [data-arc-motion=off] .arc-screen-tile,
 [data-arc-motion=off] .arc-screen-bar,
-[data-arc-motion=off] .arc-screen-drawer {
+[data-arc-motion=off] .arc-screen-drawer,
+[data-arc-motion=off] .arc-crm-btn,
+[data-arc-motion=off] .arc-crm-bar-slot,
+[data-arc-motion=off] .arc-crm-menu,
+[data-arc-motion=off] .arc-crm-record-fade,
+[data-arc-motion=off] .arc-crm-reveal,
+[data-arc-motion=off] .arc-crm-stage-seg {
   transition: none !important;
+  animation: none !important;
   transform: none !important;
 }

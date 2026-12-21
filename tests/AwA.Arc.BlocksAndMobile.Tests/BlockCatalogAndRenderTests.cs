@@ -145,10 +145,10 @@ public sealed class BlockCatalogAndRenderTests
         Assert.Equal(21, BlockCatalog.Groups.Length);
         Assert.Equal(6, BlockCatalog.ScreenGroups.Length);
         Assert.Equal(27, BlockCatalog.AllGroups.Count);
-        Assert.Equal(146, BlockCatalog.Blocks.Length);
+        Assert.Equal(151, BlockCatalog.Blocks.Length);
         Assert.Equal(8, BlockCatalog.CompanionBlocks.Length);
-        Assert.Equal(154, BlockCatalog.AllBlocks.Count);
-        Assert.Equal(154, BlockRegistry.Count);
+        Assert.Equal(159, BlockCatalog.AllBlocks.Count);
+        Assert.Equal(159, BlockRegistry.Count);
 
         var groupCodes = BlockCatalog.AllGroups.Select(g => g.Code).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(27, groupCodes.Count);
@@ -173,13 +173,13 @@ public sealed class BlockCatalogAndRenderTests
         Assert.Equal(2, BlockCatalog.AllBlocks.Count(b => b.Group == "LineCharts"));
         Assert.Equal(6, BlockCatalog.AllBlocks.Count(b => b.Group == "Showpieces"));
         Assert.Equal(9, BlockCatalog.AllBlocks.Count(b => b.Group == "AppShell"));
-        Assert.Equal(11, BlockCatalog.AllBlocks.Count(b => b.Group == "Auth"));
+        Assert.Equal(13, BlockCatalog.AllBlocks.Count(b => b.Group == "Auth"));
         Assert.Equal(8, BlockCatalog.AllBlocks.Count(b => b.Group == "Developer"));
         Assert.Equal(4, BlockCatalog.AllBlocks.Count(b => b.Group == "People"));
         Assert.Equal(6, BlockCatalog.AllBlocks.Count(b => b.Group == "Projects"));
         Assert.Equal(9, BlockCatalog.AllBlocks.Count(b => b.Group == "Settings"));
         Assert.Equal(3, BlockCatalog.AllBlocks.Count(b => b.Group == "Support"));
-        Assert.Equal(3, BlockCatalog.AllBlocks.Count(b => b.Group == "Commerce"));
+        Assert.Equal(4, BlockCatalog.AllBlocks.Count(b => b.Group == "Commerce"));
         Assert.Equal(7, BlockCatalog.AllBlocks.Count(b => b.Group == "Content"));
         Assert.Equal(5, BlockCatalog.AllBlocks.Count(b => b.Group == "Features"));
         Assert.Equal(5, BlockCatalog.AllBlocks.Count(b => b.Group == "HeadersFooters"));
@@ -187,7 +187,7 @@ public sealed class BlockCatalogAndRenderTests
         Assert.Equal(2, BlockCatalog.AllBlocks.Count(b => b.Group == "Media"));
         Assert.Equal(8, BlockCatalog.AllBlocks.Count(b => b.Group == "Pricing"));
         Assert.Equal(4, BlockCatalog.AllBlocks.Count(b => b.Group == "SocialProof"));
-        Assert.Equal(14, BlockCatalog.AllBlocks.Count(b => BlockCatalog.IsScreenGroup(b.Group)));
+        Assert.Equal(16, BlockCatalog.AllBlocks.Count(b => BlockCatalog.IsScreenGroup(b.Group)));
     }
 
     [Fact]

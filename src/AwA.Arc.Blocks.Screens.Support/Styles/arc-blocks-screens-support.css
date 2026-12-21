@@ -56,18 +56,84 @@
   .arc-screen-drawer {
     transition: opacity 160ms var(--ease-arc-standard), transform 200ms var(--ease-arc-snappy);
   }
+  .arc-docs-page-enter {
+    animation: arc-docs-fade-up 150ms var(--ease-arc-standard) both;
+  }
+  .arc-docs-glider {
+    transition: none;
+  }
+  .arc-docs-glider[data-glide="true"] {
+    transition: transform 340ms var(--ease-arc-smooth), width 340ms var(--ease-arc-smooth), height 340ms var(--ease-arc-smooth), opacity 150ms var(--ease-arc-standard);
+  }
+  .arc-docs-chevron {
+    transition: transform 280ms var(--ease-arc-smooth);
+  }
+  .arc-docs-chevron[data-expanded="true"] {
+    transform: rotate(90deg);
+  }
+  .arc-docs-group-body {
+    transition: opacity 220ms var(--ease-arc-smooth);
+  }
+  .arc-docs-code-panel {
+    animation: arc-docs-fade-in 120ms var(--ease-arc-standard) both;
+  }
+}
+
+@keyframes arc-docs-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes arc-docs-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 [data-arc-motion=reduced] .arc-screen-tile,
 [data-arc-motion=reduced] .arc-screen-bar,
-[data-arc-motion=reduced] .arc-screen-drawer {
+[data-arc-motion=reduced] .arc-screen-drawer,
+[data-arc-motion=reduced] .arc-docs-glider[data-glide="true"],
+[data-arc-motion=reduced] .arc-docs-chevron,
+[data-arc-motion=reduced] .arc-docs-group-body {
   transition: opacity 120ms var(--ease-arc-standard) !important;
   transform: none !important;
+}
+
+[data-arc-motion=reduced] .arc-docs-chevron[data-expanded="true"] {
+  transform: rotate(90deg) !important;
+  transition: none !important;
+}
+
+[data-arc-motion=reduced] .arc-docs-page-enter,
+[data-arc-motion=reduced] .arc-docs-code-panel {
+  animation: arc-docs-fade-in 100ms var(--ease-arc-standard) both !important;
+}
+
+[data-arc-motion=off] .arc-screen-tile,
+[data-arc-motion=off] .arc-screen-bar,
+[data-arc-motion=off] .arc-screen-drawer,
+[data-arc-motion=off] .arc-docs-glider,
+[data-arc-motion=off] .arc-docs-glider[data-glide="true"],
+[data-arc-motion=off] .arc-docs-chevron,
+[data-arc-motion=off] .arc-docs-group-body,
+[data-arc-motion=off] .arc-docs-page-enter,
+[data-arc-motion=off] .arc-docs-code-panel {
+  transition: none !important;
+  animation: none !important;
 }
 
 [data-arc-motion=off] .arc-screen-tile,
 [data-arc-motion=off] .arc-screen-bar,
 [data-arc-motion=off] .arc-screen-drawer {
-  transition: none !important;
   transform: none !important;
 }

@@ -23,6 +23,9 @@ public static partial class ArcIcons
             return doc;
         });
 
+    /// <summary>Lucide shopping-bag icon (24x24 viewBox, flat base suited for base-anchored catch squash physics).</summary>
+    public static SvgDocument ShoppingBag => Get("shopping-bag", "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z M3 6h18 M16 10a4 4 0 0 1-8 0");
+
     /// <summary>Returns the raw 24x24 SVG path <c>d</c> string for a built-in <see cref="ArcIcons"/> document, or null.</summary>
     public static string? GetPathData(SvgDocument? doc)
         => doc is not null && s_paths.TryGetValue(doc, out var path) ? path : null;

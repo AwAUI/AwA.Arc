@@ -118,6 +118,8 @@ public static class BlockRegistry
             ["MultiStepForm"] = static () => new MultiStepForm(),
             ["TwoFactorSetup"] = static () => new TwoFactorSetup(),
             ["MagicLinkSignIn"] = static () => new MagicLinkSignIn(),
+            ["OnboardingTour"] = static () => new OnboardingTour(),
+            ["GlassSplitSignIn"] = static () => new GlassSplitSignIn(),
 
             // Settings (8)
             ["SettingsPage"] = static () => new SettingsPage(),
@@ -156,10 +158,11 @@ public static class BlockRegistry
             ["SeatManager"] = static () => new SeatManager(),
             ["CreditTopUp"] = static () => new CreditTopUp(),
 
-            // Commerce (3)
+            // Commerce (4)
             ["WalletCard"] = static () => new WalletCard(),
             ["DeliveryTracker"] = static () => new DeliveryTracker(),
             ["SeatMap"] = static () => new SeatMap(),
+            ["TurntableViewer"] = static () => new TurntableViewer(),
 
             // Support (3)
             ["ActivityFeed"] = static () => new ActivityFeed(),
@@ -212,7 +215,7 @@ public static class BlockRegistry
             ["NewsletterSignup"] = static () => new NewsletterSignup(),
             ["FooterMarquee"] = static () => new FooterMarquee(),
 
-            // Screens (14)
+            // Screens (16)
             ["MetricsDashboard"] = static () => new MetricsDashboard(),
             ["MarketTerminal"] = static () => new MarketTerminal(),
             ["KanbanBoard"] = static () => new KanbanBoard(),
@@ -221,9 +224,11 @@ public static class BlockRegistry
             ["WeekCalendar"] = static () => new WeekCalendar(),
             ["MonthCalendar"] = static () => new MonthCalendar(),
             ["TeamDirectory"] = static () => new TeamDirectory(),
+            ["CrmContacts"] = static () => new CrmContacts(),
             ["InboxTriage"] = static () => new InboxTriage(),
             ["SupportConversation"] = static () => new SupportConversation(),
             ["HelpCenter"] = static () => new HelpCenter(),
+            ["DocsSite"] = static () => new DocsSite(),
             ["ProductListing"] = static () => new ProductListing(),
             ["ProductDetail"] = static () => new ProductDetail(),
             ["InvoiceStudio"] = static () => new InvoiceStudio(),

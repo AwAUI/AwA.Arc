@@ -73,12 +73,142 @@
       radial-gradient(90% 70% at 85% 90%, var(--arc-success-subtle) 0%, transparent 60%),
       var(--arc-surface-muted);
   }
+
+  /* GlassSplitSignIn official block styling & motion */
+  .arc-glass-split-input {
+    width: 100%;
+    height: var(--arc-control-lg);
+    border: 1px solid var(--arc-border-strong);
+    border-radius: var(--arc-radius-control);
+    padding: 0 16px;
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+    font-size: 15px;
+    outline: none;
+    transition: border-color 160ms var(--ease-arc-standard), box-shadow 160ms var(--ease-arc-standard);
+  }
+
+  .arc-glass-split-input::placeholder {
+    color: var(--arc-text-muted);
+  }
+
+  .arc-glass-split-input:hover:not(:disabled) {
+    border-color: var(--arc-text-muted);
+  }
+
+  .arc-glass-split-input:focus {
+    border-color: var(--arc-foreground);
+    box-shadow: 0 0 0 1px var(--arc-foreground);
+  }
+
+  .arc-glass-split-input[aria-invalid=true] {
+    border-color: var(--arc-danger);
+  }
+
+  .arc-glass-split-input[aria-invalid=true]:focus {
+    box-shadow: 0 0 0 1px var(--arc-danger);
+  }
+
+  .arc-glass-split-input:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+
+  .arc-glass-split-reveal {
+    transition: background-color 160ms var(--ease-arc-standard), color 160ms var(--ease-arc-standard), transform 160ms var(--ease-arc-standard);
+  }
+
+  .arc-glass-split-reveal:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .arc-glass-split-link {
+    text-decoration: underline;
+    text-decoration-color: var(--arc-border-strong);
+    text-underline-offset: 3px;
+    transition: text-decoration-color 160ms var(--ease-arc-standard), color 160ms var(--ease-arc-standard);
+  }
+
+  .arc-glass-split-link:hover:not(:disabled) {
+    text-decoration-color: currentColor;
+  }
+
+  .arc-glass-split-stage-in {
+    animation: arc-glass-split-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .arc-glass-split-stage-out {
+    animation: arc-glass-split-out 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .arc-glass-split-stage-fade-in {
+    animation: arc-glass-split-fade-in 180ms ease-out both;
+  }
+
+  .arc-glass-split-stage-fade-out {
+    animation: arc-glass-split-fade-out 130ms ease-in forwards;
+  }
+}
+
+@keyframes arc-glass-split-in {
+  from { opacity: 0; transform: translateY(4px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0px); filter: blur(0px); }
+}
+
+@keyframes arc-glass-split-out {
+  from { opacity: 1; transform: translateY(0px); filter: blur(0px); }
+  to { opacity: 0; transform: translateY(-2px); filter: blur(1.5px); }
+}
+
+@keyframes arc-glass-split-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes arc-glass-split-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 [data-arc-motion=reduced] .arc-app-row {
   transition: opacity 120ms var(--ease-arc-standard) !important;
 }
 
-[data-arc-motion=off] .arc-app-row {
+[data-arc-motion=reduced] .arc-glass-split-input,
+[data-arc-motion=reduced] .arc-glass-split-link {
   transition: none !important;
+}
+
+[data-arc-motion=reduced] .arc-glass-split-reveal {
+  transition: opacity 120ms var(--ease-arc-standard) !important;
+}
+
+[data-arc-motion=reduced] .arc-glass-split-reveal:active:not(:disabled) {
+  transform: none !important;
+}
+
+[data-arc-motion=reduced] .arc-glass-split-stage-in {
+  animation: arc-glass-split-fade-in 160ms ease-out both !important;
+}
+
+[data-arc-motion=reduced] .arc-glass-split-stage-out {
+  animation: arc-glass-split-fade-out 120ms ease-in forwards !important;
+}
+
+[data-arc-motion=off] .arc-app-row,
+[data-arc-motion=off] .arc-glass-split-input,
+[data-arc-motion=off] .arc-glass-split-link,
+[data-arc-motion=off] .arc-glass-split-reveal {
+  transition: none !important;
+}
+
+[data-arc-motion=off] .arc-glass-split-reveal:active:not(:disabled) {
+  transform: none !important;
+}
+
+[data-arc-motion=off] .arc-glass-split-stage-in,
+[data-arc-motion=off] .arc-glass-split-stage-out,
+[data-arc-motion=off] .arc-glass-split-stage-fade-in,
+[data-arc-motion=off] .arc-glass-split-stage-fade-out {
+  animation: none !important;
 }

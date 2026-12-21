@@ -46,6 +46,7 @@ public static class GalleryCatalog
                 E("action-button", "ActionButton", "Action button", "Stateful action trigger that transitions smoothly through idle, loading, success and error feedback."),
                 E("action-swap", "ActionSwap", "Action swap", "Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold."),
                 E("confirm-morph", "ConfirmMorph", "Confirm morph", "In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts."),
+                E("cart-fly", "CartFly", "Cart fly", "Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits."),
                 E("button-group", "ButtonGroup", "Button group", "Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight."),
                 E("floating-button-group", "FloatingButtonGroup", "Floating button group", "Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips."),
                 E("expanding-button-group", "ExpandingButtonGroup", "Expanding button group", "Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place."),
@@ -189,6 +190,7 @@ public static class GalleryCatalog
                 E("avatar", "Avatar", "Avatar", "Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot."),
                 E("avatar-group", "AvatarGroup", "Avatar group", "Overlapping bordered avatar stack with automatic +N overflow indicator."),
                 E("badge", "Badge", "Badge", "Compact pill label supporting 7 semantic variants and optional live status dots."),
+                E("status-dot", "StatusDot", "Status dot", "Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph."),
                 E("kbd", "Kbd", "Kbd", "Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used."),
                 Pkg("presence-stack", "PresenceStack", "Presence stack", "Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.", "AwA.Arc.Pro")),
 

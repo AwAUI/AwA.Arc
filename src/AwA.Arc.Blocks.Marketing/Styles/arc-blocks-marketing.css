@@ -61,11 +61,45 @@
     background-color: color-mix(in srgb, var(--arc-surface) 84%, transparent);
     border-color: color-mix(in srgb, var(--arc-border-strong) 70%, transparent);
   }
+  .arc-turntable-handle {
+    cursor: grab;
+    touch-action: pan-y;
+    outline: none;
+  }
+  .arc-turntable-handle[data-dragging="true"] {
+    cursor: grabbing;
+  }
+  .arc-turntable-handle:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--arc-focus-ring);
+  }
+  .arc-turntable-hint,
+  .arc-turntable-readout {
+    transition: opacity 240ms var(--ease-arc-standard);
+  }
+  .arc-turntable-hint[data-hidden="true"] {
+    transition-duration: 160ms;
+  }
+  .arc-turntable-finish {
+    transition: color 160ms var(--ease-arc-standard), transform 160ms var(--ease-arc-standard);
+  }
+  .arc-turntable-finish:active {
+    transform: scale(0.97);
+  }
 }
 
 [data-arc-motion=reduced] .arc-mkt-card,
 [data-arc-motion=reduced] .arc-mkt-spotlight {
   transition: opacity 120ms var(--ease-arc-standard) !important;
+  transform: none !important;
+}
+
+[data-arc-motion=reduced] .arc-turntable-hint,
+[data-arc-motion=reduced] .arc-turntable-readout,
+[data-arc-motion=reduced] .arc-turntable-finish,
+[data-arc-motion=off] .arc-turntable-hint,
+[data-arc-motion=off] .arc-turntable-readout,
+[data-arc-motion=off] .arc-turntable-finish {
+  transition-duration: 0ms !important;
   transform: none !important;
 }
 
