@@ -206,6 +206,24 @@ public sealed partial class ScrubInput : Component
     /// <summary>Optional list of cycleable units (e.g. ["px", "%", "rem"]).</summary>
     public IReadOnlyList<string>? Units { get; set; }
 
+    /// <summary>Interpretation mode: plain Number, Percentage (25 -> 25%), or Ratio (0.25 -> 25%).</summary>
+    public NumberFieldMode Mode { get; set; } = NumberFieldMode.Number;
+
+    /// <summary>Optional quick-value preset chips rendered beneath the scrub field.</summary>
+    public IReadOnlyList<double>? Presets { get; set; }
+
+    /// <summary>When false, forbids zero values and skips over zero while scrubbing or stepping.</summary>
+    public bool AllowZero { get; set; } = true;
+
+    /// <summary>When false, clamps or refuses negative values.</summary>
+    public bool AllowNegative { get; set; } = true;
+
+    /// <summary>Optional explicit decimal precision for rounding and display.</summary>
+    public int? Precision { get; set; }
+
+    /// <summary>Rounding strategy applied when rounding values.</summary>
+    public MidpointRounding RoundingMode { get; set; } = MidpointRounding.AwayFromZero;
+
     /// <summary>Size preset (Small or Medium).</summary>
     public ControlSize Size { get; set; } = ControlSize.Medium;
 
@@ -234,6 +252,10 @@ public sealed partial class ScrubInput : Component
         double current = Normalize(_value.Sync(Value.HasValue, Value ?? 0, Normalize(DefaultValue), ValueChanged));
         string currentUnit = _unit.Sync(Unit is not null, Unit ?? "", DefaultUnit, UnitChanged);
         var units = BuildUnitList(currentUnit, Units);
+        if (currentUnit.Length == 0 && units.Count == 0 && Mode is NumberFieldMode.Percentage or NumberFieldMode.Ratio)
+        {
+            currentUnit = "%";
+        }
         bool scrubbing = _scrubbing.Value && !Disabled;
         bool invalid = _invalidFlash.Value;
         string? modTag = _modifierTag.Value;
@@ -269,7 +291,12 @@ public sealed partial class ScrubInput : Component
                 double step = Step > 0 ? Step : 1;
                 double scale = e.Modifiers.HasFlag(KeyModifiers.Shift) ? 10.0 : e.Modifiers.HasFlag(KeyModifiers.Alt) ? 0.1 : 1.0;
                 double steps = Math.Truncate(dx / pxPerStep);
-                double next = Normalize(Round(drag.StartValue + steps * step * scale, step * scale));
+                double rawNext = Round(drag.StartValue + steps * step * scale, step * scale);
+                if (!AllowZero && Math.Abs(rawNext) < 1e-12)
+                {
+                    rawNext = Round(steps >= 0 ? step * scale : -step * scale, step * scale);
+                }
+                double next = Normalize(rawNext);
                 if (Math.Abs(next - _lastScrubbedValue) <= 1e-12)
                 {
                     return;
@@ -334,11 +361,11 @@ public sealed partial class ScrubInput : Component
                 {
                     case "ArrowUp":
                         e.PreventDefault();
-                        CommitValue(Round(current + step * scale, step * scale), ScrubInputChangeSource.Key);
+                        CommitStepped(current, step * scale);
                         break;
                     case "ArrowDown":
                         e.PreventDefault();
-                        CommitValue(Round(current - step * scale, step * scale), ScrubInputChangeSource.Key);
+                        CommitStepped(current, -step * scale);
                         break;
                     case "Enter":
                         e.PreventDefault();
@@ -411,6 +438,9 @@ public sealed partial class ScrubInput : Component
 
         if (scrubbing) shell.Attributes["data-scrubbing"] = "true";
         if (invalid) shell.Attributes["data-invalid"] = "true";
+        if (Mode != NumberFieldMode.Number) shell.Attributes["data-mode"] = Mode.ToString().ToLowerInvariant();
+        if (!AllowZero) shell.Attributes["data-allow-zero"] = "false";
+        if (!AllowNegative) shell.Attributes["data-allow-negative"] = "false";
 
         if (scrubbing && !string.IsNullOrEmpty(modTag))
         {
@@ -422,7 +452,59 @@ public sealed partial class ScrubInput : Component
             shell.Children.Add(badge);
         }
 
-        return shell;
+        if (Presets is not { Count: > 0 } presets)
+        {
+            return shell;
+        }
+
+        string shownPresetUnit = currentUnit.Length > 0 ? currentUnit : (units.Count > 0 ? units[0] : "");
+        var presetNodes = new NodeList(presets.Count);
+        for (int i = 0; i < presets.Count; i++)
+        {
+            double preset = presets[i];
+            bool active = Math.Abs(current - preset) < 1e-9;
+            double shownVal = Mode == NumberFieldMode.Ratio ? preset * 100.0 : preset;
+            string label = shownVal.ToString("G", CultureInfo.InvariantCulture) + shownPresetUnit;
+            var btn = new UIButton
+            {
+                Key = "scrub-preset-" + i.ToString(CultureInfo.InvariantCulture),
+                Disabled = Disabled,
+                Class = ArcParts.Cn(
+                    "inline-flex h-6 items-center rounded-pill border px-2 text-[11px] font-medium tabular-nums transition-colors outline-none " +
+                    "focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-45 cursor-pointer",
+                    active
+                        ? "border-accent bg-accent-subtle text-accent"
+                        : "border-border bg-surface-muted text-secondary hover:border-border-strong hover:text-foreground"),
+                OnClick = _ => CommitValue(preset, ScrubInputChangeSource.Programmatic),
+                Children = [new UIText(label)],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["data-slot"] = "arc-scrub-preset";
+            btn.Attributes["data-value"] = preset.ToString("R", CultureInfo.InvariantCulture);
+            if (active) btn.Attributes["data-active"] = "true";
+            presetNodes.Add(btn);
+        }
+
+        var presetRow = new Div { Class = "flex flex-wrap items-center gap-1.5", Children = presetNodes };
+        presetRow.Attributes["data-slot"] = "arc-scrub-presets";
+
+        var wrap = new Div
+        {
+            Class = "flex w-full min-w-[116px] flex-col gap-1.5",
+            Children = [shell, presetRow],
+        };
+        wrap.Attributes["data-slot"] = "arc-scrub-container";
+        return wrap;
+    }
+
+    private void CommitStepped(double current, double delta)
+    {
+        double next = Round(current + delta, Math.Abs(delta));
+        if (!AllowZero && Math.Abs(next) < 1e-12)
+        {
+            next = Round(delta > 0 ? Math.Abs(delta) : -Math.Abs(delta), Math.Abs(delta));
+        }
+        CommitValue(next, ScrubInputChangeSource.Key);
     }
 
     private void CommitExpression(IReadOnlyList<string> units, double fallback)
@@ -431,7 +513,16 @@ public sealed partial class ScrubInput : Component
         _draft.Value = null;
         if (raw is null) return;
 
-        var eval = ScrubExpression.Evaluate(raw, units);
+        var evalUnits = units;
+        if (Mode is NumberFieldMode.Percentage or NumberFieldMode.Ratio && IndexOfIgnoreCase(units, "%") < 0)
+        {
+            var copy = new List<string>(units.Count + 1);
+            copy.AddRange(units);
+            copy.Add("%");
+            evalUnits = copy;
+        }
+
+        var eval = ScrubExpression.Evaluate(raw, evalUnits);
         if (eval is not { } res)
         {
             TriggerInvalidFlash();
@@ -439,11 +530,19 @@ public sealed partial class ScrubInput : Component
             return;
         }
 
-        if (!string.IsNullOrEmpty(res.Unit))
+        double candidate = Mode == NumberFieldMode.Ratio ? res.Value / 100.0 : res.Value;
+        if ((!AllowZero && Math.Abs(candidate) < 1e-12) || (!AllowNegative && candidate < 0))
+        {
+            TriggerInvalidFlash();
+            _value.Set(fallback);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(res.Unit) && IndexOfIgnoreCase(units, res.Unit) >= 0)
         {
             _unit.Set(res.Unit);
         }
-        CommitValue(res.Value, ScrubInputChangeSource.Type);
+        CommitValue(candidate, ScrubInputChangeSource.Type);
     }
 
     private void CommitValue(double val, ScrubInputChangeSource source)
@@ -495,27 +594,51 @@ public sealed partial class ScrubInput : Component
 
     private double Normalize(double v)
     {
-        if (!double.IsFinite(v)) return double.IsFinite(Minimum) ? Minimum : 0;
-        if (IsWrapping && double.IsFinite(Minimum) && double.IsFinite(Maximum) && Maximum > Minimum)
+        double step = Step > 0 ? Step : 1;
+        double effectiveMin = Minimum;
+        if (!AllowNegative)
         {
-            double span = Maximum - Minimum;
-            double offset = (v - Minimum) % span;
-            if (offset < 0) offset += span;
-            return Minimum + offset;
+            double floor = AllowZero ? 0 : step;
+            effectiveMin = double.IsFinite(effectiveMin) ? Math.Max(effectiveMin, floor) : floor;
         }
-        if (double.IsFinite(Minimum) && v < Minimum) v = Minimum;
+        if (!double.IsFinite(v)) return double.IsFinite(effectiveMin) ? effectiveMin : (AllowZero ? 0 : step);
+        if (IsWrapping && double.IsFinite(effectiveMin) && double.IsFinite(Maximum) && Maximum > effectiveMin)
+        {
+            double span = Maximum - effectiveMin;
+            double offset = (v - effectiveMin) % span;
+            if (offset < 0) offset += span;
+            return effectiveMin + offset;
+        }
+        if (double.IsFinite(effectiveMin) && v < effectiveMin) v = effectiveMin;
         if (double.IsFinite(Maximum) && v > Maximum) v = Maximum;
+        if (!AllowZero && Math.Abs(v) < 1e-12)
+        {
+            v = double.IsFinite(effectiveMin) && effectiveMin > 0 ? effectiveMin : step;
+        }
         return v;
     }
 
-    private static double Round(double value, double step)
+    private double Round(double value, double step)
     {
+        if (Precision.HasValue)
+        {
+            return Math.Round(value, Math.Max(0, Math.Min(12, Precision.Value)), RoundingMode);
+        }
         int decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
-        return Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+        return Math.Round(value, decimals, RoundingMode);
     }
 
-    private static string FormatNumber(double value)
-        => Math.Abs(value) < 1e-9 ? "0" : value.ToString("0.###", CultureInfo.InvariantCulture);
+    private string FormatNumber(double value)
+    {
+        double display = Mode == NumberFieldMode.Ratio ? value * 100.0 : value;
+        if (Math.Abs(display) < 1e-9) return "0";
+        if (Precision.HasValue)
+        {
+            int displayPrec = Math.Max(0, Mode == NumberFieldMode.Ratio ? Precision.Value - 2 : Precision.Value);
+            return Math.Round(display, displayPrec, RoundingMode).ToString("F" + displayPrec.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        }
+        return display.ToString("0.###", CultureInfo.InvariantCulture);
+    }
 
     private static List<string> BuildUnitList(string currentUnit, IReadOnlyList<string>? configured)
     {

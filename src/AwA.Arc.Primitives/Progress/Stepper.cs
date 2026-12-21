@@ -15,11 +15,20 @@ public enum StepStatus
     Pending,
     Active,
     Completed,
+    Warning,
+    Skipped,
     Error,
 }
 
 /// <summary>Data model for a single step rendered by <see cref="Stepper"/>.</summary>
-public sealed record StepItem(string Title, string? Description = null, StepStatus? Status = null);
+public sealed record StepItem(string Title, string? Description = null, StepStatus? Status = null)
+{
+    /// <summary>Optional custom icon node rendered inside the step indicator circle.</summary>
+    public Node? Icon { get; init; }
+
+    /// <summary>When true, prevents clicking this step even when <see cref="Stepper.OnStepClick"/> is set.</summary>
+    public bool IsDisabled { get; init; }
+}
 
 /// <summary>Horizontal or vertical multi-step progress indicator with numbered or checked circles and connector lines.</summary>
 public sealed partial class Stepper : Component
@@ -33,6 +42,8 @@ public sealed partial class Stepper : Component
         {
             [StepStatus.Completed] = "bg-accent border-accent text-accent-foreground",
             [StepStatus.Active] = "bg-surface border-accent text-accent ring-2 ring-accent-subtle",
+            [StepStatus.Warning] = "bg-warning-subtle border-warning text-warning",
+            [StepStatus.Skipped] = "bg-surface-muted border-dashed border-border-strong text-muted",
             [StepStatus.Error] = "bg-danger border-danger text-accent-foreground",
             [StepStatus.Pending] = "bg-surface-muted border-border text-muted",
         });
@@ -43,6 +54,8 @@ public sealed partial class Stepper : Component
         {
             [StepStatus.Completed] = "text-foreground",
             [StepStatus.Active] = "text-foreground font-semibold",
+            [StepStatus.Warning] = "text-warning font-semibold",
+            [StepStatus.Skipped] = "text-muted line-through",
             [StepStatus.Error] = "text-danger font-semibold",
             [StepStatus.Pending] = "text-secondary",
         });
@@ -132,16 +145,16 @@ public sealed partial class Stepper : Component
 
         var content = new NodeList
         {
-            BuildIndicator(index, status),
+            BuildIndicator(step, index, status),
             new Div { Class = "flex flex-col gap-0.5 text-left", Children = labelChildren },
         };
 
-        return WrapStepItem(index, status, "flex items-center gap-2.5 shrink-0", content);
+        return WrapStepItem(step, index, status, "flex items-center gap-2.5 shrink-0", content);
     }
 
     private Node BuildVerticalStep(StepItem step, int index, StepStatus status, bool isLast)
     {
-        var railChildren = new NodeList { BuildIndicator(index, status) };
+        var railChildren = new NodeList { BuildIndicator(step, index, status) };
         if (!isLast)
         {
             bool lineCompleted = status == StepStatus.Completed;
@@ -177,10 +190,10 @@ public sealed partial class Stepper : Component
             new Div { Class = ArcParts.Cn("flex flex-col gap-0.5 pt-1 text-left", isLast ? null : "pb-5"), Children = textChildren },
         };
 
-        return WrapStepItem(index, status, "flex items-stretch gap-3", content);
+        return WrapStepItem(step, index, status, "flex items-stretch gap-3", content);
     }
 
-    private Node WrapStepItem(int index, StepStatus status, string baseClass, NodeList content)
+    private Node WrapStepItem(StepItem step, int index, StepStatus status, string baseClass, NodeList content)
     {
         if (OnStepClick is { } handler)
         {
@@ -188,14 +201,20 @@ public sealed partial class Stepper : Component
             var btn = new UIButton
             {
                 Role = Role.ListItem,
+                Disabled = step.IsDisabled,
                 Class = ArcParts.Cn(
                     baseClass,
-                    "rounded-control outline-none arc-press-97 focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"),
-                OnClick = _ => handler(capturedIndex),
+                    "rounded-control outline-none arc-press-97 focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    step.IsDisabled ? "opacity-50 pointer-events-none cursor-not-allowed" : "cursor-pointer"),
+                OnClick = _ =>
+                {
+                    if (!step.IsDisabled) handler(capturedIndex);
+                },
                 Children = content,
             };
             btn.Attributes["type"] = "button";
             btn.Attributes["data-status"] = status.ToString().ToLowerInvariant();
+            if (step.IsDisabled) btn.Attributes["aria-disabled"] = "true";
             if (status == StepStatus.Active)
             {
                 btn.Attributes["aria-current"] = "step";
@@ -206,10 +225,11 @@ public sealed partial class Stepper : Component
         var div = new Div
         {
             Role = Role.ListItem,
-            Class = baseClass,
+            Class = ArcParts.Cn(baseClass, step.IsDisabled ? "opacity-50" : null),
             Children = content,
         };
         div.Attributes["data-status"] = status.ToString().ToLowerInvariant();
+        if (step.IsDisabled) div.Attributes["aria-disabled"] = "true";
         if (status == StepStatus.Active)
         {
             div.Attributes["aria-current"] = "step";
@@ -217,27 +237,40 @@ public sealed partial class Stepper : Component
         return div;
     }
 
-    private static Node BuildIndicator(int index, StepStatus status)
+    private static Node BuildIndicator(StepItem step, int index, StepStatus status)
     {
         var tokens = ArcThemeManager.Tokens;
-        Node glyph = status switch
+        Node glyph;
+        string swapKey;
+        if (step.Icon is not null)
         {
-            StepStatus.Completed => new ArcStrokeDraw
+            glyph = step.Icon;
+            swapKey = "custom:" + status;
+        }
+        else
+        {
+            swapKey = status.ToString();
+            glyph = status switch
             {
-                Key = "step-check-" + index.ToString(CultureInfo.InvariantCulture),
-                PathData = CheckPathData,
-                Size = 15f,
-                StrokeWidth = 2.1f,
-                StrokeColor = tokens.AccentForeground,
-                Spring = ArcSpring.Snappy,
-            },
-            StepStatus.Error => ArcParts.Glyph(ArcIcons.X, "size-4 pointer-events-none"),
-            _ => new UIText((index + 1).ToString(CultureInfo.InvariantCulture)) { Class = "tabular-nums" },
-        };
+                StepStatus.Completed => new ArcStrokeDraw
+                {
+                    Key = "step-check-" + index.ToString(CultureInfo.InvariantCulture),
+                    PathData = CheckPathData,
+                    Size = 15f,
+                    StrokeWidth = 2.1f,
+                    StrokeColor = tokens.AccentForeground,
+                    Spring = ArcSpring.Snappy,
+                },
+                StepStatus.Warning => ArcParts.Glyph(ArcIcons.TriangleAlert, "size-4 pointer-events-none"),
+                StepStatus.Skipped => ArcParts.Glyph(ArcIcons.CornerDownRight, "size-3.5 pointer-events-none"),
+                StepStatus.Error => ArcParts.Glyph(ArcIcons.X, "size-4 pointer-events-none"),
+                _ => new UIText((index + 1).ToString(CultureInfo.InvariantCulture)) { Class = "tabular-nums" },
+            };
+        }
 
         var swap = new ArcBlurSwap
         {
-            ContentKey = status.ToString(),
+            ContentKey = swapKey,
             Mode = ArcSwapMode.Pop,
             Content = glyph,
         };
@@ -248,6 +281,7 @@ public sealed partial class Stepper : Component
             Children = [swap],
         };
         circle.Attributes["data-slot"] = "arc-step-indicator";
+        if (step.Icon is not null) circle.Attributes["data-custom-icon"] = "true";
         return circle;
     }
 

@@ -6,6 +6,22 @@ using System.Text;
 
 namespace AwA.Arc;
 
+/// <summary>Formatting style for negative monetary values in <see cref="MoneyInput"/> and <see cref="MoneyCurrencies"/>.</summary>
+public enum MoneyNegativeStyle
+{
+    /// <summary>Prefixes a leading minus sign (e.g. "-$1,234.50").</summary>
+    Minus,
+
+    /// <summary>Wraps the formatted amount in accounting parentheses (e.g. "($1,234.50)").</summary>
+    Parentheses,
+
+    /// <summary>Prefixes a leading minus sign and highlights the value in the danger/red accent color.</summary>
+    RedAccent,
+
+    /// <summary>Wraps the amount in accounting parentheses and highlights it in the danger/red accent color.</summary>
+    ParenthesesRed,
+}
+
 /// <summary>Currency metadata resolved for <see cref="MoneyInput"/>.</summary>
 public sealed record MoneyCurrencyInfo(string Code, string Symbol, int Digits, string Name);
 
@@ -95,10 +111,14 @@ public static class MoneyCurrencies
 
     /// <summary>Converts major units (e.g. 12.50 USD) to integer minor units (e.g. 1250 cents).</summary>
     public static long ToMinorUnits(decimal amount, string? currencyCode)
+        => ToMinorUnits(amount, currencyCode, MidpointRounding.AwayFromZero);
+
+    /// <summary>Converts major units to integer minor units using the specified <see cref="MidpointRounding"/> strategy.</summary>
+    public static long ToMinorUnits(decimal amount, string? currencyCode, MidpointRounding rounding)
     {
         int digits = Lookup(currencyCode).Digits;
         decimal factor = MoneyInputDraft.Pow10(digits);
-        return (long)Math.Round(amount * factor, 0, MidpointRounding.AwayFromZero);
+        return (long)Math.Round(amount * factor, 0, rounding);
     }
 
     /// <summary>Converts integer minor units (e.g. 1250 cents) to major units (e.g. 12.50 USD).</summary>
@@ -108,11 +128,24 @@ public static class MoneyCurrencies
         return minorUnits / MoneyInputDraft.Pow10(digits);
     }
 
-    /// <summary>Formats a monetary amount with symbol and fixed minor digits.</summary>
+    /// <summary>Formats a monetary amount with symbol, sign preservation, and fixed minor digits.</summary>
     public static string Format(decimal amount, string? currencyCode, CultureInfo? culture = null)
     {
         var info = MoneyInputCurrencyInfo.Get(currencyCode, culture ?? s_defaultCulture);
         return info.Format(amount);
+    }
+
+    /// <summary>Formats a monetary amount with explicit negative style, optional display precision, and rounding mode.</summary>
+    public static string Format(
+        decimal amount,
+        string? currencyCode,
+        MoneyNegativeStyle negativeStyle,
+        int? displayDigits = null,
+        MidpointRounding rounding = MidpointRounding.AwayFromZero,
+        CultureInfo? culture = null)
+    {
+        var info = MoneyInputCurrencyInfo.Get(currencyCode, culture ?? s_defaultCulture);
+        return info.Format(amount, negativeStyle, displayDigits, rounding);
     }
 
     /// <summary>Formats a whole-unit amount for quick-add chips (e.g. "$10", "¥1,000").</summary>
@@ -247,17 +280,44 @@ public sealed class MoneyInputCurrencyInfo
             (entry, culture));
     }
 
-    /// <summary>The full currency string of a major amount ("$1,234.50"); sign is dropped as in Arc drafts.</summary>
+    /// <summary>The full currency string of a major amount ("$1,234.50" or "-$1,234.50"), preserving negative sign.</summary>
     public string Format(decimal major)
-        => Compose(Math.Abs(major).ToString("N" + Digits.ToString(CultureInfo.InvariantCulture), _numbers));
+        => Format(major, MoneyNegativeStyle.Minus, Digits, MidpointRounding.AwayFromZero);
+
+    /// <summary>Formats a major amount with explicit negative presentation style, display precision, and rounding mode.</summary>
+    public string Format(
+        decimal major,
+        MoneyNegativeStyle negativeStyle,
+        int? displayDigits = null,
+        MidpointRounding rounding = MidpointRounding.AwayFromZero)
+    {
+        int digits = Math.Max(0, displayDigits ?? Digits);
+        decimal rounded = Math.Round(major, digits, rounding);
+        bool isNegative = rounded < 0m;
+        decimal abs = isNegative ? -rounded : rounded;
+        string composed = Compose(abs.ToString("N" + digits.ToString(CultureInfo.InvariantCulture), _numbers));
+        if (!isNegative)
+        {
+            return composed;
+        }
+        return negativeStyle is MoneyNegativeStyle.Parentheses or MoneyNegativeStyle.ParenthesesRed
+            ? "(" + composed + ")"
+            : "-" + composed;
+    }
 
     /// <summary>The amount in minor units as a full currency string; empty for null.</summary>
     public string FormatMinor(decimal? minor)
         => minor is { } value ? Format(value / MinorFactor) : string.Empty;
 
-    /// <summary>A whole-unit currency string ("$10"), used by quick-add chips.</summary>
+    /// <summary>A whole-unit currency string ("$10" or "-$10"), used by quick-add chips.</summary>
     public string FormatWhole(decimal major)
-        => Compose(Math.Round(Math.Abs(major), 0, MidpointRounding.AwayFromZero).ToString("N0", _numbers));
+    {
+        decimal rounded = Math.Round(major, 0, MidpointRounding.AwayFromZero);
+        bool isNegative = rounded < 0m;
+        decimal abs = isNegative ? -rounded : rounded;
+        string composed = Compose(abs.ToString("N0", _numbers));
+        return isNegative ? "-" + composed : composed;
+    }
 
     private string Compose(string number)
     {

@@ -22,6 +22,16 @@ public readonly record struct DateRange(DateOnly Start, DateOnly End)
     public bool Contains(DateOnly date) => date >= Start && date <= End;
 }
 
+/// <summary>A closed accounting/fiscal period that can be highlighted or blocked in date and period pickers.</summary>
+public sealed record ClosedDatePeriod(DateOnly Start, DateOnly End, string? Label = null)
+{
+    /// <summary>Returns true when <paramref name="date"/> falls inside the closed period (inclusive).</summary>
+    public bool Contains(DateOnly date) => date >= Start && date <= End;
+
+    /// <summary>Returns true when [<paramref name="start"/>, <paramref name="end"/>] intersects this closed period.</summary>
+    public bool Overlaps(DateOnly start, DateOnly end) => start <= End && end >= Start;
+}
+
 /// <summary>A preset shortcut rendered in the <see cref="DateRangePicker"/> preset rail.</summary>
 public sealed record DateRangePreset(string Label, Func<DateOnly, DateRange> ResolveRange);
 
@@ -98,6 +108,21 @@ public sealed partial class DateRangePicker : Component
 
     /// <summary>Maximum selectable date.</summary>
     public DateOnly? MaxDate { get; set; }
+
+    /// <summary>Optional maximum inclusive span in calendar days (e.g. 7 allows a 7-day range).</summary>
+    public int? MaxRangeDays { get; set; }
+
+    /// <summary>Optional explicit set of individually disabled dates.</summary>
+    public IReadOnlySet<DateOnly>? DisabledDates { get; set; }
+
+    /// <summary>Optional predicate returning true for dates that cannot be selected.</summary>
+    public Func<DateOnly, bool>? IsDateDisabled { get; set; }
+
+    /// <summary>Closed accounting/fiscal periods rendered with closed indicators (and blocked unless <see cref="AllowClosedPeriods"/> is true).</summary>
+    public IReadOnlyList<ClosedDatePeriod>? ClosedPeriods { get; set; }
+
+    /// <summary>When true, closed periods remain visually indicated but can still be selected.</summary>
+    public bool AllowClosedPeriods { get; set; }
 
     /// <summary>Placeholder displayed when no range is selected.</summary>
     public string Placeholder { get; set; } = "Select dates";
@@ -300,22 +325,33 @@ public sealed partial class DateRangePicker : Component
         }
 
         string statusText;
+        string? validationWarning = null;
         if (draftStart.HasValue && draftEnd.HasValue)
         {
             var r = DateRange.Ordered(draftStart.Value, draftEnd.Value);
             string daysLabel = r.Days == 1 ? "1 day" : r.Days.ToString(CultureInfo.InvariantCulture) + " days";
             statusText = FormatRange(r, Format) + " · " + daysLabel;
+            if (MaxRangeDays is int maxDays and > 0 && r.Days > maxDays)
+            {
+                validationWarning = "Maximum range is " + maxDays.ToString(CultureInfo.InvariantCulture) + " days";
+            }
+            else if (!AllowClosedPeriods && FindOverlappingClosedPeriod(r.Start, r.End) is { } closed)
+            {
+                validationWarning = string.IsNullOrEmpty(closed.Label) ? "Includes closed period" : "Includes closed period: " + closed.Label;
+            }
         }
         else if (draftStart.HasValue)
         {
-            statusText = draftStart.Value.ToString(Format, CultureInfo.InvariantCulture) + " — Pick an end date";
+            statusText = MaxRangeDays is int maxHint and > 0
+                ? draftStart.Value.ToString(Format, CultureInfo.InvariantCulture) + " — Pick end (max " + maxHint.ToString(CultureInfo.InvariantCulture) + "d)"
+                : draftStart.Value.ToString(Format, CultureInfo.InvariantCulture) + " — Pick an end date";
         }
         else
         {
             statusText = "No dates selected";
         }
 
-        bool canApply = draftStart.HasValue && draftEnd.HasValue;
+        bool canApply = draftStart.HasValue && draftEnd.HasValue && validationWarning is null;
 
         var cancelBtn = new UIButton
         {
@@ -332,7 +368,7 @@ public sealed partial class DateRangePicker : Component
             Class = "inline-flex h-8 items-center justify-center rounded-control bg-accent px-3.5 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-strong disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
             OnClick = _ =>
             {
-                if (draftStart.HasValue && draftEnd.HasValue)
+                if (canApply && draftStart.HasValue && draftEnd.HasValue)
                 {
                     _selected.Set(DateRange.Ordered(draftStart.Value, draftEnd.Value));
                     ClosePanel();
@@ -343,12 +379,24 @@ public sealed partial class DateRangePicker : Component
         applyBtn.Attributes["type"] = "button";
         applyBtn.Attributes["data-slot"] = "arc-date-range-apply";
 
+        var statusNode = new UIText(validationWarning ?? statusText)
+        {
+            Class = ArcParts.Cn(
+                "truncate text-xs tabular-nums",
+                validationWarning is not null ? "font-medium text-danger" : "text-secondary"),
+        };
+        if (validationWarning is not null)
+        {
+            statusNode.Attributes["role"] = "alert";
+            statusNode.Attributes["data-slot"] = "arc-date-range-validation";
+        }
+
         var footer = new Div
         {
             Class = "flex items-center justify-between gap-4 border-t border-border-subtle px-4 py-2.5",
             Children =
             [
-                new UIText(statusText) { Class = "truncate text-xs tabular-nums text-secondary" },
+                statusNode,
                 new Div { Class = "flex shrink-0 items-center gap-2", Children = [cancelBtn, applyBtn] },
             ],
         };
@@ -411,7 +459,13 @@ public sealed partial class DateRangePicker : Component
             var dt = layout.Days[i];
             var day = DateOnly.FromDateTime(dt);
             bool inMonth = layout.IsInMonth(dt);
-            bool isDisabled = (MinDate.HasValue && day < MinDate.Value) || (MaxDate.HasValue && day > MaxDate.Value);
+            var closedPeriod = FindClosedPeriod(day);
+            bool isClosed = closedPeriod is not null;
+            bool isExplicitlyDisabled = IsIndividuallyDisabled(day);
+            bool exceedsMaxRange = draftStart.HasValue && !draftEnd.HasValue &&
+                MaxRangeDays is int maxDays and > 0 &&
+                Math.Abs(day.DayNumber - draftStart.Value.DayNumber) + 1 > maxDays;
+            bool isDisabled = isExplicitlyDisabled || (!AllowClosedPeriods && isClosed) || exceedsMaxRange;
             bool isToday = day == today;
 
             bool isStart = previewRange.HasValue ? day == previewRange.Value.Start : (draftStart.HasValue && day == draftStart.Value);
@@ -422,6 +476,7 @@ public sealed partial class DateRangePicker : Component
             string cellClass = ArcParts.Cn(
                 "flex h-8 w-8 items-center justify-center text-[13px] font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 isDisabled ? "pointer-events-none opacity-30" : "cursor-pointer",
+                isClosed ? "line-through" : null,
                 isEndpoint
                     ? "rounded-pill bg-accent text-accent-foreground font-semibold hover:bg-accent-strong"
                     : isInRange
@@ -440,12 +495,20 @@ public sealed partial class DateRangePicker : Component
             var dayRef = _dayRefPool[dayPoolCursor++];
             _dayCells.Add((day, dayRef));
 
+            string ariaLabel = dt.ToString("D", culture);
+            if (closedPeriod is not null)
+            {
+                ariaLabel += string.IsNullOrEmpty(closedPeriod.Label)
+                    ? " (Closed period)"
+                    : " (Closed: " + closedPeriod.Label + ")";
+            }
+
             var btn = new UIButton
             {
                 Ref = dayRef,
                 Disabled = isDisabled,
                 Class = cellClass,
-                AriaLabel = dt.ToString("D", culture),
+                AriaLabel = ariaLabel,
                 OnPointerEnter = _ =>
                 {
                     if (!isDisabled)
@@ -453,7 +516,10 @@ public sealed partial class DateRangePicker : Component
                         UpdateHoverPreview(capturedDay);
                     }
                 },
-                OnClick = _ => HandleDayClick(capturedDay),
+                OnClick = _ =>
+                {
+                    if (!isDisabled) HandleDayClick(capturedDay);
+                },
                 Children = [new UIText(day.Day.ToString(CultureInfo.InvariantCulture))],
             };
             btn.Attributes["type"] = "button";
@@ -461,6 +527,17 @@ public sealed partial class DateRangePicker : Component
             btn.Attributes["data-date"] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             if (isEndpoint) btn.Attributes["data-selected"] = "true";
             if (isInRange) btn.Attributes["data-in-range"] = "true";
+            if (isClosed)
+            {
+                btn.Attributes["data-closed-period"] = "true";
+                if (!string.IsNullOrEmpty(closedPeriod!.Label))
+                {
+                    btn.Attributes["data-closed-label"] = closedPeriod.Label;
+                    btn.Attributes["title"] = closedPeriod.Label;
+                }
+            }
+            if (isExplicitlyDisabled) btn.Attributes["data-disabled-date"] = "true";
+            if (exceedsMaxRange) btn.Attributes["data-exceeds-max-range"] = "true";
             dayCells.Add(btn);
         }
 
@@ -516,10 +593,45 @@ public sealed partial class DateRangePicker : Component
         else
         {
             var ordered = DateRange.Ordered(start.Value, day);
+            if (MaxRangeDays is int maxDays and > 0 && ordered.Days > maxDays)
+            {
+                return;
+            }
             _hoverDay = null;
             _draftStart.Value = ordered.Start;
             _draftEnd.Value = ordered.End;
         }
+    }
+
+    private bool IsIndividuallyDisabled(DateOnly day)
+    {
+        if (MinDate.HasValue && day < MinDate.Value) return true;
+        if (MaxDate.HasValue && day > MaxDate.Value) return true;
+        if (DisabledDates is not null && DisabledDates.Contains(day)) return true;
+        if (IsDateDisabled is not null && IsDateDisabled(day)) return true;
+        return false;
+    }
+
+    private ClosedDatePeriod? FindClosedPeriod(DateOnly day)
+    {
+        var periods = ClosedPeriods;
+        if (periods is null || periods.Count == 0) return null;
+        for (int i = 0; i < periods.Count; i++)
+        {
+            if (periods[i].Contains(day)) return periods[i];
+        }
+        return null;
+    }
+
+    private ClosedDatePeriod? FindOverlappingClosedPeriod(DateOnly start, DateOnly end)
+    {
+        var periods = ClosedPeriods;
+        if (periods is null || periods.Count == 0) return null;
+        for (int i = 0; i < periods.Count; i++)
+        {
+            if (periods[i].Overlaps(start, end)) return periods[i];
+        }
+        return null;
     }
 
     private void OpenPanel(DateRange? applied, DateOnly today)
@@ -543,6 +655,10 @@ public sealed partial class DateRangePicker : Component
         var e = range.End;
         if (MinDate.HasValue && s < MinDate.Value) s = MinDate.Value;
         if (MaxDate.HasValue && e > MaxDate.Value) e = MaxDate.Value;
+        if (MaxRangeDays is int maxDays and > 0 && e.DayNumber - s.DayNumber + 1 > maxDays)
+        {
+            e = s.AddDays(maxDays - 1);
+        }
         if (s > e) e = s;
         return new DateRange(s, e);
     }

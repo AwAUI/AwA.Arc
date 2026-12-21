@@ -6,10 +6,24 @@ using AwAUI.Tailwind;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
+using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
 
-/// <summary>Arc numeric input with minus/plus stepper buttons, min/max clamping, and arrow-key stepping.</summary>
+/// <summary>Numeric interpretation mode shared by <see cref="NumberField"/> and <see cref="ScrubInput"/>.</summary>
+public enum NumberFieldMode
+{
+    /// <summary>Plain numeric value with optional unit suffix.</summary>
+    Number,
+
+    /// <summary>Percentage points (e.g. value <c>25</c> displays as <c>25 %</c>).</summary>
+    Percentage,
+
+    /// <summary>Decimal ratio (e.g. stored value <c>0.25</c> displays as <c>25 %</c>; entering <c>50</c> stores <c>0.5</c>).</summary>
+    Ratio,
+}
+
+/// <summary>Arc numeric input with minus/plus stepper buttons, unit suffix, percentage/ratio mode, quick presets, zero/negative policy, precision, and min/max clamping.</summary>
 public sealed partial class NumberField : Component
 {
     private static readonly Cva<ControlSize> SizeVariants = new(
@@ -36,6 +50,20 @@ public sealed partial class NumberField : Component
     public double? Max { get; set; }
     public double Step { get; set; } = 1;
     public string? Format { get; set; }
+    /// <summary>Explicit decimal rounding/display precision (null preserves step-based rounding and general format).</summary>
+    public int? Precision { get; set; }
+    /// <summary>Rounding mode used when <see cref="Precision"/> is set or stepping.</summary>
+    public MidpointRounding RoundingMode { get; set; } = MidpointRounding.AwayFromZero;
+    /// <summary>Interpretation mode: plain Number, Percentage (25 -> 25%), or Ratio (0.25 -> 25%).</summary>
+    public NumberFieldMode Mode { get; set; } = NumberFieldMode.Number;
+    /// <summary>Optional unit suffix displayed inside the input shell (defaults to "%" in Percentage/Ratio modes).</summary>
+    public string? Unit { get; set; }
+    /// <summary>Optional quick-value preset chips rendered beneath the field.</summary>
+    public IReadOnlyList<double>? Presets { get; set; }
+    /// <summary>When false, forbids zero as a committed value and skips over zero when stepping.</summary>
+    public bool AllowZero { get; set; } = true;
+    /// <summary>When false, clamps or refuses negative values.</summary>
+    public bool AllowNegative { get; set; } = true;
     public ControlSize Size { get; set; } = ControlSize.Medium;
     /// <summary>When false, hides the +/- stepper buttons for compact numeric inputs (e.g. IP octets or ports) while keeping keyboard stepping and clamping.</summary>
     public bool ShowSteppers { get; set; } = true;
@@ -56,8 +84,12 @@ public sealed partial class NumberField : Component
         double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
         bool shaking = _shaking.Value;
         int shakeCount = _shakeCount.Value;
+        double? effMin = EffectiveMin();
+        string? effectiveUnit = !string.IsNullOrEmpty(Unit)
+            ? Unit
+            : (Mode is NumberFieldMode.Percentage or NumberFieldMode.Ratio ? "%" : null);
 
-        bool canDecrement = !Disabled && (!Min.HasValue || current > Min.Value);
+        bool canDecrement = !Disabled && (!effMin.HasValue || current > effMin.Value);
         bool canIncrement = !Disabled && (!Max.HasValue || current < Max.Value);
 
         string btnSize = Size switch
@@ -114,59 +146,59 @@ public sealed partial class NumberField : Component
             Class = ArcParts.Cn(
                 "h-full w-full min-w-0 flex-1 border-0 bg-transparent py-0 text-center font-medium tabular-nums text-foreground outline-none disabled:cursor-not-allowed",
                 inputPadding),
-            OnInput = e =>
-            {
-                _draft.Value = e.Value;
-                if (TryParse(e.Value, out double parsed))
+                OnInput = e =>
                 {
-                    double clamped = Clamp(parsed);
-                    if (clamped == parsed)
+                    _draft.Value = e.Value;
+                    if (TryParse(e.Value, effectiveUnit, out double parsed))
                     {
-                        _value.Set(clamped);
+                        double clamped = Clamp(parsed);
+                        if (clamped == parsed && (AllowZero || Math.Abs(parsed) > 1e-12))
+                        {
+                            _value.Set(ApplyPrecision(parsed));
+                        }
                     }
-                }
-            },
-            OnBlur = _ => CommitDraft(),
-            OnSubmit = _ => CommitDraft(),
-            OnKeyDown = e =>
-            {
-                if (Disabled) return;
-                switch (e.Key)
+                },
+                OnBlur = _ => CommitDraft(current, effectiveUnit),
+                OnSubmit = _ => CommitDraft(current, effectiveUnit),
+                OnKeyDown = e =>
                 {
-                    case "ArrowUp":
-                        e.PreventDefault();
-                        StepBy(current, step);
-                        break;
-                    case "ArrowDown":
-                        e.PreventDefault();
-                        StepBy(current, -step);
-                        break;
-                    case "PageUp":
-                        e.PreventDefault();
-                        StepBy(current, step * 10);
-                        break;
-                    case "PageDown":
-                        e.PreventDefault();
-                        StepBy(current, -step * 10);
-                        break;
-                    case "Home" when Min.HasValue:
-                        e.PreventDefault();
-                        CommitValue(Min.Value);
-                        break;
-                    case "End" when Max.HasValue:
-                        e.PreventDefault();
-                        CommitValue(Max.Value);
-                        break;
-                    case "Enter":
-                        CommitDraft();
-                        break;
-                }
-            },
-        };
-        input.Attributes["data-slot"] = "arc-number-input";
-        input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
-        if (Min.HasValue) input.Attributes["aria-valuemin"] = Min.Value.ToString("R", CultureInfo.InvariantCulture);
-        if (Max.HasValue) input.Attributes["aria-valuemax"] = Max.Value.ToString("R", CultureInfo.InvariantCulture);
+                    if (Disabled) return;
+                    switch (e.Key)
+                    {
+                        case "ArrowUp":
+                            e.PreventDefault();
+                            StepBy(current, step);
+                            break;
+                        case "ArrowDown":
+                            e.PreventDefault();
+                            StepBy(current, -step);
+                            break;
+                        case "PageUp":
+                            e.PreventDefault();
+                            StepBy(current, step * 10);
+                            break;
+                        case "PageDown":
+                            e.PreventDefault();
+                            StepBy(current, -step * 10);
+                            break;
+                        case "Home" when effMin.HasValue:
+                            e.PreventDefault();
+                            CommitValue(effMin.Value, current);
+                            break;
+                        case "End" when Max.HasValue:
+                            e.PreventDefault();
+                            CommitValue(Max.Value, current);
+                            break;
+                        case "Enter":
+                            CommitDraft(current, effectiveUnit);
+                            break;
+                    }
+                },
+            };
+            input.Attributes["data-slot"] = "arc-number-input";
+            input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
+            if (effMin.HasValue) input.Attributes["aria-valuemin"] = effMin.Value.ToString("R", CultureInfo.InvariantCulture);
+            if (Max.HasValue) input.Attributes["aria-valuemax"] = Max.Value.ToString("R", CultureInfo.InvariantCulture);
 
         var decWrap = new Span
         {
@@ -194,9 +226,19 @@ public sealed partial class NumberField : Component
             Children = [incBtn],
         };
 
-        NodeList children = ShowSteppers
-            ? [decWrap, input, incWrap]
-            : [input];
+        var children = new NodeList();
+        if (ShowSteppers) children.Add(decWrap);
+        children.Add(input);
+        if (!string.IsNullOrEmpty(effectiveUnit))
+        {
+            var unitSpan = new Span(effectiveUnit)
+            {
+                Class = "inline-flex shrink-0 items-center px-1.5 text-xs font-medium text-muted select-none",
+            };
+            unitSpan.Attributes["data-slot"] = "arc-number-unit";
+            children.Add(unitSpan);
+        }
+        if (ShowSteppers) children.Add(incWrap);
 
         var root = ArcParts.Style(
             new Div { Children = children },
@@ -209,13 +251,61 @@ public sealed partial class NumberField : Component
             Class,
             Rest);
         if (!ShowSteppers) root.Attributes["data-steppers"] = "false";
+        if (Mode != NumberFieldMode.Number) root.Attributes["data-mode"] = Mode.ToString().ToLowerInvariant();
+        if (!AllowZero) root.Attributes["data-allow-zero"] = "false";
+        if (!AllowNegative) root.Attributes["data-allow-negative"] = "false";
         if (Disabled) root.Attributes["data-disabled"] = "true";
         if (shaking)
         {
             root.Attributes["data-shaking"] = "true";
             root.Attributes["data-shake-count"] = shakeCount.ToString(CultureInfo.InvariantCulture);
         }
-        return root;
+
+        if (Presets is not { Count: > 0 } presets)
+        {
+            return root;
+        }
+
+        var presetNodes = new NodeList(presets.Count);
+        for (int i = 0; i < presets.Count; i++)
+        {
+            double preset = presets[i];
+            bool active = Math.Abs(current - preset) < 1e-9;
+            string label = FormatPresetLabel(preset, effectiveUnit);
+            var btn = new UIButton
+            {
+                Key = "preset-" + i.ToString(CultureInfo.InvariantCulture),
+                Disabled = Disabled,
+                Class = ArcParts.Cn(
+                    "inline-flex h-6 items-center rounded-pill border px-2.5 text-[11px] font-medium tabular-nums transition-colors outline-none " +
+                    "focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-45 cursor-pointer",
+                    active
+                        ? "border-accent bg-accent-subtle text-accent"
+                        : "border-border bg-surface-muted text-secondary hover:border-border-strong hover:text-foreground"),
+                OnClick = _ => CommitValue(preset, current),
+                Children = [new UIText(label)],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["data-slot"] = "arc-number-preset";
+            btn.Attributes["data-value"] = preset.ToString("R", CultureInfo.InvariantCulture);
+            if (active) btn.Attributes["data-active"] = "true";
+            presetNodes.Add(btn);
+        }
+
+        var presetRow = new Div
+        {
+            Class = "flex flex-wrap items-center gap-1.5",
+            Children = presetNodes,
+        };
+        presetRow.Attributes["data-slot"] = "arc-number-presets";
+
+        var container = new Div
+        {
+            Class = "flex w-full min-w-0 flex-col gap-1.5",
+            Children = [root, presetRow],
+        };
+        container.Attributes["data-slot"] = "arc-number-field-container";
+        return container;
     }
 
     private void TriggerLimitShake()
@@ -247,57 +337,145 @@ public sealed partial class NumberField : Component
 
     private void StepBy(double current, double delta)
     {
-        if ((delta < 0 && Min.HasValue && current <= Min.Value) ||
+        double? effMin = EffectiveMin();
+        if ((delta < 0 && effMin.HasValue && current <= effMin.Value) ||
             (delta > 0 && Max.HasValue && current >= Max.Value))
         {
             TriggerLimitShake();
             return;
         }
 
-        double next = RoundToStep(current + delta);
-        CommitValue(next);
+        double next = RoundToStepOrPrecision(current + delta);
+        if (!AllowZero && Math.Abs(next) < 1e-12)
+        {
+            next = RoundToStepOrPrecision(delta > 0 ? Math.Abs(delta) : -Math.Abs(delta));
+            if (effMin.HasValue && next < effMin.Value)
+            {
+                TriggerLimitShake();
+                return;
+            }
+            if (Max.HasValue && next > Max.Value)
+            {
+                TriggerLimitShake();
+                return;
+            }
+        }
+        CommitValue(next, current);
     }
 
-    private void CommitDraft()
+    private void CommitDraft(double current, string? effectiveUnit)
     {
         string? raw = _draft.Peek();
         _draft.Value = null;
         if (raw is null) return;
-        if (TryParse(raw, out double parsed))
+        if (TryParse(raw, effectiveUnit, out double parsed))
         {
-            CommitValue(parsed);
+            CommitValue(parsed, current);
         }
     }
 
-    private void CommitValue(double value)
+    private void CommitValue(double value, double fallback)
     {
         _draft.Value = null;
-        _value.Set(Clamp(value));
+        double clamped = ApplyPrecision(Clamp(value));
+        if (!AllowZero && Math.Abs(clamped) < 1e-12)
+        {
+            TriggerLimitShake();
+            _value.Set(fallback);
+            return;
+        }
+        _value.Set(clamped);
+    }
+
+    private double? EffectiveMin()
+    {
+        double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
+        double? floor = null;
+        if (!AllowNegative)
+        {
+            floor = AllowZero ? 0 : step;
+        }
+        if (Min.HasValue)
+        {
+            floor = floor.HasValue ? Math.Max(Min.Value, floor.Value) : Min.Value;
+        }
+        return floor;
     }
 
     private double Clamp(double value)
     {
-        if (double.IsNaN(value)) return Min ?? 0;
-        if (Min.HasValue && value < Min.Value) value = Min.Value;
+        double? effMin = EffectiveMin();
+        if (double.IsNaN(value)) return effMin ?? (AllowZero ? 0 : (Step > 0 ? Step : 1));
+        if (effMin.HasValue && value < effMin.Value) value = effMin.Value;
         if (Max.HasValue && value > Max.Value) value = Max.Value;
+        if (!AllowZero && Math.Abs(value) < 1e-12)
+        {
+            value = effMin ?? (Max is < 0 ? Max.Value : (Step > 0 ? Step : 1));
+        }
         return value;
     }
 
-    private double RoundToStep(double value)
+    private double ApplyPrecision(double value)
     {
+        if (!Precision.HasValue) return value;
+        int prec = Math.Max(0, Math.Min(12, Precision.Value));
+        double rounded = Math.Round(value, prec, RoundingMode);
+        return Math.Abs(rounded) < 1e-12 ? 0 : rounded;
+    }
+
+    private double RoundToStepOrPrecision(double value)
+    {
+        if (Precision.HasValue)
+        {
+            return ApplyPrecision(value);
+        }
         double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
         int decimals = DecimalPlaces(step);
-        return decimals <= 12 ? Math.Round(value, decimals, MidpointRounding.AwayFromZero) : value;
+        return decimals <= 12 ? Math.Round(value, decimals, RoundingMode) : value;
     }
 
     private string FormatValue(double value)
-        => string.IsNullOrEmpty(Format)
-            ? value.ToString("G", CultureInfo.InvariantCulture)
-            : value.ToString(Format, CultureInfo.InvariantCulture);
+    {
+        double displayVal = Mode == NumberFieldMode.Ratio ? value * 100.0 : value;
+        if (!string.IsNullOrEmpty(Format))
+        {
+            return displayVal.ToString(Format, CultureInfo.InvariantCulture);
+        }
+        if (Precision.HasValue)
+        {
+            int displayPrec = Math.Max(0, Mode == NumberFieldMode.Ratio ? Precision.Value - 2 : Precision.Value);
+            return Math.Round(displayVal, displayPrec, RoundingMode).ToString("F" + displayPrec.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        }
+        return Math.Abs(displayVal) < 1e-12 ? "0" : displayVal.ToString("G", CultureInfo.InvariantCulture);
+    }
 
-    private static bool TryParse(string text, out double result)
-        => double.TryParse(text.Trim(), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out result)
-            && double.IsFinite(result);
+    private string FormatPresetLabel(double preset, string? unit)
+    {
+        double shown = Mode == NumberFieldMode.Ratio ? preset * 100.0 : preset;
+        string num = shown.ToString("G", CultureInfo.InvariantCulture);
+        return string.IsNullOrEmpty(unit) ? num : num + unit;
+    }
+
+    private bool TryParse(string text, string? unit, out double result)
+    {
+        string cleaned = text.Trim();
+        if (!string.IsNullOrEmpty(unit) && cleaned.EndsWith(unit, StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned[..^unit.Length].Trim();
+        }
+        if (cleaned.EndsWith('%'))
+        {
+            cleaned = cleaned[..^1].Trim();
+        }
+        if (double.TryParse(cleaned, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double parsed)
+            && double.IsFinite(parsed))
+        {
+            result = Mode == NumberFieldMode.Ratio ? parsed / 100.0 : parsed;
+            return true;
+        }
+        result = 0;
+        return false;
+    }
 
     private static int DecimalPlaces(double value)
     {
