@@ -106,6 +106,8 @@ public sealed class BlockCatalogAndRenderTests
     public void Block_InstantiatesMountsAndRendersHeadlessPixels(string className, string group, string slug)
     {
         using var host = new BlocksAndMobileHost(width: 900f, height: 640f);
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
         var node = BlockRegistry.Create(className);
         Assert.NotNull(node);
 
@@ -123,6 +125,7 @@ public sealed class BlockCatalogAndRenderTests
 
         using var bmp = host.RenderBitmap(Color.White);
         int nonWhite = BlocksAndMobileHost.CountNonColorPixels(bmp, Color.White);
+        Assert.DoesNotContain(diagnostics, d => d.Code == "AW1005");
         Assert.True(nonWhite > 200, $"{className} rendered only {nonWhite} non-white pixels");
     }
 

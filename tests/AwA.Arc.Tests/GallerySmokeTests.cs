@@ -139,10 +139,12 @@ public sealed class GallerySmokeTests
             host.Diagnostics.Clear();
             host.Mount(new GalleryPageView { Key = entry.Slug, Entry = entry, Toasts = toasts });
             Assert.Contains(entry.Title, host.Root.RootElement.TextContent, StringComparison.Ordinal);
-            var errors = host.Diagnostics.Where(d => d.Severity == AwAUI.UI.DiagnosticSeverity.Error).ToList();
+            var failures = host.Diagnostics
+                .Where(d => d.Severity == AwAUI.UI.DiagnosticSeverity.Error || d.Code == "AW1005")
+                .ToList();
             Assert.True(
-                errors.Count == 0,
-                $"Page '{entry.Slug}' emitted diagnostic errors: {string.Join("; ", errors.Select(d => d.Message))}");
+                failures.Count == 0,
+                $"Page '{entry.Slug}' emitted diagnostics: {string.Join("; ", failures)}");
         }
     }
 
