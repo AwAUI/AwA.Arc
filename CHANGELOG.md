@@ -2,6 +2,29 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0] - 2026-12-21
+
+**AwA.Arc 0.3.0 正式版**，全面升级依赖至 **`AwAUI 0.3.0` 正式版**，并汇总 `0.3.0-preview.1`–`0.3.0-preview.6` 全部重要特性与修复：原生适配 AwAUI 0.3 `UseArcTheme()` / `Platform` 服务、落地按包自持的 `ArcLocalization` 与 19 个包的双语目录、完成 [Issue #24](https://github.com/AwAUI/AwA.Arc/issues/24) 企业级控件体系补齐（含 `Spreadsheet` / `Reporting` / `Planning` 三个全新 NativeAOT 安全独立包）、升级 `AwA.Arc.Terminal` 现代终端与图形协议及内置跨平台 PTY，并完成多轮高并发渲染性能优化与 `AW1005` 清零。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.0-preview.1` 升级至 **`0.3.0` 正式版**（`AwAUI.Controls`、`AwAUI.Desktop.*`、`AwAUI.DevTools`、`AwAUI.Foundation`、`AwAUI.Generators`、`AwAUI.Graphics`、`AwAUI.Hosting`、`AwAUI.Imaging`、`AwAUI.Localization`、`AwAUI.Localization.Json`、`AwAUI.Markup`、`AwAUI.Platform`、`AwAUI.Render`、`AwAUI.Svg`、`AwAUI.Tailwind`、`AwAUI.Text`、`AwAUI.UI`）。
+
+### 0.3.0 核心变更汇总
+
+- **AwAUI 0.3 适配与本地化（`preview.1`–`preview.2`）**：新增 `ArcAppBuilderExtensions.UseArcTheme()` 与 `AppTheme.Use("arc")`，全面迁移至 `Platform.Launcher` / `Platform.Files`；新增 `ArcLocalization`（含 `InvariantGlobalization=true` 回退链）并在 19 个包中内置 `en` / `zh-Hans` 资源目录。
+- **质量与性能优化（`preview.3`–`preview.5`）**：消除 21 个组件及示例的 `Build()` 状态写入（`AW1005`）与首帧闪烁；新增 `ArcCoalescedClock` 合并帧时钟、零 `StrokePath` 的 `ProgressRing` 背景环、`StreamRevealPainter` 直绘淡入快路径、`CodeBlockState.CleanPrefixLines` 增量跳过、`TerminalRowRenderCache` 行级 `GlyphRun` 缓存，以及 C# 15 `closed record` / `[with(capacity: ...)]` 优化。
+- **Issue #24 全系列控件与 3 个新独立包（`preview.6`）**：
+  - 新增 **`AwA.Arc.Spreadsheet`**（可计算电子表格、公式与依赖重算、循环检测、冻结/合并、`.xlsx` 导入导出）、**`AwA.Arc.Reporting`**（带区报表设计器/运行时、套打偏移校准、PDF/HTML/CSV/XLSX 导出）、**`AwA.Arc.Planning`**（`GanttChart`、`Scheduler`、`KanbanView`、`PivotGrid`、`DashboardHost`、`OrgChart`、`MindMap`、`GeoMap`）。
+  - 全面增强 `DataGrid`、`TreeTable`/`TreeView`、`Primitives`（`Lookup`、`RecordEditor`、`DatePeriodPicker`、`Wizard`、`MoneyInput`、`ChineseCurrencyFormatter`、`CalculatedFields`）、`Extras`（`AttachmentPanel`、`NotificationCenter`、`SignaturePad`、`PropertyGrid`、`PageViewer`、`StampWatermarkLayer`、`ImageAnnotator`）、`QrCode`（一维码/DataMatrix/PNG 导出/`BarcodeScannerInput`）、`Charts`/`AdvancedCharts`（`Heatmap`/导出/提示图例对齐）、`Ribbon`、`Dock`（MDI/原生浮动宿主）、`RichTextEditor`（`RichTextViewer`/AOT JSON）、`Workflow`、`Editor.Controls`（非 LSP 诊断/`FormulaEditor`）。
+  - 全局高对比/`prefers-color-scheme`/RTL、修复 8 个缺失 `FocusScope` 的 `aria-modal` 弹层、统一 `ArcPlatformShortcuts.HasPrimaryModifier`、`GenerateDocumentationFile`、`GoldenImageAssert`、24 个 Gallery 新示例页、`agentdocs/`（539 个文件、9,643 条 API）、CI 20 包 AOT/Trim 校验与 `netwasm-build` 任务。
+- **`AwA.Arc.Terminal` 协议与 PTY（`preview.6`）**：Kitty Keyboard、`modifyOtherKeys`、`win32-input-mode`、DA/`DECRQM`/OSC 10/11、`DECSET 2026`、鼠标/焦点/备屏滚动、OSC 133/52、Bracketed Paste、Sixel/Kitty 图形协议、跨平台内置 `UnixTerminalPty`/`WindowsConPty`、IME 同步与防双输入修复，以及零分配 VT CSI/SGR 热路径。
+
+### 测试与验证
+
+- 全解决方案 `AwA.Arc.slnx`（77 个项目，`net10.0;net11.0`）基于 `AwAUI 0.3.0` 正式版还原（`--no-http-cache --force-evaluate`）与 Release 构建：**0 警告、0 错误**。
+- 全量 10 个测试项目 **2,860 / 2,860 项**通过；`tools/AwA.Arc.AgentDocs` 生成与校验 0 错误。
+
 ## [0.3.0-preview.6] - 2026-12-21
 
 `0.3.0-preview` 系列的第 6 个预览版，集中交付 [Issue #24](https://github.com/AwAUI/AwA.Arc/issues/24) 全部 3 波企业级控件能力补齐（新增 `AwA.Arc.Spreadsheet`、`AwA.Arc.Reporting`、`AwA.Arc.Planning` 三个独立 NativeAOT 安全包，全面深化 `DataGrid`、`Primitives`、`Extras`、`Tables`、`QrCode`、`Charts`、`Ribbon`、`Dock`、`RichTextEditor`、`Workflow`、`Editor.Controls` 与通用质量体系），并完成 `AwA.Arc.Terminal` 现代终端协议、图像协议、IME 联动修复与内置跨平台 PTY 能力升级。

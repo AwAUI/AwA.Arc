@@ -3,7 +3,7 @@
 > AwA.Arc is a Native AOT-safe C#/.NET port and extension of the Arc design system for AwAUI. It provides components, blocks, screens, mobile controls, special AI/motion widgets, .awaui markup support, and gallery-verified examples. This documentation is for coding agents generating correct AwAUI/C# UI, not React.
 
 Base URL: https://awaui.com/arc/
-Version: 0.3.0-preview.6
+Version: 0.3.0
 
 ## Non-negotiable rules for agents
 
