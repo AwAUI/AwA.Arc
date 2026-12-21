@@ -2,6 +2,22 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.3] - 2026-12-21
+
+`0.3.0-preview` 系列的第 3 个预览补丁版，彻底修复 21 个组件及 Gallery 示例在 `Build()` 期间写入响应式状态触发的 `AW1005` 诊断，并消除业务页面与受控图表组件的首帧默认值闪烁与 Canvas/DOM 失步问题。
+
+### 问题修复
+
+- **消除 21 个组件及 Gallery 示例的 `Build()` 期间状态写入（`AW1005`）与首帧闪烁（#18）**：
+  - **首次渲染前安全初始化（11 个组件/示例）**：`DataGrid`、`NumberFilterBox`、`DeliveryTracker`、`ChordDiagram`、`SankeyFlow`、`SunburstChart`、`LayoutMorph`、`GradientMesh`、`RichTextEditor` 以及 Gallery 示例（`GradientMeshDemo`、`DemosApplications`，含 `VideoPlayer` 订阅移至 `OnMount`）改为在首次绑定前安全初始化 `State<T>` 或跳过外部同步期的冗余版本递增。
+  - **8 个 Screen 组件与 `GhostMascot` 首帧种子化**：`WeekCalendar`、`MonthCalendar`、`InboxTriage`、`SupportConversation`、`InvoiceStudio`、`ProductListing`、`KanbanBoard`、`ProjectBoard` 与 `GhostMascot` 不再将初始状态写入推迟到 `OnMount()`，改为在首次 `Build()` 绑定前直接按真实 props 种子化初始 `State<T>`，确保第 1 帧即输出真实内容、零旧默认值闪烁且零 `AW1005`。
+  - **受控图表与插画组件渲染期同步**：`RaceBarChart`、`RealtimeStream` 与 `BranchGraph` 改为在渲染期直接同步受控属性并种子化初始状态（仅将外部事件回调延迟到 `UseEffect`），消除首帧 Canvas/DOM 失步、冗余第 2 帧重建以及不必要的重复循环启动。
+
+### 测试与验证
+
+- 补充覆盖 21 个组件及 Gallery 示例的零 `AW1005` 诊断与单帧首绘断言回归测试。
+- `AwA.Arc.Productivity.Tests`（16/16）、`AwA.Arc.Special.Tests`（25/25）、`AwA.Arc.BlocksAndMobile.Tests`（177/177）、`AwA.Arc.Tests`（25/25）及桌面 Gallery Release 构建（`TreatWarningsAsErrors=true`）全部通过，0 警告 0 错误。
+
 ## [0.3.0-preview.2] - 2026-12-20
 
 `0.3.0-preview` 系列的第 2 个预览补丁版，引入按包自持的 `ArcLocalization` 运行时本地化基础设施，并修复 `WorkflowCanvas` 节点拖动松手视觉回弹与 `CodeEditor` / `LSP` Windows 路径导航问题。
