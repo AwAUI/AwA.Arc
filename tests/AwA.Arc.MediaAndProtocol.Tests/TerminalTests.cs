@@ -414,4 +414,76 @@ public sealed class TerminalTests
         Assert.Contains("rounded-panel", borderedClass, StringComparison.Ordinal);
         Assert.Contains("border-border", borderedClass, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void TerminalRowRenderer_CachesCompiledGlyphRuns_AndSupportsExternalCustomGlyphs()
+    {
+        using var vt = new ManagedVtBackend(columns: 64, rows: 6);
+        vt.Feed("\x1b[38;2;130;170;255mpublic sealed class\x1b[0m Demo \u23FA\r\n");
+        vt.Feed("第二行 中文测试 Hello 123\r\n");
+        vt.Feed("third line plain ascii");
+
+        var systemEngine = new DefaultTextEngine(SystemFonts.CreateCollection());
+        var textMetrics = TerminalTextMetrics.GetOrCreate(
+            systemEngine,
+            "SF Mono, Menlo, Monaco, Cascadia Code, Consolas, JetBrains Mono, monospace",
+            13f,
+            1.25);
+
+        var rowCache = new TerminalRowCache();
+        var renderCache = new TerminalRowRenderCache();
+        var layoutCache = new TerminalGlyphLayoutCache();
+        var frame = vt.CaptureFrame();
+        var customDrawn = new List<uint>();
+
+        using (var dc1 = new DrawingContext())
+        {
+            TerminalRowRenderer.DrawRows(
+                dc1,
+                new Rect(0, 0, 640, 200),
+                frame,
+                textMetrics.CellMetrics,
+                8f,
+                rowCache,
+                renderCache,
+                textMetrics,
+                layoutCache,
+                isExternalCustomGlyph: static cp => cp == 0x23FA,
+                drawExternalCustomGlyph: (dc, cp, rect, fg) =>
+                {
+                    customDrawn.Add(cp);
+                    dc.FillRect(rect, fg);
+                });
+        }
+
+        Assert.Single(customDrawn, 0x23FAu);
+        long firstMisses = renderCache.Misses;
+        Assert.True(firstMisses >= 6);
+        Assert.Equal(0, renderCache.Hits);
+
+        // Second paint of identical frame must hit 100% in TerminalRowRenderCache with zero new misses
+        using (var dc2 = new DrawingContext())
+        {
+            TerminalRowRenderer.DrawRows(
+                dc2,
+                new Rect(0, 0, 640, 200),
+                frame,
+                textMetrics.CellMetrics,
+                8f,
+                rowCache,
+                renderCache,
+                textMetrics,
+                layoutCache,
+                isExternalCustomGlyph: static cp => cp == 0x23FA,
+                drawExternalCustomGlyph: (dc, cp, rect, fg) =>
+                {
+                    customDrawn.Add(cp);
+                    dc.FillRect(rect, fg);
+                });
+        }
+
+        Assert.Equal(firstMisses, renderCache.Misses);
+        Assert.True(renderCache.Hits >= firstMisses);
+        Assert.Equal(2, customDrawn.Count);
+    }
 }

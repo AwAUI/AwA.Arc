@@ -385,4 +385,59 @@ public sealed class StreamMarkTests
             File.WriteAllBytes(Path.Combine(dumpDir, "playground.png"), AwAUI.Imaging.PngCodec.Encode(bmp));
         }
     }
+
+    [Fact]
+    public void StreamRevealPainter_FadeDirectColorAlpha_AvoidsPushLayerOverhead()
+    {
+        var engine = new AwAUI.Text.DefaultTextEngine(AwAUI.Text.SystemFonts.CreateCollection());
+        const string text = "Streaming paragraph text arriving incrementally in a multi-agent workspace.";
+        var pStyle = new AwAUI.Text.ParagraphStyle
+        {
+            TextStyle = new AwAUI.Text.TextStyle
+            {
+                FontFamilies = ["Inter", "sans-serif"],
+                FontSize = 14f,
+                Color = Color.Black,
+            },
+        };
+        var layout = engine.CreateLayout(text, pStyle, 480f);
+        var painter = new StreamRevealPainter();
+        var options = StreamRevealOptions.DefaultFade with { Duration = TimeSpan.FromMilliseconds(260) };
+        var batches = new[]
+        {
+            new LocalRevealBatch(20, 45, TimeSpan.FromMilliseconds(100)),
+            new LocalRevealBatch(45, text.Length, TimeSpan.FromMilliseconds(160)),
+        };
+        var now = TimeSpan.FromMilliseconds(210);
+
+        // Direct color-alpha path: zero PushLayer commands
+        using var dcDirect = new AwAUI.Graphics.DrawingContext();
+        var activeDirect = painter.Paint(
+            dcDirect, engine, layout, Point.Zero, text, 14f, Color.Black,
+            ["Inter", "sans-serif"], options, 110.0, batches, now, canUseDirectColorAlpha: true);
+        Assert.True(activeDirect);
+        var dlDirect = dcDirect.Finish();
+        var directLayers = 0;
+        var readerDirect = dlDirect.GetReader();
+        while (readerDirect.MoveNext())
+        {
+            if (readerDirect.Op == AwAUI.Graphics.DrawOp.PushLayer) directLayers++;
+        }
+        Assert.Equal(0, directLayers);
+
+        // Multi-color fallback path: uses PushLayer
+        using var dcLayer = new AwAUI.Graphics.DrawingContext();
+        var activeLayer = painter.Paint(
+            dcLayer, engine, layout, Point.Zero, text, 14f, Color.Black,
+            ["Inter", "sans-serif"], options, 110.0, batches, now, canUseDirectColorAlpha: false);
+        Assert.True(activeLayer);
+        var dlLayer = dcLayer.Finish();
+        var fallbackLayers = 0;
+        var readerLayer = dlLayer.GetReader();
+        while (readerLayer.MoveNext())
+        {
+            if (readerLayer.Op == AwAUI.Graphics.DrawOp.PushLayer) fallbackLayers++;
+        }
+        Assert.True(fallbackLayers > 0);
+    }
 }

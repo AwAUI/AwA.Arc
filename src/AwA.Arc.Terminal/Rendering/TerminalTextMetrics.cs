@@ -9,11 +9,11 @@ using AwAUI.Text;
 namespace AwA.Arc.Terminal;
 
 /// <summary>
-/// Resolved native/GPU monospace font metrics and ASCII glyph tables for <see cref="TerminalView"/>,
-/// weakly cached per <see cref="TextEngine"/> (bounded at <see cref="MaxEntriesPerEngine"/> entries)
-/// so disposed engines are never pinned.
+/// Resolved native/GPU monospace font metrics and ASCII glyph tables for <see cref="TerminalView"/>
+/// and custom AwAUI terminal hosts, weakly cached per <see cref="TextEngine"/> (bounded at
+/// <see cref="MaxEntriesPerEngine"/> entries) so disposed engines are never pinned.
 /// </summary>
-internal sealed class TerminalTextMetrics
+public sealed class TerminalTextMetrics
 {
     internal const int MaxEntriesPerEngine = 64;
 
@@ -38,7 +38,7 @@ internal sealed class TerminalTextMetrics
     /// stripping quotes/whitespace and expanding generic aliases (<c>ui-monospace</c>, <c>SFMono-Regular</c>,
     /// <c>monospace</c>) to platform-native monospace fonts.
     /// </summary>
-    internal static string[] ParseFontFamilies(string? fontFamily) =>
+    public static string[] ParseFontFamilies(string? fontFamily) =>
         ParseFontFamilies(fontFamily, OperatingSystem.IsMacOS(), OperatingSystem.IsWindows());
 
     internal static string[] ParseFontFamilies(string? fontFamily, bool isMacOs, bool isWindows)
@@ -276,16 +276,16 @@ internal sealed class TerminalTextMetrics
 /// Bounded per-terminal cache of shaped <see cref="TextLayout"/> instances for non-ASCII, CJK wide,
 /// combining grapheme, emoji, and fallback glyphs so repeat frames avoid re-shaping.
 /// </summary>
-internal sealed class TerminalGlyphLayoutCache
+public sealed class TerminalGlyphLayoutCache
 {
-    internal const int MaxEntries = 512;
+    internal const int MaxEntries = 1024;
 
     private readonly record struct LayoutKey(string Text, bool Bold, bool Italic, uint Rgba);
 
     private readonly Dictionary<LayoutKey, TextLayout> _entries = new(64);
     private TerminalTextMetrics? _ownerMetrics;
 
-    internal int Count => _entries.Count;
+    public int Count => _entries.Count;
 
     public void Clear()
     {

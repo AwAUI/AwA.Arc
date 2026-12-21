@@ -61,7 +61,8 @@ internal sealed class StreamRevealPainter
         StreamRevealOptions options,
         double effectiveCps,
         IReadOnlyList<LocalRevealBatch> batches,
-        TimeSpan now)
+        TimeSpan now,
+        bool canUseDirectColorAlpha = false)
     {
         var len = text.Length;
         if (len == 0 || batches.Count == 0 || options.Kind == StreamRevealKind.None)
@@ -81,7 +82,7 @@ internal sealed class StreamRevealPainter
 
         return options.Kind switch
         {
-            StreamRevealKind.Fade => PaintFade(dc, layout, origin, len, batches, now, durationSec),
+            StreamRevealKind.Fade => PaintFade(dc, layout, origin, len, baseForeground, batches, now, durationSec, canUseDirectColorAlpha),
             StreamRevealKind.SoftEdge => PaintSoftEdge(dc, layout, origin, len, baseForeground, options, batches, now, durationSec, cps),
             StreamRevealKind.Decode => PaintDecode(dc, textEngine, layout, origin, text, fontSize, baseForeground, fontFamilies, options, batches, now, durationSec, cps),
             StreamRevealKind.PixelTrail => PaintPixelTrail(dc, layout, origin, text, baseForeground, options, batches, now, durationSec, cps),
@@ -102,11 +103,13 @@ internal sealed class StreamRevealPainter
         TextLayout layout,
         Point origin,
         int textLen,
+        Color baseForeground,
         IReadOnlyList<LocalRevealBatch> batches,
         TimeSpan now,
-        double durationSec)
+        double durationSec,
+        bool canUseDirectColorAlpha)
     {
-        BuildTimeBuckets(batches, textLen, now, durationSec, maxBuckets: 8);
+        BuildTimeBuckets(batches, textLen, now, durationSec, maxBuckets: 4);
         if (_breakScratch.Count == 0)
         {
             layout.Paint(dc, origin);
@@ -123,6 +126,7 @@ internal sealed class StreamRevealPainter
             layout.Paint(dc, origin, breaks, labels, 0);
         }
 
+        var baseAlpha = Math.Clamp(baseForeground.A, 0f, 1f);
         for (var i = 1; i < segCount; i++)
         {
             var t = _progressScratch[i];
@@ -133,9 +137,18 @@ internal sealed class StreamRevealPainter
             }
             else if (op > 0.01f)
             {
-                dc.PushLayer(new LayerOptions(op));
-                layout.Paint(dc, origin, breaks, labels, i);
-                dc.PopLayer();
+                if (canUseDirectColorAlpha)
+                {
+                    // Avoid offscreen PushLayer/PopLayer (which allocates isolated layer bitmaps or extra GPU render passes)
+                    // when the fading text tail uses uniform foreground color.
+                    layout.Paint(dc, origin, breaks, labels, i, new Paint(baseForeground.WithAlpha(baseAlpha * op)));
+                }
+                else
+                {
+                    dc.PushLayer(new LayerOptions(op));
+                    layout.Paint(dc, origin, breaks, labels, i);
+                    dc.PopLayer();
+                }
             }
         }
         return true;

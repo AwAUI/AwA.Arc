@@ -38,23 +38,9 @@ public enum TerminalUnfocusedCursorStyle
 public sealed partial class TerminalView : Component
 {
     [ThreadStatic]
-    private static List<ushort>? t_glyphScratch;
-    [ThreadStatic]
-    private static List<Point>? t_posScratch;
-    [ThreadStatic]
     private static List<Rect>? t_rectScratch;
     [ThreadStatic]
     private static List<LineSegment>? t_lineScratch;
-    [ThreadStatic]
-    private static List<TerminalRowCache.CachedRow>? t_cachedRowsScratch;
-    [ThreadStatic]
-    private static Dictionary<Color, List<Rect>>? t_bgBatchScratch;
-    [ThreadStatic]
-    private static List<List<Rect>>? t_bgPoolScratch;
-    [ThreadStatic]
-    private static List<LineSegment>? t_customLinesScratch;
-    [ThreadStatic]
-    private static List<Rect>? t_customRectsScratch;
 
     internal struct TerminalRenderStats
     {
@@ -67,6 +53,7 @@ public sealed partial class TerminalView : Component
     private readonly State<string?> _localImeText = new((string?)null);
     private readonly Ref<Element> _surfaceRef = new();
     private readonly TerminalRowCache _rowCache = new();
+    private readonly TerminalRowRenderCache _rowRenderCache = new();
     private readonly TerminalGlyphLayoutCache _glyphLayoutCache = new();
     private ManagedVtBackend? _ownedBackend;
     private ITerminalBackend? _subscribedBackend;
@@ -152,6 +139,7 @@ public sealed partial class TerminalView : Component
     protected override void OnUnmount()
     {
         Unsubscribe();
+        _rowRenderCache.Clear();
         _glyphLayoutCache.Clear();
         _resolvedTextMetrics = null;
         _cachedFontFamily = null;
@@ -300,7 +288,7 @@ public sealed partial class TerminalView : Component
         var stats = default(TerminalRenderStats);
 
         DrawTerminal(
-            ctx.DrawingContext, ctx.ContentBox, frame, metrics, pad, _rowCache, BoldIsBright, MinimumContrastRatio,
+            ctx.DrawingContext, ctx.ContentBox, frame, metrics, pad, _rowCache, _rowRenderCache, BoldIsBright, MinimumContrastRatio,
             CustomGlyphs, effectiveFocused, UnfocusedCursorStyle, MathF.Max(1f, CursorBarWidth), CursorTextColor,
             HoveredLink, LinkForeground, imeText, textMetrics, _glyphLayoutCache, ref stats);
 
@@ -504,6 +492,34 @@ public sealed partial class TerminalView : Component
         TerminalGlyphLayoutCache? layoutCache,
         ref TerminalRenderStats stats)
     {
+        DrawTerminal(
+            dc, bounds, frame, metrics, pad, rowCache, new TerminalRowRenderCache(), boldIsBright, minContrast,
+            customGlyphs, isFocused, unfocusedStyle, cursorBarWidth, cursorTextColor, hoveredLink, linkForeground,
+            imeCompositionText, textMetrics, layoutCache, ref stats);
+    }
+
+    internal static void DrawTerminal(
+        DrawingContext dc,
+        Rect bounds,
+        FrameSnapshot frame,
+        CellMetrics metrics,
+        float pad,
+        TerminalRowCache rowCache,
+        TerminalRowRenderCache rowRenderCache,
+        bool boldIsBright,
+        double minContrast,
+        bool customGlyphs,
+        bool isFocused,
+        TerminalUnfocusedCursorStyle unfocusedStyle,
+        float cursorBarWidth,
+        Color? cursorTextColor,
+        IReadOnlyList<CellSpan>? hoveredLink,
+        Color? linkForeground,
+        string? imeCompositionText,
+        TerminalTextMetrics? textMetrics,
+        TerminalGlyphLayoutCache? layoutCache,
+        ref TerminalRenderStats stats)
+    {
         var palette = frame.Palette;
         dc.FillRect(bounds, ToColor(palette.Background));
 
@@ -512,184 +528,11 @@ public sealed partial class TerminalView : Component
         float cw = metrics.CellWidth;
         float ch = metrics.CellHeight;
 
-        var glyphs = t_glyphScratch ??= new List<ushort>(128);
-        var positions = t_posScratch ??= new List<Point>(128);
-        var cachedRows = t_cachedRowsScratch ??= new List<TerminalRowCache.CachedRow>(64);
-        var bgBatches = t_bgBatchScratch ??= new Dictionary<Color, List<Rect>>(16);
-        var bgPool = t_bgPoolScratch ??= new List<List<Rect>>(16);
-        cachedRows.Clear();
-        foreach (var list in bgBatches.Values)
-        {
-            list.Clear();
-            bgPool.Add(list);
-        }
-        bgBatches.Clear();
-
-        // 0. Collect cached rows and batch non-overlapping custom background runs by color
-        for (int r = 0; r < frame.Rows.Length; r++)
-        {
-            float rowY = oy + r * ch;
-            if (rowY > bounds.Bottom) break;
-
-            var row = frame.Rows[r];
-            var cached = rowCache.GetOrBuild(row, palette, boldIsBright, minContrast);
-            cachedRows.Add(cached);
-
-            if (!(ch > 0f) || !(cw > 0f)) continue;
-            foreach (var run in cached.Runs)
-            {
-                if (!run.HasCustomBackground || run.SpanCols <= 0) continue;
-                float runX = ox + run.StartCol * cw;
-                float runW = run.SpanCols * cw;
-                if (!(runW > 0f)) continue;
-                var bgColor = ToColor(run.Background);
-                if (bgColor.IsTransparent) continue;
-                if (!bgBatches.TryGetValue(bgColor, out var bgList))
-                {
-                    if (bgPool.Count > 0)
-                    {
-                        int last = bgPool.Count - 1;
-                        bgList = bgPool[last];
-                        bgPool.RemoveAt(last);
-                    }
-                    else
-                    {
-                        bgList = new List<Rect>(32);
-                    }
-                    bgBatches[bgColor] = bgList;
-                }
-                bgList.Add(new Rect(runX, rowY, runW, ch));
-            }
-        }
-
-        foreach (var (bgColor, bgList) in bgBatches)
-        {
-            if (bgList.Count > 0)
-            {
-                dc.FillRects(CollectionsMarshal.AsSpan(bgList), bgColor);
-            }
-        }
-
-        // 1. Decorations + glyph pass
-        for (int r = 0; r < cachedRows.Count; r++)
-        {
-            float rowY = oy + r * ch;
-            var row = frame.Rows[r];
-            var cached = cachedRows[r];
-
-            foreach (var run in cached.Runs)
-            {
-                float runX = ox + run.StartCol * cw;
-                float runW = run.SpanCols * cw;
-
-                // Decorations: underline / strikethrough / overline
-                if (run.Underline != UnderlineStyle.None)
-                {
-                    DrawUnderline(dc, runX, rowY + metrics.UnderlineY, runW, run.Underline, ToColor(run.UnderlineColor), metrics.StrokeThickness);
-                }
-
-                if ((run.Flags & StyleFlags.Strikethrough) != 0)
-                {
-                    dc.DrawLine(
-                        new Point(runX, rowY + metrics.StrikethroughY),
-                        new Point(runX + runW, rowY + metrics.StrikethroughY),
-                        ToColor(run.Foreground),
-                        new Stroke(metrics.StrokeThickness));
-                }
-
-                if ((run.Flags & StyleFlags.Overline) != 0)
-                {
-                    dc.DrawLine(
-                        new Point(runX, rowY + 1f),
-                        new Point(runX + runW, rowY + 1f),
-                        ToColor(run.Foreground),
-                        new Stroke(metrics.StrokeThickness));
-                }
-
-                if ((run.Flags & StyleFlags.Invisible) != 0) continue;
-
-                Color fg = ToColor(run.Foreground);
-                bool bold = (run.Flags & StyleFlags.Bold) != 0;
-                bool italic = (run.Flags & StyleFlags.Italic) != 0;
-
-                FontFace? runFace = null;
-                ushort[]? runAsciiTable = null;
-                bool canAsciiFastPath = textMetrics is not null
-                    && textMetrics.TryGetFaceAndAsciiTable(bold, italic, out runFace, out runAsciiTable);
-
-                glyphs.Clear();
-                positions.Clear();
-                int batchStartCol = -1;
-                var customLines = t_customLinesScratch ??= new List<LineSegment>(32);
-                var customRects = t_customRectsScratch ??= new List<Rect>(32);
-                customLines.Clear();
-                customRects.Clear();
-
-                int endCol = Math.Min(row.Cells.Length, run.StartCol + run.SpanCols);
-                for (int c = run.StartCol; c < endCol; c++)
-                {
-                    ulong cell = row.Cells[c];
-                    var widthKind = TCell.Width(cell);
-                    if (widthKind == CellWidth.SpacerTail) continue;
-                    uint cp = TCell.Codepoint(cell);
-                    if (cp <= 0x20) continue;
-
-                    float cellW = widthKind == CellWidth.Wide ? cw * 2f : cw;
-                    var cellRect = new Rect(ox + c * cw, rowY, cellW, ch);
-
-                    if (customGlyphs && TerminalUnicode.IsBoxOrBlockGlyph(cp) &&
-                        (TerminalBuiltInGlyphs.TryAppendCustomGlyph(cp, cellRect, customLines, customRects) ||
-                         TerminalBuiltInGlyphs.TryDrawCustomGlyph(dc, cp, cellRect, fg, metrics.StrokeThickness)))
-                    {
-                        FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
-                        continue;
-                    }
-
-                    if (textMetrics is not null)
-                    {
-                        if (canAsciiFastPath
-                            && cp >= 0x21 && cp <= 0x7E
-                            && widthKind == CellWidth.Narrow
-                            && !TCell.HasGrapheme(cell))
-                        {
-                            ushort gid = runAsciiTable![(int)cp];
-                            if (gid != 0)
-                            {
-                                if (batchStartCol < 0) batchStartCol = c;
-                                glyphs.Add(gid);
-                                positions.Add(new Point((c - batchStartCol) * cw, 0f));
-                                continue;
-                            }
-                        }
-
-                        FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
-                        string? cellText = row.TextAt(c);
-                        if (!string.IsNullOrEmpty(cellText))
-                        {
-                            DrawShapedCell(dc, textMetrics, layoutCache, cellText, ox + c * cw, rowY, ch, bold, italic, fg);
-                            stats.ShapedLayoutDraws++;
-                        }
-                        continue;
-                    }
-
-                    TerminalBuiltInGlyphs.DrawFallbackGlyph(dc, cp, cellRect, fg, bold, italic);
-                    stats.FallbackGlyphDraws++;
-                }
-
-                FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
-                if (!fg.IsTransparent)
-                {
-                    if (customRects.Count > 0)
-                    {
-                        dc.FillRects(CollectionsMarshal.AsSpan(customRects), fg);
-                    }
-                    if (customLines.Count > 0)
-                    {
-                        dc.DrawLines(CollectionsMarshal.AsSpan(customLines), fg, new Stroke(MathF.Max(1f, metrics.StrokeThickness)));
-                    }
-                }
-            }
-        }
+        // 0 & 1. Batched row backgrounds, decorations, cached ASCII GlyphRuns, shaped Unicode/CJK, and custom glyphs
+        TerminalRowRenderer.DrawRowsCore(
+            dc, bounds, frame, metrics, pad, rowCache, rowRenderCache, textMetrics, layoutCache,
+            boldIsBright, minContrast, customGlyphs,
+            isExternalCustomGlyph: null, drawExternalCustomGlyph: null, ref stats);
 
         // 2. Search highlights
         if (frame.Search is { } search)
@@ -837,35 +680,6 @@ public sealed partial class TerminalView : Component
         }
     }
 
-    private static void FlushAsciiBatch(
-        DrawingContext dc,
-        FontFace? face,
-        TerminalTextMetrics? textMetrics,
-        List<ushort> glyphs,
-        List<Point> positions,
-        ref int batchStartCol,
-        float ox,
-        float cw,
-        float baselineY,
-        Color fg,
-        ref TerminalRenderStats stats)
-    {
-        if (glyphs.Count == 0 || face is null || textMetrics is null || batchStartCol < 0)
-        {
-            glyphs.Clear();
-            positions.Clear();
-            batchStartCol = -1;
-            return;
-        }
-
-        var run = new GlyphRun(face, textMetrics.FontSize, glyphs.ToArray(), positions.ToArray());
-        dc.DrawGlyphRun(run, new Point(ox + batchStartCol * cw, baselineY), fg);
-        stats.GlyphRunBatches++;
-        glyphs.Clear();
-        positions.Clear();
-        batchStartCol = -1;
-    }
-
     private static void DrawSingleCell(
         DrawingContext dc,
         RowSnapshot row,
@@ -920,7 +734,7 @@ public sealed partial class TerminalView : Component
         stats.FallbackGlyphDraws++;
     }
 
-    private static void DrawShapedCell(
+    internal static void DrawShapedCell(
         DrawingContext dc,
         TerminalTextMetrics textMetrics,
         TerminalGlyphLayoutCache? layoutCache,
@@ -975,7 +789,7 @@ public sealed partial class TerminalView : Component
         return layout;
     }
 
-    private static void DrawUnderline(DrawingContext dc, float x, float y, float width, UnderlineStyle style, Color color, float thickness)
+    internal static void DrawUnderline(DrawingContext dc, float x, float y, float width, UnderlineStyle style, Color color, float thickness)
     {
         if (!(width > 0f) || !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width)) return;
         var stroke = new Stroke(thickness);

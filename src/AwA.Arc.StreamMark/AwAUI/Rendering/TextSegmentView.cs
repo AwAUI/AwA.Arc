@@ -326,7 +326,7 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
         if (_fadeTimer is not null || _root?.Clock is not { } clock) return;
-        var interval = hasRevealAnim ? TimeSpan.FromMilliseconds(16) : TimeSpan.FromMilliseconds(500);
+        var interval = hasRevealAnim ? TimeSpan.FromMilliseconds(33) : TimeSpan.FromMilliseconds(500);
         _fadeTimer = clock.Schedule(interval, OnAnimationTick);
     }
 
@@ -472,6 +472,7 @@ public sealed class TextSegmentView : ISelectableSegment
         }
 
         var baseFg = _foreground ?? _context.Style.ForegroundColor;
+        var canUseDirectColorAlpha = CanUseDirectFadeAlpha(_localBatches[0].Start);
         _revealPainter.Paint(
             dc,
             textEngine,
@@ -484,7 +485,35 @@ public sealed class TextSegmentView : ISelectableSegment
             options,
             streaming.EffectiveCharsPerSecond,
             _localBatches,
-            now);
+            now,
+            canUseDirectColorAlpha);
+    }
+
+    private bool CanUseDirectFadeAlpha(int fadeStart)
+    {
+        var objects = _content.Objects;
+        for (var i = 0; i < objects.Length; i++)
+        {
+            if (objects[i].Offset >= fadeStart) return false;
+        }
+        const InlineStyle ColorChangingStyles =
+            InlineStyle.Code
+            | InlineStyle.Link
+            | InlineStyle.IncompleteLink
+            | InlineStyle.Keyboard
+            | InlineStyle.Mark
+            | InlineStyle.FootnoteReference;
+        var spans = _content.Spans;
+        for (var i = 0; i < spans.Length; i++)
+        {
+            var s = spans[i];
+            if (s.End <= fadeStart) continue;
+            if ((s.Style & ColorChangingStyles) != 0 || s.TextStyleIndex >= 0 || s.ComponentIndex >= 0)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void EnsureLayout(TextEngine engine, float maxWidth)

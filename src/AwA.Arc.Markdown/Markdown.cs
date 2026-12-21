@@ -36,6 +36,7 @@ public class Markdown : Component
     private bool _matchCase;
     private bool _attached;
     private int _applyPending;
+    private Action? _applyLatestAction;
 
     private string? _lastText;
     private MarkdownStream? _lastStream;
@@ -431,15 +432,22 @@ public class Markdown : Component
         }
     }
 
-    private void OnSnapshotReady(DocumentSnapshot _)
+    private void OnSnapshotReady(DocumentSnapshot snapshot)
     {
+        // When MarkdownView is attached, it already subscribes to the same StreamingDocument and applies
+        // intermediate streaming snapshots directly. Only post here when unattached or on completion to fire DocumentReady.
+        if (_view is not null && !snapshot.IsComplete)
+        {
+            return;
+        }
         if (Interlocked.Exchange(ref _applyPending, 1) == 0)
         {
-            StreamUiDispatch.Post(Root, () =>
+            _applyLatestAction ??= () =>
             {
                 Volatile.Write(ref _applyPending, 0);
                 ApplyLatest();
-            });
+            };
+            StreamUiDispatch.Post(Root, _applyLatestAction);
         }
     }
 

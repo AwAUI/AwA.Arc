@@ -188,7 +188,7 @@ public sealed class MarkdownStream : IDisposable
         if (root?.Clock is { } clock)
         {
             _clockTick?.Dispose();
-            _clockTick = clock.Schedule(TimeSpan.FromMilliseconds(16), RunScheduled);
+            _clockTick = clock.Schedule(TimeSpan.FromMilliseconds(33), RunScheduled);
         }
         else
         {
@@ -204,7 +204,7 @@ public sealed class MarkdownStream : IDisposable
     {
         try
         {
-            await Task.Delay(16, token).ConfigureAwait(false);
+            await Task.Delay(33, token).ConfigureAwait(false);
             if (!token.IsCancellationRequested)
             {
                 StreamUiDispatch.Post(TryGetRoot(), RunScheduled);
