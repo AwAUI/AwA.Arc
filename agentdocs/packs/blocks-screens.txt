@@ -374,6 +374,18 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## Onboarding tour
+- File: https://awaui.com/arc/blocks/onboarding-tour.md
+- Summary: A corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.
+- Use: Use when you need a corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Glass split sign in
+- File: https://awaui.com/arc/blocks/glass-split-signin.md
+- Summary: A split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.
+- Use: Use when you need a split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## Login centered
 - File: https://awaui.com/arc/blocks/login-centered.md
 - Summary: Centered sign-in card layout with social OAuth providers and magic link fallback.
@@ -594,6 +606,12 @@ Use this pack to select a component, then open the linked item file before writi
 - File: https://awaui.com/arc/blocks/seat-map.md
 - Summary: Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
 - Use: Use when you need choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Turntable viewer
+- File: https://awaui.com/arc/blocks/turntable-viewer.md
+- Summary: A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
+- Use: Use when you need a product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
 ## Activity feed
@@ -890,6 +908,12 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need a company directory with search, team filters and the picked person's profile beside the list, from bio and status to an email address to copy.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## CRM contacts
+- File: https://awaui.com/arc/screens/crm-contacts.md
+- Summary: A full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.
+- Use: Use when you need a full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## Inbox triage
 - File: https://awaui.com/arc/screens/inbox-triage.md
 - Summary: An inbox for getting through it fast: swipe or press a key to archive, snooze, assign or label, undo any step from the bar at the bottom, and watch the count of what is left roll down to inbox zero.
@@ -906,6 +930,12 @@ Use this pack to select a component, then open the linked item file before writi
 - File: https://awaui.com/arc/screens/help-center.md
 - Summary: A help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
 - Use: Use when you need a help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Docs site
+- File: https://awaui.com/arc/screens/docs-site.md
+- Summary: A developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, ⌘K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.
+- Use: Use when you need a developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, ⌘K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
 ## Product listing

@@ -2,6 +2,35 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.2] - 2026-12-22
+
+**AwA.Arc 0.3.2 补丁版**，1:1 补齐上游 Arc UI（`uiarc.dev`，2026-12-15 至 2026-12-21）全部 **7 个最新组件、Block 与整页 Screen**，并对渲染热路径、离屏图层与检索分配进行深度性能优化；同步更新 `BlockCatalog` / `BlockRegistry`（159 项）、`AwA.Arc.Gallery` 示例与 `agentdocs/`（546 个文件、9,777 条 API）。
+
+### 新特性
+
+- **`AwA.Arc.Primitives` 新增 2 个独立组件**：
+  - **`StatusDot`**（`status-dot`）：支持 `online` / `busy` / `away` / `degraded` / `offline` 及自定义状态；五种差异化几何形态（`Dot` / `Bar` / `Moon` / `Diamond` / `Ring`）在单 `DrawingSurface` 上弹簧连续形变，支持 2.8 s 全局同步呼吸光晕、`ArcSpringWidth` + `ArcBlurSwap` 无宽度跳变标签切换、完整 `sr-only` / `role="status"` 无障碍及 `Reduced`/`Off` 动效兼容。
+  - **`CartFly` / `CartFlyCart` / `CartFlyButton`**（`cart-fly`）：点击加购后商品图副本沿抛物线飞入购物车，93% 落地触发速度可叠加的购物袋挤压/摇摆冲量与按位滚动计数徽章（9→10 弹簧扩宽），按钮原地等宽切换自绘勾选确认态，支持多副本并发飞行与自定义图片/程序化卡片渲染。
+- **`AwA.Arc.Blocks.App` & `AwA.Arc.Blocks.Marketing` 新增 3 个页面块**：
+  - **`OnboardingTour`**（`onboarding-tour`）：内置真实可交互工作区（`data-tour` 目标控件），单一壳体在角落清单卡、最小化胶囊与目标锚定引导 Tooltip 间以统一弹簧飞行变形，配合可穿透点击的虹膜聚光灯遮罩，操作目标即完成步骤并支持 `Skip`/`Escape`/`Resume`。
+  - **`GlassSplitSignIn`**（`glass-split-signin`）：右上角扇形折射透明玻璃与蓝紫/珊瑚/琥珀柔光色域的程序化 `DrawingSurface` 视觉（支持自定义亮/暗图覆写与左下角推荐语），完整 Halden 表单（Google/GitHub 登录、密码显隐动画切换、弹簧行内校验、0.9 s 模拟登录、登录成功自绘勾选环）及 `<760px` 顶部 112px 玻璃条响应式折叠。
+  - **`TurntableViewer`**（`turntable-viewer`）：Halden One 玻璃音箱 48 帧（7.5°/帧）360° 交互转台（支持外部帧序列与默认高精细 3D 投影渲染），支持拖拽惯性滑行（~340 ms）、键盘滑块控制、首次交互原地切换方位/角度读数、Frosted/Clear/Smoked 同角度残影交叉淡入与玻璃质感色块、2.4 s 入场旋转。
+- **`AwA.Arc.Blocks.Screens.Support` & `AwA.Arc.Blocks.Screens.Commerce` 新增 2 个整页 Screen**：
+  - **`DocsSite`**（`docs-site`）：完整 Ferry Payments API 开发者文档站整页（嵌套折叠导航树、HTTP Method 标签、多版本切换与 `AddedIn` 隐藏、`{{version}}` 模板替换、`⌘K`/`/` 全站页面与标题搜索、cURL/TypeScript/Python 同步代码标签与行高亮、参数表、Callout、页面反馈及右侧滚动联动大纲）。
+  - **`CrmContacts`**（`crm-contacts`）：完整 Vela CRM 整页（保存视图与滑动下划线、状态/负责人筛选、可排序可调宽联系人表、原地交叉淡入批量操作栏与可撤销删除、右侧可调宽联系人详情面板含按天分组时间线/商机阶段条/笔记录入，以及同源联动的 People / Companies / Deals / Tasks 四页切换与完整键盘快捷键）。
+- **Gallery、目录与文档**：
+  - `BlockCatalog` 与 `BlockRegistry` 扩展至 **159 项**；`AwA.Arc.Gallery` 新增 `StatusDotDemo`、`CartFlyDemo` 与全部 5 个新 Block/Screen 页面；`AwA.Arc.Gallery.NetWasm` 升级 `NetWasm.Sdk` 至 `0.17.1`；`agentdocs/` 同步至 `0.3.2`（546 个文件、9,777 条 API）。
+
+### 性能优化
+
+- **`TurntableViewerRenderer` 60fps 旋转渲染优化**：程序化 3D 渲染直接按连续精确角度绘制，消除旋转期间双倍全音箱重绘与全屏离屏 `PushLayer`；透明玻璃（`Clear`）跳过内部声学结构离屏层；9 条视角无关几何路径按 `bounds` 做 `[ThreadStatic]` 缓存，4 条随视角变化路径复用 `[ThreadStatic] PathBuilder` + `.ToPathShared()`，并静态化金属与玻璃 `GradientStop[]` 数组。
+- **GPU 解析 SDF 快路径与零分配热路径**：`CartFlyFlightRenderer`、`OnboardingTourVisuals` 与 `GlassSplitArtworkPainter` 的圆形轨道/回退图元改为 GPU SDF `FillRoundRect`/`StrokeRoundRect` 与静态 `Stroke`；`StatusDot.Build()` 消除每次重建的 `ToLowerInvariant` 与 `string.Format` 分配；`DocsSiteHelpers.Search` 改为 `StringComparison.OrdinalIgnoreCase` 零小写副本检索；`GlassSplitSignIn` 回退模拟延时接入组件卸载 `CancellationTokenSource`。
+
+### 测试与验证
+
+- `AwA.Arc.Primitives`、`AwA.Arc.Blocks`（全子包）与 `AwA.Arc.Gallery` 的 Release AOT/Trim 分析器构建（`net10.0;net11.0`）：**0 警告、0 错误**。
+- `AwA.Arc.BlocksAndMobile.Tests` **322 / 322 通过**，`AwA.Arc.Tests`（`StatusDotTests`、`CartFlyTests`、`GallerySmokeTests`）**29 / 29 通过**，`AwA.Arc.AgentDocs` 生成与校验 0 错误。
+
 ## [0.3.1] - 2026-12-21
 
 **AwA.Arc 0.3.1 补丁版**，升级依赖至 **`AwAUI 0.3.3`**，并修复 `AwA.Arc.Mobile` 移动端拖拽容器吞掉子控件点击及 `PullToRefresh` 折叠页面滚动区的问题。

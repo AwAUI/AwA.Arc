@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-21T08:27:34.5304890Z",
-  "version": "0.3.0",
+  "generatedAt": "2026-12-21T16:40:18.6684840Z",
+  "version": "0.3.2",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -379,8 +379,8 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group",
-        "floating-button-group"
+        "cart-fly",
+        "button-group"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc tactile button with asymmetric P1 press/release spring scale (120ms standard down, Snappy/CSS spring release), P2 BlurSwap \u002B P5 SpringWidth label morphing, width-preserving loading spinner, and \u0060AsChild\u0060 slot support.",
@@ -635,8 +635,8 @@
         "button",
         "action-swap",
         "confirm-morph",
-        "button-group",
-        "floating-button-group"
+        "cart-fly",
+        "button-group"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc asynchronous action button with P4 per-character TextMorph, P5 ArcSpringWidth morphing, directional arrow/glyph swap (ArcBlurSwap), and P15 ArcStrokeDraw check.",
@@ -960,8 +960,8 @@
         "button",
         "action-button",
         "confirm-morph",
-        "button-group",
-        "floating-button-group"
+        "cart-fly",
+        "button-group"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc multi-state morphing action button (e.g. Follow \u2194 Following, Send \u2192 Sending \u2192 Sent): cycles through ordered States on press with P5 ArcSpringWidth, P4 TextMorph, P2 ArcBlurSwap icon transitions, P15 ArcStrokeDraw check, 450ms minimum async working phase (folding into a circular spinner when no PendingLabel is set), auto-advancing HoldForMs, and 1.8s failure feedback.",
@@ -1222,8 +1222,8 @@
         "button",
         "action-button",
         "action-swap",
-        "button-group",
-        "floating-button-group"
+        "cart-fly",
+        "button-group"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc in-place confirmation pill: morphs smoothly in width (Morph growing, Smooth shrinking) through Idle \u2192 Confirming (Press / Hold / Countdown) \u2192 Pending \u2192 Done (with optional Undo) or Error (with Retry), featuring a 280ms arming delay, hover-pausable timeouts, staggered blur-swap faces, and P15 ArcStrokeDraw completion check.",
@@ -1551,6 +1551,460 @@
       ]
     },
     {
+      "slug": "cart-fly",
+      "kind": "component",
+      "title": "Cart fly",
+      "description": "Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits.",
+      "section": "Components",
+      "category": "Buttons",
+      "className": "CartFly",
+      "namespace": "AwA.Arc",
+      "installPackage": "AwAUI.Arc",
+      "implementationPackage": "AwAUI.Arc.Primitives",
+      "registrar": "AwA.Arc.ArcControls.Register()",
+      "bundle": "core",
+      "galleryUrl": "https://awaui.com/arc/core/cart-fly",
+      "markdownUrl": "https://awaui.com/arc/components/cart-fly.md",
+      "isGroup": false,
+      "isArcPort": true,
+      "upstreamArcSlug": "cart-fly",
+      "keywords": [
+        "awaui arc",
+        "csharp cart fly",
+        "cart fly",
+        "buttons",
+        "components",
+        "cartfly",
+        "awaui cartfly",
+        "react arc cart-fly"
+      ],
+      "whenToUse": [
+        "Use when you need add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [],
+      "motion": [
+        "Real count and CountChanged update immediately on press, while the visible CartFlyCart counter increments as each copy lands (at 93% flight progress), or immediately under Reduced/Off motion or when either source or cart is off-screen."
+      ],
+      "responsive": [
+        "Context root and viewport overlay portal for the Arc UI \u0060CartFly\u0060 component family (CartFly, CartFlyCart, CartFlyButton).",
+        "Holds the cart count and drives all concurrent airborne product copies on a single pointer-transparent viewport DrawingSurface with zero layout thrash."
+      ],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens."
+      ],
+      "related": [
+        "button",
+        "action-button",
+        "action-swap",
+        "confirm-morph",
+        "button-group"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Context root and viewport overlay portal for the Arc UI \u0060CartFly\u0060 component family (CartFly, CartFlyCart, CartFlyButton). Holds the cart count and drives all concurrent airborne product copies on a single pointer-transparent viewport DrawingSurface with zero layout thrash. Real count and CountChanged update immediately on press, while the visible CartFlyCart counter increments as each copy lands (at 93% flight progress), or immediately under Reduced/Off motion or when either source or cart is off-screen.",
+      "api": [
+        {
+          "name": "Count",
+          "type": "int?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Controlled item count in the cart. Pair with CountChanged or derive from external cart state."
+        },
+        {
+          "name": "DefaultCount",
+          "type": "int",
+          "defaultValue": "0",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial item count when uncontrolled (default 0)."
+        },
+        {
+          "name": "MotionLevelOverride",
+          "type": "ArcMotionLevel?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional per-instance motion level override (defaults to MotionLevel)."
+        },
+        {
+          "name": "Announce",
+          "type": "Func\u003Cstring, int, string\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Custom polite live-region announcement formatter. Defaults to \u0060\u0022{name} added to cart. {countLabel} in cart.\u0022\u0060."
+        },
+        {
+          "name": "CountChanged",
+          "type": "Action\u003Cint\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called immediately on press before the flying copy lands."
+        },
+        {
+          "name": "CountLabel",
+          "type": "Func\u003Cint, string\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Custom spoken count formatter (default: \u0060\u0022empty\u0022\u0060, \u0060\u00221 item\u0022\u0060, \u0060\u0022{n} items\u0022\u0060)."
+        },
+        {
+          "name": "OnAdd",
+          "type": "Action\u003CCartFlyAddOptions\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called once per add with name, image, source element, and quantity."
+        },
+        {
+          "name": "Children",
+          "type": "NodeList?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Layout children containing one CartFlyCart and any number of CartFlyButton parts."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Optional Tailwind classes merged onto the wrapper element."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        },
+        {
+          "name": "Style",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Optional inline CSS styles applied to the wrapper element."
+        }
+      ],
+      "supportingComponents": [
+        {
+          "name": "CartFlyButton",
+          "fullName": "AwA.Arc.CartFlyButton",
+          "description": "Trigger button inside a CartFly that launches a flying product copy on press and confirms in place with a self-drawing checkmark without shifting button width. Pressing again during confirmation redraws the tick and resets ConfirmForMs.",
+          "properties": [
+            {
+              "name": "AddedLabel",
+              "type": "string",
+              "defaultValue": "\u0022Added\u0022",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Confirmation label shown after press (default \u0060\u0022Added\u0022\u0060)."
+            },
+            {
+              "name": "ConfirmForMs",
+              "type": "int",
+              "defaultValue": "1600",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Duration in milliseconds that AddedLabel stays visible before returning to Label (default 1600)."
+            },
+            {
+              "name": "Disabled",
+              "type": "bool",
+              "defaultValue": "false",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Disables the button (for example when sold out)."
+            },
+            {
+              "name": "Image",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Optional image URL for the flying copy. Defaults to the source element\u0027s \u0060src\u0060 or rendered snapshot."
+            },
+            {
+              "name": "Label",
+              "type": "string",
+              "defaultValue": "\u0022Add to cart\u0022",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Optional visible label node beside the bag icon (e.g. \u0060new Text(\u0022Bag\u0022)\u0060)."
+            },
+            {
+              "name": "Name",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Product name used in the accessible button label (\u0060\u0022Add to cart, {Name}\u0022\u0060) and live announcement."
+            },
+            {
+              "name": "Quantity",
+              "type": "int",
+              "defaultValue": "1",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Number of items added per press (default 1)."
+            },
+            {
+              "name": "SourceKey",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Optional key matching a \u0060data-cart-fly-source=\u0022{SourceKey}\u0022\u0060 element when outside an item wrapper."
+            },
+            {
+              "name": "SourceRef",
+              "type": "Ref\u003CElement\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Explicit source element the flying copy launches from. Defaults to \u0060[data-cart-fly-source]\u0060 inside closest \u0060[data-cart-fly-item]\u0060, then the button."
+            },
+            {
+              "name": "Variant",
+              "type": "CartFlyButtonVariant",
+              "defaultValue": "CartFlyButtonVariant.Primary",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Button visual variant: filled Primary or quiet bordered Secondary."
+            },
+            {
+              "name": "OnAdd",
+              "type": "Action?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "callback",
+              "description": "Called once per add with product name, image, source element, and quantity as the copy launches."
+            },
+            {
+              "name": "Class",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Optional Tailwind classes merged onto the wrapper element."
+            },
+            {
+              "name": "Ref",
+              "type": "Ref\u003CElement\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Ref to the rendered button or container element (for returning focus after closing a drawer)."
+            },
+            {
+              "name": "Rest",
+              "type": "AttributeDictionary?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Captured unmatched attributes forwarded to the rendered root element."
+            },
+            {
+              "name": "Style",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Optional inline CSS styles applied to the wrapper element."
+            }
+          ],
+          "models": [
+            {
+              "name": "CartFlyButtonVariant",
+              "kind": "enum",
+              "description": "Visual style variant for CartFlyButton.",
+              "members": [
+                {
+                  "name": "Primary",
+                  "type": "",
+                  "description": "High-contrast filled primary button.",
+                  "value": "0"
+                },
+                {
+                  "name": "Secondary",
+                  "type": "",
+                  "description": "Quiet bordered button suited for dense product grids.",
+                  "value": "1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "CartFlyCart",
+          "fullName": "AwA.Arc.CartFlyCart",
+          "description": "Destination shopping bag/basket inside a CartFly that catches flying copies with additive-impulse spring physics (vertical dip, base-anchored squash/stretch, alternating subtle side rock, and badge pop) and displays the landed count on an odometer-rolling morph-width badge. Renders as a button when OnClick is set, or \u0060role=\u0022img\u0022\u0060 otherwise.",
+          "properties": [
+            {
+              "name": "AriaLabel",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Accessible name override. Defaults to \u0060\u0022Cart, {countLabel}\u0022\u0060 reflecting the landed count."
+            },
+            {
+              "name": "Icon",
+              "type": "SvgDocument?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Icon displayed at 20px. Defaults to ShoppingBag."
+            },
+            {
+              "name": "LabelText",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Optional visible label string beside the bag icon (convenience alternative to Label)."
+            },
+            {
+              "name": "Label",
+              "type": "Node?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "slot",
+              "description": "Optional visible label node beside the bag icon (e.g. \u0060new Text(\u0022Bag\u0022)\u0060)."
+            },
+            {
+              "name": "OnClick",
+              "type": "Action\u003CPointerEvent\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "callback",
+              "description": "Makes the cart an interactive button (for example to open a cart drawer). Omit for \u0060role=\u0022img\u0022\u0060."
+            },
+            {
+              "name": "Class",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Optional Tailwind classes merged onto the wrapper element."
+            },
+            {
+              "name": "Ref",
+              "type": "Ref\u003CElement\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Ref to the rendered button or container element (for returning focus after closing a drawer)."
+            },
+            {
+              "name": "Rest",
+              "type": "AttributeDictionary?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Captured unmatched attributes forwarded to the rendered root element."
+            },
+            {
+              "name": "Style",
+              "type": "string?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "shared",
+              "description": "Optional inline CSS styles applied to the wrapper element."
+            }
+          ],
+          "models": []
+        }
+      ],
+      "models": [
+        {
+          "name": "ArcMotionLevel",
+          "kind": "enum",
+          "description": "Global animation level for Arc components.",
+          "members": [
+            {
+              "name": "Full",
+              "type": "",
+              "description": "Full spring physics and transitions.",
+              "value": "0"
+            },
+            {
+              "name": "Reduced",
+              "type": "",
+              "description": "Reduced motion: quick fades, no scale/stretch springs.",
+              "value": "1"
+            },
+            {
+              "name": "Off",
+              "type": "",
+              "description": "",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "CartFlyAddOptions",
+          "kind": "record",
+          "description": "Payload passed to OnAdd whenever an item is added.",
+          "members": [
+            {
+              "name": "Name",
+              "type": "string?",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Image",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Source",
+              "type": "Element?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Quantity",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Shop grid",
+          "description": "Click Add to cart on any product. A cropped copy lifts off the card, arcs into the header bag from above, squashes the bag with additive catch impulses, and rolls the badge counter on arrival. Click Bag to inspect or clear items.",
+          "cSharp": "\u003CCartFly Count={cartCount} CountChanged={c =\u003E cartCount = c}\u003E\n  \u003Cheader\u003E\n    \u003CCartFlyCart LabelText=\u0022Bag\u0022 OnClick={ToggleBag} /\u003E\n  \u003C/header\u003E\n  \u003Cdiv data-cart-fly-item=\u0022true\u0022\u003E\n    \u003Cdiv data-cart-fly-source=\u0022true\u0022\u003E...\u003C/div\u003E\n    \u003CCartFlyButton Name=\u0022Linen throw\u0022 /\u003E\n  \u003C/div\u003E\n\u003C/CartFly\u003E\n",
+          "isHero": true
+        },
+        {
+          "title": "Dense grid \u0026 rapid catch",
+          "description": "Quiet Secondary buttons in a dense row feeding an icon-only bag (role=\u0022img\u0022). Click rapidly to see consecutive catch impulses stack without restarting, and cross 9 \u2192 10 to see the badge grow a tens column on the morph spring.",
+          "cSharp": "new CartFly\n{\n    DefaultCount = 8,\n    Children =\n    [\n        new CartFlyCart(),\n        new CartFlyButton { Name = \u0022Espresso cup\u0022, Variant = CartFlyButtonVariant.Secondary },\n    ],\n};\n",
+          "isHero": false
+        },
+        {
+          "title": "Reduced motion",
+          "description": "With reduced motion nothing flies: the count updates at once, the badge fades, the bag stays still, and the button confirms with a plain fade.",
+          "cSharp": "new CartFly\n{\n    MotionLevelOverride = ArcMotionLevel.Reduced,\n    Children = [ ... ],\n};\n",
+          "isHero": false
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Primitives/Buttons/CartFly.cs"
+      ]
+    },
+    {
       "slug": "button-group",
       "kind": "component",
       "title": "Button group",
@@ -1604,7 +2058,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "floating-button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Groups adjacent buttons horizontally or vertically with shared borders, inner content press-sink (group frame stays stationary), and a zero-rebuild gliding hover highlight across attached segments.",
@@ -1725,7 +2179,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc floating toolbar tray with separate soft buttons and one shared P7 gliding highlight (\u0060Morph\u0060 spring position \u0026amp; size, \u00600.965x\u0060 deepen on press while buttons stay still), automatic Tooltip hints for icon-only/shortcut items, and horizontal or vertical layout.",
@@ -1979,7 +2433,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc compact pill of icon actions where the pointed or focused item expands smoothly on a P5 Morph width spring to reveal its label while neighbors glide aside, and actions confirm in place with a P15 ArcStrokeDraw check and past-tense DoneLabel.",
@@ -2190,7 +2644,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc copy button: copies Text to the clipboard with in-place P15 ArcStrokeDraw check, P2 Pop icon swap, P4 TextMorph label morph, and reserved max-label width so layout never shifts.",
@@ -2420,7 +2874,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "P16 PathMorph icon transition: geometrically interpolates aligned vector contours between two built-in ArcIcons glyphs on Morph, falling back to a smooth blur-scale swap for custom SvgDocument inputs without raw path data.",
@@ -2596,7 +3050,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Arc split button: whole-pill press scale on primary press (120ms in, 580ms CSS spring release), stationary chevron menu anchor with spring rotation, P4 TextMorph \u002B P5 ArcSpringWidth label, and staggered P19 menu items.",
@@ -2846,7 +3300,7 @@
         "action-button",
         "action-swap",
         "confirm-morph",
-        "button-group"
+        "cart-fly"
       ],
       "childrenItems": [],
       "implementationNotes": "Interactive light/dark appearance toggle bound reactively to Current, with \u002B/-30deg Sun/Moon rotation swap, per-variant dark nudge on CSS spring, and full-viewport snapshot reveal transitions.",
@@ -35534,6 +35988,7 @@
       "related": [
         "avatar-group",
         "badge",
+        "status-dot",
         "kbd",
         "presence-stack"
       ],
@@ -35728,6 +36183,7 @@
       "related": [
         "avatar",
         "badge",
+        "status-dot",
         "kbd",
         "presence-stack"
       ],
@@ -35871,6 +36327,7 @@
       "related": [
         "avatar",
         "avatar-group",
+        "status-dot",
         "kbd",
         "presence-stack"
       ],
@@ -35991,6 +36448,317 @@
       ]
     },
     {
+      "slug": "status-dot",
+      "kind": "component",
+      "title": "Status dot",
+      "description": "Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.",
+      "section": "Components",
+      "category": "Avatars",
+      "className": "StatusDot",
+      "namespace": "AwA.Arc",
+      "installPackage": "AwAUI.Arc",
+      "implementationPackage": "AwAUI.Arc.Primitives",
+      "registrar": "AwA.Arc.ArcControls.Register()",
+      "bundle": "core",
+      "galleryUrl": "https://awaui.com/arc/core/status-dot",
+      "markdownUrl": "https://awaui.com/arc/components/status-dot.md",
+      "isGroup": false,
+      "isArcPort": true,
+      "upstreamArcSlug": "status-dot",
+      "keywords": [
+        "awaui arc",
+        "csharp status dot",
+        "status dot",
+        "avatars",
+        "components",
+        "statusdot",
+        "awaui statusdot",
+        "react arc status-dot"
+      ],
+      "whenToUse": [
+        "Use when you need small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [],
+      "motion": [
+        "Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.",
+        "Every preset pairs a distinct geometric shape with its semantic color and accessible label; changing status continuously morphs the mark in place on a single DrawingSurface (zero per-frame DOM rebuilds), breathes a synchronized 2.8 s halo while live, and crossfades the label inside a width-springing slot so neighboring text never jumps."
+      ],
+      "responsive": [],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens."
+      ],
+      "related": [
+        "avatar",
+        "avatar-group",
+        "badge",
+        "kbd",
+        "presence-stack"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "A compact status mark for \u0060online\u0060, \u0060busy\u0060, \u0060away\u0060, \u0060degraded\u0060, \u0060offline\u0060, or custom states. Every preset pairs a distinct geometric shape with its semantic color and accessible label; changing status continuously morphs the mark in place on a single DrawingSurface (zero per-frame DOM rebuilds), breathes a synchronized 2.8 s halo while live, and crossfades the label inside a width-springing slot so neighboring text never jumps.",
+      "api": [
+        {
+          "name": "Announce",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Adds role=\u0022status\u0022 and aria-live=\u0022polite\u0022 for live updates."
+        },
+        {
+          "name": "Color",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional custom hex/CSS color override replacing the semantic Tone color."
+        },
+        {
+          "name": "CutoutColor",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional cutout background color (hex) when the dot sits over a non-surface background."
+        },
+        {
+          "name": "Label",
+          "type": "string?",
+          "defaultValue": "Preset / Capitalized",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Custom visible and spoken label (e.g. Operational or Busy until 3 pm)."
+        },
+        {
+          "name": "MotionLevelOverride",
+          "type": "ArcMotionLevel?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional motion level override for demos and deterministic testing."
+        },
+        {
+          "name": "Pulse",
+          "type": "bool?",
+          "defaultValue": "true for online",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Synchronized 2.8 s live halo pulse."
+        },
+        {
+          "name": "Shape",
+          "type": "StatusDotShape?",
+          "defaultValue": "From preset",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Mark shape: Dot, Ring, Bar, Moon, or Diamond."
+        },
+        {
+          "name": "ShowLabel",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Show the label beside the mark; when false, kept in an sr-only span."
+        },
+        {
+          "name": "Size",
+          "type": "StatusDotSize",
+          "defaultValue": "Md",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Dot 8 / 10 / 12 px; label 12 px at Sm and 14 px otherwise."
+        },
+        {
+          "name": "Status",
+          "type": "string",
+          "defaultValue": "\u0022online\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Preset (online, busy, away, degraded, offline) or custom status key."
+        },
+        {
+          "name": "Tone",
+          "type": "StatusDotTone?",
+          "defaultValue": "From preset",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Semantic color role: Success, Info, Warning, Danger, or Neutral."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional Tailwind classes merged onto the root container."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "ArcMotionLevel",
+          "kind": "enum",
+          "description": "Global animation level for Arc components.",
+          "members": [
+            {
+              "name": "Full",
+              "type": "",
+              "description": "Full spring physics and transitions.",
+              "value": "0"
+            },
+            {
+              "name": "Reduced",
+              "type": "",
+              "description": "Reduced motion: quick fades, no scale/stretch springs.",
+              "value": "1"
+            },
+            {
+              "name": "Off",
+              "type": "",
+              "description": "",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "StatusDotShape",
+          "kind": "enum",
+          "description": "Geometric mark shape for StatusDot so status never relies on color alone.",
+          "members": [
+            {
+              "name": "Dot",
+              "type": "",
+              "description": "Solid filled dot (default for \u0060online\u0060).",
+              "value": "0"
+            },
+            {
+              "name": "Ring",
+              "type": "",
+              "description": "Hollow circular ring (default for \u0060offline\u0060).",
+              "value": "1"
+            },
+            {
+              "name": "Bar",
+              "type": "",
+              "description": "Filled dot with centered horizontal minus cutout (default for \u0060busy\u0060).",
+              "value": "2"
+            },
+            {
+              "name": "Moon",
+              "type": "",
+              "description": "Crescent moon with top-left cutout (default for \u0060away\u0060).",
+              "value": "3"
+            },
+            {
+              "name": "Diamond",
+              "type": "",
+              "description": "45\u00B0-rotated rounded square diamond (default for \u0060degraded\u0060).",
+              "value": "4"
+            }
+          ]
+        },
+        {
+          "name": "StatusDotSize",
+          "kind": "enum",
+          "description": "Size scale for StatusDot (8 / 10 / 12 px mark; 12 px label at Sm, 14 px otherwise).",
+          "members": [
+            {
+              "name": "Sm",
+              "type": "",
+              "description": "",
+              "value": "0"
+            },
+            {
+              "name": "Md",
+              "type": "",
+              "description": "",
+              "value": "1"
+            },
+            {
+              "name": "Lg",
+              "type": "",
+              "description": "",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "StatusDotTone",
+          "kind": "enum",
+          "description": "Semantic color role for StatusDot.",
+          "members": [
+            {
+              "name": "Success",
+              "type": "",
+              "description": "",
+              "value": "0"
+            },
+            {
+              "name": "Info",
+              "type": "",
+              "description": "",
+              "value": "1"
+            },
+            {
+              "name": "Warning",
+              "type": "",
+              "description": "",
+              "value": "2"
+            },
+            {
+              "name": "Danger",
+              "type": "",
+              "description": "",
+              "value": "3"
+            },
+            {
+              "name": "Neutral",
+              "type": "",
+              "description": "",
+              "value": "4"
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Live status morphing",
+          "description": "Switch between all five presets and a custom state. Each state carries its own geometric shape, morphs in place, and springs the label width so neighboring text never jumps.",
+          "cSharp": "\u003CStatusDot Status=\u0022online\u0022 Announce=\u0022true\u0022 /\u003E\n\u003CStatusDot Status=\u0022busy\u0022 /\u003E\n\u003CStatusDot Status=\u0022away\u0022 /\u003E\n\u003CStatusDot Status=\u0022degraded\u0022 /\u003E\n\u003CStatusDot Status=\u0022offline\u0022 /\u003E\n",
+          "isHero": true
+        },
+        {
+          "title": "Service health list",
+          "description": "Keep pulse on the overall summary and turn it off on individual rows so the list stays calm.",
+          "cSharp": "new StatusDot { Status = \u0022online\u0022, Label = \u0022Operational\u0022, Size = StatusDotSize.Sm, Pulse = false };\nnew StatusDot { Status = \u0022degraded\u0022, Size = StatusDotSize.Sm };\nnew StatusDot { Status = \u0022offline\u0022, Label = \u0022Down\u0022, Size = StatusDotSize.Sm };\n",
+          "isHero": false
+        },
+        {
+          "title": "Presence on avatars, sizes \u0026 custom status",
+          "description": "Use ShowLabel = false on avatars so the label stays in the accessible tree while only the dot is shown.",
+          "cSharp": "new StatusDot { Status = \u0022away\u0022, ShowLabel = false };\nnew StatusDot { Status = \u0022maintenance\u0022, Label = \u0022Scheduled maintenance\u0022, Tone = StatusDotTone.Info, Shape = StatusDotShape.Ring };\n",
+          "isHero": false
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Primitives/Avatars/StatusDot.cs"
+      ]
+    },
+    {
       "slug": "kbd",
       "kind": "component",
       "title": "Kbd",
@@ -36040,6 +36808,7 @@
         "avatar",
         "avatar-group",
         "badge",
+        "status-dot",
         "presence-stack"
       ],
       "childrenItems": [],
@@ -36308,6 +37077,7 @@
         "avatar",
         "avatar-group",
         "badge",
+        "status-dot",
         "kbd"
       ],
       "childrenItems": [],
@@ -96829,7 +97599,7 @@
         {
           "name": "DocsSection",
           "kind": "record",
-          "description": "Public record used by the component API.",
+          "description": "Top-level navigation section in DocsSite.",
           "members": [
             {
               "name": "Id",
@@ -97598,6 +98368,408 @@
       ],
       "sourceFiles": [
         "src/AwA.Arc.Blocks.App/Blocks/Auth/MagicLinkSignIn.cs"
+      ]
+    },
+    {
+      "slug": "onboarding-tour",
+      "kind": "block",
+      "title": "Onboarding tour",
+      "description": "A corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.",
+      "section": "Blocks",
+      "category": "Auth",
+      "className": "OnboardingTour",
+      "namespace": "AwA.Arc.Blocks",
+      "installPackage": "AwAUI.Arc.Blocks.App",
+      "implementationPackage": "AwAUI.Arc.Blocks.App",
+      "registrar": "AwA.Arc.Blocks.ArcBlocksAppControls.Register()",
+      "bundle": "blocks",
+      "galleryUrl": "https://awaui.com/arc/blocks/onboarding-tour",
+      "markdownUrl": "https://awaui.com/arc/blocks/onboarding-tour.md",
+      "isGroup": false,
+      "isArcPort": false,
+      "keywords": [
+        "awaui arc",
+        "csharp onboarding tour",
+        "onboarding tour",
+        "auth",
+        "blocks",
+        "onboardingtour",
+        "awaui onboardingtour"
+      ],
+      "whenToUse": [
+        "Use when you need a corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [],
+      "motion": [
+        "Interactive first-run onboarding tour block (\u0060onboarding-tour\u0060): a corner checklist shell with a spring progress ring and drawing checkmarks that physically flies and morphs into a target-anchored tour tooltip with an iris spotlight closing onto real \u0060data-tour\u0060 controls inside the self-contained sample workspace app."
+      ],
+      "responsive": [],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
+        "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
+      ],
+      "related": [
+        "login",
+        "onboarding-illustration",
+        "otp-input",
+        "multi-step-form",
+        "two-factor-setup"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Interactive first-run onboarding tour block (\u0060onboarding-tour\u0060): a corner checklist shell with a spring progress ring and drawing checkmarks that physically flies and morphs into a target-anchored tour tooltip with an iris spotlight closing onto real \u0060data-tour\u0060 controls inside the self-contained sample workspace app. Doing the highlighted action completes the step, shows brief \u0060Done\u0060 feedback, and advances automatically; \u0060Skip\u0060 or \u0060Escape\u0060 returns to the corner card with \u0060Resume\u0060.",
+      "api": [
+        {
+          "name": "DefaultCompleted",
+          "type": "IReadOnlyList\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Step IDs already finished before the tour loads (merged with any step having Done)."
+        },
+        {
+          "name": "Steps",
+          "type": "IReadOnlyList\u003CTourStep\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Ordered tour steps targeting \u0060data-tour\u0060 elements. Defaults to built-in workspace steps."
+        },
+        {
+          "name": "OnProgress",
+          "type": "Action\u003CIReadOnlyList\u003Cstring\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called with the ordered list of finished step IDs whenever a step completes."
+        },
+        {
+          "name": "OnSkip",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called when the user skips the tour, receiving the step ID they left on."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional Tailwind classes merged onto the root container."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "TourStep",
+          "kind": "record",
+          "description": "A single guided step inside OnboardingTour targeting a real \u0060data-tour\u0060 element.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Title",
+              "type": "string",
+              "description": "Display title shown in the UI."
+            },
+            {
+              "name": "Body",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Target",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Done",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Onboarding tour",
+          "description": "A corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.",
+          "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new OnboardingTour();\nvar byName = BlockRegistry.Create(\u0022OnboardingTour\u0022);\n",
+          "isHero": true
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Blocks.App/Blocks/Auth/OnboardingTour.cs"
+      ]
+    },
+    {
+      "slug": "glass-split-signin",
+      "kind": "block",
+      "title": "Glass split sign in",
+      "description": "A split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.",
+      "section": "Blocks",
+      "category": "Auth",
+      "className": "GlassSplitSignIn",
+      "namespace": "AwA.Arc.Blocks",
+      "installPackage": "AwAUI.Arc.Blocks.App",
+      "implementationPackage": "AwAUI.Arc.Blocks.App",
+      "registrar": "AwA.Arc.Blocks.ArcBlocksAppControls.Register()",
+      "bundle": "blocks",
+      "galleryUrl": "https://awaui.com/arc/blocks/glass-split-signin",
+      "markdownUrl": "https://awaui.com/arc/blocks/glass-split-signin.md",
+      "isGroup": false,
+      "isArcPort": false,
+      "keywords": [
+        "awaui arc",
+        "csharp glass split sign in",
+        "glass split sign in",
+        "auth",
+        "blocks",
+        "glasssplitsignin",
+        "awaui glasssplitsignin"
+      ],
+      "whenToUse": [
+        "Use when you need a split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [],
+      "motion": [],
+      "responsive": [],
+      "performance": [
+        "Official Arc UI split sign-in card pairing a Cycles-inspired fanned clear glass panes visual (rendered procedurally on DrawingSurface or via custom light/dark image override) and calm lower-left testimonial beside a complete email, password, and OAuth sign-in form."
+      ],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
+        "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
+      ],
+      "related": [
+        "login",
+        "onboarding-illustration",
+        "otp-input",
+        "multi-step-form",
+        "two-factor-setup"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Official Arc UI split sign-in card pairing a Cycles-inspired fanned clear glass panes visual (rendered procedurally on DrawingSurface or via custom light/dark image override) and calm lower-left testimonial beside a complete email, password, and OAuth sign-in form.",
+      "api": [
+        {
+          "name": "Author",
+          "type": "GlassSplitAuthor?",
+          "defaultValue": "GlassSplitAuthor",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Author attribution displayed beneath Quote."
+        },
+        {
+          "name": "Brand",
+          "type": "string",
+          "defaultValue": "\u0022Halden\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Product name shown beside the mark, in the footnote, and in signed-in confirmation."
+        },
+        {
+          "name": "DefaultEmail",
+          "type": "string",
+          "defaultValue": "\u0022maya@northwind.com\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial prefilled email for a returning user. Pass an empty string for a blank field."
+        },
+        {
+          "name": "Description",
+          "type": "string?",
+          "defaultValue": "\u0022Welcome back. Pick up where your team left off.\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Concise subtitle displayed beneath the heading; null or empty hides it."
+        },
+        {
+          "name": "Image",
+          "type": "GlassSplitImage?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional custom light/dark portrait image override. When null, renders procedural Cycles-inspired glass panes."
+        },
+        {
+          "name": "Quote",
+          "type": "string?",
+          "defaultValue": "\u0022We moved four teams onto Halden in a week. Reviews that took days now close before lunch.\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Testimonial displayed over the calm lower-left of the glass panel from 760px; null or empty hides it."
+        },
+        {
+          "name": "ShowQuote",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Controls whether the testimonial overlay is shown on wide viewports."
+        },
+        {
+          "name": "Title",
+          "type": "string",
+          "defaultValue": "\u0022Sign in to Halden\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Primary form heading (28px display scale)."
+        },
+        {
+          "name": "Providers",
+          "type": "IReadOnlyList\u003Cstring\u003E",
+          "defaultValue": "2 items",
+          "access": "set",
+          "kind": "data",
+          "description": "Ordered provider identifiers (e.g. \u0060google\u0060, \u0060github\u0060). Pass an empty list to hide providers and divider."
+        },
+        {
+          "name": "Logo",
+          "type": "Node?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "slot",
+          "description": "Optional custom brand mark. Defaults to the Halden layered-panes SVG mark."
+        },
+        {
+          "name": "OnCreateAccount",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the user clicks \u0060Create an account\u0060 in the footnote."
+        },
+        {
+          "name": "OnForgotPassword",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the user clicks \u0060Forgot password?\u0060; the polite footnote confirms a reset link was sent."
+        },
+        {
+          "name": "OnProvider",
+          "type": "Func\u003Cstring, Task\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Async OAuth provider callback. Throw an exception to display its message under Password. When null, simulates a brief provider sign-in flow showing a spinner on the active button while disabling sibling actions."
+        },
+        {
+          "name": "OnSignIn",
+          "type": "Func\u003CGlassSplitCredentials, Task\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Async sign-in callback invoked after client validation passes. Throw an exception to display its message under Password. When null, simulates a 0.9s request rejecting \u0060\u0022password\u0022\u0060 and accepting any 8\u002B character password."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional Tailwind classes merged onto the root section."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "GlassSplitAuthor",
+          "kind": "record",
+          "description": "Attribution details for the testimonial shown on the glass panel of GlassSplitSignIn.",
+          "members": [
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Role",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Avatar",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "GlassSplitCredentials",
+          "kind": "record",
+          "description": "Email and password credentials submitted by GlassSplitSignIn.",
+          "members": [
+            {
+              "name": "Email",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Password",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "GlassSplitImage",
+          "kind": "record",
+          "description": "Optional light and dark portrait image paths overriding the procedural Cycles glass artwork.",
+          "members": [
+            {
+              "name": "Light",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Dark",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Glass split sign in",
+          "description": "A split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.",
+          "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new GlassSplitSignIn();\nvar byName = BlockRegistry.Create(\u0022GlassSplitSignIn\u0022);\n",
+          "isHero": true
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Blocks.App/Blocks/Auth/GlassSplitSignIn.cs"
       ]
     },
     {
@@ -101118,7 +102290,8 @@
       ],
       "related": [
         "delivery-tracker",
-        "seat-map"
+        "seat-map",
+        "turntable-viewer"
       ],
       "childrenItems": [],
       "implementationNotes": "Payment card surface with invented network mark, balance \u0026amp; monthly spend meter, Freeze card toggle (frosts card state), Reveal/Copy card number toggle, and recent transactions list.",
@@ -101294,7 +102467,8 @@
       ],
       "related": [
         "wallet-card",
-        "seat-map"
+        "seat-map",
+        "turntable-viewer"
       ],
       "childrenItems": [],
       "implementationNotes": "Order tracking card with ETA header, 5 interactive status steps (Ordered \u2192 Delivered), a drawn route graphic with live delivery van marker, and newest-first scan history.",
@@ -101458,7 +102632,8 @@
       ],
       "related": [
         "wallet-card",
-        "delivery-tracker"
+        "delivery-tracker",
+        "turntable-viewer"
       ],
       "childrenItems": [],
       "implementationNotes": "Interactive venue/cabin seat map with price-tier legend, clickable available/taken/selected seats, max selection limit, removable seat chips, and fees \u002B total summary.",
@@ -101524,6 +102699,279 @@
       ],
       "sourceFiles": [
         "src/AwA.Arc.Blocks.Marketing/Blocks/Commerce/SeatMap.cs"
+      ]
+    },
+    {
+      "slug": "turntable-viewer",
+      "kind": "block",
+      "title": "Turntable viewer",
+      "description": "A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.",
+      "section": "Blocks",
+      "category": "Commerce",
+      "className": "TurntableViewer",
+      "namespace": "AwA.Arc.Blocks",
+      "installPackage": "AwAUI.Arc.Blocks.Marketing",
+      "implementationPackage": "AwAUI.Arc.Blocks.Marketing",
+      "registrar": "AwA.Arc.Blocks.ArcBlocksMarketingControls.Register()",
+      "bundle": "blocks",
+      "galleryUrl": "https://awaui.com/arc/blocks/turntable-viewer",
+      "markdownUrl": "https://awaui.com/arc/blocks/turntable-viewer.md",
+      "isGroup": false,
+      "isArcPort": false,
+      "keywords": [
+        "awaui arc",
+        "csharp turntable viewer",
+        "turntable viewer",
+        "commerce",
+        "blocks",
+        "turntableviewer",
+        "awaui turntableviewer"
+      ],
+      "whenToUse": [
+        "Use when you need a product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [
+        "Interactive 48-frame 360\u00B0 product turntable card matching official Arc UI (\u0060uiarc.dev/components/blocks/turntable-viewer\u0060): features the Halden One hand-blown glass speaker on a machined aluminium base with micro-perforated grille, pointer/touch/keyboard rotation with continuous fractional frame blending and ~340 ms exponential coasting, live side \u0026amp; angle readout crossfading in-place from the initial drag hint, Frosted / Clear / Smoked glass finish switcher with ghost-layer crossfade at the exact same angle and self-drawn glass-pane swatches, optional 2.4 s intro spin, 3-column specs row, and per-finish Add to bag feedback."
+      ],
+      "motion": [
+        "Interactive 48-frame 360\u00B0 product turntable card matching official Arc UI (\u0060uiarc.dev/components/blocks/turntable-viewer\u0060): features the Halden One hand-blown glass speaker on a machined aluminium base with micro-perforated grille, pointer/touch/keyboard rotation with continuous fractional frame blending and ~340 ms exponential coasting, live side \u0026amp; angle readout crossfading in-place from the initial drag hint, Frosted / Clear / Smoked glass finish switcher with ghost-layer crossfade at the exact same angle and self-drawn glass-pane swatches, optional 2.4 s intro spin, 3-column specs row, and per-finish Add to bag feedback."
+      ],
+      "responsive": [
+        "Interactive 48-frame 360\u00B0 product turntable card matching official Arc UI (\u0060uiarc.dev/components/blocks/turntable-viewer\u0060): features the Halden One hand-blown glass speaker on a machined aluminium base with micro-perforated grille, pointer/touch/keyboard rotation with continuous fractional frame blending and ~340 ms exponential coasting, live side \u0026amp; angle readout crossfading in-place from the initial drag hint, Frosted / Clear / Smoked glass finish switcher with ghost-layer crossfade at the exact same angle and self-drawn glass-pane swatches, optional 2.4 s intro spin, 3-column specs row, and per-finish Add to bag feedback."
+      ],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
+        "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
+      ],
+      "related": [
+        "wallet-card",
+        "delivery-tracker",
+        "seat-map"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Interactive 48-frame 360\u00B0 product turntable card matching official Arc UI (\u0060uiarc.dev/components/blocks/turntable-viewer\u0060): features the Halden One hand-blown glass speaker on a machined aluminium base with micro-perforated grille, pointer/touch/keyboard rotation with continuous fractional frame blending and ~340 ms exponential coasting, live side \u0026amp; angle readout crossfading in-place from the initial drag hint, Frosted / Clear / Smoked glass finish switcher with ghost-layer crossfade at the exact same angle and self-drawn glass-pane swatches, optional 2.4 s intro spin, 3-column specs row, and per-finish Add to bag feedback.",
+      "api": [
+        {
+          "name": "DefaultMaterial",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial finish ID when uncontrolled (defaults to the first material)."
+        },
+        {
+          "name": "Intro",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Plays one smooth 2.4 s intro revolution on first mount unless reduced motion is active or the user interacts."
+        },
+        {
+          "name": "Material",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Controlled active finish ID."
+        },
+        {
+          "name": "Product",
+          "type": "TurntableProduct",
+          "defaultValue": "TurntableProduct",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Product title, price, description, and up to three specifications."
+        },
+        {
+          "name": "Materials",
+          "type": "IReadOnlyList\u003CTurntableMaterial\u003E",
+          "defaultValue": "3 items",
+          "access": "set",
+          "kind": "data",
+          "description": "Selectable material finishes and their frame sequences."
+        },
+        {
+          "name": "OnAddToBag",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Raised with the active material ID when Add to bag is clicked."
+        },
+        {
+          "name": "OnMaterialChange",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Raised when the user selects a finish."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional CSS classes merged onto the outer centering wrapper."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "TurntableFrameSet",
+          "kind": "record",
+          "description": "Light and dark frame URL sequences for a single material finish in TurntableViewer. Optionally carries pre-decoded Bitmap frames for direct canvas blending.",
+          "members": [
+            {
+              "name": "Light",
+              "type": "IReadOnlyList\u003Cstring\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "Dark",
+              "type": "IReadOnlyList\u003Cstring\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "LightBitmaps",
+              "type": "IReadOnlyList\u003CBitmap\u003E?",
+              "description": "Optional pre-decoded light-theme frame bitmaps (blended directly on the stage when provided)."
+            },
+            {
+              "name": "DarkBitmaps",
+              "type": "IReadOnlyList\u003CBitmap\u003E?",
+              "description": "Optional pre-decoded dark-theme frame bitmaps (blended directly on the stage when provided)."
+            }
+          ]
+        },
+        {
+          "name": "TurntableMaterial",
+          "kind": "record",
+          "description": "A selectable finish/material in TurntableViewer.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Alt",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Frames",
+              "type": "TurntableFrameSet?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Swatch",
+              "type": "TurntableSwatch?",
+              "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "TurntableProduct",
+          "kind": "record",
+          "description": "Product metadata displayed below the turntable stage in TurntableViewer.",
+          "members": [
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Price",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Description",
+              "type": "string",
+              "description": "Human-readable descriptive text."
+            },
+            {
+              "name": "Specs",
+              "type": "IReadOnlyList\u003CTurntableSpec\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "TurntableSpec",
+          "kind": "record",
+          "description": "A single key/value product specification shown in the 3-column specs row of TurntableViewer.",
+          "members": [
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "Value",
+              "type": "string",
+              "description": "Primary value carried by the model."
+            }
+          ]
+        },
+        {
+          "name": "TurntableSwatch",
+          "kind": "record",
+          "description": "Light and dark swatch sample URLs for a material finish in TurntableViewer. Optionally carries pre-decoded Bitmap swatch images.",
+          "members": [
+            {
+              "name": "Light",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Dark",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "LightBitmap",
+              "type": "Bitmap?",
+              "description": "Optional pre-decoded light-theme swatch bitmap."
+            },
+            {
+              "name": "DarkBitmap",
+              "type": "Bitmap?",
+              "description": "Optional pre-decoded dark-theme swatch bitmap."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Turntable viewer",
+          "description": "A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.",
+          "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new TurntableViewer();\nvar byName = BlockRegistry.Create(\u0022TurntableViewer\u0022);\n",
+          "isHero": true
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Blocks.Marketing/Blocks/Commerce/TurntableViewer.cs"
       ]
     },
     {
@@ -112298,7 +113746,9 @@
         "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
         "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
       ],
-      "related": [],
+      "related": [
+        "crm-contacts"
+      ],
       "childrenItems": [],
       "implementationNotes": "Full-page Team Directory workspace screen (1:1 port of official \u0060uiarc.dev/components/screens/team-directory\u0060): Features the Saltmarsh workspace sidebar with office local-time clocks, favorites, and viewer away-mode toggle; top header with live search (\u0060/\u0060 shortcut), Team \u0026amp; Status filters, Grid/List segmented switch, Undo notices, and Invite popover; a single retained 60fps DrawingSurface rendering grouped People cards, sortable People table, interactive orthogonal Org Chart tree with pointer drag-and-drop re-parenting, and 4-week Time Off approval queue \u0026amp; calendar timeline; plus an isolated slide-over Member Profile panel with working-hours overlap chart, direct Slack message composer, manager reassignment picker, direct reports navigation, and email copy button.",
       "api": [
@@ -112784,6 +114234,669 @@
       ]
     },
     {
+      "slug": "crm-contacts",
+      "kind": "screen",
+      "title": "CRM contacts",
+      "description": "A full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.",
+      "section": "Screens",
+      "category": "People and customers",
+      "className": "CrmContacts",
+      "namespace": "AwA.Arc.Blocks",
+      "installPackage": "AwAUI.Arc.Blocks.Screens",
+      "implementationPackage": "AwAUI.Arc.Blocks.Screens.Commerce",
+      "registrar": "AwA.Arc.Blocks.ArcBlocksScreensCommerceControls.Register()",
+      "bundle": "blocks",
+      "galleryUrl": "https://awaui.com/arc/blocks/crm-contacts",
+      "markdownUrl": "https://awaui.com/arc/screens/crm-contacts.md",
+      "isGroup": false,
+      "isArcPort": false,
+      "keywords": [
+        "awaui arc",
+        "csharp crm contacts",
+        "crm contacts",
+        "people and customers",
+        "screens",
+        "crmcontacts",
+        "awaui crmcontacts"
+      ],
+      "whenToUse": [
+        "Use when you need a full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [
+        "Full-page Vela CRM Contacts screen (1:1 port of official \u0060uiarc.dev/components/screens/crm-contacts\u0060): Dense people table with saved views (All / My contacts / Favorites / Going cold) and gliding morph underline, Status \u0026amp; Owner filters, column visibility menu, sortable \u0026amp; resizable columns, row checkboxes with same-slot crossfading bulk action bar (bulk status, bulk owner, copy CSV, delete with undo), right-side edge-resizable person record panel (docked at \u0026gt;= 1080px, slide-over sheet below 1080px) with quick actions, editable Status \u0026amp; Owner, day-grouped timeline, interactive deal stage tracks, and note composer; plus live Companies, Deals (with monthly target progress \u0026amp; rolling counters), and Tasks pages all built from the same records, full keyboard navigation, responsive sheets, light/dark themes, and reduced/off motion support."
+      ],
+      "motion": [
+        "Full-page Vela CRM Contacts screen (1:1 port of official \u0060uiarc.dev/components/screens/crm-contacts\u0060): Dense people table with saved views (All / My contacts / Favorites / Going cold) and gliding morph underline, Status \u0026amp; Owner filters, column visibility menu, sortable \u0026amp; resizable columns, row checkboxes with same-slot crossfading bulk action bar (bulk status, bulk owner, copy CSV, delete with undo), right-side edge-resizable person record panel (docked at \u0026gt;= 1080px, slide-over sheet below 1080px) with quick actions, editable Status \u0026amp; Owner, day-grouped timeline, interactive deal stage tracks, and note composer; plus live Companies, Deals (with monthly target progress \u0026amp; rolling counters), and Tasks pages all built from the same records, full keyboard navigation, responsive sheets, light/dark themes, and reduced/off motion support."
+      ],
+      "responsive": [
+        "Full-page Vela CRM Contacts screen (1:1 port of official \u0060uiarc.dev/components/screens/crm-contacts\u0060): Dense people table with saved views (All / My contacts / Favorites / Going cold) and gliding morph underline, Status \u0026amp; Owner filters, column visibility menu, sortable \u0026amp; resizable columns, row checkboxes with same-slot crossfading bulk action bar (bulk status, bulk owner, copy CSV, delete with undo), right-side edge-resizable person record panel (docked at \u0026gt;= 1080px, slide-over sheet below 1080px) with quick actions, editable Status \u0026amp; Owner, day-grouped timeline, interactive deal stage tracks, and note composer; plus live Companies, Deals (with monthly target progress \u0026amp; rolling counters), and Tasks pages all built from the same records, full keyboard navigation, responsive sheets, light/dark themes, and reduced/off motion support."
+      ],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
+        "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
+      ],
+      "related": [
+        "team-directory"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Full-page Vela CRM Contacts screen (1:1 port of official \u0060uiarc.dev/components/screens/crm-contacts\u0060): Dense people table with saved views (All / My contacts / Favorites / Going cold) and gliding morph underline, Status \u0026amp; Owner filters, column visibility menu, sortable \u0026amp; resizable columns, row checkboxes with same-slot crossfading bulk action bar (bulk status, bulk owner, copy CSV, delete with undo), right-side edge-resizable person record panel (docked at \u0026gt;= 1080px, slide-over sheet below 1080px) with quick actions, editable Status \u0026amp; Owner, day-grouped timeline, interactive deal stage tracks, and note composer; plus live Companies, Deals (with monthly target progress \u0026amp; rolling counters), and Tasks pages all built from the same records, full keyboard navigation, responsive sheets, light/dark themes, and reduced/off motion support.",
+      "api": [
+        {
+          "name": "Currency",
+          "type": "string",
+          "defaultValue": "\u0022USD\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "ISO currency code for deal amounts and totals (default \u0060\u0022USD\u0022\u0060)."
+        },
+        {
+          "name": "CurrentUser",
+          "type": "string",
+          "defaultValue": "\u0022Ryan Sullivan\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Signed-in user (author of calls/notes, owner for My contacts, sidebar footer)."
+        },
+        {
+          "name": "CurrentUserEmail",
+          "type": "string",
+          "defaultValue": "\u0022ryan@vela.so\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Email address shown on the second line of the sidebar account footer."
+        },
+        {
+          "name": "DefaultPage",
+          "type": "string",
+          "defaultValue": "\u0022people\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial page (\u0060\u0022people\u0022\u0060, \u0060\u0022companies\u0022\u0060, \u0060\u0022deals\u0022\u0060, or \u0060\u0022tasks\u0022\u0060)."
+        },
+        {
+          "name": "DefaultSelectedId",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial selected contact ID when uncontrolled (defaults to the first contact)."
+        },
+        {
+          "name": "DefaultView",
+          "type": "string",
+          "defaultValue": "\u0022all\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial saved view (\u0060\u0022all\u0022\u0060, \u0060\u0022mine\u0022\u0060, \u0060\u0022starred\u0022\u0060, or \u0060\u0022cold\u0022\u0060)."
+        },
+        {
+          "name": "Locale",
+          "type": "string",
+          "defaultValue": "\u0022en-US\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Locale used for number formatting (default \u0060\u0022en-US\u0022\u0060)."
+        },
+        {
+          "name": "MonthlyTarget",
+          "type": "decimal",
+          "defaultValue": "250000",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Monthly closed-won target displayed on the Deals page."
+        },
+        {
+          "name": "MotionLevel",
+          "type": "ArcMotionLevel?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional local motion level override (defaults to ArcThemeManager)."
+        },
+        {
+          "name": "SelectedId",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Controlled ID of the selected contact displayed in the record panel."
+        },
+        {
+          "name": "Title",
+          "type": "string",
+          "defaultValue": "\u0022People\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Title of the People page and its primary sidebar navigation item."
+        },
+        {
+          "name": "Today",
+          "type": "string",
+          "defaultValue": "\u00222026-11-12\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "ISO day (\u0060yyyy-MM-dd\u0060) from which relative dates, Going cold, and overdue tasks are computed."
+        },
+        {
+          "name": "Workspace",
+          "type": "string",
+          "defaultValue": "\u0022Vela\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Workspace name displayed in the sidebar and breadcrumbs."
+        },
+        {
+          "name": "Contacts",
+          "type": "IReadOnlyList\u003CCrmContact\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Controlled contacts list. Pair with OnContactsChange."
+        },
+        {
+          "name": "DefaultContacts",
+          "type": "IReadOnlyList\u003CCrmContact\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Initial contacts when uncontrolled (defaults to Vela sample contacts)."
+        },
+        {
+          "name": "DefaultTasks",
+          "type": "IReadOnlyList\u003CCrmTask\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Initial follow-up tasks shown on the Tasks page and sidebar Follow ups widget."
+        },
+        {
+          "name": "Owners",
+          "type": "IReadOnlyList\u003CCrmOwner\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Available account owners for filters, menus, and avatars."
+        },
+        {
+          "name": "Stages",
+          "type": "IReadOnlyList\u003Cstring\u003E",
+          "defaultValue": "4 items",
+          "access": "set",
+          "kind": "data",
+          "description": "Deal pipeline stages in order. The last stage counts as closed won."
+        },
+        {
+          "name": "OnContactsChange",
+          "type": "Action\u003CIReadOnlyList\u003CCrmContact\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called with the full updated list after any contact mutation."
+        },
+        {
+          "name": "OnReady",
+          "type": "Action\u003CCrmContacts\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked once on mount for programmatic inspection or integration."
+        },
+        {
+          "name": "OnSelectedChange",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called when the selected person changes."
+        },
+        {
+          "name": "OnTasksChange",
+          "type": "Action\u003CIReadOnlyList\u003CCrmTask\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Called whenever a follow-up task is added or toggled done/undone."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional CSS classes merged onto the outer root element."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        },
+        {
+          "name": "ActivePage",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active page state exposed by the component."
+        },
+        {
+          "name": "ActiveRecordTab",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active record tab state exposed by the component."
+        },
+        {
+          "name": "ActiveView",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active view state exposed by the component."
+        },
+        {
+          "name": "CheckedIds",
+          "type": "IReadOnlyCollection\u003Cstring\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only checked ids state exposed by the component."
+        },
+        {
+          "name": "CurrentContacts",
+          "type": "IReadOnlyList\u003CCrmContact\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only current contacts state exposed by the component."
+        },
+        {
+          "name": "CurrentSelectedId",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only current selected id state exposed by the component."
+        },
+        {
+          "name": "CurrentTasks",
+          "type": "IReadOnlyList\u003CCrmTask\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only current tasks state exposed by the component."
+        },
+        {
+          "name": "LastCopiedCsv",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only last copied csv state exposed by the component."
+        },
+        {
+          "name": "LastCopiedEmail",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only last copied email state exposed by the component."
+        },
+        {
+          "name": "NarrowSidebarOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only narrow sidebar open state exposed by the component."
+        },
+        {
+          "name": "NewPersonModalOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only new person modal open state exposed by the component."
+        },
+        {
+          "name": "OwnerFilter",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only owner filter state exposed by the component."
+        },
+        {
+          "name": "RecordPanelWidth",
+          "type": "int",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only record panel width state exposed by the component."
+        },
+        {
+          "name": "RecordSheetOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only record sheet open state exposed by the component."
+        },
+        {
+          "name": "SearchQuery",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only search query state exposed by the component."
+        },
+        {
+          "name": "SortDir",
+          "type": "int",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only sort dir state exposed by the component."
+        },
+        {
+          "name": "SortKey",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only sort key state exposed by the component."
+        },
+        {
+          "name": "StatusFilter",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only status filter state exposed by the component."
+        },
+        {
+          "name": "ToastText",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only toast text state exposed by the component."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "ArcMotionLevel",
+          "kind": "enum",
+          "description": "Global animation level for Arc components.",
+          "members": [
+            {
+              "name": "Full",
+              "type": "",
+              "description": "Full spring physics and transitions.",
+              "value": "0"
+            },
+            {
+              "name": "Reduced",
+              "type": "",
+              "description": "Reduced motion: quick fades, no scale/stretch springs.",
+              "value": "1"
+            },
+            {
+              "name": "Off",
+              "type": "",
+              "description": "",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "CrmActivity",
+          "kind": "record",
+          "description": "Timeline interaction or note recorded on a CrmContact (ordered newest first).",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Kind",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Title",
+              "type": "string",
+              "description": "Display title shown in the UI."
+            },
+            {
+              "name": "At",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Body",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Author",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Date",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Via",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CrmContact",
+          "kind": "record",
+          "description": "Individual person record managed inside CrmContacts.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Role",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Company",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Email",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Phone",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Location",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Owner",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Tag",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "LastContact",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Deals",
+              "type": "IReadOnlyList\u003CCrmDeal\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "Activity",
+              "type": "IReadOnlyList\u003CCrmActivity\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "Avatar",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "LastContactAt",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Starred",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Brand",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Domain",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Source",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CrmDeal",
+          "kind": "record",
+          "description": "Pipeline deal attached to a CrmContact where Stage indexes Stages.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Amount",
+              "type": "decimal",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "Stage",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "CloseDate",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CrmOwner",
+          "kind": "record",
+          "description": "Account owner participating in CrmContacts filters, menus, and avatars.",
+          "members": [
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "Avatar",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CrmTask",
+          "kind": "record",
+          "description": "Follow-up task linked to a CrmContact shown in the Tasks page and sidebar Follow ups widget.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Title",
+              "type": "string",
+              "description": "Display title shown in the UI."
+            },
+            {
+              "name": "ContactId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Due",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Done",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "CRM contacts",
+          "description": "A full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.",
+          "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new CrmContacts();\nvar byName = BlockRegistry.Create(\u0022CrmContacts\u0022);\n",
+          "isHero": true
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Blocks.Screens.Commerce/Screens/PeopleCustomers/CrmContacts.cs"
+      ]
+    },
+    {
       "slug": "inbox-triage",
       "kind": "screen",
       "title": "Inbox triage",
@@ -112832,7 +114945,8 @@
       ],
       "related": [
         "support-conversation",
-        "help-center"
+        "help-center",
+        "docs-site"
       ],
       "childrenItems": [],
       "implementationNotes": "Full-page support inbox triage screen (1:1 port of official \u0060uiarc.dev/components/screens/inbox-triage\u0060): Features a responsive workspace \u0026amp; queue sidebar with live team load bars and availability switch, a single retained 60fps DrawingSurface rendering the scrollable triage thread list with cached TextLayouts, priority/channel/SLA badges, bulk selection checkboxes, hover/active states, and keyboard navigation (\u0060J\u0060/\u0060K\u0060/Arrows/\u0060E\u0060/\u0060H\u0060/\u0060A\u0060/\u0060X\u0060/\u0060R\u0060/\u0060N\u0060/\u0060?\u0060), undoable triage toast, full thread timeline with inline reply \u0026amp; internal note composer and saved replies, and right customer/billing/issue context sidebar \u2014 with zero root VDOM rebuilds and zero idle timers.",
@@ -113441,7 +115555,8 @@
       ],
       "related": [
         "inbox-triage",
-        "help-center"
+        "help-center",
+        "docs-site"
       ],
       "childrenItems": [],
       "implementationNotes": "Full-page Support Conversation workspace screen (1:1 port of official \u0060uiarc.dev/components/screens/support-conversation\u0060): Features the Kitewing support workspace sidebar with queue folders (\u0060Your inbox\u0060, \u0060Mentions\u0060, \u0060Unassigned\u0060, \u0060All open\u0060, \u0060Snoozed\u0060, \u0060Closed\u0060), SLA-sorted \u0060Waiting on you\u0060 list, team queues (\u0060Scheduling\u0060, \u0060Billing\u0060, \u0060Messaging\u0060), top stepper \u0026amp; assignee/snooze/close actions, a single retained 60fps DrawingSurface rendering the full conversation thread (bubbles, vector calendar screenshot card, amber internal notes with \u0060@mention\u0060 highlights, linked help center articles, attachments, and interactive priority flag), Reply vs Internal Note composer with \u0060/\u0060 saved-reply macros \u0026amp; article picker, right Customer Profile / Activity panel with Google Calendar resync, linked issue toggle, collapsible history, and editable note, plus an accessible Undo toast.",
@@ -114185,7 +116300,8 @@
       ],
       "related": [
         "inbox-triage",
-        "support-conversation"
+        "support-conversation",
+        "docs-site"
       ],
       "childrenItems": [],
       "implementationNotes": "Full-page Knowledge Base \u0026amp; Help Center screen (1:1 port of official \u0060uiarc.dev/components/screens/help-center\u0060): Features the complete Fernway Help Center workspace across 4 views (Articles studio, customer-facing Help site preview, Search insights analytics, and Reader feedback inbox), 6 color-coded collections, 21 full articles with structured sections and numbered steps, Quarterly review tracker, a single retained 60fps DrawingSurface rendering interactive status/review health bars and the selected article\u0027s 14-day views sparkline with spring-animated transitions, inline article authoring \u0026amp; publish/unpublish with Undo toast, collection/visibility/review metadata editing, keyboard shortcuts (\u0060/\u0060, \u0060N\u0060, \u0060ArrowUp/Down\u0060, \u0060Alt\u002BArrowUp/Down\u0060 reorder, \u0060Escape\u0060), and isolated leaf components achieving zero root Build rebuilds across all interactions.",
@@ -114958,6 +117074,539 @@
       ],
       "sourceFiles": [
         "src/AwA.Arc.Blocks.Screens.Support/Screens/InboxSupport/HelpCenter.cs"
+      ]
+    },
+    {
+      "slug": "docs-site",
+      "kind": "screen",
+      "title": "Docs site",
+      "description": "A developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, \u2318K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.",
+      "section": "Screens",
+      "category": "Inbox and support",
+      "className": "DocsSite",
+      "namespace": "AwA.Arc.Blocks",
+      "installPackage": "AwAUI.Arc.Blocks.Screens",
+      "implementationPackage": "AwAUI.Arc.Blocks.Screens.Support",
+      "registrar": "AwA.Arc.Blocks.ArcBlocksScreensSupportControls.Register()",
+      "bundle": "blocks",
+      "galleryUrl": "https://awaui.com/arc/blocks/docs-site",
+      "markdownUrl": "https://awaui.com/arc/screens/docs-site.md",
+      "isGroup": false,
+      "isArcPort": false,
+      "keywords": [
+        "awaui arc",
+        "csharp docs site",
+        "docs site",
+        "inbox and support",
+        "screens",
+        "docssite",
+        "awaui docssite"
+      ],
+      "whenToUse": [
+        "Use when you need a developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, \u2318K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline."
+      ],
+      "whenNotToUse": [
+        "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
+      ],
+      "accessibility": [],
+      "motion": [],
+      "responsive": [],
+      "performance": [],
+      "aiNotes": [
+        "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
+        "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
+        "Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application."
+      ],
+      "related": [
+        "inbox-triage",
+        "support-conversation",
+        "help-center"
+      ],
+      "childrenItems": [],
+      "implementationNotes": "Full-page developer API documentation screen matching official \u0060uiarc.dev/components/screens/docs-site\u0060: Features a quiet navigation tree with nested folding groups under a fine guide line and monospace HTTP method tags, a top bar with Docs / API reference tabs and version switcher pill, \u0060\u2318K\u0060 / \u0060/\u0060 search modal over all pages and section headings, a centered \u0060720px\u0060 reading column with breadcrumbs, endpoint bar, language-synced tabbed code samples with \u0060{{version}}\u0060 substitution, syntax highlighting, line highlights and copy, stacked parameter lists, semantic callouts, \u0022Was this page helpful?\u0022 feedback with No-comment composer, depth-first previous/next navigation, and a scroll-synced right \u0022On this page\u0022 outline with \u0022Copy page as Markdown\u0022 and \u0022Edit on GitHub\u0022.",
+      "api": [
+        {
+          "name": "DefaultLanguage",
+          "type": "string",
+          "defaultValue": "\u0022curl\u0022",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Text value controlling the component\u0027s default language content."
+        },
+        {
+          "name": "DefaultPage",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Text value controlling the component\u0027s default page content."
+        },
+        {
+          "name": "DefaultVersion",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Text value controlling the component\u0027s default version content."
+        },
+        {
+          "name": "MotionLevel",
+          "type": "ArcMotionLevel?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Overrides or selects the Arc motion intensity used by this component."
+        },
+        {
+          "name": "Product",
+          "type": "DocsProduct?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Controls the product setting."
+        },
+        {
+          "name": "Sections",
+          "type": "IReadOnlyList\u003CDocsSection\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured sections data consumed by the component."
+        },
+        {
+          "name": "Versions",
+          "type": "IReadOnlyList\u003CDocsVersion\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured versions data consumed by the component."
+        },
+        {
+          "name": "OnCopy",
+          "type": "Action\u003Cstring, string\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the copy event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnFeedback",
+          "type": "Action\u003CDocsFeedback\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the feedback event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnLanguageChange",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked after language changes; inspect the delegate signature for the updated value or event payload."
+        },
+        {
+          "name": "OnPageChange",
+          "type": "Action\u003Cstring, DocsPage\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked after page changes; inspect the delegate signature for the updated value or event payload."
+        },
+        {
+          "name": "OnReady",
+          "type": "Action\u003CDocsSite\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the component has completed initialization and is ready for host interaction."
+        },
+        {
+          "name": "OnSearch",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the search event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnVersionChange",
+          "type": "Action\u003Cstring\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked after version changes; inspect the delegate signature for the updated value or event payload."
+        },
+        {
+          "name": "Class",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Additional Tailwind/Arc utility classes merged onto the component root."
+        },
+        {
+          "name": "Rest",
+          "type": "AttributeDictionary?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "shared",
+          "description": "Captured unmatched attributes forwarded to the rendered root element."
+        },
+        {
+          "name": "ActiveArea",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active area state exposed by the component."
+        },
+        {
+          "name": "ActiveLanguage",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active language state exposed by the component."
+        },
+        {
+          "name": "ActiveOutlineHeadingId",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active outline heading id state exposed by the component."
+        },
+        {
+          "name": "ActivePage",
+          "type": "DocsPage?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active page state exposed by the component."
+        },
+        {
+          "name": "ActivePageId",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active page id state exposed by the component."
+        },
+        {
+          "name": "ActiveVersionId",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active version id state exposed by the component."
+        },
+        {
+          "name": "ActiveVersionIndex",
+          "type": "int",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active version index state exposed by the component."
+        },
+        {
+          "name": "EffectiveProduct",
+          "type": "DocsProduct",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only effective product state exposed by the component."
+        },
+        {
+          "name": "EffectiveSourceSections",
+          "type": "IReadOnlyList\u003CDocsSection\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only effective source sections state exposed by the component."
+        },
+        {
+          "name": "EffectiveVersions",
+          "type": "IReadOnlyList\u003CDocsVersion\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only effective versions state exposed by the component."
+        },
+        {
+          "name": "HasApiReferenceArea",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only has api reference area state exposed by the component."
+        },
+        {
+          "name": "HasDocsArea",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only has docs area state exposed by the component."
+        },
+        {
+          "name": "IsLatestVersion",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is latest version state exposed by the component."
+        },
+        {
+          "name": "IsMobileNavOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is mobile nav open state exposed by the component."
+        },
+        {
+          "name": "IsOutlineSheetOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is outline sheet open state exposed by the component."
+        },
+        {
+          "name": "IsPageCopied",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is page copied state exposed by the component."
+        },
+        {
+          "name": "IsSearchOpen",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is search open state exposed by the component."
+        },
+        {
+          "name": "LastAnnouncement",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only last announcement state exposed by the component."
+        },
+        {
+          "name": "SearchQuery",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only search query state exposed by the component."
+        },
+        {
+          "name": "VisibleSections",
+          "type": "IReadOnlyList\u003CDocsSection\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only visible sections state exposed by the component."
+        }
+      ],
+      "supportingComponents": [],
+      "models": [
+        {
+          "name": "ArcMotionLevel",
+          "kind": "enum",
+          "description": "Global animation level for Arc components.",
+          "members": [
+            {
+              "name": "Full",
+              "type": "",
+              "description": "Full spring physics and transitions.",
+              "value": "0"
+            },
+            {
+              "name": "Reduced",
+              "type": "",
+              "description": "Reduced motion: quick fades, no scale/stretch springs.",
+              "value": "1"
+            },
+            {
+              "name": "Off",
+              "type": "",
+              "description": "",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "DocsFeedback",
+          "kind": "record",
+          "description": "Reader helpfulness feedback payload emitted by OnFeedback.",
+          "members": [
+            {
+              "name": "PageId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Helpful",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Comment",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "DocsPage",
+          "kind": "record",
+          "description": "Documentation or API reference page with optional nested children and endpoint metadata.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Title",
+              "type": "string",
+              "description": "Display title shown in the UI."
+            },
+            {
+              "name": "Description",
+              "type": "string",
+              "description": "Human-readable descriptive text."
+            },
+            {
+              "name": "Updated",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Blocks",
+              "type": "IReadOnlyList\u003CDocsBlock\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "NavLabel",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "UpdatedBy",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Endpoint",
+              "type": "DocsEndpoint?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "AddedIn",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Source",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Children",
+              "type": "IReadOnlyList\u003CDocsPage\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "DocsProduct",
+          "kind": "record",
+          "description": "Developer product metadata displayed across the DocsSite chrome, endpoint bar, and footer.",
+          "members": [
+            {
+              "name": "Name",
+              "type": "string",
+              "description": "Display or lookup name for the model instance."
+            },
+            {
+              "name": "BaseUrl",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Repo",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "StatusText",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "DocsSection",
+          "kind": "record",
+          "description": "Top-level navigation section in DocsSite.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "Pages",
+              "type": "IReadOnlyList\u003CDocsPage\u003E",
+              "description": "Collection data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "DocsVersion",
+          "kind": "record",
+          "description": "API version option rendered in the DocsSite top-bar version switcher pill.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "Detail",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Docs site",
+          "description": "A developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, \u2318K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.",
+          "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new DocsSite();\nvar byName = BlockRegistry.Create(\u0022DocsSite\u0022);\n",
+          "isHero": true
+        }
+      ],
+      "sourceFiles": [
+        "src/AwA.Arc.Blocks.Screens.Support/Screens/InboxSupport/DocsSite.cs"
       ]
     },
     {

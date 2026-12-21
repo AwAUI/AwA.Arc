@@ -3,7 +3,7 @@
 > AwA.Arc is a Native AOT-safe C#/.NET port and extension of the Arc design system for AwAUI. It provides components, blocks, screens, mobile controls, special AI/motion widgets, .awaui markup support, and gallery-verified examples. This documentation is for coding agents generating correct AwAUI/C# UI, not React.
 
 Base URL: https://awaui.com/arc/
-Version: 0.3.0
+Version: 0.3.2
 
 ## Non-negotiable rules for agents
 
@@ -43,6 +43,7 @@ Version: 0.3.0
   - [Action button](https://awaui.com/arc/components/action-button.md): Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
   - [Action swap](https://awaui.com/arc/components/action-swap.md): Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
   - [Confirm morph](https://awaui.com/arc/components/confirm-morph.md): In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
+  - [Cart fly](https://awaui.com/arc/components/cart-fly.md): Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits.
   - [Button group](https://awaui.com/arc/components/button-group.md): Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight.
   - [Floating button group](https://awaui.com/arc/components/floating-button-group.md): Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips.
   - [Expanding button group](https://awaui.com/arc/components/expanding-button-group.md): Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place.
@@ -171,6 +172,7 @@ Version: 0.3.0
   - [Avatar](https://awaui.com/arc/components/avatar.md): Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
   - [Avatar group](https://awaui.com/arc/components/avatar-group.md): Overlapping bordered avatar stack with automatic +N overflow indicator.
   - [Badge](https://awaui.com/arc/components/badge.md): Compact pill label supporting 7 semantic variants and optional live status dots.
+  - [Status dot](https://awaui.com/arc/components/status-dot.md): Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
   - [Kbd](https://awaui.com/arc/components/kbd.md): Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
   - [Presence stack](https://awaui.com/arc/components/presence-stack.md): Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
 - **Cards**
@@ -539,6 +541,8 @@ Version: 0.3.0
   - [Multi-step form](https://awaui.com/arc/blocks/multi-step-form.md): A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
   - [Two-factor setup](https://awaui.com/arc/blocks/two-factor-setup.md): Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
   - [Magic link sign-in](https://awaui.com/arc/blocks/magic-link-sign-in.md): Passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
+  - [Onboarding tour](https://awaui.com/arc/blocks/onboarding-tour.md): A corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.
+  - [Glass split sign in](https://awaui.com/arc/blocks/glass-split-signin.md): A split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.
   - [Login centered](https://awaui.com/arc/blocks/login-centered.md): Centered sign-in card layout with social OAuth providers and magic link fallback.
   - [Login immersive](https://awaui.com/arc/blocks/login-immersive.md): Full-bleed immersive sign-in layout over an atmospheric backdrop.
   - [Login split](https://awaui.com/arc/blocks/login-split.md): Two-column split sign-in layout pairing the form with product proof.
@@ -581,6 +585,7 @@ Version: 0.3.0
   - [Wallet card](https://awaui.com/arc/blocks/wallet-card.md): A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
   - [Delivery tracker](https://awaui.com/arc/blocks/delivery-tracker.md): Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
   - [Seat map](https://awaui.com/arc/blocks/seat-map.md): Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+  - [Turntable viewer](https://awaui.com/arc/blocks/turntable-viewer.md): A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
 - **Support**
   - [Activity feed](https://awaui.com/arc/blocks/activity-feed.md): What happened in a workspace, grouped by day: who did what with an icon per kind, filter chips and a person picker, and new items that slide in live or wait behind a pill while paused.
   - [Support widget](https://awaui.com/arc/blocks/support-widget.md): The floating help widget a customer opens from the corner of a site: a greeting, article search and recent articles, a chat with the team that shows typing and replies, and the history of earlier conversations.
@@ -646,10 +651,12 @@ Version: 0.3.0
   - [Month calendar](https://awaui.com/arc/screens/month-calendar.md): A calendar app around a month, with event chips and bars packed into lanes and N more, a docked day panel with busy time, free gaps to block and event details, dragging to reschedule or plan across days, and upcoming, invitation and teammate views.
 - **People and customers**
   - [Team directory](https://awaui.com/arc/screens/team-directory.md): A company directory with search, team filters and the picked person's profile beside the list, from bio and status to an email address to copy.
+  - [CRM contacts](https://awaui.com/arc/screens/crm-contacts.md): A full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.
 - **Inbox and support**
   - [Inbox triage](https://awaui.com/arc/screens/inbox-triage.md): An inbox for getting through it fast: swipe or press a key to archive, snooze, assign or label, undo any step from the bar at the bottom, and watch the count of what is left roll down to inbox zero.
   - [Support conversation](https://awaui.com/arc/screens/support-conversation.md): A support agent's view of one customer conversation: the messages, a composer for replies or internal notes with saved replies, the status, and a panel with the customer's details and the team's notes.
   - [Help center](https://awaui.com/arc/screens/help-center.md): A help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
+  - [Docs site](https://awaui.com/arc/screens/docs-site.md): A developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, ⌘K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.
 - **Commerce**
   - [Product listing](https://awaui.com/arc/screens/product-listing.md): A product listing page: category chips, a price range, an in-stock switch and a sort over a responsive grid of product cards with ratings, reduced prices, colors and quick add to cart.
   - [Product detail](https://awaui.com/arc/screens/product-detail.md): A product page: pictures per color with thumbnails, the price, color swatches, sizes with their stock, a quantity, add to cart and save, and the details and reviews behind a switch.

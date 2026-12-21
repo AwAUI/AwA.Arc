@@ -5,6 +5,7 @@
 - action-button: Action button — Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
 - action-swap: Action swap — Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
 - confirm-morph: Confirm morph — In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
+- cart-fly: Cart fly — Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits.
 - button-group: Button group — Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight.
 - floating-button-group: Floating button group — Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips.
 - expanding-button-group: Expanding button group — Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place.
@@ -148,6 +149,7 @@
 - avatar: Avatar — Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
 - avatar-group: Avatar group — Overlapping bordered avatar stack with automatic +N overflow indicator.
 - badge: Badge — Compact pill label supporting 7 semantic variants and optional live status dots.
+- status-dot: Status dot — Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
 - kbd: Kbd — Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
 - presence-stack: Presence stack — Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
 
@@ -396,6 +398,8 @@
 - multi-step-form: Multi-step form — A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
 - two-factor-setup: Two-factor setup — Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
 - magic-link-sign-in: Magic link sign-in — Passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
+- onboarding-tour: Onboarding tour — A corner checklist that flies to each part of the app and becomes the tour tooltip, with a progress ring and resume.
+- glass-split-signin: Glass split sign in — A split sign in card with fanned clear glass panes over soft blue-violet, coral and amber fields, a testimonial and a complete email, password and provider form.
 - login-centered: Login centered — Centered sign-in card layout with social OAuth providers and magic link fallback.
 - login-immersive: Login immersive — Full-bleed immersive sign-in layout over an atmospheric backdrop.
 - login-split: Login split — Two-column split sign-in layout pairing the form with product proof.
@@ -443,6 +447,7 @@
 - wallet-card: Wallet card — A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
 - delivery-tracker: Delivery tracker — Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
 - seat-map: Seat map — Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+- turntable-viewer: Turntable viewer — A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
 
 ## Blocks / Support
 - activity-feed: Activity feed — What happened in a workspace, grouped by day: who did what with an icon per kind, filter chips and a person picker, and new items that slide in live or wait behind a pill while paused.
@@ -518,11 +523,13 @@
 
 ## Screens / People and customers
 - team-directory: Team directory — A company directory with search, team filters and the picked person's profile beside the list, from bio and status to an email address to copy.
+- crm-contacts: CRM contacts — A full CRM screen with a dense people table, saved views, status and owner filters, sortable and resizable columns, bulk actions, a side record panel with timeline, deals and notes, plus Companies, Deals and Tasks pages.
 
 ## Screens / Inbox and support
 - inbox-triage: Inbox triage — An inbox for getting through it fast: swipe or press a key to archive, snooze, assign or label, undo any step from the bar at the bottom, and watch the count of what is left roll down to inbox zero.
 - support-conversation: Support conversation — A support agent's view of one customer conversation: the messages, a composer for replies or internal notes with saved replies, the status, and a panel with the customer's details and the team's notes.
 - help-center: Help center — A help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
+- docs-site: Docs site — A developer API documentation site on the screen shell with nested folding nav groups, HTTP method tags, version switcher, ⌘K search, tabbed code samples with line highlights, parameter lists, feedback and a scroll-synced outline.
 
 ## Screens / Commerce
 - product-listing: Product listing — A product listing page: category chips, a price range, an in-stock switch and a sort over a responsive grid of product cards with ratings, reduced prices, colors and quick add to cart.
