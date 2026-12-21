@@ -8,7 +8,10 @@
   -->
   <PropertyGroup>
     <AwAUIRoot Condition="'$(AwAUIRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../AwAUI'))/</AwAUIRoot>
+    <AwAUIRoot>$([MSBuild]::EnsureTrailingSlash('$(AwAUIRoot)'))</AwAUIRoot>
+    <ArcGalleryBundle Condition="'$(ArcGalleryBundle)' == ''">All</ArcGalleryBundle>
     <TargetFramework>net10.0-netwasm</TargetFramework>
+    <_AwAUIJsStageDir>$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))$(Configuration)/$(TargetFramework)/netwasm-js/</_AwAUIJsStageDir>
     <OutputType>JsModule</OutputType>
     <RootNamespace>AwA.Arc.Gallery.NetWasm</RootNamespace>
     <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
@@ -47,12 +50,35 @@
                       LogicalName="AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf" />
   </ItemGroup>
 
-  <!-- NetWasm 静态声明的 JS 互操作模块（发布时自动打包并压缩，复用 AwAUI/src 下的原始 JS 胶水） -->
+  <!-- NetWasm 静态声明的 JS 互操作模块（发布时自动打包并压缩，复用 $(AwAUIRoot) 下的原始 JS 胶水） -->
   <ItemGroup>
     <NetWasmJavaScriptModule Include="wwwroot/netwasm-heap.mjs" Module="AwAUI.NetWasm" />
-    <NetWasmJavaScriptModule Include="wwwroot/netwasm-browser.mjs" Module="AwAUI.Browser" />
-    <NetWasmJavaScriptModule Include="wwwroot/netwasm-webgl.mjs" Module="AwAUI.Rhi.WebGL" />
+    <NetWasmJavaScriptModule Include="$(_AwAUIJsStageDir)netwasm-browser.mjs" Module="AwAUI.Browser" />
+    <NetWasmJavaScriptModule Include="$(_AwAUIJsStageDir)netwasm-webgl.mjs" Module="AwAUI.Rhi.WebGL" />
   </ItemGroup>
+
+  <Target Name="_StageAwAUIJsModules"
+          BeforeTargets="_NetWasmValidateJavaScriptItems;_NetWasmCollectReferencedJavaScriptModules;_NetWasmMergeJavaScriptModules"
+          Inputs="$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js;wwwroot/netwasm-browser.mjs;wwwroot/netwasm-webgl.mjs"
+          Outputs="$(_AwAUIJsStageDir)awaui-browser.js;$(_AwAUIJsStageDir)awaui-webgl.js;$(_AwAUIJsStageDir)netwasm-browser.mjs;$(_AwAUIJsStageDir)netwasm-webgl.mjs">
+    <Error Condition="!Exists('$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js')"
+           Text="AwAUI.Browser JS glue not found at '$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js'. Clone AwAUI next to AwA.Arc or pass -p:AwAUIRoot=/path/to/AwAUI/." />
+    <Error Condition="!Exists('$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js')"
+           Text="AwAUI.Rhi.WebGL JS glue not found at '$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js'. Clone AwAUI next to AwA.Arc or pass -p:AwAUIRoot=/path/to/AwAUI/." />
+    <MakeDir Directories="$(_AwAUIJsStageDir)" />
+    <Copy SourceFiles="$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js"
+          DestinationFiles="$(_AwAUIJsStageDir)awaui-browser.js"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js"
+          DestinationFiles="$(_AwAUIJsStageDir)awaui-webgl.js"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="wwwroot/netwasm-browser.mjs"
+          DestinationFiles="$(_AwAUIJsStageDir)netwasm-browser.mjs"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="wwwroot/netwasm-webgl.mjs"
+          DestinationFiles="$(_AwAUIJsStageDir)netwasm-webgl.mjs"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <!-- 页面入口与按需网络加载的静态资源（3D 模型等大资源不打进 .wasm，发布后按需 fetch） -->
   <ItemGroup>

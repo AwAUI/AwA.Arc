@@ -1,5 +1,5 @@
-// 直接复用 AwAUI.Browser 原始 JS 胶水，补齐 location.search 查询辅助。
-export * from '../../../../AwAUI/src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js';
+// 直接复用 AwAUI.Browser 原始 JS 胶水（由 .csproj 从 $(AwAUIRoot) 暂存到中间目录），补齐 location.search 查询辅助。
+export * from './awaui-browser.js';
 
 export function getLocationSearch() {
     return typeof location !== 'undefined' && typeof location.search === 'string'
