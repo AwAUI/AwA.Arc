@@ -189,6 +189,10 @@ public static class DataGridSorting
                 {
                     result = ta.CompareTo(tb);
                 }
+                else if (a is DateTime dta && b is DateTime dtb)
+                {
+                    result = dta.CompareTo(dtb);
+                }
                 else if (a is bool ba && b is bool bb)
                 {
                     result = ba.CompareTo(bb);
@@ -224,7 +228,7 @@ public static class DataGridSorting
         string s => s,
         decimal d => d.ToString(CultureInfo.InvariantCulture),
         DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        DateTime dt => dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         bool flag => flag ? "true" : "false",
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString() ?? string.Empty,

@@ -236,6 +236,27 @@ public static class DockLayoutLoader
                 {
                     area.SetRootInternal(inner);
                 }
+                List<DockMdiWindowState>? mdiStates = null;
+                if (snap.MdiWindows is { Count: > 0 })
+                {
+                    mdiStates = new List<DockMdiWindowState>(snap.MdiWindows.Count);
+                    for (int i = 0; i < snap.MdiWindows.Count; i++)
+                    {
+                        var m = snap.MdiWindows[i];
+                        mdiStates.Add(new DockMdiWindowState
+                        {
+                            PaneId = m.PaneId,
+                            X = m.X,
+                            Y = m.Y,
+                            Width = m.Width,
+                            Height = m.Height,
+                            ZOrder = m.ZOrder,
+                            IsMinimized = m.IsMinimized,
+                            IsMaximized = m.IsMaximized,
+                        });
+                    }
+                }
+                area.SetMdiLayoutInternal(snap.DocumentLayoutMode ?? DockDocumentLayoutMode.Tabbed, mdiStates);
                 return area;
             }
 

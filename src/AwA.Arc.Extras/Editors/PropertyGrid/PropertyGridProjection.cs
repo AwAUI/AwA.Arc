@@ -13,11 +13,15 @@ internal readonly struct PropertyGridVisibleEntry
     public bool CategoryCollapsed { get; init; }
     public PropertyGridItem? Item { get; init; }
     public int VisibleIndex { get; init; }
+    public int Depth { get; init; }
+    public bool HasChildren { get; init; }
+    public bool IsExpanded { get; init; }
+    public string? ParentKey { get; init; }
 }
 
 /// <summary>
-/// Memoized search, sort, and lazy category projection engine for <see cref="PropertyGrid"/>.
-/// Rows inside collapsed categories are NOT projected or mounted when no search filter is active.
+/// Memoized search, sort, lazy category, and nested-child projection engine for <see cref="PropertyGrid"/>.
+/// Rows inside collapsed categories or collapsed parent rows are NOT projected or mounted when no search filter is active.
 /// Selection changes, value edits, hover, and splitter drags hit the O(1) cache without re-projecting.
 /// </summary>
 internal sealed class PropertyGridProjectionEngine
@@ -26,32 +30,40 @@ internal sealed class PropertyGridProjectionEngine
     private readonly List<string> _categoryOrder = new();
     private readonly Dictionary<string, List<PropertyGridItem>> _categoryBuckets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PropertyGridItem> _itemByKey = new(StringComparer.Ordinal);
+    private readonly List<PropertyGridItem> _allIndexedItems = new();
     private readonly Dictionary<string, int> _visibleIndexByKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _visibleIndexByCategory = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<PropertyGridItem> _matchedItems = new();
+    private readonly List<PropertyGridItem> _matchedRoots = new();
 
     // Cache keys
     private IReadOnlyList<PropertyGridItem>? _lastItems;
     private int _lastItemsCount = -1;
+    private int _lastSourceRevision = -1;
     private string _lastSearch = "";
     private PropertyGridSortMode _lastSortMode;
     private string _lastMiscCategory = "General";
     private int _lastCollapseVersion = -1;
+    private bool _defaultExpandNested;
     private bool _hasProjected;
 
     public IReadOnlyList<PropertyGridVisibleEntry> Entries => _entries;
     public IReadOnlyList<string> Categories => _categoryOrder;
-    public int TotalMatchedCount => _matchedItems.Count;
+    public IReadOnlyList<PropertyGridItem> AllItems => _allIndexedItems;
+    public int TotalMatchedCount { get; private set; }
     public int RealizedRowCount { get; private set; }
     public int ProjectionCount { get; private set; }
-    public PropertyGridItem? FirstMatchedItem => _matchedItems.Count > 0 ? _matchedItems[0] : null;
+    public PropertyGridItem? FirstMatchedItem => _matchedRoots.Count > 0 ? _matchedRoots[0] : null;
 
     public void EnsureProjected(
         IReadOnlyList<PropertyGridItem> items,
+        int sourceRevision,
         string searchQuery,
         PropertyGridSortMode sortMode,
         string miscCategory,
         HashSet<string> collapsedCategories,
+        HashSet<string> expandedNested,
+        HashSet<string> collapsedNested,
+        bool defaultExpandNested,
         int collapseVersion)
     {
         string normalizedSearch = string.IsNullOrWhiteSpace(searchQuery) ? "" : searchQuery.Trim();
@@ -60,10 +72,12 @@ internal sealed class PropertyGridProjectionEngine
         bool cacheHit = _hasProjected
             && ReferenceEquals(_lastItems, items)
             && _lastItemsCount == items.Count
+            && _lastSourceRevision == sourceRevision
             && string.Equals(_lastSearch, normalizedSearch, StringComparison.Ordinal)
             && _lastSortMode == sortMode
             && string.Equals(_lastMiscCategory, normalizedMisc, StringComparison.Ordinal)
-            && _lastCollapseVersion == collapseVersion;
+            && _lastCollapseVersion == collapseVersion
+            && _defaultExpandNested == defaultExpandNested;
 
         if (cacheHit)
         {
@@ -73,44 +87,58 @@ internal sealed class PropertyGridProjectionEngine
         _hasProjected = true;
         _lastItems = items;
         _lastItemsCount = items.Count;
+        _lastSourceRevision = sourceRevision;
         _lastSearch = normalizedSearch;
         _lastSortMode = sortMode;
         _lastMiscCategory = normalizedMisc;
         _lastCollapseVersion = collapseVersion;
+        _defaultExpandNested = defaultExpandNested;
         ProjectionCount++;
 
         _entries.Clear();
         _categoryOrder.Clear();
         _categoryBuckets.Clear();
         _itemByKey.Clear();
+        _allIndexedItems.Clear();
         _visibleIndexByKey.Clear();
         _visibleIndexByCategory.Clear();
-        _matchedItems.Clear();
+        _matchedRoots.Clear();
         RealizedRowCount = 0;
+        TotalMatchedCount = 0;
 
         bool hasSearch = normalizedSearch.Length > 0;
+        var matchedSubtrees = hasSearch ? new HashSet<string>(StringComparer.Ordinal) : null;
 
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            _itemByKey[item.Key] = item;
-
-            if (!hasSearch || MatchesSearch(item, normalizedSearch, normalizedMisc))
+            IndexItemRecursive(item);
+            if (!hasSearch)
             {
-                _matchedItems.Add(item);
+                _matchedRoots.Add(item);
+                TotalMatchedCount++;
+            }
+            else
+            {
+                int subtreeMatches = CountMatchesRecursive(item, normalizedSearch, normalizedMisc, matchedSubtrees!);
+                if (subtreeMatches > 0)
+                {
+                    _matchedRoots.Add(item);
+                    TotalMatchedCount += subtreeMatches;
+                }
             }
         }
 
-        if (_matchedItems.Count == 0)
+        if (_matchedRoots.Count == 0)
         {
             return;
         }
 
         if (sortMode == PropertyGridSortMode.Categorized)
         {
-            for (int i = 0; i < _matchedItems.Count; i++)
+            for (int i = 0; i < _matchedRoots.Count; i++)
             {
-                var item = _matchedItems[i];
+                var item = _matchedRoots[i];
                 string cat = string.IsNullOrWhiteSpace(item.Category) ? normalizedMisc : item.Category;
                 if (!_categoryBuckets.TryGetValue(cat, out var bucket))
                 {
@@ -126,13 +154,11 @@ internal sealed class PropertyGridProjectionEngine
                 string cat = _categoryOrder[g];
                 var bucket = _categoryBuckets[cat];
 
-                // Stable sort by Order when any item specifies a non-zero Order
                 if (HasNonZeroOrder(bucket))
                 {
                     bucket.Sort(static (a, b) => a.Order.CompareTo(b.Order));
                 }
 
-                // When searching, auto-expand matching categories (TKCode.Arc behavior).
                 bool isCollapsed = !hasSearch && collapsedCategories.Contains(cat);
 
                 int headerIdx = _entries.Count;
@@ -147,32 +173,29 @@ internal sealed class PropertyGridProjectionEngine
                     VisibleIndex = headerIdx,
                 });
 
-                // LAZY COLLAPSED CATEGORIES: do NOT project or mount rows inside collapsed categories!
                 if (!isCollapsed)
                 {
                     for (int i = 0; i < bucket.Count; i++)
                     {
-                        var item = bucket[i];
-                        int rowIdx = _entries.Count;
-                        _visibleIndexByKey[item.Key] = rowIdx;
-                        _entries.Add(new PropertyGridVisibleEntry
-                        {
-                            IsCategory = false,
-                            CategoryName = cat,
-                            CategoryItemCount = 0,
-                            CategoryCollapsed = false,
-                            Item = item,
-                            VisibleIndex = rowIdx,
-                        });
-                        RealizedRowCount++;
+                        EmitItemRecursive(
+                            bucket[i],
+                            cat,
+                            parentKey: null,
+                            depth: 0,
+                            hasSearch,
+                            normalizedSearch,
+                            normalizedMisc,
+                            matchedSubtrees,
+                            expandedNested,
+                            collapsedNested,
+                            defaultExpandNested);
                     }
                 }
             }
         }
         else
         {
-            // Alphabetical mode: flat list sorted by Label (then Key)
-            var sorted = new List<PropertyGridItem>(_matchedItems);
+            var sorted = new List<PropertyGridItem>(_matchedRoots);
             sorted.Sort(static (a, b) =>
             {
                 int cmp = string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
@@ -183,18 +206,116 @@ internal sealed class PropertyGridProjectionEngine
             {
                 var item = sorted[i];
                 string cat = string.IsNullOrWhiteSpace(item.Category) ? normalizedMisc : item.Category;
-                int rowIdx = _entries.Count;
-                _visibleIndexByKey[item.Key] = rowIdx;
-                _entries.Add(new PropertyGridVisibleEntry
+                EmitItemRecursive(
+                    item,
+                    cat,
+                    parentKey: null,
+                    depth: 0,
+                    hasSearch,
+                    normalizedSearch,
+                    normalizedMisc,
+                    matchedSubtrees,
+                    expandedNested,
+                    collapsedNested,
+                    defaultExpandNested);
+            }
+        }
+    }
+
+    private void IndexItemRecursive(PropertyGridItem item)
+    {
+        _itemByKey[item.Key] = item;
+        _allIndexedItems.Add(item);
+        if (item.Children is { Count: > 0 } children)
+        {
+            for (int i = 0; i < children.Count; i++)
+            {
+                IndexItemRecursive(children[i]);
+            }
+        }
+    }
+
+    private static int CountMatchesRecursive(
+        PropertyGridItem item,
+        string query,
+        string miscCategory,
+        HashSet<string> matchedSubtrees)
+    {
+        bool selfMatches = MatchesSearch(item, query, miscCategory);
+        int childMatches = 0;
+        if (item.Children is { Count: > 0 } children)
+        {
+            for (int i = 0; i < children.Count; i++)
+            {
+                childMatches += CountMatchesRecursive(children[i], query, miscCategory, matchedSubtrees);
+            }
+        }
+        int total = (selfMatches ? 1 : 0) + childMatches;
+        if (total > 0)
+        {
+            matchedSubtrees.Add(item.Key);
+        }
+        return total;
+    }
+
+    private void EmitItemRecursive(
+        PropertyGridItem item,
+        string category,
+        string? parentKey,
+        int depth,
+        bool hasSearch,
+        string query,
+        string miscCategory,
+        HashSet<string>? matchedSubtrees,
+        HashSet<string> expandedNested,
+        HashSet<string> collapsedNested,
+        bool defaultExpandNested)
+    {
+        bool hasChildren = item.Children is { Count: > 0 };
+        bool baseExpanded = (defaultExpandNested || item.DefaultExpanded)
+            ? !collapsedNested.Contains(item.Key)
+            : expandedNested.Contains(item.Key);
+        bool isExpanded = hasChildren && (hasSearch || baseExpanded);
+
+        int rowIdx = _entries.Count;
+        _visibleIndexByKey[item.Key] = rowIdx;
+        _entries.Add(new PropertyGridVisibleEntry
+        {
+            IsCategory = false,
+            CategoryName = category,
+            CategoryItemCount = hasChildren ? item.Children!.Count : 0,
+            CategoryCollapsed = false,
+            Item = item,
+            VisibleIndex = rowIdx,
+            Depth = depth,
+            HasChildren = hasChildren,
+            IsExpanded = isExpanded,
+            ParentKey = parentKey,
+        });
+        RealizedRowCount++;
+
+        if (isExpanded && item.Children is { Count: > 0 } children)
+        {
+            bool selfMatched = hasSearch && MatchesSearch(item, query, miscCategory);
+            for (int i = 0; i < children.Count; i++)
+            {
+                var child = children[i];
+                if (hasSearch && !selfMatched && matchedSubtrees is not null && !matchedSubtrees.Contains(child.Key))
                 {
-                    IsCategory = false,
-                    CategoryName = cat,
-                    CategoryItemCount = 0,
-                    CategoryCollapsed = false,
-                    Item = item,
-                    VisibleIndex = rowIdx,
-                });
-                RealizedRowCount++;
+                    continue;
+                }
+                EmitItemRecursive(
+                    child,
+                    category,
+                    item.Key,
+                    depth + 1,
+                    hasSearch,
+                    query,
+                    miscCategory,
+                    matchedSubtrees,
+                    expandedNested,
+                    collapsedNested,
+                    defaultExpandNested);
             }
         }
     }
@@ -225,7 +346,7 @@ internal sealed class PropertyGridProjectionEngine
             || (item.Description is not null && item.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>AOT-safe value comparison supporting boxed numeric equality (e.g. <c>16</c> vs <c>16.0</c>).</summary>
+    /// <summary>AOT-safe value comparison supporting boxed numeric equality and string lists.</summary>
     internal static bool ValuesEqual(object? a, object? b)
     {
         if (ReferenceEquals(a, b)) return true;
@@ -235,6 +356,16 @@ internal sealed class PropertyGridProjectionEngine
         if (TryToDouble(a, out double da) && TryToDouble(b, out double db))
         {
             return Math.Abs(da - db) <= 1e-9;
+        }
+
+        if (a is IReadOnlyList<string> la && b is IReadOnlyList<string> lb)
+        {
+            if (la.Count != lb.Count) return false;
+            for (int i = 0; i < la.Count; i++)
+            {
+                if (!string.Equals(la[i], lb[i], StringComparison.Ordinal)) return false;
+            }
+            return true;
         }
 
         return false;

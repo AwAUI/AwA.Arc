@@ -12,7 +12,7 @@ public sealed partial class DataGrid
     {
         if (e.Button != PointerButtons.Left) return;
 
-        // Commit any open edit in another cell first
+        // Commit any open edit in another cell first (block switching when invalid)
         if (_editSession.IsEditing && (_editSession.DisplayRowIndex != rowIdx || _editSession.VisibleColumnIndex != colIdx))
         {
             if (!_editSession.Commit(store, EffectiveCulture).IsValid)
@@ -20,6 +20,7 @@ public sealed partial class DataGrid
                 BumpRevision();
                 return;
             }
+            RefreshValidationStateIfNeeded(store);
         }
 
         var addr = new DataGridCellAddress(rowIdx, colIdx);
@@ -89,12 +90,88 @@ public sealed partial class DataGrid
         BumpRevision();
     }
 
+    private void HandleHeaderPointerDown(PointerEvent e, DataGridStore store, DataGridView view, DataGridColumn col, int colIdx)
+    {
+        if (e.Button != PointerButtons.Left) return;
+        _pendingHeaderDragCol = col.Key;
+        _headerDragStartX = e.Position.X;
+        _headerDragStartY = e.Position.Y;
+        _headerDragPointerId = e.PointerId;
+        _headerDragExceeded = false;
+    }
+
+    private void HandleHeaderPointerMove(PointerEvent e, DataGridColumn col)
+    {
+        if (_headerDragPointerId != e.PointerId || _pendingHeaderDragCol is null) return;
+        double dx = Math.Abs(e.Position.X - _headerDragStartX);
+        double dy = Math.Abs(e.Position.Y - _headerDragStartY);
+        if (!_headerDragExceeded && (dx > 6.0 || dy > 6.0))
+        {
+            _headerDragExceeded = true;
+            _draggingHeaderColKey.Value = _pendingHeaderDragCol;
+        }
+    }
+
+    private void HandleHeaderPointerUp(PointerEvent e, DataGridStore store, DataGridView view, DataGridColumn col, int colIdx)
+    {
+        if (_headerDragPointerId != e.PointerId) return;
+        bool wasDrag = _headerDragExceeded;
+        string? draggedKey = _pendingHeaderDragCol;
+        string? dropTarget = _dropTargetHeaderColKey.Peek();
+
+        if (wasDrag && draggedKey is not null)
+        {
+            if (_draggingOverGroupPanel.Peek())
+            {
+                AddGroupBy(draggedKey);
+            }
+            else if (dropTarget is not null && !string.Equals(draggedKey, dropTarget, StringComparison.Ordinal))
+            {
+                MoveColumnBefore(draggedKey, dropTarget, store);
+            }
+            EndHeaderDrag();
+            return;
+        }
+
+        EndHeaderDrag();
+        bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
+        if (ctrl)
+        {
+            _selection.SelectColumn(colIdx, view.DisplayRows.Count, extend: false, additive: true);
+            OnSelectionChanged?.Invoke(_selection);
+            BumpRevision();
+            return;
+        }
+        if (col.Sortable)
+        {
+            if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+            {
+                _flipAnimator.CaptureBeforeReorder(_bodyRef.Current, fadeNewRows: true);
+            }
+            _sorts.Value = new List<DataGridSort>(DataGridSorting.ToggleSort(_sorts.Peek(), col.Key, multiSort: shift));
+            _cachedViewKey = int.MinValue;
+            NotifyLayoutChanged();
+            OnQueryStateChanged();
+        }
+    }
+
+    private void EndHeaderDrag()
+    {
+        _pendingHeaderDragCol = null;
+        _headerDragPointerId = null;
+        _headerDragExceeded = false;
+        _draggingHeaderColKey.Value = null;
+        _dropTargetHeaderColKey.Value = null;
+        _draggingOverGroupPanel.Value = false;
+    }
+
     private void HandleBodyPointerMove(PointerEvent e, DataGridView view, DataGridViewportLayout layout)
     {
         if ((!_draggingSelection && !_draggingFill) || _dragPointerId != e.PointerId) return;
         if (_bodyRef.Current is not { } bodyEl) return;
 
-        double localX = e.Position.X - bodyEl.BoundingRect.X - GutterWidth;
+        double localX = e.Position.X - bodyEl.BoundingRect.X - LeadingGutterWidth;
         double localY = e.Position.Y - bodyEl.BoundingRect.Y;
         int col = layout.ColumnAtX(Math.Max(0.0, localX));
         int bodyLine = layout.RowAtY(Math.Max(0.0, localY));
@@ -122,6 +199,25 @@ public sealed partial class DataGrid
 
     private void EndPointerInteractions(PointerEvent e, DataGridStore store, DataGridView view)
     {
+        if (_draggingHeaderColKey.Peek() is not null)
+        {
+            string? key = _draggingHeaderColKey.Peek();
+            if (_draggingOverGroupPanel.Peek() && key is not null)
+            {
+                AddGroupBy(key);
+            }
+            else if (_dropTargetHeaderColKey.Peek() is { } dropKey && key is not null)
+            {
+                MoveColumnBefore(key, dropKey, store);
+            }
+            EndHeaderDrag();
+        }
+
+        if (_draggingGroupChipKey.Peek() is not null)
+        {
+            _draggingGroupChipKey.Value = null;
+        }
+
         if (!_draggingFill && !_draggingSelection && _dragPointerId != e.PointerId) return;
 
         if (_draggingFill && _fillTarget.HasValue && _selection.PrimaryRange is { } srcRange)
@@ -132,6 +228,7 @@ public sealed partial class DataGrid
             {
                 _selection.SelectRange(dstRange);
                 _statusMessage.Value = $"Filled {filled} cell(s)";
+                RefreshValidationStateIfNeeded(store);
                 OnSelectionChanged?.Invoke(_selection);
             }
         }
@@ -254,7 +351,6 @@ public sealed partial class DataGrid
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
         bool alt = (e.Modifiers & KeyModifiers.Alt) != 0;
 
-        // Global shortcuts
         if (ctrl && (e.Key == "z" || e.Key == "Z"))
         {
             e.PreventDefault();
@@ -272,6 +368,12 @@ public sealed partial class DataGrid
         {
             e.PreventDefault();
             OpenFind();
+            return;
+        }
+        if (ctrl && (e.Key == "p" || e.Key == "P"))
+        {
+            e.PreventDefault();
+            OpenPrintPreview();
             return;
         }
         if (ctrl && (e.Key == "a" || e.Key == "A"))
@@ -318,6 +420,7 @@ public sealed partial class DataGrid
                     if (filled > 0)
                     {
                         _statusMessage.Value = $"Filled down {filled} cell(s)";
+                        RefreshValidationStateIfNeeded(store);
                         BumpRevision();
                     }
                 }
@@ -394,13 +497,18 @@ public sealed partial class DataGrid
                 return;
             case "Delete":
             case "Backspace":
-                if (_selection.PrimaryRange is { } delRange)
+                if (_selection.Ranges.Count > 0)
                 {
                     e.PreventDefault();
-                    int cleared = store.ClearRange(view, delRange, DataGridChangeReason.Clear);
+                    int cleared = 0;
+                    for (int i = 0; i < _selection.Ranges.Count; i++)
+                    {
+                        cleared += store.ClearRange(view, _selection.Ranges[i], DataGridChangeReason.Clear);
+                    }
                     if (cleared > 0)
                     {
                         _statusMessage.Value = $"Cleared {cleared} cell(s)";
+                        RefreshValidationStateIfNeeded(store);
                         BumpRevision();
                     }
                 }
@@ -409,6 +517,12 @@ public sealed partial class DataGrid
                 _columnsMenuOpen.Value = false;
                 _groupMenuOpen.Value = false;
                 _exportMenuOpen.Value = false;
+                _historyMenuOpen.Value = false;
+                _openFilterColKey.Value = null;
+                _aggMenuTarget.Value = null;
+                _conditionEditorOpen.Value = false;
+                _batchEditOpen.Value = false;
+                _printPreviewOpen.Value = false;
                 if (_selection.ActiveCell is { } act)
                 {
                     _selection.SelectCell(act.Row, act.Column);
@@ -417,7 +531,6 @@ public sealed partial class DataGrid
                 return;
         }
 
-        // Direct typing starts inline editing with the typed character
         if (!ctrl && !alt && e.Key.Length == 1 && !char.IsControl(e.Key[0]) && _selection.ActiveCell is { } typeTarget)
         {
             if (_editSession.Begin(store, view, typeTarget.Row, typeTarget.Column, initialDraft: e.Key, EffectiveCulture))
@@ -436,6 +549,8 @@ public sealed partial class DataGrid
             BumpRevision();
             return;
         }
+
+        RefreshValidationStateIfNeeded(store);
 
         if (moveDown)
         {
@@ -456,30 +571,72 @@ public sealed partial class DataGrid
 
     private void CopySelectionToClipboard(DataGridStore store, DataGridView view, bool cut)
     {
-        if (_selection.PrimaryRange is not { } range) return;
-        DataGridCellRange norm = range.Normalize();
-        var matrix = new List<IReadOnlyList<string>>(norm.RowCount);
-        for (int r = norm.MinRow; r <= norm.MaxRow && r < view.DisplayRows.Count; r++)
+        if (_selection.Ranges.Count == 0) return;
+
+        // Multi-range copy: serialize all selected ranges cleanly
+        var matrix = new List<IReadOnlyList<string>>();
+        int totalCells = 0;
+
+        if (_selection.Ranges.Count == 1)
         {
-            DataGridRow row = view.DisplayRows[r];
-            var line = new List<string>(norm.ColumnCount);
-            for (int c = norm.MinColumn; c <= norm.MaxColumn && c < view.VisibleColumns.Count; c++)
+            DataGridCellRange norm = _selection.Ranges[0].Normalize();
+            for (int r = norm.MinRow; r <= norm.MaxRow && r < view.DisplayRows.Count; r++)
             {
-                line.Add(store.GetFormattedValue(row.Id, view.VisibleColumns[c].Key, EffectiveCulture));
+                DataGridRow row = view.DisplayRows[r];
+                var line = new List<string>(norm.ColumnCount);
+                for (int c = norm.MinColumn; c <= norm.MaxColumn && c < view.VisibleColumns.Count; c++)
+                {
+                    line.Add(store.GetFormattedValue(row.Id, view.VisibleColumns[c].Key, EffectiveCulture));
+                    totalCells++;
+                }
+                matrix.Add(line);
             }
-            matrix.Add(line);
+        }
+        else
+        {
+            // Union bounding rectangle sorted by row/column so multi-range paste stays tabular
+            var rowSet = new SortedSet<int>();
+            var colSet = new SortedSet<int>();
+            for (int i = 0; i < _selection.Ranges.Count; i++)
+            {
+                DataGridCellRange norm = _selection.Ranges[i].Normalize();
+                for (int r = Math.Max(0, norm.MinRow); r <= Math.Min(view.DisplayRows.Count - 1, norm.MaxRow); r++) rowSet.Add(r);
+                for (int c = Math.Max(0, norm.MinColumn); c <= Math.Min(view.VisibleColumns.Count - 1, norm.MaxColumn); c++) colSet.Add(c);
+            }
+            foreach (int r in rowSet)
+            {
+                DataGridRow row = view.DisplayRows[r];
+                var line = new List<string>(colSet.Count);
+                foreach (int c in colSet)
+                {
+                    if (_selection.ContainsCell(r, c))
+                    {
+                        line.Add(store.GetFormattedValue(row.Id, view.VisibleColumns[c].Key, EffectiveCulture));
+                        totalCells++;
+                    }
+                    else
+                    {
+                        line.Add(string.Empty);
+                    }
+                }
+                matrix.Add(line);
+            }
         }
 
         string tsv = DataGridClipboardText.ToTsv(matrix);
         if (cut)
         {
-            store.ClearRange(view, norm, DataGridChangeReason.Cut);
-            CopyToClipboard(tsv, $"Cut {norm.CellCount} cell(s)");
+            for (int i = 0; i < _selection.Ranges.Count; i++)
+            {
+                store.ClearRange(view, _selection.Ranges[i], DataGridChangeReason.Cut);
+            }
+            RefreshValidationStateIfNeeded(store);
+            CopyToClipboard(tsv, $"Cut {totalCells} cell(s)");
             BumpRevision();
         }
         else
         {
-            CopyToClipboard(tsv, $"Copied {norm.CellCount} cell(s)");
+            CopyToClipboard(tsv, $"Copied {totalCells} cell(s)");
         }
     }
 
@@ -490,10 +647,11 @@ public sealed partial class DataGrid
         if (string.IsNullOrEmpty(text)) return;
 
         DataGridCellAddress anchor = _selection.ActiveCell ?? new DataGridCellAddress(0, 0);
-        int pasted = store.PasteTsv(view, anchor, text, EffectiveCulture);
+        int pasted = store.PasteSmart(view, anchor, text, _selection, EffectiveCulture);
         if (pasted > 0)
         {
             _statusMessage.Value = $"Pasted {pasted} cell(s)";
+            RefreshValidationStateIfNeeded(store);
             BumpRevision();
         }
     }
@@ -507,13 +665,15 @@ public sealed partial class DataGrid
         _statusMessage.Value = status;
     }
 
-    private void ToggleSelectAllRows(DataGridView view, bool selectAll)
+    /// <summary>Selects or deselects ALL filtered rows (no 500-row cap).</summary>
+    public void ToggleSelectAllRows(DataGridView view, bool selectAll)
     {
-        int limit = Math.Min(view.FilteredRows.Count, 500);
-        for (int i = 0; i < limit; i++)
+        var ids = new List<string>(view.FilteredRows.Count);
+        for (int i = 0; i < view.FilteredRows.Count; i++)
         {
-            _selection.SetRowChecked(view.FilteredRows[i].Id, selectAll);
+            ids.Add(view.FilteredRows[i].Id);
         }
+        _selection.SetRowsChecked(ids, selectAll);
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }
@@ -537,10 +697,36 @@ public sealed partial class DataGrid
         {
             next[colKey] = new DataGridFilter(expression.Trim());
         }
-        _filters.Value = next;
-        _scrollTop.Value = 0f;
+        CommitColumnFilters(next);
+    }
+
+    private void SetColumnAggregateOverride(string colKey, DataGridAggregate kind, bool toggleMulti)
+    {
+        var next = new Dictionary<string, IReadOnlyList<DataGridAggregateDefinition>>(_aggregateOverrides.Peek(), StringComparer.Ordinal);
+        if (kind == DataGridAggregate.None)
+        {
+            next[colKey] = Array.Empty<DataGridAggregateDefinition>();
+        }
+        else if (toggleMulti)
+        {
+            DataGridColumn? col = ActiveStore.GetColumn(colKey);
+            IReadOnlyList<DataGridAggregateDefinition> existing = col is not null
+                ? DataGridView.ResolveColumnAggregates(col, next)
+                : Array.Empty<DataGridAggregateDefinition>();
+            var list = new List<DataGridAggregateDefinition>(existing);
+            int idx = list.FindIndex(d => d.Kind == kind);
+            if (idx >= 0) list.RemoveAt(idx);
+            else list.Add(new DataGridAggregateDefinition(kind));
+            next[colKey] = list;
+        }
+        else
+        {
+            next[colKey] = [new DataGridAggregateDefinition(kind)];
+        }
+        _aggregateOverrides.Value = next;
         _cachedViewKey = int.MinValue;
         NotifyLayoutChanged();
+        OnQueryStateChanged();
     }
 
     private void FlashChanges(IReadOnlyList<DataGridCellChange> changes)

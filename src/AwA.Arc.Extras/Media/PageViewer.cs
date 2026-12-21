@@ -2,12 +2,15 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
@@ -102,6 +105,7 @@ public sealed partial class PageViewer : Component
         _scheduler = new PageRenderScheduler(_layout);
         _scheduler.Changed += OnSchedulerChanged;
         _scheduler.LoadingChanged += OnSchedulerLoadingChanged;
+        _scheduler.FailureChanged += OnSchedulerFailureChanged;
     }
 
     // ---- Public Properties (100% backward compatible + TKCode.Arc parity) ----
@@ -202,6 +206,21 @@ public sealed partial class PageViewer : Component
     /// <summary>Optional floating overlay placed above the viewport.</summary>
     public Node? ContentOverlay { get; set; }
 
+    /// <summary>Optional error message shown as an accessible error state with retry action.</summary>
+    public string? ErrorMessage { get; set; }
+
+    /// <summary>Optional callback invoked when clicking Retry on the error banner.</summary>
+    public Action? OnRetry { get; set; }
+
+    /// <summary>Enables progressive downsampled thumbnail caching before full-resolution page renders.</summary>
+    public bool EnableProgressiveThumbnails { get; set; }
+
+    /// <summary>Maximum pixel dimension for progressive thumbnails (default 256).</summary>
+    public int ThumbnailMaxDimension { get; set; } = 256;
+
+    /// <summary>Optional custom thumbnail loader hook cached inside the scheduler's LRU budget.</summary>
+    public Func<int, PixelSize, CancellationToken, ValueTask<PageImage?>>? ThumbnailLoader { get; set; }
+
     /// <summary>Optional motion preference override (defaults to theme <see cref="ArcMotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
 
@@ -232,6 +251,20 @@ public sealed partial class PageViewer : Component
 
     /// <summary>True while any visible page awaits its first rendered bitmap.</summary>
     public bool IsLoading => _scheduler.IsLoading;
+
+    /// <summary>True when a viewer-level <see cref="ErrorMessage"/> is set or one or more pages failed to render.</summary>
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage) || _scheduler.HasError;
+
+    /// <summary>Number of pages whose render calls failed.</summary>
+    public int FailedPageCount => _scheduler.FailedPageCount;
+
+    /// <summary>Retries failed page renders and invokes <see cref="OnRetry"/>.</summary>
+    public void Retry()
+    {
+        _scheduler.RetryFailed();
+        OnRetry?.Invoke();
+        InvalidateSurface();
+    }
 
     /// <summary>True while the user is actively drag-panning the viewport.</summary>
     public bool IsPanning => _isPanning;
@@ -474,6 +507,9 @@ public sealed partial class PageViewer : Component
 
         SyncEffectiveSource();
         _scheduler.Budget = RenderCacheBytes;
+        _scheduler.EnableProgressiveThumbnails = EnableProgressiveThumbnails;
+        _scheduler.ThumbnailMaxDimension = ThumbnailMaxDimension;
+        _scheduler.ThumbnailLoader = ThumbnailLoader;
 
         int count = _layout.PageCount;
         int current = count > 0
@@ -648,6 +684,50 @@ public sealed partial class PageViewer : Component
             });
         }
 
+        string? effectiveError = !string.IsNullOrWhiteSpace(ErrorMessage)
+            ? ErrorMessage
+            : (_scheduler.HasError ? (_scheduler.LastErrorMessage ?? "Failed to load one or more pages.") : null);
+        if (!string.IsNullOrWhiteSpace(effectiveError))
+        {
+            var retryBtn = new UIButton
+            {
+                Class = "inline-flex h-7 items-center gap-1.5 rounded-control border border-danger/40 bg-surface px-3 text-xs font-medium text-danger hover:bg-danger-subtle transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    Retry();
+                },
+                Children =
+                [
+                    ArcParts.Glyph(ArcIcons.RefreshCw, "size-3.5 pointer-events-none"),
+                    new UIText("Retry"),
+                ],
+            };
+            retryBtn.Attributes["type"] = "button";
+            retryBtn.Attributes["data-slot"] = "arc-page-viewer-retry";
+
+            var errorBanner = new Div
+            {
+                Role = Role.Alert,
+                Class = "pointer-events-auto absolute inset-x-4 top-4 z-30 flex items-center justify-between gap-3 rounded-control border border-danger/40 bg-surface/95 px-3.5 py-2.5 shadow-floating",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex min-w-0 flex-1 items-center gap-2",
+                        Children =
+                        [
+                            ArcParts.Glyph(ArcIcons.TriangleAlert, "size-4 shrink-0 text-danger pointer-events-none"),
+                            new UIText(effectiveError!) { Class = "truncate text-xs font-medium text-danger" },
+                        ],
+                    },
+                    retryBtn,
+                ],
+            };
+            errorBanner.Attributes["data-slot"] = "arc-page-viewer-error";
+            viewportChildren.Add(errorBanner);
+        }
+
         var viewport = new Div
         {
             Ref = _viewportRef,
@@ -706,6 +786,7 @@ public sealed partial class PageViewer : Component
         root.Attributes["data-interaction"] = interaction.ToString().ToLowerInvariant();
         root.Attributes["data-rotation"] = rotation.ToString(CultureInfo.InvariantCulture);
         root.Attributes["data-loading"] = _scheduler.IsLoading ? "true" : "false";
+        root.Attributes["data-error"] = HasError ? "true" : "false";
         root.Attributes["data-panning"] = _isPanning ? "true" : "false";
         root.Attributes["data-empty"] = count == 0 ? "true" : "false";
 
@@ -855,7 +936,8 @@ public sealed partial class PageViewer : Component
             _offsetY,
             _layout.RotationDegrees,
             _isFocused,
-            in palette);
+            in palette,
+            ctx.TextEngine);
     }
 
     private void InvalidateSurface()
@@ -1464,6 +1546,15 @@ public sealed partial class PageViewer : Component
     private void OnSchedulerLoadingChanged()
     {
         _rootRef.Current?.SetAttributeOverride("data-loading", _scheduler.IsLoading ? "true" : "false");
+    }
+
+    private void OnSchedulerFailureChanged()
+    {
+        _rootRef.Current?.SetAttributeOverride("data-error", HasError ? "true" : "false");
+        if (IsMounted)
+        {
+            _sourceRevision.Value = _sourceRevision.Peek() + 1;
+        }
     }
 
     private void ApplyResponsiveMetrics(double viewportWidth)

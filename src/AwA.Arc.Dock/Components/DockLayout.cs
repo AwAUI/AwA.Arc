@@ -25,6 +25,8 @@ public sealed partial class DockLayout : Component
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _ghostRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IDockFloatingWindowHandle> _nativeFloatHandles = new(StringComparer.Ordinal);
+    private IDockFloatingWindowHost? _activeNativeHost;
     private readonly DockDragSession _dragSession = new();
 
     private DockWorkspace? _subscribedWorkspace;
@@ -38,6 +40,13 @@ public sealed partial class DockLayout : Component
 
     /// <summary>Presentation mode for floating containers.</summary>
     public DockFloatingMode FloatingMode { get; set; } = DockFloatingMode.Overlay;
+
+    /// <summary>
+    /// Optional platform host used to lift <see cref="DockFloatingMode.Window"/> panes into native OS windows.
+    /// When <c>null</c> or <see cref="IDockFloatingWindowHost.SupportsNativeWindows"/> is <c>false</c>,
+    /// <see cref="DockLayout"/> falls back to the built-in in-viewport overlay cards.
+    /// </summary>
+    public IDockFloatingWindowHost? FloatingWindowHost { get; set; }
 
     /// <summary>Locks all drag, resize, float, auto-hide, and close interactions.</summary>
     public bool IsLocked { get; set; }
@@ -98,6 +107,7 @@ public sealed partial class DockLayout : Component
     {
         UnsubscribeWorkspace();
         ReleaseDragCapture();
+        CloseAllNativeFloats();
         _dragSession.Cancel();
         _groupRefs.Clear();
     }
@@ -132,15 +142,29 @@ public sealed partial class DockLayout : Component
             });
         }
 
-        // 3. Floating windows / cards (ordered by ZOrder)
-        if (FloatingMode != DockFloatingMode.Disabled && workspace.Floats.Count > 0)
+        // 3. Floating windows / cards (ordered by ZOrder; native OS host when available for Window mode)
+        var nativeHost = FloatingWindowHost is { SupportsNativeWindows: true } h ? h : null;
+        var sortedFloats = (FloatingMode != DockFloatingMode.Disabled && workspace.Floats.Count > 0)
+            ? workspace.Floats.OrderBy(f => f.ZOrder).ToList()
+            : null;
+
+        UseEffect(() =>
         {
-            var sortedFloats = workspace.Floats.OrderBy(f => f.ZOrder).ToList();
+            SyncNativeFloatingWindows(workspace, nativeHost, sortedFloats, wsRev);
+            return null;
+        }, wsRev, FloatingMode, nativeHost, workspace.Floats.Count);
+
+        if (sortedFloats is not null)
+        {
             var floatNodes = new NodeList(sortedFloats.Count);
             for (int i = 0; i < sortedFloats.Count; i++)
             {
                 var fl = sortedFloats[i];
                 var effectiveMode = FloatingMode == DockFloatingMode.Auto ? fl.Mode : FloatingMode;
+                if (effectiveMode == DockFloatingMode.Window && nativeHost is not null)
+                {
+                    continue;
+                }
                 floatNodes.Add(new DockFloatingWindow
                 {
                     Key = fl.Id,
@@ -156,13 +180,17 @@ public sealed partial class DockLayout : Component
                 });
             }
 
-            var floatLayer = new Div
+            if (floatNodes.Count > 0)
             {
-                Class = "pointer-events-none absolute inset-0 z-20 overflow-hidden",
-                Children = floatNodes,
-            };
-            floatLayer.Attributes["data-slot"] = "arc-dock-floats-layer";
-            stageChildren.Add(floatLayer);
+                var floatLayer = new Div
+                {
+                    Class = "pointer-events-none absolute inset-0 z-20 overflow-hidden",
+                    Children = floatNodes,
+                };
+                floatLayer.Attributes["data-slot"] = "arc-dock-floats-layer";
+                floatLayer.Attributes["data-floating-host"] = "overlay";
+                stageChildren.Add(floatLayer);
+            }
         }
 
         // 4. Drag indicator overlay (compass + edge targets + translucent drop preview)
@@ -285,6 +313,7 @@ public sealed partial class DockLayout : Component
         root.Attributes["data-locked"] = IsLocked ? "true" : "false";
         root.Attributes["data-maximized"] = workspace.IsMaximized ? "true" : "false";
         root.Attributes["data-dragging"] = dragOverlayActive ? "true" : "false";
+        root.Attributes["data-floating-host"] = (FloatingMode == DockFloatingMode.Window && nativeHost is not null) ? "native" : "overlay";
 
         return ArcDockParts.Style(
             root,
@@ -368,6 +397,18 @@ public sealed partial class DockLayout : Component
                 };
 
             case DockDocumentArea docArea:
+                if (docArea.LayoutMode == DockDocumentLayoutMode.Mdi)
+                {
+                    return new DockMdiArea
+                    {
+                        Key = docArea.Id,
+                        DocumentArea = docArea,
+                        Workspace = workspace,
+                        IsLocked = IsLocked,
+                        Revision = wsRev,
+                        EmptyDocumentContent = EmptyDocumentContent,
+                    };
+                }
                 if (docArea.Root is not null)
                 {
                     return RenderRootNode(docArea.Root, workspace, wsRev);
@@ -737,6 +778,88 @@ public sealed partial class DockLayout : Component
             _workspaceRevision.Value = _workspaceRevision.Peek() + 1;
         }
         OnLayoutChanged?.Invoke(e);
+    }
+
+    private void SyncNativeFloatingWindows(
+        DockWorkspace workspace,
+        IDockFloatingWindowHost? nativeHost,
+        List<DockFloat>? sortedFloats,
+        int wsRev)
+    {
+        if (!ReferenceEquals(_activeNativeHost, nativeHost))
+        {
+            CloseAllNativeFloats();
+            _activeNativeHost = nativeHost;
+        }
+
+        if (nativeHost is null || sortedFloats is null || FloatingMode == DockFloatingMode.Disabled)
+        {
+            CloseAllNativeFloats();
+            return;
+        }
+
+        var wantedIds = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < sortedFloats.Count; i++)
+        {
+            var fl = sortedFloats[i];
+            var effectiveMode = FloatingMode == DockFloatingMode.Auto ? fl.Mode : FloatingMode;
+            if (effectiveMode != DockFloatingMode.Window)
+            {
+                continue;
+            }
+            wantedIds.Add(fl.Id);
+            var handle = nativeHost.OpenOrUpdate(
+                fl,
+                workspace,
+                () => fl.Root is { } fr
+                    ? RenderRootNode(fr, workspace, wsRev)
+                    : new Div { Class = "flex-1" },
+                () => workspace.RedockFloat(fl.Id),
+                () =>
+                {
+                    if (fl.Root is not null)
+                    {
+                        foreach (var pane in fl.Root.AllPanes().ToList())
+                        {
+                            workspace.ClosePane(pane);
+                        }
+                    }
+                });
+            handle.UpdateBounds(fl.X, fl.Y, fl.Width, fl.Height);
+            handle.UpdateTitle(fl.Title);
+            _nativeFloatHandles[fl.Id] = handle;
+        }
+
+        if (_nativeFloatHandles.Count > wantedIds.Count)
+        {
+            var stale = _nativeFloatHandles.Keys.Where(id => !wantedIds.Contains(id)).ToList();
+            for (int i = 0; i < stale.Count; i++)
+            {
+                string id = stale[i];
+                if (_nativeFloatHandles.TryGetValue(id, out var h))
+                {
+                    _nativeFloatHandles.Remove(id);
+                    nativeHost.Close(id);
+                    h.Dispose();
+                }
+            }
+        }
+    }
+
+    private void CloseAllNativeFloats()
+    {
+        if (_nativeFloatHandles.Count == 0)
+        {
+            return;
+        }
+        var host = _activeNativeHost;
+        var entries = _nativeFloatHandles.ToList();
+        _nativeFloatHandles.Clear();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            host?.Close(entries[i].Key);
+            entries[i].Value.Dispose();
+        }
     }
 
     private void OnWorkspaceActivePaneChanged(object? sender, DockPaneEventArgs e)

@@ -161,6 +161,24 @@ public sealed partial class MoneyInput : Component
     /// <summary>Optional motion level override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
 
+    /// <summary>Allows entering and stepping into negative values (default true).</summary>
+    public bool AllowNegative { get; set; } = true;
+
+    /// <summary>Visual presentation for negative amounts (minus, parentheses, red accent, or both).</summary>
+    public MoneyNegativeStyle NegativeStyle { get; set; } = MoneyNegativeStyle.Minus;
+
+    /// <summary>Rounding mode applied when settling, stepping, displaying, and converting minor units.</summary>
+    public MidpointRounding RoundingMode { get; set; } = MidpointRounding.AwayFromZero;
+
+    /// <summary>Optional display precision override; defaults to the active currency's ISO minor digits.</summary>
+    public int? DisplayDigits { get; set; }
+
+    /// <summary>Optional storage precision override; defaults to the active currency's ISO minor digits.</summary>
+    public int? StorageDigits { get; set; }
+
+    /// <summary>When true, displays the Chinese RMB uppercase spelling beneath the field.</summary>
+    public bool ShowChineseUppercase { get; set; }
+
     /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
@@ -172,12 +190,24 @@ public sealed partial class MoneyInput : Component
     // ---- Inspection & Imperative API ----------------------------------------------------------
 
     /// <summary>Current amount in integer minor units (e.g. 1250 cents for $12.50), or null when empty.</summary>
-    public long? MinorUnits => _lastValue.HasValue
-        ? MoneyCurrencies.ToMinorUnits(_lastValue.Value, _lastCurrencyCode)
-        : null;
+    public long? MinorUnits
+    {
+        get
+        {
+            if (!_lastValue.HasValue) return null;
+            if (StorageDigits.HasValue)
+            {
+                int sd = Math.Max(0, StorageDigits.Value);
+                return (long)Math.Round(_lastValue.Value * MoneyInputDraft.Pow10(sd), 0, RoundingMode);
+            }
+            return MoneyCurrencies.ToMinorUnits(_lastValue.Value, _lastCurrencyCode, RoundingMode);
+        }
+    }
 
-    /// <summary>Current amount formatted as a full currency string (e.g. "$1,234.50"), empty when null.</summary>
-    public string FormattedValue => _lastValue.HasValue ? _lastInfo.Format(_lastValue.Value) : string.Empty;
+    /// <summary>Current amount formatted as a full currency string using <see cref="NegativeStyle"/>, <see cref="DisplayDigits"/>, and <see cref="RoundingMode"/>.</summary>
+    public string FormattedValue => _lastValue.HasValue
+        ? _lastInfo.Format(_lastValue.Value, NegativeStyle, DisplayDigits, RoundingMode)
+        : string.Empty;
 
     /// <summary>Current allowed range hint text (e.g. "$5.00 to $1,000.00"), empty without limits.</summary>
     public string RangeText => _lastRangeText;
@@ -185,8 +215,8 @@ public sealed partial class MoneyInput : Component
     /// <summary>True while the currency picker popover is open.</summary>
     public bool IsCurrencyMenuOpen => _currencyMenuOpen.Peek();
 
-    /// <summary>Canonical editing draft (e.g. "1234.5").</summary>
-    public string Draft => _draft.Peek() ?? MoneyInputDraft.FromMajor(_lastValue, _lastInfo.Digits);
+    /// <summary>Canonical editing draft (e.g. "1234.5" or "-1234.5").</summary>
+    public string Draft => _draft.Peek() ?? MoneyInputDraft.FromMajor(_lastValue, ResolveStorageDigits(_lastInfo), RoundingMode);
 
     /// <summary>Currently displayed validation or explicit error message.</summary>
     public string? ShownError => _lastShownError;
@@ -231,12 +261,13 @@ public sealed partial class MoneyInput : Component
         _highlightDriver.Hide();
     }
 
-    /// <summary>Parses and applies pasted money text (e.g. "$1,234.56", "1.234,56 €", "12.345 KWD").</summary>
+    /// <summary>Parses and applies pasted money text (e.g. "$1,234.56", "($1,234.56)", "1.234,56 €", "12.345 KWD").</summary>
     public void PasteText(string text, bool replaceWhole = false)
     {
         if (Disabled || ReadOnly || string.IsNullOrEmpty(text)) return;
         var info = _lastInfo;
-        string? pasted = MoneyInputDraft.ParsePaste(text, info.Digits);
+        int storageDigits = ResolveStorageDigits(info);
+        string? pasted = MoneyInputDraft.ParsePaste(text, storageDigits, AllowNegative);
         if (pasted is null) return;
 
         string inserted = pasted.Replace('.', info.DecimalSeparator);
@@ -322,23 +353,33 @@ public sealed partial class MoneyInput : Component
         }
 
         // Validation error (explicit ErrorMessage takes precedence; built-in range checked when touched & unfocused)
+        int displayDigits = ResolveDisplayDigits(info);
+        int storageDigits = ResolveStorageDigits(info);
         string? validationError = ErrorMessage;
         if (string.IsNullOrEmpty(validationError) && _touched.Value && !isFocused && current.HasValue)
         {
             if (Minimum.HasValue && current.Value < Minimum.Value)
             {
-                validationError = string.Format(CultureInfo.InvariantCulture, MinimumErrorFormat, info.Format(Minimum.Value));
+                validationError = string.Format(CultureInfo.InvariantCulture, MinimumErrorFormat, info.Format(Minimum.Value, NegativeStyle, displayDigits, RoundingMode));
             }
             else if (Maximum.HasValue && current.Value > Maximum.Value)
             {
-                validationError = string.Format(CultureInfo.InvariantCulture, MaximumErrorFormat, info.Format(Maximum.Value));
+                validationError = string.Format(CultureInfo.InvariantCulture, MaximumErrorFormat, info.Format(Maximum.Value, NegativeStyle, displayDigits, RoundingMode));
             }
         }
         _lastShownError = validationError;
 
-        string canonicalDraft = _draft.Value ?? MoneyInputDraft.FromMajor(current, info.Digits);
+        bool isNegativeValue = current.HasValue && current.Value < 0m;
+        bool useParentheses = NegativeStyle is MoneyNegativeStyle.Parentheses or MoneyNegativeStyle.ParenthesesRed;
+        bool useRedAccent = isNegativeValue && NegativeStyle is MoneyNegativeStyle.RedAccent or MoneyNegativeStyle.ParenthesesRed;
+
+        string canonicalDraft = _draft.Value ?? MoneyInputDraft.FromMajor(current, isFocused ? storageDigits : displayDigits, RoundingMode);
         string displayValue = MoneyInputDraft.Display(canonicalDraft, info.GroupSeparator, info.DecimalSeparator);
-        string ghostTail = isFocused ? MoneyInputDraft.GhostTail(canonicalDraft, info.Digits, info.DecimalSeparator) : string.Empty;
+        if (!isFocused && _draft.Value is null && isNegativeValue && useParentheses && displayValue.StartsWith('-'))
+        {
+            displayValue = "(" + displayValue[1..] + ")";
+        }
+        string ghostTail = isFocused ? MoneyInputDraft.GhostTail(canonicalDraft, Math.Max(displayDigits, storageDigits), info.DecimalSeparator) : string.Empty;
         decimal step = Step > 0m ? Step : 1m;
 
         // Restore pending caret position after live-grouped input without triggering DOM rebuild
@@ -366,12 +407,13 @@ public sealed partial class MoneyInput : Component
         {
             Ref = _inputRef,
             Value = displayValue,
-            Placeholder = info.Digits == 0 ? "0" : (Placeholder == "0.00" ? "0" + info.DecimalSeparator + new string('0', info.Digits) : Placeholder),
-            InputMode = info.Digits == 0 ? "numeric" : "decimal",
+            Placeholder = displayDigits == 0 ? "0" : (Placeholder == "0.00" ? "0" + info.DecimalSeparator + new string('0', displayDigits) : Placeholder),
+            InputMode = storageDigits == 0 ? "numeric" : "decimal",
             Disabled = Disabled,
             ReadOnly = ReadOnly,
             Class = ArcParts.Cn(
-                "h-full w-full min-w-0 flex-1 border-0 bg-transparent tabular-nums text-foreground placeholder:text-muted outline-none disabled:cursor-not-allowed",
+                "h-full w-full min-w-0 flex-1 border-0 bg-transparent tabular-nums placeholder:text-muted outline-none disabled:cursor-not-allowed",
+                useRedAccent ? "text-danger" : "text-foreground",
                 inputFontClass),
             OnInput = e =>
             {
@@ -507,6 +549,26 @@ public sealed partial class MoneyInput : Component
             rootChildren.Add(toolbar);
         }
 
+        if (ShowChineseUppercase && current.HasValue)
+        {
+            var chineseWrap = new Div
+            {
+                Class = "px-1",
+                Children =
+                [
+                    new ChineseCurrencyDisplay
+                    {
+                        Amount = current.Value,
+                        RoundingMode = RoundingMode,
+                        Label = "大写：",
+                        Class = "text-secondary",
+                    },
+                ],
+            };
+            chineseWrap.Attributes["data-slot"] = "arc-money-chinese";
+            rootChildren.Add(chineseWrap);
+        }
+
         // Screen-reader polite live region (mirrors TKCode.Arc PART_LiveRegion)
         string announceText = _announcement.Value;
         if (announceText.Length > 0)
@@ -526,10 +588,17 @@ public sealed partial class MoneyInput : Component
             Rest);
         inner.Attributes["data-currency"] = info.Code;
         inner.Attributes["data-digits"] = info.Digits.ToString(CultureInfo.InvariantCulture);
+        inner.Attributes["data-display-digits"] = displayDigits.ToString(CultureInfo.InvariantCulture);
+        inner.Attributes["data-storage-digits"] = storageDigits.ToString(CultureInfo.InvariantCulture);
+        inner.Attributes["data-negative-style"] = NegativeStyle.ToString().ToLowerInvariant();
+        if (isNegativeValue) inner.Attributes["data-negative"] = "true";
         inner.Attributes["data-theme"] = palette.IsDark ? "dark" : "light";
         if (current.HasValue)
         {
-            inner.Attributes["data-minor-units"] = MoneyCurrencies.ToMinorUnits(current.Value, info.Code).ToString(CultureInfo.InvariantCulture);
+            long minorVal = StorageDigits.HasValue
+                ? (long)Math.Round(current.Value * MoneyInputDraft.Pow10(storageDigits), 0, RoundingMode)
+                : MoneyCurrencies.ToMinorUnits(current.Value, info.Code, RoundingMode);
+            inner.Attributes["data-minor-units"] = minorVal.ToString(CultureInfo.InvariantCulture);
         }
 
         if (string.IsNullOrEmpty(Label) && string.IsNullOrEmpty(Description) && string.IsNullOrEmpty(validationError))
@@ -904,7 +973,8 @@ public sealed partial class MoneyInput : Component
             return;
         }
 
-        var sanitized = MoneyInputDraft.Sanitize(raw, caret, info.GroupSeparator, info.DecimalSeparator, info.Digits);
+        int storageDigits = ResolveStorageDigits(info);
+        var sanitized = MoneyInputDraft.Sanitize(raw, caret, info.GroupSeparator, info.DecimalSeparator, storageDigits, AllowNegative);
         if (sanitized is not { } accepted)
         {
             // Refused keystroke (too many integer or fraction digits): keep previous draft and restore caret
@@ -912,8 +982,23 @@ public sealed partial class MoneyInput : Component
             return;
         }
 
-        decimal? nextMinor = MoneyInputDraft.ToMinor(accepted.Draft, info.Digits);
-        decimal? nextMajor = nextMinor is { } m ? m / info.MinorFactor : null;
+        if (accepted.Draft == "-")
+        {
+            _pendingCaret = accepted.Before;
+            _draft.Value = "-";
+            return;
+        }
+
+        decimal? nextMinor = MoneyInputDraft.ToMinor(accepted.Draft, storageDigits);
+        decimal factor = MoneyInputDraft.Pow10(storageDigits);
+        decimal? nextMajor = nextMinor is { } m ? m / factor : null;
+
+        if (!AllowNegative && nextMajor.HasValue && nextMajor.Value < 0m)
+        {
+            _pendingCaret = Math.Max(0, accepted.Before - 1);
+            Refuse(-1, 0m, info);
+            return;
+        }
 
         if (Maximum.HasValue && nextMajor.HasValue && nextMajor.Value > Maximum.Value)
         {
@@ -935,7 +1020,7 @@ public sealed partial class MoneyInput : Component
     {
         string? raw = _draft.Peek();
         if (raw is null) return;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrWhiteSpace(raw) || raw == "-")
         {
             _draft.Value = null;
             if (_lastValue is not null)
@@ -945,13 +1030,21 @@ public sealed partial class MoneyInput : Component
             return;
         }
 
-        string settled = MoneyInputDraft.Settle(raw, info.Digits);
-        decimal? nextMinor = MoneyInputDraft.ToMinor(settled, info.Digits);
-        decimal? nextMajor = nextMinor is { } m ? m / info.MinorFactor : null;
+        int storageDigits = ResolveStorageDigits(info);
+        decimal factor = MoneyInputDraft.Pow10(storageDigits);
+        string settled = MoneyInputDraft.Settle(raw, storageDigits, RoundingMode);
+        decimal? nextMinor = MoneyInputDraft.ToMinor(settled, storageDigits);
+        decimal? nextMajor = nextMinor is { } m ? m / factor : null;
+        if (!AllowNegative && nextMajor.HasValue && nextMajor.Value < 0m)
+        {
+            nextMajor = 0m;
+            nextMinor = 0m;
+            Refuse(-1, 0m, info);
+        }
         if (Maximum.HasValue && nextMajor.HasValue && nextMajor.Value > Maximum.Value)
         {
             nextMajor = Maximum.Value;
-            nextMinor = Math.Round(Maximum.Value * info.MinorFactor, 0, MidpointRounding.AwayFromZero);
+            nextMinor = Math.Round(Maximum.Value * factor, 0, RoundingMode);
             Refuse(+1, Maximum.Value, info);
         }
 
@@ -965,9 +1058,13 @@ public sealed partial class MoneyInput : Component
 
     private void StepAmount(decimal? current, decimal delta, MoneyInputCurrencyInfo info, MoneyInputChangeSource origin)
     {
+        int storageDigits = ResolveStorageDigits(info);
+        decimal factor = MoneyInputDraft.Pow10(storageDigits);
         decimal baseVal = current ?? 0m;
-        decimal floor = Minimum ?? 0m;
-        decimal next = Math.Round(baseVal + delta, info.Digits, MidpointRounding.AwayFromZero);
+        decimal? floor = Minimum.HasValue
+            ? (AllowNegative ? Minimum.Value : Math.Max(0m, Minimum.Value))
+            : (AllowNegative ? null : 0m);
+        decimal next = Math.Round(baseVal + delta, storageDigits, RoundingMode);
 
         if (Maximum.HasValue && next > Maximum.Value)
         {
@@ -980,22 +1077,28 @@ public sealed partial class MoneyInput : Component
             Refuse(+1, Maximum.Value, info);
         }
 
-        if (next < floor && (!Minimum.HasValue || Minimum.Value >= 0m || next < Minimum.Value))
+        if (floor.HasValue && next < floor.Value)
         {
-            if (current.HasValue && baseVal <= floor && delta < 0m)
+            if (current.HasValue && baseVal <= floor.Value && delta < 0m)
             {
-                Refuse(-1, floor, info);
+                Refuse(-1, floor.Value, info);
                 return;
             }
-            next = floor;
+            next = floor.Value;
         }
 
-        decimal nextMinor = Math.Round(next * info.MinorFactor, 0, MidpointRounding.AwayFromZero);
+        decimal nextMinor = Math.Round(next * factor, 0, RoundingMode);
         _draft.Value = null;
         _pendingCaret = int.MaxValue;
         EmitValue(current, next, nextMinor, info, origin);
-        Announce(info.Format(next));
+        Announce(info.Format(next, NegativeStyle, ResolveDisplayDigits(info), RoundingMode));
     }
+
+    private int ResolveDisplayDigits(MoneyInputCurrencyInfo info)
+        => Math.Max(0, DisplayDigits ?? info.Digits);
+
+    private int ResolveStorageDigits(MoneyInputCurrencyInfo info)
+        => Math.Max(0, StorageDigits ?? info.Digits);
 
     private void EmitValue(
         decimal? oldValue,
@@ -1009,13 +1112,20 @@ public sealed partial class MoneyInput : Component
 
         if (OnValueChanged is { } handler)
         {
+            int storageDigits = ResolveStorageDigits(info);
+            decimal? minorForDisplay = newMinor is { } rawMinor && storageDigits != info.Digits
+                ? Math.Round((rawMinor / MoneyInputDraft.Pow10(storageDigits)) * info.MinorFactor, 0, RoundingMode)
+                : newMinor;
             long? minorUnits = newMinor is { } n && n <= long.MaxValue && n >= long.MinValue ? (long)n : null;
+            string formatted = newValue.HasValue
+                ? info.Format(newValue.Value, NegativeStyle, ResolveDisplayDigits(info), RoundingMode)
+                : (minorForDisplay.HasValue ? info.FormatMinor(minorForDisplay) : string.Empty);
             handler(new MoneyInputValueChange(
                 OldValue: oldValue,
                 NewValue: newValue,
                 Currency: info.Code,
                 MinorUnits: minorUnits,
-                Formatted: newMinor.HasValue ? info.FormatMinor(newMinor) : string.Empty,
+                Formatted: formatted,
                 ChangeSource: origin));
         }
     }
@@ -1156,16 +1266,18 @@ public sealed partial class MoneyInput : Component
         return -1;
     }
 
-    /// <summary>Legacy money parser preserved for 100% backward compatibility.</summary>
-    internal static bool TryParseMoney(string raw, int digits, out decimal result)
+    /// <summary>Legacy money parser preserved for 100% backward compatibility (supports negatives and parentheses).</summary>
+    internal static bool TryParseMoney(string raw, int digits, out decimal result, MidpointRounding rounding = MidpointRounding.AwayFromZero)
     {
-        var sb = new StringBuilder(raw.Length);
+        string trimmed = raw.Trim();
+        bool isNegative = (trimmed.StartsWith('(') && trimmed.EndsWith(')')) || trimmed.StartsWith('-') || trimmed.StartsWith('\u2212');
+        var sb = new StringBuilder(trimmed.Length);
         int dotCount = 0;
         int commaCount = 0;
-        for (int i = 0; i < raw.Length; i++)
+        for (int i = 0; i < trimmed.Length; i++)
         {
-            char c = raw[i];
-            if (char.IsDigit(c) || (c == '-' && sb.Length == 0))
+            char c = trimmed[i];
+            if (char.IsDigit(c))
             {
                 sb.Append(c);
             }
@@ -1182,7 +1294,7 @@ public sealed partial class MoneyInput : Component
         }
 
         string cleaned = sb.ToString();
-        if (cleaned.Length == 0 || cleaned == "-")
+        if (cleaned.Length == 0)
         {
             result = 0m;
             return false;
@@ -1204,7 +1316,8 @@ public sealed partial class MoneyInput : Component
 
         if (decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal parsed))
         {
-            result = Math.Round(parsed, digits, MidpointRounding.AwayFromZero);
+            decimal rounded = Math.Round(isNegative ? -parsed : parsed, digits, rounding);
+            result = rounded == 0m ? 0m : rounded;
             return true;
         }
         result = 0m;

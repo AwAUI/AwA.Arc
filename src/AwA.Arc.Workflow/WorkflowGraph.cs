@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using AwAUI;
+using AwAUI.Svg;
 
 namespace AwA.Arc.Workflow;
 
@@ -37,6 +38,12 @@ public sealed class WorkflowGraph
 
     /// <summary>When true (default), <see cref="CanConnect"/> validates port <see cref="WorkflowPort.DataType"/> compatibility.</summary>
     public bool EnforcePortDataTypes { get; set; } = true;
+
+    /// <summary>
+    /// Optional lookup hook mapping serialized <see cref="WorkflowNode.IconKey"/> strings back to live
+    /// <see cref="SvgDocument"/> instances during JSON import and paste.
+    /// </summary>
+    public Func<string, SvgDocument?>? IconRegistry { get; set; }
 
     /// <summary>Monotonically incremented on every structural, geometric, or selection change.</summary>
     public int Version { get; private set; }
@@ -424,6 +431,35 @@ public sealed class WorkflowGraph
             edge.TargetPortId = newTargetPortId;
             NotifyChanged();
         });
+        return true;
+    }
+
+    /// <summary>
+    /// Applies an undoable mutation to an existing node (e.g. editing <see cref="WorkflowNode.Title"/>,
+    /// <see cref="WorkflowNode.Subtitle"/>, <see cref="WorkflowNode.Metadata"/>, or <see cref="WorkflowNode.Ports"/>).
+    /// </summary>
+    public bool UpdateNode(string nodeId, Action<WorkflowNode> update, string label = "Edit node", bool recordHistory = true)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        if (!_nodeById.TryGetValue(nodeId, out var node))
+        {
+            return false;
+        }
+
+        void Apply()
+        {
+            update(node);
+            NotifyChanged();
+        }
+
+        if (recordHistory)
+        {
+            History.RecordMutation(label, Apply);
+        }
+        else
+        {
+            Apply();
+        }
         return true;
     }
 
@@ -886,10 +922,14 @@ public sealed class WorkflowGraph
                 node.Y += offsetY;
                 node.IsSelected = true;
 
-                // Preserve Icon from original node if still present in this graph
+                // Preserve Icon from original node if still present in this graph, otherwise consult IconRegistry
                 if (_nodeById.TryGetValue(dto.Id, out var original) && original.Icon is not null)
                 {
                     node.Icon = original.Icon;
+                }
+                else if (node.Icon is null && !string.IsNullOrEmpty(node.IconKey) && IconRegistry?.Invoke(node.IconKey) is { } iconDoc)
+                {
+                    node.Icon = iconDoc;
                 }
 
                 _nodes.Add(node);
@@ -955,15 +995,30 @@ public sealed class WorkflowGraph
 
     /// <summary>Imports a <see cref="WorkflowGraph"/> from JSON via <see cref="WorkflowJsonContext"/>.</summary>
     public static WorkflowGraph ImportJson(string json)
+        => ImportJson(json, iconRegistry: null);
+
+    /// <summary>
+    /// Imports a <see cref="WorkflowGraph"/> from JSON via <see cref="WorkflowJsonContext"/>,
+    /// optionally restoring live <see cref="WorkflowNode.Icon"/> documents from <see cref="WorkflowNode.IconKey"/>
+    /// via <paramref name="iconRegistry"/>.
+    /// </summary>
+    public static WorkflowGraph ImportJson(string json, Func<string, SvgDocument?>? iconRegistry)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
         var snapshot = JsonSerializer.Deserialize(json, WorkflowJsonContext.Default.WorkflowGraphSnapshot)
             ?? throw new JsonException("Failed to deserialize workflow graph snapshot.");
-        return FromSnapshot(snapshot);
+        return FromSnapshot(snapshot, iconRegistry);
     }
 
     /// <summary>Attempts to import a <see cref="WorkflowGraph"/> from JSON without throwing on malformed input.</summary>
     public static bool TryImportJson(string? json, [NotNullWhen(true)] out WorkflowGraph? graph)
+        => TryImportJson(json, iconRegistry: null, out graph);
+
+    /// <summary>
+    /// Attempts to import a <see cref="WorkflowGraph"/> from JSON without throwing on malformed input,
+    /// optionally restoring live <see cref="WorkflowNode.Icon"/> documents via <paramref name="iconRegistry"/>.
+    /// </summary>
+    public static bool TryImportJson(string? json, Func<string, SvgDocument?>? iconRegistry, [NotNullWhen(true)] out WorkflowGraph? graph)
     {
         graph = null;
         if (string.IsNullOrWhiteSpace(json)) return false;
@@ -971,7 +1026,7 @@ public sealed class WorkflowGraph
         {
             var snapshot = JsonSerializer.Deserialize(json, WorkflowJsonContext.Default.WorkflowGraphSnapshot);
             if (snapshot is null) return false;
-            graph = FromSnapshot(snapshot);
+            graph = FromSnapshot(snapshot, iconRegistry);
             return true;
         }
         catch (JsonException)
@@ -980,11 +1035,44 @@ public sealed class WorkflowGraph
         }
     }
 
-    private static WorkflowGraph FromSnapshot(WorkflowGraphSnapshot snapshot)
+    /// <summary>
+    /// Restores missing or updated <see cref="WorkflowNode.Icon"/> documents from <see cref="WorkflowNode.IconKey"/>
+    /// using <paramref name="iconRegistry"/> (or <see cref="IconRegistry"/> when omitted).
+    /// </summary>
+    public int ResolveIcons(Func<string, SvgDocument?>? iconRegistry = null)
+    {
+        var registry = iconRegistry ?? IconRegistry;
+        if (registry is null)
+        {
+            return 0;
+        }
+        int resolved = 0;
+        for (int i = 0; i < _nodes.Count; i++)
+        {
+            var node = _nodes[i];
+            if (string.IsNullOrEmpty(node.IconKey))
+            {
+                continue;
+            }
+            if (registry(node.IconKey) is { } icon)
+            {
+                node.Icon = icon;
+                resolved++;
+            }
+        }
+        if (resolved > 0)
+        {
+            NotifyChanged();
+        }
+        return resolved;
+    }
+
+    private static WorkflowGraph FromSnapshot(WorkflowGraphSnapshot snapshot, Func<string, SvgDocument?>? iconRegistry)
     {
         var graph = new WorkflowGraph
         {
             AllowCycles = snapshot.AllowCycles,
+            IconRegistry = iconRegistry,
         };
         graph.History.IsEnabled = false;
         try
@@ -995,6 +1083,10 @@ public sealed class WorkflowGraph
                 if (string.IsNullOrWhiteSpace(node.Id) || graph._nodeById.ContainsKey(node.Id))
                 {
                     node.Id = graph.AllocateUniqueNodeId(string.IsNullOrWhiteSpace(node.Id) ? "node" : node.Id);
+                }
+                if (node.Icon is null && !string.IsNullOrEmpty(node.IconKey) && iconRegistry?.Invoke(node.IconKey) is { } iconDoc)
+                {
+                    node.Icon = iconDoc;
                 }
                 graph._nodes.Add(node);
                 graph._nodeById[node.Id] = node;

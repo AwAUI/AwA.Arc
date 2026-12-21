@@ -9,14 +9,125 @@ namespace AwA.Arc.DataGrid;
 /// <list type="bullet">
 /// <item>Numeric comparisons: <c>&gt;100</c>, <c>&gt;=100</c>, <c>&lt;50</c>, <c>&lt;=50</c>, <c>=12</c>, <c>!=0</c>, <c>&lt;&gt;0</c></item>
 /// <item>Ranges: <c>10..20</c>, <c>10 to 20</c>, <c>10–20</c>, <c>2026-01-01..2026-03-31</c></item>
-/// <item>Text expressions: <c>=foo</c> (exact), <c>!=bar</c> (not equal), <c>~contains</c> or <c>contains</c> (substring), <c>!text</c> (does not contain)</item>
-/// <item>Emptiness checks: <c>!empty</c> (non-empty values) and <c>=empty</c> / <c>empty</c> (empty values)</item>
+/// <item>Text expressions: <c>=foo</c> (exact), <c>!=bar</c> (not equal), <c>~contains</c> or <c>contains</c> (substring), <c>!text</c> (does not contain), <c>^prefix</c> (starts with), <c>suffix$</c> (ends with)</item>
+/// <item>Emptiness checks: <c>!empty</c> (non-empty values) and <c>=empty</c> (empty values)</item>
 /// </list>
 /// </summary>
 public static class DataGridFilterExpression
 {
     private static readonly string[] s_operators = [">=", "<=", "!=", "<>", ">", "<", "="];
     private static readonly string[] s_rangeSeparators = ["..", "–", "—"];
+
+    /// <summary>Converts a structured <see cref="DataGridFilterOperator"/> and operand(s) into expression syntax.</summary>
+    public static string FromOperator(DataGridFilterOperator op, string? value, string? valueTo = null)
+    {
+        string v = (value ?? string.Empty).Trim();
+        string v2 = (valueTo ?? string.Empty).Trim();
+        return op switch
+        {
+            DataGridFilterOperator.IsEmpty => "=empty",
+            DataGridFilterOperator.IsNotEmpty => "!empty",
+            DataGridFilterOperator.Equals => v.Length > 0 ? "=" + v : string.Empty,
+            DataGridFilterOperator.NotEquals => v.Length > 0 ? "!=" + v : string.Empty,
+            DataGridFilterOperator.Contains => v,
+            DataGridFilterOperator.NotContains => v.Length > 0 ? "!" + v : string.Empty,
+            DataGridFilterOperator.StartsWith => v.Length > 0 ? "^" + v : string.Empty,
+            DataGridFilterOperator.EndsWith => v.Length > 0 ? v + "$" : string.Empty,
+            DataGridFilterOperator.GreaterThan => v.Length > 0 ? ">" + v : string.Empty,
+            DataGridFilterOperator.GreaterThanOrEqual => v.Length > 0 ? ">=" + v : string.Empty,
+            DataGridFilterOperator.LessThan => v.Length > 0 ? "<" + v : string.Empty,
+            DataGridFilterOperator.LessThanOrEqual => v.Length > 0 ? "<=" + v : string.Empty,
+            DataGridFilterOperator.Between => v.Length > 0 && v2.Length > 0 ? $"{v}..{v2}" : string.Empty,
+            _ => v,
+        };
+    }
+
+    /// <summary>Evaluates a structured <see cref="DataGridFilterOperator"/> against a raw or normalized cell value.</summary>
+    public static bool EvaluateOperator(
+        object? value,
+        DataGridColumn column,
+        DataGridFilterOperator op,
+        string? operand,
+        string? operandTo = null,
+        CultureInfo? culture = null)
+    {
+        Func<object?, bool>? pred = CompileOperator(column.ColumnType, op, operand, operandTo, culture);
+        if (pred is null) return true;
+        object? normalized = DataGridValueParser.Normalize(value, column.ColumnType);
+        return pred(normalized);
+    }
+
+    /// <summary>Compiles a structured <see cref="DataGridFilterOperator"/> into a row-value predicate.</summary>
+    public static Func<object?, bool>? CompileOperator(
+        DataGridColumnType columnType,
+        DataGridFilterOperator op,
+        string? operand,
+        string? operandTo = null,
+        CultureInfo? culture = null)
+    {
+        culture ??= CultureInfo.InvariantCulture;
+        if (op == DataGridFilterOperator.IsEmpty)
+        {
+            return static v => DataGridSorting.IsEmpty(v);
+        }
+        if (op == DataGridFilterOperator.IsNotEmpty)
+        {
+            return static v => !DataGridSorting.IsEmpty(v);
+        }
+
+        string v = (operand ?? string.Empty).Trim();
+        string v2 = (operandTo ?? string.Empty).Trim();
+        if (v.Length == 0 || (op == DataGridFilterOperator.Between && v2.Length == 0))
+        {
+            return null;
+        }
+
+        CompareInfo compare = culture.CompareInfo;
+        const CompareOptions textOpts = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+
+        switch (op)
+        {
+            case DataGridFilterOperator.Contains:
+                return val => compare.IndexOf(DataGridSorting.TextOf(val), v, textOpts) >= 0;
+            case DataGridFilterOperator.NotContains:
+                return val => compare.IndexOf(DataGridSorting.TextOf(val), v, textOpts) < 0;
+            case DataGridFilterOperator.StartsWith:
+                return val => compare.IsPrefix(DataGridSorting.TextOf(val), v, textOpts);
+            case DataGridFilterOperator.EndsWith:
+                return val => compare.IsSuffix(DataGridSorting.TextOf(val), v, textOpts);
+        }
+
+        string expr = FromOperator(op, v, v2);
+        if (columnType is DataGridColumnType.Text or DataGridColumnType.MultilineText or DataGridColumnType.Select or DataGridColumnType.Badge or DataGridColumnType.Lookup or DataGridColumnType.Masked)
+        {
+            if (op is DataGridFilterOperator.GreaterThan or DataGridFilterOperator.GreaterThanOrEqual or DataGridFilterOperator.LessThan or DataGridFilterOperator.LessThanOrEqual)
+            {
+                return val =>
+                {
+                    int cmp = compare.Compare(DataGridSorting.TextOf(val), v, textOpts | CompareOptions.NumericOrdering);
+                    return op switch
+                    {
+                        DataGridFilterOperator.GreaterThan => cmp > 0,
+                        DataGridFilterOperator.GreaterThanOrEqual => cmp >= 0,
+                        DataGridFilterOperator.LessThan => cmp < 0,
+                        DataGridFilterOperator.LessThanOrEqual => cmp <= 0,
+                        _ => false,
+                    };
+                };
+            }
+            if (op == DataGridFilterOperator.Between)
+            {
+                return val =>
+                {
+                    string txt = DataGridSorting.TextOf(val);
+                    return compare.Compare(txt, v, textOpts | CompareOptions.NumericOrdering) >= 0 &&
+                           compare.Compare(txt, v2, textOpts | CompareOptions.NumericOrdering) <= 0;
+                };
+            }
+        }
+
+        return Compile(columnType, expr, culture);
+    }
 
     /// <summary>Evaluates a column filter expression directly against a normalized or raw cell value.</summary>
     public static bool Evaluate(object? value, DataGridColumn column, string? expression, CultureInfo? culture = null)
@@ -50,12 +161,17 @@ public static class DataGridFilterExpression
             return false;
         }
 
-        if (column.ColumnType == DataGridColumnType.Date)
+        if (column.ColumnType is DataGridColumnType.Date or DataGridColumnType.DateTime)
         {
             if (TryParseDate(s, culture, out Func<DateOnly, bool>? datePred))
             {
                 if (datePred is null) return true;
-                return normalized is DateOnly day && datePred(day);
+                return normalized switch
+                {
+                    DateOnly day => datePred(day),
+                    DateTime dt => datePred(DateOnly.FromDateTime(dt)),
+                    _ => false,
+                };
             }
             return false;
         }
@@ -106,11 +222,16 @@ public static class DataGridFilterExpression
             return null;
         }
 
-        if (columnType == DataGridColumnType.Date)
+        if (columnType is DataGridColumnType.Date or DataGridColumnType.DateTime)
         {
             if (TryParseDate(s, culture, out Func<DateOnly, bool>? datePred) && datePred is not null)
             {
-                return v => v is DateOnly d && datePred(d);
+                return v => v switch
+                {
+                    DateOnly d => datePred(d),
+                    DateTime dt => datePred(DateOnly.FromDateTime(dt)),
+                    _ => false,
+                };
             }
             return null;
         }
@@ -298,6 +419,20 @@ public static class DataGridFilterExpression
             return v => compare.IndexOf(v, needle, options) < 0;
         }
 
+        if (s[0] == '^')
+        {
+            string needle = s[1..].Trim();
+            if (needle.Length == 0) return null;
+            return v => compare.IsPrefix(v, needle, options);
+        }
+
+        if (s.Length > 1 && s[^1] == '$')
+        {
+            string needle = s[..^1].Trim();
+            if (needle.Length == 0) return null;
+            return v => compare.IsSuffix(v, needle, options);
+        }
+
         if (s[0] == '~')
         {
             string needle = s[1..].Trim();
@@ -334,7 +469,7 @@ public static class DataGridFilterExpression
         {
             DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent =>
                 !TryParseNumber(s, culture, out _),
-            DataGridColumnType.Date =>
+            DataGridColumnType.Date or DataGridColumnType.DateTime =>
                 !TryParseDate(s, culture, out _),
             DataGridColumnType.Boolean =>
                 !TryParseBoolean(s, out _),

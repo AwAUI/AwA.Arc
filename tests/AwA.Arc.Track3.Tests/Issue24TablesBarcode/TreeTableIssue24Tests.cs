@@ -1,0 +1,230 @@
+using System.Globalization;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+
+namespace AwA.Arc.Track3.Tests.Issue24TablesBarcode;
+
+[Collection("Track3Theme")]
+public sealed class TreeTableIssue24Tests
+{
+    private static readonly TreeTableColumn[] s_aggColumns =
+    [
+        new("name", "Name", Sortable: true),
+        new("hours", "Hours", AlignRight: true, Sortable: true, Aggregate: TreeTableAggregateKind.Sum),
+        new("avg", "Avg", AlignRight: true, Aggregate: TreeTableAggregateKind.Avg),
+        new("min", "Min", AlignRight: true, Aggregate: TreeTableAggregateKind.Min),
+        new("max", "Max", AlignRight: true, Aggregate: TreeTableAggregateKind.Max),
+        new("items", "Count", AlignRight: true, Aggregate: TreeTableAggregateKind.Count),
+        new("note", "Summary", Aggregate: TreeTableAggregateKind.Custom, AggregateReducer: desc => $"{desc.Count} nodes"),
+    ];
+
+    private static void DispatchKey(Track3Host host, Element el, PhysicalKey key, string keyName, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        el.Focus();
+        host.Frame();
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, key, modifiers, false, 0, TimeSpan.Zero, keyName));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, key, modifiers, false, 0, TimeSpan.FromMilliseconds(10), keyName));
+        host.Frame();
+    }
+
+    [Fact]
+    public async Task TreeTable_LazyLoading_HandlesLoadingErrorRetry_AndPreservesExpansionAcrossReload()
+    {
+        using var host = new Track3Host(width: 820f, height: 540f);
+        TreeTable? table = null;
+        int attempts = 0;
+        var pending = new TaskCompletionSource<IReadOnlyList<TreeTableRow>>();
+
+        var rows = new[]
+        {
+            new TreeTableRow("remote", new Dictionary<string, string> { ["name"] = "Remote Folder", ["hours"] = "0" }, HasChildren: true),
+        };
+
+        host.Mount(new TreeTable
+        {
+            Columns = [new("name", "Name"), new("hours", "Hours", AlignRight: true, Aggregate: TreeTableAggregateKind.Sum)],
+            Rows = rows,
+            MotionLevelOverride = ArcMotionLevel.Off,
+            LoadChildrenAsync = (row, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    return pending.Task; // Stay in Loading until we fault it
+                }
+                if (attempts == 2)
+                {
+                    return Task.FromResult<IReadOnlyList<TreeTableRow>>(
+                    [
+                        new("sub", new Dictionary<string, string> { ["name"] = "Subgroup" }, Children:
+                        [
+                            new("leaf-1", new Dictionary<string, string> { ["name"] = "Task 1", ["hours"] = "4" }),
+                            new("leaf-2", new Dictionary<string, string> { ["name"] = "Task 2", ["hours"] = "6" }),
+                        ]),
+                    ]);
+                }
+                return Task.FromResult<IReadOnlyList<TreeTableRow>>(
+                [
+                    new("sub", new Dictionary<string, string> { ["name"] = "Subgroup (Reloaded)" }, Children:
+                    [
+                        new("leaf-1", new Dictionary<string, string> { ["name"] = "Task 1", ["hours"] = "10" }),
+                        new("leaf-2", new Dictionary<string, string> { ["name"] = "Task 2", ["hours"] = "15" }),
+                    ]),
+                ]);
+            },
+            OnReady = t => table = t,
+        });
+
+        Assert.NotNull(table);
+        Assert.Equal(1, table!.TotalVisibleRowCount);
+        Assert.Equal(TreeNodeLoadState.Idle, table.GetLoadState("remote"));
+
+        // Expanding triggers async load -> Loading row shown
+        table.ExpandRow("remote");
+        host.Frame();
+        Assert.Equal(TreeNodeLoadState.Loading, table.GetLoadState("remote"));
+        Assert.NotNull(host.FindBySlot("arc-tree-table-loading-row"));
+
+        // Fail first attempt -> Error row + Retry button shown
+        pending.SetException(new InvalidOperationException("Network timeout"));
+        await Task.Delay(25);
+        host.Frame();
+        Assert.Equal(TreeNodeLoadState.Error, table.GetLoadState("remote"));
+        Assert.Equal("Network timeout", table.GetLoadError("remote"));
+        Assert.NotNull(host.FindBySlot("arc-tree-table-error-row"));
+        var retryBtn = host.FindBySlot("arc-tree-table-retry");
+        Assert.NotNull(retryBtn);
+
+        // Click Retry -> succeeds, renders children, and rolls up aggregate hours (4+6 = 10)
+        host.Click(retryBtn!);
+        await Task.Delay(25);
+        host.Frame();
+        Assert.Equal(TreeNodeLoadState.Loaded, table.GetLoadState("remote"));
+        Assert.Equal(2, table.TotalVisibleRowCount); // remote + sub
+        Assert.Equal("10", table.GetAggregatedValue("remote", "hours"));
+
+        // Expand nested child "sub", then reload "remote" -> expansion of "sub" is preserved and roll-up updates to 25!
+        table.ExpandRow("sub");
+        host.Frame();
+        Assert.Equal(4, table.TotalVisibleRowCount); // remote + sub + leaf-1 + leaf-2
+
+        await table.ReloadChildrenAsync("remote");
+        host.Frame();
+        Assert.Equal(4, table.TotalVisibleRowCount);
+        Assert.Equal("25", table.GetAggregatedValue("remote", "hours"));
+        Assert.Equal("25", table.GetAggregatedValue("sub", "hours"));
+    }
+
+    [Fact]
+    public void TreeTable_SubtreeRollupAggregates_ComputeWithoutDoubleCounting_AndLiveUpdate()
+    {
+        using var host = new Track3Host(width: 900f, height: 520f);
+        TreeTable? table = null;
+
+        TreeTableRow[] MakeTree(string v2) =>
+        [
+            new("root", new Dictionary<string, string> { ["name"] = "Project", ["hours"] = "999" }, Children:
+            [
+                new("team-a", new Dictionary<string, string> { ["name"] = "Team A", ["hours"] = "500" }, Children:
+                [
+                    new("t1", new Dictionary<string, string> { ["name"] = "T1", ["hours"] = "10", ["avg"] = "10", ["min"] = "10", ["max"] = "10" }),
+                    new("t2", new Dictionary<string, string> { ["name"] = "T2", ["hours"] = v2, ["avg"] = v2, ["min"] = v2, ["max"] = v2 }),
+                ]),
+                new("t3", new Dictionary<string, string> { ["name"] = "T3", ["hours"] = "30", ["avg"] = "30", ["min"] = "30", ["max"] = "30" }),
+            ]),
+        ];
+
+        host.Mount(new TreeTable
+        {
+            Columns = s_aggColumns,
+            Rows = MakeTree("20"),
+            DefaultExpandedIds = ["root", "team-a"],
+            MotionLevelOverride = ArcMotionLevel.Off,
+            OnReady = t => table = t,
+        });
+
+        Assert.NotNull(table);
+        // Leaves are 10, 20, 30 (intermediate team-a="500" and root="999" are NOT double-counted!)
+        Assert.Equal("30", table!.GetAggregatedValue("team-a", "hours"));
+        Assert.Equal("60", table.GetAggregatedValue("root", "hours"));
+        Assert.Equal("20", table.GetAggregatedValue("root", "avg"));
+        Assert.Equal("10", table.GetAggregatedValue("root", "min"));
+        Assert.Equal("30", table.GetAggregatedValue("root", "max"));
+        Assert.Equal("3", table.GetAggregatedValue("root", "items"));
+        Assert.Equal("4 nodes", table.GetAggregatedValue("root", "note"));
+
+        var aggCells = host.FindAll(e => e.GetAttribute("data-aggregated") == "true");
+        Assert.True(aggCells.Count >= 6);
+
+        // Live update with new Rows (t2 = 50 -> root sum = 90, avg = 30, max = 50)
+        host.Mount(new TreeTable
+        {
+            Columns = s_aggColumns,
+            Rows = MakeTree("50"),
+            DefaultExpandedIds = ["root", "team-a"],
+            MotionLevelOverride = ArcMotionLevel.Off,
+            OnReady = t => table = t,
+        });
+        Assert.Equal("60", table.GetAggregatedValue("team-a", "hours"));
+        Assert.Equal("90", table.GetAggregatedValue("root", "hours"));
+        Assert.Equal("30", table.GetAggregatedValue("root", "avg"));
+        Assert.Equal("50", table.GetAggregatedValue("root", "max"));
+    }
+
+    [Fact]
+    public void TreeTable_ReadOnlyMode_BlocksSelectionChanges_WhileKeepingExpandAndKeyboardNavIntact()
+    {
+        using var host = new Track3Host(width: 760f, height: 520f);
+        TreeTable? table = null;
+        int selectionChanges = 0;
+
+        var rows = new[]
+        {
+            new TreeTableRow("p1", new Dictionary<string, string> { ["name"] = "Parent 1" }, Children:
+            [
+                new("c1", new Dictionary<string, string> { ["name"] = "Child 1" }),
+            ]),
+            new TreeTableRow("p2", new Dictionary<string, string> { ["name"] = "Parent 2" }, Disabled: true),
+        };
+
+        host.Mount(new TreeTable
+        {
+            Columns = [new("name", "Name")],
+            Rows = rows,
+            Selectable = true,
+            ReadOnly = true,
+            SelectedIds = ["p1"],
+            SelectedIdsChanged = _ => selectionChanges++,
+            MotionLevelOverride = ArcMotionLevel.Off,
+            OnReady = t => table = t,
+        });
+
+        Assert.NotNull(table);
+        var grid = host.FindBySlot("arc-tree-table");
+        Assert.Equal("true", grid!.GetAttribute("aria-readonly"));
+        Assert.Equal("true", grid.GetAttribute("data-readonly"));
+
+        // Distinct from Disabled: ReadOnly non-disabled row p1 is NOT dimmed with pointer-events-none!
+        var domRows = host.FindAll(e => e.GetAttribute("data-slot") == "arc-tree-table-row");
+        Assert.DoesNotContain("pointer-events-none", domRows[0].GetAttribute("class") ?? "", StringComparison.Ordinal);
+        Assert.Contains("pointer-events-none", domRows[1].GetAttribute("class") ?? "", StringComparison.Ordinal);
+
+        // Checkbox click, select-all click, Space, Ctrl+A, ClearSelection all blocked
+        var cb = host.FindAll(e => e.GetAttribute("data-slot") == "arc-tree-table-checkbox")[0];
+        Assert.Equal("true", cb.GetAttribute("aria-disabled"));
+        host.Click(cb);
+        host.Click(host.FindBySlot("arc-tree-table-select-all")!);
+        DispatchKey(host, domRows[0], PhysicalKey.Space, " ");
+        DispatchKey(host, domRows[0], PhysicalKey.KeyA, "a", KeyModifiers.Control);
+        table!.ClearSelection();
+        Assert.Equal(0, selectionChanges);
+        Assert.Equal(TreeTableCheckState.Checked, table.GetCheckState("p1"));
+
+        // Expand/collapse & keyboard navigation still work!
+        DispatchKey(host, domRows[0], PhysicalKey.ArrowRight, "ArrowRight");
+        Assert.Equal(3, table.TotalVisibleRowCount);
+        DispatchKey(host, domRows[0], PhysicalKey.ArrowDown, "ArrowDown");
+        Assert.Equal("c1", table.FocusedRowId);
+    }
+}

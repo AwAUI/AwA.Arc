@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using AwA.Arc.Barcode;
 using AwA.Arc.Qr;
 using AwAUI;
 using AwAUI.Graphics;
@@ -92,6 +93,12 @@ public sealed partial class QrCode : Component
     public double IconScale { get; set; } = 0.22;
     public QrCodeStatus Status { get; set; } = QrCodeStatus.Active;
     public Action? OnRefresh { get; set; }
+    /// <summary>Optional human-readable caption rendered beneath the QR code.</summary>
+    public string? Caption { get; set; }
+    /// <summary>Horizontal alignment of <see cref="Caption"/>.</summary>
+    public BarcodeTextAlignment CaptionAlignment { get; set; } = BarcodeTextAlignment.Center;
+    /// <summary>Font scale multiplier for <see cref="Caption"/> (clamped 0.6..2.0).</summary>
+    public float CaptionScale { get; set; } = 1.0f;
     public string? AccessibleLabel { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -129,6 +136,30 @@ public sealed partial class QrCode : Component
             FinderShape = FinderShape,
         });
     }
+
+    /// <summary>Exports the current QR code to a pure-.NET zero-dependency PNG byte array, or null when empty/invalid.</summary>
+    public byte[]? ToPng(QrPngOptions? options = null)
+    {
+        var encoded = EncodeCurrent();
+        if (!encoded.IsSuccess || encoded.Matrix is null) return null;
+        if (options is not null) return encoded.Matrix.ToPng(options);
+
+        var tokens = ArcThemeManager.PeekTokens();
+        var (fg, bg, _) = ResolveColors(tokens);
+        return encoded.Matrix.ToPng(new QrPngOptions
+        {
+            QuietZoneModules = Math.Clamp(QuietZoneModules, 0, 8),
+            ForegroundRgba = ColorToRgba(fg),
+            BackgroundRgba = ColorToRgba(bg),
+        });
+    }
+
+    internal static uint ColorToRgba(Color c)
+        => PngEncoder.PackRgba(
+            (byte)Math.Clamp((int)MathF.Round(c.R * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(c.G * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(c.B * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(c.A * 255f), 0, 255));
 
     protected override Node Build()
     {
@@ -219,10 +250,29 @@ public sealed partial class QrCode : Component
         };
 
         string chrome = Variant == QrCodeVariant.Bordered
-            ? "inline-flex items-center justify-center rounded-panel border border-border bg-surface p-3 shadow-resting"
-            : "inline-flex items-center justify-center";
+            ? "inline-flex flex-col items-center justify-center rounded-panel border border-border bg-surface p-3 shadow-resting"
+            : "inline-flex flex-col items-center justify-center";
 
-        var root = new Div { Children = [stage] };
+        var rootChildren = new NodeList(2) { stage };
+        if (!string.IsNullOrEmpty(Caption))
+        {
+            float scale = Math.Clamp(CaptionScale, 0.6f, 2.0f);
+            string alignClass = CaptionAlignment switch
+            {
+                BarcodeTextAlignment.Left => "text-left",
+                BarcodeTextAlignment.Right => "text-right",
+                _ => "text-center",
+            };
+            var captionNode = new UIText(Caption!)
+            {
+                Class = TailwindMerge.Cn("mt-2 w-full truncate font-mono text-secondary", alignClass),
+                Style = string.Format(CultureInfo.InvariantCulture, "max-width: {0:0.##}px; font-size: {1:0.##}px;", size, 12f * scale),
+            };
+            captionNode.Attributes["data-slot"] = "arc-qr-caption";
+            rootChildren.Add(captionNode);
+        }
+
+        var root = new Div { Children = rootChildren };
         root.Attributes["data-slot"] = "arc-qr-code";
         root.Attributes["data-status"] = effectiveStatus.ToString().ToLowerInvariant();
         if (!string.IsNullOrEmpty(AccessibleLabel))

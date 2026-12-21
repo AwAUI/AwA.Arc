@@ -78,6 +78,16 @@ public enum DockPaneState
     Floating,
 }
 
+/// <summary>Document presentation mode inside a <see cref="DockDocumentArea"/>.</summary>
+public enum DockDocumentLayoutMode
+{
+    /// <summary>Documents are arranged as tabbed groups and splits (default).</summary>
+    Tabbed,
+
+    /// <summary>Documents are hosted as overlapping draggable/resizable MDI child windows.</summary>
+    Mdi,
+}
+
 /// <summary>How floating panes are hosted inside <see cref="DockLayout"/>.</summary>
 public enum DockFloatingMode
 {

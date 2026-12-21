@@ -123,9 +123,14 @@ public sealed class RichTextDocument
     public static RichTextDocument FromHtml(string? html) =>
         RichTextHtmlConverter.FromHtml(html);
 
+    public static RichTextDocument FromJson(string json) =>
+        RichTextJsonConverter.FromJson(json);
+
     public string ToMarkdown() => RichTextMarkdownConverter.ToMarkdown(this);
 
     public string ToHtml() => RichTextHtmlConverter.ToHtml(this);
+
+    public string ToJson(bool indented = false) => RichTextJsonConverter.ToJson(this, indented);
 
     public RichTextDocument WithBlocks(IEnumerable<RichTextBlock> blocks) => new(blocks);
 

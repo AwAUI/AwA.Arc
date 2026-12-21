@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using AwA.Arc.Motion;
+using AwAUI;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -11,11 +14,15 @@ namespace AwA.Arc.DataGrid;
 
 /// <summary>
 /// Full-featured spreadsheet-grade interactive DataGrid component for AwAUI:
-/// virtualized scrolling for 10,000+ rows, pinned left/right columns, pinned top/bottom rows,
-/// multi-column sorting, per-column expression filtering, nested grouping with aggregates,
-/// sticky rolling totals footer, active cell &amp; multi-range selection, draggable smart fill handle,
-/// inline typed editing with validation, full Undo/Redo, clipboard TSV/CSV copy/cut/paste,
-/// find &amp; replace bar, layout state persistence, and CSV/TSV/JSON/XLSX export.
+/// virtualized scrolling (vertical &amp; horizontal) for 10,000+ rows, pinned left/right columns, pinned top/bottom rows,
+/// banded column headers, drag-to-reorder columns and group chips, multi-column sorting, header filter popups
+/// (checklist + type-aware condition operators + AND/OR), bottom active filter chips, filter history &amp; builder,
+/// typed filter row, nested grouping with group footers &amp; custom/multiple aggregates, master-detail expandable rows
+/// (custom/tabs/sub-table/async lazy-load), auto row height, text wrap, cell merging, conditional formatting
+/// (rules/data bars/color scales/icon sets), sparklines, richer inline editors, declarative validation &amp; error summary,
+/// multi-range clipboard (TSV/CSV/HTML + tile paste), full Undo/Redo, find &amp; replace (with regex &amp; highlight),
+/// CSV/TSV/JSON/XLSX/HTML/PDF export with scope selector &amp; print preview, remote server-side paging mode,
+/// pluggable Card/Tile/Layout views, and AOT-safe JSON layout state persistence.
 /// </summary>
 public sealed partial class DataGrid : Component
 {
@@ -28,32 +35,109 @@ public sealed partial class DataGrid : Component
     private readonly DataGridEditSession _editSession = new();
     private readonly DataGridFindController _findController = new();
 
+    // Core query/view state
     private readonly State<string> _searchQuery = new(string.Empty);
+    private readonly State<bool> _searchRegex = new(false);
     private readonly State<List<DataGridSort>> _sorts = new(static () => new List<DataGridSort>());
     private readonly State<Dictionary<string, DataGridFilter>> _filters = new(static () => new Dictionary<string, DataGridFilter>(StringComparer.Ordinal));
+    private readonly State<DataGridFilterGroup> _filterGroup = new(static () => new DataGridFilterGroup());
+    private readonly State<List<DataGridFilterPreset>> _filterHistory = new(static () => new List<DataGridFilterPreset>());
     private readonly State<List<string>> _groupBy = new(static () => new List<string>());
     private readonly State<HashSet<string>> _collapsedGroups = new(static () => new HashSet<string>(StringComparer.Ordinal));
+    private readonly State<bool> _showGroupFooters = new(false);
+    private readonly State<bool> _groupPanelOpen = new(false);
+    private readonly State<Dictionary<string, IReadOnlyList<DataGridAggregateDefinition>>> _aggregateOverrides =
+        new(static () => new Dictionary<string, IReadOnlyList<DataGridAggregateDefinition>>(StringComparer.Ordinal));
     private State<HashSet<string>> _hiddenCols = new(static () => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<List<string>> _columnOrder = new(static () => new List<string>());
     private readonly State<Dictionary<string, DataGridPinSide>> _pinOverrides = new(static () => new Dictionary<string, DataGridPinSide>(StringComparer.Ordinal));
     private readonly State<Dictionary<string, double>> _colWidths = new(static () => new Dictionary<string, double>(StringComparer.Ordinal));
+    private readonly State<HashSet<string>> _wrapOverrides = new(static () => new HashSet<string>(StringComparer.Ordinal));
+    private readonly State<bool?> _autoRowHeightOverride = new((bool?)null);
     private State<DataGridDensity> _density = new(DataGridDensity.Standard);
+    private State<DataGridViewMode> _viewMode = new(DataGridViewMode.Table);
+    private State<DataGridFilterRowMode> _filterRowMode = new(DataGridFilterRowMode.Live);
+
+    // Filter popup, condition editor & history UI state
     private readonly State<bool> _filterRowOpen = new(false);
+    private readonly State<Dictionary<string, string>> _pendingFilterRowDrafts = new(static () => new Dictionary<string, string>(StringComparer.Ordinal));
+    private readonly State<string?> _openFilterColKey = new((string?)null);
+    private readonly State<int> _headerFilterTab = new(0);
+    private readonly State<string> _headerFilterValueSearch = new(string.Empty);
+    private readonly State<HashSet<string>> _headerFilterDraftValues = new(static () => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+    private readonly State<DataGridFilterOperator> _headerCondOp1 = new(DataGridFilterOperator.Contains);
+    private readonly State<string> _headerCondVal1 = new(string.Empty);
+    private readonly State<string> _headerCondVal1To = new(string.Empty);
+    private readonly State<DataGridFilterCombinator> _headerCondCombinator = new(DataGridFilterCombinator.And);
+    private readonly State<bool> _headerCondUseSecond = new(false);
+    private readonly State<DataGridFilterOperator> _headerCondOp2 = new(DataGridFilterOperator.Contains);
+    private readonly State<string> _headerCondVal2 = new(string.Empty);
+    private readonly State<string> _headerCondVal2To = new(string.Empty);
+    private readonly State<bool> _conditionEditorOpen = new(false);
+    private readonly State<DataGridFilterGroup> _conditionEditorDraft = new(static () => new DataGridFilterGroup());
+    private readonly State<bool> _historyMenuOpen = new(false);
+
+    // Menus & dialogs
     private readonly State<bool> _columnsMenuOpen = new(false);
+    private readonly State<string> _columnChooserSearch = new(string.Empty);
     private readonly State<bool> _groupMenuOpen = new(false);
     private readonly State<bool> _exportMenuOpen = new(false);
+    private readonly State<DataGridExportScope> _exportScope = new(DataGridExportScope.Filtered);
+    private readonly State<string?> _aggMenuTarget = new((string?)null);
+    private readonly State<bool> _printPreviewOpen = new(false);
+    private readonly State<DataGridPrintOptions> _printOptionsDraft = new(static () => new DataGridPrintOptions());
+    private readonly State<int> _printPreviewPage = new(0);
+
+    // Editing, validation & batch edit
+    private readonly State<bool> _addingRow = new(false);
+    private readonly State<Dictionary<string, string>> _newRowDraft = new(static () => new Dictionary<string, string>(StringComparer.Ordinal));
+    private readonly State<string?> _newRowError = new((string?)null);
+    private readonly State<bool> _batchEditOpen = new(false);
+    private readonly State<string> _batchEditColKey = new(string.Empty);
+    private readonly State<string> _batchEditValue = new(string.Empty);
+    private readonly State<IReadOnlyList<DataGridCellError>> _validationErrors = new(static () => Array.Empty<DataGridCellError>());
+    private readonly State<bool> _validationSummaryVisible = new(false);
+
+    // Master-detail state
+    private readonly State<HashSet<string>> _expandedDetailIds = new(static () => new HashSet<string>(StringComparer.Ordinal));
+    private readonly State<Dictionary<string, string>> _activeDetailTabByRow = new(static () => new Dictionary<string, string>(StringComparer.Ordinal));
+    private readonly Dictionary<string, DetailAsyncState> _detailAsyncStates = new(StringComparer.Ordinal);
+
+    // Conditional formatting toggles
+    private readonly State<Dictionary<string, bool>> _conditionalEnabledOverrides = new(static () => new Dictionary<string, bool>(StringComparer.Ordinal));
+
+    // Find bar state
     private readonly State<bool> _findOpen = new(false);
     private readonly State<string> _findQuery = new(string.Empty);
     private readonly State<string> _replaceDraft = new(string.Empty);
     private readonly State<bool> _findMatchCase = new(false);
     private readonly State<bool> _findMatchWholeCell = new(false);
+    private readonly State<bool> _findRegex = new(false);
+
+    // Virtualization & viewport measurement
     private readonly State<float> _scrollTop = new(0f);
     private readonly State<float> _scrollLeft = new(0f);
+    private readonly State<double> _measuredViewportWidth = new(0.0);
     private readonly State<int> _revision = new(0);
     private readonly State<string?> _statusMessage = new((string?)null);
     private readonly State<HashSet<string>> _flashedKeys = new(static () => new HashSet<string>(StringComparer.Ordinal));
 
+    // Drag-to-reorder headers & group chips
+    private readonly State<string?> _draggingHeaderColKey = new((string?)null);
+    private readonly State<string?> _dropTargetHeaderColKey = new((string?)null);
+    private readonly State<bool> _draggingOverGroupPanel = new(false);
+    private readonly State<string?> _draggingGroupChipKey = new((string?)null);
+
+    // Remote paging state
+    private readonly State<DataGridLoadState> _remoteLoadState = new(DataGridLoadState.Idle);
+    private readonly State<string?> _remoteError = new((string?)null);
+    private readonly State<int> _remotePageIndex = new(0);
+    private readonly State<int> _remoteTotalCount = new(0);
+    private IReadOnlyDictionary<string, decimal?>? _remoteTotals;
+    private IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateResult>>? _remoteAllTotals;
+
     private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _viewportRef = new();
     private readonly Ref<Element> _bodyRef = new();
     private readonly RowFlipAnimator _flipAnimator = new();
     private readonly List<Element> _resizingColElements = new();
@@ -78,11 +162,18 @@ public sealed partial class DataGrid : Component
     private long? _resizePointerId;
     private double _lastClickMs = -1000.0;
     private DataGridCellAddress? _lastClickAddr;
+    private string? _pendingHeaderDragCol;
+    private double _headerDragStartX;
+    private double _headerDragStartY;
+    private long? _headerDragPointerId;
+    private bool _headerDragExceeded;
 
     // Cached view & layout
     private DataGridView _currentView = DataGridView.Empty;
     private DataGridViewportLayout _currentLayout = DataGridViewportLayout.Empty;
+    private (int FirstCenter, int LastCenter, double LeftSpacer, double RightSpacer) _lastCenterWindow = (0, -1, 0.0, 0.0);
     private int _cachedViewKey = int.MinValue;
+    private DataGridConditionalFormatEngine _currentCondEngine = new(null, new DataGridStore(), Array.Empty<int>());
 
     /// <summary>Optional external <see cref="DataGridStore"/> to bind directly.</summary>
     public DataGridStore? Store { get; set; }
@@ -105,16 +196,79 @@ public sealed partial class DataGrid : Component
 
     public bool ShowStatusBar { get; set; } = true;
 
+    /// <summary>When true, always displays the drag-and-drop group panel strip.</summary>
+    public bool ShowGroupPanel { get; set; }
+
+    /// <summary>When true, renders summary footer rows under each expanded group.</summary>
+    public bool ShowGroupFooters { get; set; }
+
+    /// <summary>When true, displays the view-mode switcher (Table/Card/Tile/Layout) in the toolbar.</summary>
+    public bool ShowViewSwitcher { get; set; } = true;
+
     public bool Striped { get; set; }
 
     public float Height { get; set; } = 460f;
 
+    /// <summary>Optional explicit viewport width in pixels for deterministic horizontal column virtualization.</summary>
+    public double ViewportWidth { get; set; }
+
     public DataGridDensity DefaultDensity { get; set; } = DataGridDensity.Standard;
+
+    public DataGridViewMode DefaultViewMode { get; set; } = DataGridViewMode.Table;
+
+    public DataGridFilterRowMode DefaultFilterRowMode { get; set; } = DataGridFilterRowMode.Live;
+
+    public bool AutoRowHeight { get; set; }
+
+    public bool AllowAddRow { get; set; }
+
+    public Func<DataGridStore, DataGridRow>? NewRowFactory { get; set; }
+
+    public bool ShowValidationErrors { get; set; }
 
     public string SearchPlaceholder { get; set; } = "Search...";
 
     public CultureInfo? Culture { get; set; }
 
+    /// <summary>Optional multi-level banded column header groups.</summary>
+    public IReadOnlyList<DataGridColumnGroup>? ColumnGroups { get; set; }
+
+    /// <summary>Optional conditional formatting rules (styles, data bars, color scales, icon sets).</summary>
+    public IReadOnlyList<DataGridConditionalFormatRule>? ConditionalFormatRules { get; set; }
+
+    // Master-detail hooks
+    public Func<DataGridRow, Node>? DetailRowBuilder { get; set; }
+
+    public IReadOnlyList<DataGridDetailTab>? DetailTabs { get; set; }
+
+    public Func<DataGridRow, CancellationToken, Task<Node>>? DetailAsyncLoader { get; set; }
+
+    public float DetailRowHeight { get; set; } = 160f;
+
+    // Remote / local load state hooks
+    public IDataGridRemoteSource? RemoteSource { get; set; }
+
+    public int PageSize { get; set; } = 50;
+
+    public bool IsLoading { get; set; }
+
+    public string? ErrorMessage { get; set; }
+
+    public Action? OnRetry { get; set; }
+
+    // View mode templates
+    public Func<DataGridRow, DataGridView, Node>? CardTemplate { get; set; }
+
+    public Func<DataGridRow, DataGridView, Node>? TileTemplate { get; set; }
+
+    public Func<DataGridRow, DataGridView, Node>? LayoutTemplate { get; set; }
+
+    // Print options
+    public DataGridPrintOptions? PrintOptions { get; set; }
+
+    public Action<DataGridPrintOptions>? OnPrintRequested { get; set; }
+
+    // Events
     public Action<IReadOnlyList<DataGridCellChange>, DataGridChangeReason>? OnCellsChanged { get; set; }
 
     public Action<DataGridSelection>? OnSelectionChanged { get; set; }
@@ -122,6 +276,8 @@ public sealed partial class DataGrid : Component
     public Action<DataGridExportFormat, string>? OnExportText { get; set; }
 
     public Action<byte[]>? OnExportXlsx { get; set; }
+
+    public Action<byte[]>? OnExportPdf { get; set; }
 
     public Action<DataGridRow>? OnRowClick { get; set; }
 
@@ -141,9 +297,79 @@ public sealed partial class DataGrid : Component
     /// <summary>Current find controller.</summary>
     public DataGridFindController FindController => _findController;
 
+    /// <summary>Current materialized view.</summary>
+    public DataGridView CurrentView => _currentView;
+
+    /// <summary>Current viewport layout metrics (for diagnostics and tests).</summary>
+    public DataGridViewportLayout CurrentLayout => _currentLayout;
+
+    /// <summary>Last computed center-column virtualization window.</summary>
+    public (int FirstCenter, int LastCenter, double LeftSpacer, double RightSpacer) LastCenterColumnWindow => _lastCenterWindow;
+
     public bool CanUndo => ActiveStore.CanUndo;
 
     public bool CanRedo => ActiveStore.CanRedo;
+
+    public DataGridViewMode ViewMode => _viewMode.Peek();
+
+    private bool HasAnyActiveFilter =>
+        !string.IsNullOrWhiteSpace(_searchQuery.Peek()) ||
+        _filters.Peek().Count > 0 ||
+        _filterGroup.Peek().IsActive;
+
+    private bool EffectiveAutoRowHeight => _autoRowHeightOverride.Peek() ?? AutoRowHeight;
+
+    private double EffectiveViewportWidth
+    {
+        get
+        {
+            if (ViewportWidth > 0.0 && double.IsFinite(ViewportWidth))
+            {
+                return ViewportWidth;
+            }
+            double measured = _measuredViewportWidth.Peek();
+            return measured > 0.0 && double.IsFinite(measured) ? measured : double.PositiveInfinity;
+        }
+    }
+
+    public void SetViewMode(DataGridViewMode mode)
+    {
+        _viewMode.Value = mode;
+        NotifyLayoutChanged();
+    }
+
+    public void ExpandAllGroups()
+    {
+        _collapsedGroups.Value = new HashSet<string>(StringComparer.Ordinal);
+        _cachedViewKey = int.MinValue;
+    }
+
+    public void CollapseAllGroups()
+    {
+        IReadOnlyList<string> ids = _currentView.GetAllGroupIds();
+        _collapsedGroups.Value = new HashSet<string>(ids, StringComparer.Ordinal);
+        _cachedViewKey = int.MinValue;
+    }
+
+    public void SetConditionalRuleEnabled(string ruleId, bool enabled)
+    {
+        if (ConditionalFormatRules is not null)
+        {
+            for (int i = 0; i < ConditionalFormatRules.Count; i++)
+            {
+                if (string.Equals(ConditionalFormatRules[i].Id, ruleId, StringComparison.Ordinal))
+                {
+                    ConditionalFormatRules[i].Enabled = enabled;
+                }
+            }
+        }
+        var next = new Dictionary<string, bool>(_conditionalEnabledOverrides.Peek(), StringComparer.Ordinal)
+        {
+            [ruleId] = enabled,
+        };
+        _conditionalEnabledOverrides.Value = next;
+        NotifyLayoutChanged();
+    }
 
     public void Undo()
     {
@@ -155,6 +381,7 @@ public sealed partial class DataGrid : Component
                 _selection.SelectRange(cmd.SelectionRange.Value);
             }
             FlashChanges(cmd.CellChanges);
+            RefreshValidationStateIfNeeded(ActiveStore);
             _statusMessage.Value = "Undid: " + cmd.Description;
             BumpRevision();
         }
@@ -170,6 +397,7 @@ public sealed partial class DataGrid : Component
                 _selection.SelectRange(cmd.SelectionRange.Value);
             }
             FlashChanges(cmd.CellChanges);
+            RefreshValidationStateIfNeeded(ActiveStore);
             _statusMessage.Value = "Redid: " + cmd.Description;
             BumpRevision();
         }
@@ -187,7 +415,7 @@ public sealed partial class DataGrid : Component
         _findOpen.Value = false;
     }
 
-    /// <summary>Captures the current column order, widths, visibility, pinning, sorts, filters, grouping, and density.</summary>
+    /// <summary>Captures the complete grid layout and query state into an AOT-serializable <see cref="DataGridLayoutState"/>.</summary>
     public DataGridLayoutState GetLayoutState()
     {
         DataGridStore store = ActiveStore;
@@ -205,16 +433,56 @@ public sealed partial class DataGrid : Component
         var filterStates = new Dictionary<string, DataGridFilterState>(StringComparer.Ordinal);
         foreach (var kv in _filters.Peek())
         {
+            List<DataGridFilterRuleState>? ruleStates = null;
+            if (kv.Value.Rules is { Count: > 0 } rules)
+            {
+                ruleStates = new List<DataGridFilterRuleState>(rules.Count);
+                for (int i = 0; i < rules.Count; i++)
+                {
+                    ruleStates.Add(new DataGridFilterRuleState
+                    {
+                        ColumnKey = rules[i].ColumnKey,
+                        Operator = rules[i].Operator,
+                        Value = rules[i].Value,
+                        ValueTo = rules[i].ValueTo,
+                        Enabled = rules[i].Enabled,
+                    });
+                }
+            }
             filterStates[kv.Key] = new DataGridFilterState
             {
                 Expression = kv.Value.Expression,
                 Values = kv.Value.Values is { Count: > 0 } vals ? new List<string>(vals) : null,
+                Combinator = kv.Value.Combinator,
+                Rules = ruleStates,
             };
         }
 
+        var aggStates = new Dictionary<string, List<DataGridAggregateState>>(StringComparer.Ordinal);
+        foreach (var kv in _aggregateOverrides.Peek())
+        {
+            var list = new List<DataGridAggregateState>(kv.Value.Count);
+            for (int i = 0; i < kv.Value.Count; i++)
+            {
+                list.Add(new DataGridAggregateState { Kind = kv.Value[i].Kind, Label = kv.Value[i].Label });
+            }
+            aggStates[kv.Key] = list;
+        }
+
+        var condMap = new Dictionary<string, bool>(_conditionalEnabledOverrides.Peek(), StringComparer.Ordinal);
+        if (ConditionalFormatRules is not null)
+        {
+            for (int i = 0; i < ConditionalFormatRules.Count; i++)
+            {
+                condMap.TryAdd(ConditionalFormatRules[i].Id, ConditionalFormatRules[i].Enabled);
+            }
+        }
+
+        DataGridFilterGroup grp = _filterGroup.Peek();
+
         return new DataGridLayoutState
         {
-            Version = 1,
+            Version = 2,
             ColumnOrder = _columnOrder.Peek().Count > 0 ? new List<string>(_columnOrder.Peek()) : store.Columns.Select(static c => c.Key).ToList(),
             ColumnWidths = new Dictionary<string, double>(_colWidths.Peek(), StringComparer.Ordinal),
             HiddenColumns = _hiddenCols.Peek().ToList(),
@@ -222,7 +490,15 @@ public sealed partial class DataGrid : Component
             RightPinnedColumns = rightPins,
             SortDescriptions = new List<DataGridSort>(_sorts.Peek()),
             Filters = filterStates,
+            FilterGroup = grp.IsActive ? DataGridFilterGroupState.FromGroup(grp) : null,
+            FilterRowMode = _filterRowMode.Peek(),
             GroupBy = new List<string>(_groupBy.Peek()),
+            ShowGroupFooters = _showGroupFooters.Peek() || ShowGroupFooters,
+            AggregateOverrides = aggStates.Count > 0 ? aggStates : null,
+            ConditionalRuleEnabled = condMap.Count > 0 ? condMap : null,
+            WrapTextColumns = _wrapOverrides.Peek().Count > 0 ? _wrapOverrides.Peek().ToList() : null,
+            AutoRowHeight = EffectiveAutoRowHeight,
+            ViewMode = _viewMode.Peek(),
             Density = _density.Peek(),
         };
     }
@@ -256,7 +532,6 @@ public sealed partial class DataGrid : Component
         }
         if (state.LeftPinnedColumns is not null || state.RightPinnedColumns is not null)
         {
-            // Explicitly unpin columns not listed in either side
             foreach (DataGridColumn col in ActiveStore.Columns)
             {
                 pins.TryAdd(col.Key, DataGridPinSide.None);
@@ -271,11 +546,72 @@ public sealed partial class DataGrid : Component
         {
             foreach (var kv in state.Filters)
             {
-                nextFilters[kv.Key] = new DataGridFilter(kv.Value.Expression, kv.Value.Values);
+                List<DataGridFilterRule>? rules = null;
+                if (kv.Value.Rules is { Count: > 0 } ruleStates)
+                {
+                    rules = new List<DataGridFilterRule>(ruleStates.Count);
+                    for (int i = 0; i < ruleStates.Count; i++)
+                    {
+                        DataGridFilterRuleState rs = ruleStates[i];
+                        rules.Add(new DataGridFilterRule
+                        {
+                            ColumnKey = rs.ColumnKey,
+                            Operator = rs.Operator,
+                            Value = rs.Value,
+                            ValueTo = rs.ValueTo,
+                            Enabled = rs.Enabled,
+                        });
+                    }
+                }
+                nextFilters[kv.Key] = new DataGridFilter(kv.Value.Expression, kv.Value.Values)
+                {
+                    Combinator = kv.Value.Combinator,
+                    Rules = rules,
+                };
             }
         }
         _filters.Value = nextFilters;
+        _filterGroup.Value = state.FilterGroup is not null ? state.FilterGroup.ToGroup() : new DataGridFilterGroup();
+        _filterRowMode.Value = state.FilterRowMode;
         _groupBy.Value = new List<string>(state.GroupBy ?? []);
+        _showGroupFooters.Value = state.ShowGroupFooters;
+
+        if (state.AggregateOverrides is not null)
+        {
+            var nextAggs = new Dictionary<string, IReadOnlyList<DataGridAggregateDefinition>>(StringComparer.Ordinal);
+            foreach (var kv in state.AggregateOverrides)
+            {
+                var defs = new List<DataGridAggregateDefinition>(kv.Value.Count);
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    defs.Add(new DataGridAggregateDefinition(kv.Value[i].Kind, kv.Value[i].Label));
+                }
+                nextAggs[kv.Key] = defs;
+            }
+            _aggregateOverrides.Value = nextAggs;
+        }
+
+        if (state.ConditionalRuleEnabled is not null)
+        {
+            _conditionalEnabledOverrides.Value = new Dictionary<string, bool>(state.ConditionalRuleEnabled, StringComparer.Ordinal);
+            if (ConditionalFormatRules is not null)
+            {
+                for (int i = 0; i < ConditionalFormatRules.Count; i++)
+                {
+                    if (state.ConditionalRuleEnabled.TryGetValue(ConditionalFormatRules[i].Id, out bool en))
+                    {
+                        ConditionalFormatRules[i].Enabled = en;
+                    }
+                }
+            }
+        }
+
+        if (state.WrapTextColumns is not null)
+        {
+            _wrapOverrides.Value = new HashSet<string>(state.WrapTextColumns, StringComparer.Ordinal);
+        }
+        _autoRowHeightOverride.Value = state.AutoRowHeight;
+        _viewMode.Value = state.ViewMode;
         _density.Value = state.Density;
         _cachedViewKey = int.MinValue;
         BumpRevision();
@@ -293,9 +629,30 @@ public sealed partial class DataGrid : Component
     public byte[] ExportXlsx(DataGridExportScope scope = DataGridExportScope.Filtered)
         => DataGridExporter.ExportToXlsx(ActiveStore, _currentView, scope, _selection);
 
+    public string ExportHtml(DataGridExportScope scope = DataGridExportScope.Filtered, DataGridPrintOptions? printOptions = null)
+        => DataGridExporter.ExportToHtml(ActiveStore, _currentView, scope, _selection, printOptions, EffectiveCulture);
+
+    public byte[] ExportPdf(DataGridExportScope scope = DataGridExportScope.Filtered, DataGridPrintOptions? printOptions = null)
+        => DataGridExporter.ExportToPdf(ActiveStore, _currentView, scope, _selection, printOptions, EffectiveCulture);
+
+    protected override void OnMount()
+    {
+        if (ViewportWidth <= 0.0)
+        {
+            TryScheduleViewportMeasure();
+        }
+        if (RemoteSource is not null && !ReferenceEquals(_lastRemoteSource, RemoteSource))
+        {
+            _lastRemoteSource = RemoteSource;
+            _ = LoadRemotePageAsync(0);
+        }
+    }
+
     protected override void OnUnmount()
     {
         ClearColumnResizeOverrides();
+        CancelAllDetailLoads();
+        CancelRemoteLoad();
         _flashTimer?.Dispose();
         _flashTimer = null;
         if (_boundStore is not null)
@@ -305,6 +662,31 @@ public sealed partial class DataGrid : Component
             _boundStore = null;
         }
         _flipAnimator.Dispose();
+    }
+
+    private void TryScheduleViewportMeasure()
+    {
+        if (Root?.Clock is { } clock)
+        {
+            clock.Schedule(TimeSpan.Zero, () =>
+            {
+                if (!IsMounted) return;
+                SyncMeasuredViewportWidth();
+            });
+        }
+    }
+
+    private void SyncMeasuredViewportWidth()
+    {
+        if (ViewportWidth > 0.0) return;
+        Element? el = _viewportRef.Current ?? _rootRef.Current;
+        if (el is null) return;
+        Rect r = el.BoundingRect;
+        if (!r.IsFinite || r.Width <= 0f) r = el.GetBoundingClientRect();
+        if (r.IsFinite && r.Width > 0f && Math.Abs(r.Width - _measuredViewportWidth.Peek()) >= 2.0)
+        {
+            _measuredViewportWidth.Value = r.Width;
+        }
     }
 
     private CultureInfo EffectiveCulture => Culture ?? CultureInfo.InvariantCulture;
@@ -361,6 +743,38 @@ public sealed partial class DataGrid : Component
     private double GetColumnWidth(DataGridColumn col, Dictionary<string, double> widthOverrides)
         => widthOverrides.TryGetValue(col.Key, out double w) ? col.ClampWidth(w) : col.ClampWidth(col.Width);
 
+    private bool IsColumnWrapped(DataGridColumn col, HashSet<string> wrapOverrides)
+        => col.WrapText || wrapOverrides.Contains(col.Key);
+
+    private double EstimateRowHeight(DataGridStore store, DataGridRow row, IReadOnlyList<DataGridColumn> cols, Dictionary<string, double> colWidths, HashSet<string> wrapOverrides, double baseHeight)
+    {
+        if (!EffectiveAutoRowHeight) return baseHeight;
+        int maxLines = 1;
+        for (int c = 0; c < cols.Count; c++)
+        {
+            DataGridColumn col = cols[c];
+            if (!IsColumnWrapped(col, wrapOverrides) && col.ColumnType != DataGridColumnType.MultilineText) continue;
+            string text = store.GetFormattedValue(row.Id, col.Key, EffectiveCulture);
+            if (string.IsNullOrEmpty(text)) continue;
+
+            double colW = Math.Max(40.0, GetColumnWidth(col, colWidths) - 24.0);
+            int charsPerLine = Math.Max(8, (int)Math.Floor(colW / 6.8));
+            int lines = 0;
+            int start = 0;
+            while (start <= text.Length)
+            {
+                int nl = text.IndexOf('\n', start);
+                int segLen = (nl < 0 ? text.Length : nl) - start;
+                lines += Math.Max(1, (int)Math.Ceiling(Math.Max(1, segLen) / (double)charsPerLine));
+                if (nl < 0) break;
+                start = nl + 1;
+            }
+            if (col.MaxLines.HasValue) lines = Math.Min(lines, Math.Max(1, col.MaxLines.Value));
+            if (lines > maxLines) maxLines = lines;
+        }
+        return maxLines <= 1 ? baseHeight : Math.Max(baseHeight, 14.0 + maxLines * 17.0);
+    }
+
     protected override Node Build()
     {
         _buildCount++;
@@ -371,6 +785,8 @@ public sealed partial class DataGrid : Component
         {
             _initialized = true;
             _density = new(DefaultDensity);
+            _viewMode = new(DefaultViewMode);
+            _filterRowMode = new(DefaultFilterRowMode);
             var initialHidden = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < store.ColumnCount; i++)
             {
@@ -383,44 +799,79 @@ public sealed partial class DataGrid : Component
             }
         }
 
-        // Subscribe to reactive states
+        // Subscribe to reactive states (NO state writes inside Build!)
         string searchQuery = _searchQuery.Value;
+        bool searchRegex = _searchRegex.Value;
         List<DataGridSort> sorts = _sorts.Value;
         Dictionary<string, DataGridFilter> filters = _filters.Value;
+        DataGridFilterGroup filterGroup = _filterGroup.Value;
         List<string> groupBy = _groupBy.Value;
         HashSet<string> collapsedGroups = _collapsedGroups.Value;
+        bool showGroupFooters = _showGroupFooters.Value || ShowGroupFooters;
+        bool groupPanelOpen = _groupPanelOpen.Value || ShowGroupPanel;
+        var aggOverrides = _aggregateOverrides.Value;
         HashSet<string> hiddenCols = _hiddenCols.Value;
         List<string> colOrder = _columnOrder.Value;
         Dictionary<string, DataGridPinSide> pinOverrides = _pinOverrides.Value;
         Dictionary<string, double> colWidths = _colWidths.Value;
+        HashSet<string> wrapOverrides = _wrapOverrides.Value;
+        _ = _autoRowHeightOverride.Value;
         DataGridDensity density = _density.Value;
+        DataGridViewMode viewMode = _viewMode.Value;
+        DataGridFilterRowMode filterRowMode = _filterRowMode.Value;
         bool filterRowOpen = _filterRowOpen.Value;
         bool colsMenuOpen = _columnsMenuOpen.Value;
         bool groupMenuOpen = _groupMenuOpen.Value;
         bool exportMenuOpen = _exportMenuOpen.Value;
+        bool historyMenuOpen = _historyMenuOpen.Value;
+        bool condEditorOpen = _conditionEditorOpen.Value;
         bool findOpen = _findOpen.Value;
         string findQuery = _findQuery.Value;
         string replaceDraft = _replaceDraft.Value;
         bool findMatchCase = _findMatchCase.Value;
         bool findMatchWhole = _findMatchWholeCell.Value;
+        bool findRegex = _findRegex.Value;
+        bool addingRow = _addingRow.Value;
+        bool batchEditOpen = _batchEditOpen.Value;
+        bool printPreviewOpen = _printPreviewOpen.Value;
+        var expandedDetails = _expandedDetailIds.Value;
+        _ = _activeDetailTabByRow.Value;
+        var condEnabledOverrides = _conditionalEnabledOverrides.Value;
+        IReadOnlyList<DataGridCellError> validationErrors = _validationErrors.Value;
+        bool showValSummary = _validationSummaryVisible.Value || ShowValidationErrors;
         float scrollTop = _scrollTop.Value;
         float scrollLeft = _scrollLeft.Value;
+        double measuredVpW = _measuredViewportWidth.Value;
         _ = _revision.Value;
         string? statusMsg = _statusMessage.Value;
         HashSet<string> flashedKeys = _flashedKeys.Value;
+        DataGridLoadState remoteState = _remoteLoadState.Value;
+        string? remoteErr = _remoteError.Value;
+        _ = _draggingHeaderColKey.Value;
+        _ = _dropTargetHeaderColKey.Value;
+        _ = _draggingOverGroupPanel.Value;
+        _ = _openFilterColKey.Value;
+        _ = _aggMenuTarget.Value;
 
         // Build or reuse memoized DataGridView
         int viewKey = HashCode.Combine(
             store.Version,
             searchQuery,
+            searchRegex,
             sorts.Count,
             filters.Count,
-            groupBy.Count,
+            filterGroup.ActiveRuleCount,
+            filterGroup.Combinator,
+            groupBy.Count);
+        viewKey = HashCode.Combine(
+            viewKey,
             collapsedGroups.Count,
             hiddenCols.Count,
-            pinOverrides.Count);
-
-        viewKey = HashCode.Combine(viewKey, colOrder.Count, EffectiveCulture.Name);
+            pinOverrides.Count,
+            colOrder.Count,
+            showGroupFooters,
+            aggOverrides.Count,
+            EffectiveCulture.Name);
 
         if (_cachedViewKey != viewKey || _currentView.StoreVersion != store.Version)
         {
@@ -428,9 +879,13 @@ public sealed partial class DataGrid : Component
             {
                 Sorts = sorts,
                 Filters = filters,
+                FilterGroup = filterGroup.IsActive ? filterGroup : null,
                 SearchQuery = searchQuery,
+                SearchRegex = searchRegex,
                 GroupBy = groupBy,
                 CollapsedGroups = collapsedGroups,
+                ShowGroupFooters = showGroupFooters,
+                AggregateOverrides = aggOverrides.Count > 0 ? aggOverrides : null,
                 HiddenColumns = hiddenCols,
                 ColumnOrder = colOrder.Count > 0 ? colOrder : null,
                 PinOverrides = pinOverrides.Count > 0 ? pinOverrides : null,
@@ -443,6 +898,26 @@ public sealed partial class DataGrid : Component
 
         DataGridView view = _currentView;
 
+        // Sync conditional formatting engine
+        if (ConditionalFormatRules is { Count: > 0 } condRules)
+        {
+            var effectiveRules = new List<DataGridConditionalFormatRule>(condRules.Count);
+            for (int i = 0; i < condRules.Count; i++)
+            {
+                DataGridConditionalFormatRule r = condRules[i];
+                if (condEnabledOverrides.TryGetValue(r.Id, out bool ov))
+                {
+                    r.Enabled = ov;
+                }
+                if (r.Enabled) effectiveRules.Add(r);
+            }
+            _currentCondEngine = new DataGridConditionalFormatEngine(effectiveRules, store, view.FilteredSourceIndices, EffectiveCulture);
+        }
+        else
+        {
+            _currentCondEngine = new DataGridConditionalFormatEngine(null, store, Array.Empty<int>(), EffectiveCulture);
+        }
+
         // Sync find matches when find bar is open
         if (findOpen)
         {
@@ -450,39 +925,103 @@ public sealed partial class DataGrid : Component
             _findController.Query = findQuery;
             _findController.MatchCase = findMatchCase;
             _findController.MatchWholeCell = findMatchWhole;
+            _findController.UseRegex = findRegex;
             _findController.Search(store, view, EffectiveCulture);
         }
 
-        double rowHeight = DataGridViewportLayout.RowHeightFor(density);
+        double baseRowHeight = DataGridViewportLayout.RowHeightFor(density);
         double viewHeight = Math.Max(180.0, Height);
+        double vpWidth = ViewportWidth > 0.0 && double.IsFinite(ViewportWidth)
+            ? ViewportWidth
+            : (measuredVpW > 0.0 && double.IsFinite(measuredVpW) ? measuredVpW : double.PositiveInfinity);
+
         var widthsArr = new double[view.VisibleColumns.Count];
         for (int c = 0; c < view.VisibleColumns.Count; c++)
         {
             widthsArr[c] = GetColumnWidth(view.VisibleColumns[c], colWidths);
         }
 
-        _currentLayout = DataGridViewportLayout.Compute(
-            totalRowCount: view.BodyLines.Count,
-            rowHeight: rowHeight,
-            scrollTop: scrollTop,
-            viewportHeight: viewHeight,
-            columnWidths: widthsArr,
-            scrollLeft: scrollLeft,
-            viewportWidth: double.PositiveInfinity,
-            overscanRows: 6);
+        bool needVariableHeights = EffectiveAutoRowHeight || (HasMasterDetail && expandedDetails.Count > 0);
+        if (needVariableHeights && view.BodyLines.Count > 0)
+        {
+            var lineHeights = new double[view.BodyLines.Count];
+            for (int i = 0; i < view.BodyLines.Count; i++)
+            {
+                DataGridViewLine line = view.BodyLines[i];
+                if (line.IsGroupHeader || line.IsGroupFooter || line.Row is null)
+                {
+                    lineHeights[i] = baseRowHeight;
+                }
+                else
+                {
+                    double rh = EstimateRowHeight(store, line.Row, view.VisibleColumns, colWidths, wrapOverrides, baseRowHeight);
+                    if (HasMasterDetail && expandedDetails.Contains(line.Row.Id))
+                    {
+                        rh += Math.Max(60.0, DetailRowHeight);
+                    }
+                    lineHeights[i] = rh;
+                }
+            }
+            _currentLayout = DataGridViewportLayout.ComputeVariable(
+                lineHeights,
+                baseRowHeight,
+                scrollTop,
+                viewHeight,
+                widthsArr,
+                scrollLeft,
+                vpWidth,
+                overscanRows: 6,
+                overscanColumns: 2);
+        }
+        else
+        {
+            _currentLayout = DataGridViewportLayout.Compute(
+                totalRowCount: view.BodyLines.Count,
+                rowHeight: baseRowHeight,
+                scrollTop: scrollTop,
+                viewportHeight: viewHeight,
+                columnWidths: widthsArr,
+                scrollLeft: scrollLeft,
+                viewportWidth: vpWidth,
+                overscanRows: 6,
+                overscanColumns: 2);
+        }
+
+        // Build lookup map of validation errors for cell badges
+        Dictionary<string, string>? errorByCell = null;
+        if (validationErrors.Count > 0)
+        {
+            errorByCell = new Dictionary<string, string>(validationErrors.Count, StringComparer.Ordinal);
+            for (int i = 0; i < validationErrors.Count; i++)
+            {
+                errorByCell.TryAdd(validationErrors[i].RowId + ":" + validationErrors[i].ColumnKey, validationErrors[i].Message);
+            }
+        }
 
         var rootChildren = new NodeList();
 
         if (ShowToolbar)
         {
             rootChildren.Add(BuildToolbar(
-                store, view, searchQuery, filters, groupBy, hiddenCols, pinOverrides,
-                density, filterRowOpen, colsMenuOpen, groupMenuOpen, exportMenuOpen, findOpen));
+                store, view, searchQuery, filters, filterGroup, groupBy, hiddenCols, pinOverrides,
+                density, viewMode, filterRowOpen, colsMenuOpen, groupMenuOpen, exportMenuOpen,
+                historyMenuOpen, findOpen, showGroupFooters));
+        }
+
+        // Drag-and-drop Group Panel (visible when requested, grouped, or actively dragging a column header)
+        if (groupPanelOpen || groupBy.Count > 0 || _draggingHeaderColKey.Value is not null)
+        {
+            rootChildren.Add(BuildGroupPanel(store, groupBy, view.IsGrouped, showGroupFooters));
         }
 
         if (findOpen)
         {
-            rootChildren.Add(BuildFindBar(store, view, findQuery, replaceDraft, findMatchCase, findMatchWhole));
+            rootChildren.Add(BuildFindBar(store, view, findQuery, replaceDraft, findMatchCase, findMatchWhole, findRegex));
+        }
+
+        if (addingRow)
+        {
+            rootChildren.Add(BuildInlineNewRowStrip(store, view));
         }
 
         if (ShowCheckboxes && _selection.SelectedRowIds.Count > 0)
@@ -490,13 +1029,66 @@ public sealed partial class DataGrid : Component
             rootChildren.Add(BuildSelectionActionBar(store, view));
         }
 
-        rootChildren.Add(BuildViewport(
-            store, view, _currentLayout, sorts, filters, filterRowOpen, colWidths,
-            pinOverrides, collapsedGroups, flashedKeys, viewHeight));
+        // Main viewport (unified Loading / Error+Retry / Empty states for both local and remote modes)
+        bool loading = IsLoading || (RemoteSource is not null && remoteState == DataGridLoadState.Loading);
+        string? loadError = !string.IsNullOrEmpty(ErrorMessage)
+            ? ErrorMessage
+            : (RemoteSource is not null && remoteState == DataGridLoadState.Error ? remoteErr : null);
+
+        if (loading)
+        {
+            rootChildren.Add(BuildLoadingOverlay());
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            rootChildren.Add(BuildErrorStateOverlay(loadError, () =>
+            {
+                if (RemoteSource is not null) _ = ReloadRemoteAsync();
+                else OnRetry?.Invoke();
+            }));
+        }
+        else if (viewMode == DataGridViewMode.Table)
+        {
+            rootChildren.Add(BuildViewport(
+                store, view, _currentLayout, sorts, filters, filterRowOpen, filterRowMode, colWidths,
+                wrapOverrides, pinOverrides, collapsedGroups, flashedKeys, expandedDetails,
+                errorByCell, _currentCondEngine, searchQuery, findOpen ? findQuery : null, viewHeight, vpWidth));
+        }
+        else
+        {
+            rootChildren.Add(BuildAlternateViewViewport(
+                store, view, viewMode, _currentCondEngine, searchQuery, findOpen ? findQuery : null, viewHeight));
+        }
+
+        // Bottom active filter chips panel (auto-hides when no filter is active)
+        if (BuildActiveFilterPanel(store, filters, filterGroup, searchQuery) is { } activeFilterPanel)
+        {
+            rootChildren.Add(activeFilterPanel);
+        }
+
+        // Validation error summary panel
+        if (showValSummary && BuildValidationErrorSummaryPanel(store, view, validationErrors) is { } valSummary)
+        {
+            rootChildren.Add(valSummary);
+        }
 
         if (ShowStatusBar)
         {
             rootChildren.Add(BuildStatusBar(store, view, statusMsg));
+        }
+
+        // Modal overlays
+        if (condEditorOpen)
+        {
+            rootChildren.Add(BuildConditionEditorDialog(store));
+        }
+        if (batchEditOpen)
+        {
+            rootChildren.Add(BuildBatchEditDialog(store));
+        }
+        if (printPreviewOpen)
+        {
+            rootChildren.Add(BuildPrintPreviewOverlay(store, view));
         }
 
         var root = new Div
@@ -556,12 +1148,17 @@ public sealed partial class DataGrid : Component
             });
         }
 
+        if (RemoteSource is not null)
+        {
+            leftItems.Add(BuildRemotePaginationControls());
+        }
+
         var rightItems = new NodeList();
         if (!string.IsNullOrEmpty(statusMsg))
         {
             rightItems.Add(new UIText(statusMsg)
             {
-                Class = "text-xs text-secondary truncate max-w-[320px]",
+                Class = "text-xs text-secondary truncate max-w-[300px]",
             });
         }
         if (store.UndoCount > 0)
@@ -577,10 +1174,10 @@ public sealed partial class DataGrid : Component
 
         var bar = new Div
         {
-            Class = "flex h-8 items-center justify-between gap-2 border-t border-border-subtle bg-surface-muted/35 px-3",
+            Class = "flex flex-wrap min-h-8 items-center justify-between gap-2 border-t border-border-subtle bg-surface-muted/35 px-3 py-1",
             Children =
             [
-                new Div { Class = "flex items-center gap-1 min-w-0", Children = leftItems },
+                new Div { Class = "flex flex-wrap items-center gap-1 min-w-0", Children = leftItems },
                 new Div { Class = "flex items-center gap-2 shrink-0", Children = rightItems },
             ],
         };

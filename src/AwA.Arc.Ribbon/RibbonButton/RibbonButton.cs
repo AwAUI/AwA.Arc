@@ -58,6 +58,9 @@ public partial class RibbonButton : Component
     /// <summary>Shows the <see cref="KeyTip"/> overlay badge when <c>true</c>.</summary>
     public bool ShowKeyTip { get; set; }
 
+    /// <summary>Active KeyTip prefix used to highlight matching badges.</summary>
+    public string? KeyTipPrefix { get; set; }
+
     /// <summary>Indicates whether this command is currently pinned to the Quick Access Toolbar.</summary>
     public bool IsPinnedToQuickAccess { get; set; }
 
@@ -182,9 +185,9 @@ public partial class RibbonButton : Component
                 ArcRibbonParts.Cn("size-3 shrink-0 text-muted arc-ribbon-chevron", isOpen ? "rotate-180 text-foreground" : null)));
         }
 
-        if (ShowKeyTip && !string.IsNullOrEmpty(KeyTip))
+        if (ShowKeyTip && ArcRibbonParts.ShouldShowKeyTip(KeyTip, KeyTipPrefix))
         {
-            content.Add(ArcRibbonParts.BuildKeyTipBadge(KeyTip));
+            content.Add(ArcRibbonParts.BuildKeyTipBadge(KeyTip!, KeyTipPrefix));
         }
 
         string sizeClass = displaySize switch

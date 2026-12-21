@@ -84,6 +84,7 @@ internal static class TreeTableHeader
     public static Div Build(
         IReadOnlyList<TreeTableColumn> columns,
         bool selectable,
+        bool readOnly,
         TreeTableCheckState selectAllState,
         bool anyExpandable,
         bool everyOpen,
@@ -103,13 +104,17 @@ internal static class TreeTableHeader
             bool isMixed = selectAllState == TreeTableCheckState.Indeterminate;
             var selectAllBtn = new UIButton
             {
+                Disabled = readOnly,
                 Class = ArcParts.Cn(
-                    "inline-flex size-4 items-center justify-center rounded border cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "inline-flex size-4 items-center justify-center rounded border outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    readOnly ? "cursor-default opacity-60" : "cursor-pointer",
                     motionLevel == ArcMotionLevel.Off ? null : "transition-colors",
                     isChecked || isMixed
                         ? "border-accent bg-accent text-accent-foreground"
-                        : "border-border-strong bg-surface hover:border-foreground"),
-                OnClick = _ => onToggleSelectAll(),
+                        : readOnly
+                            ? "border-border-strong bg-surface"
+                            : "border-border-strong bg-surface hover:border-foreground"),
+                OnClick = readOnly ? null : _ => onToggleSelectAll(),
                 Children = isChecked
                     ? [ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none")]
                     : isMixed
@@ -121,6 +126,11 @@ internal static class TreeTableHeader
             selectAllBtn.Attributes["aria-checked"] = isChecked ? "true" : isMixed ? "mixed" : "false";
             selectAllBtn.Attributes["aria-label"] = isChecked ? "Deselect all rows" : "Select all rows";
             selectAllBtn.Attributes["data-slot"] = "arc-tree-table-select-all";
+            if (readOnly)
+            {
+                selectAllBtn.Attributes["aria-disabled"] = "true";
+                selectAllBtn.Attributes["data-readonly"] = "true";
+            }
             if (isMixed)
             {
                 selectAllBtn.Attributes["data-indeterminate"] = "true";

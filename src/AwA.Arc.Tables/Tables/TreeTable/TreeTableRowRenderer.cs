@@ -19,7 +19,10 @@ internal static class TreeTableRowRenderer
         TreeTableLine line,
         IReadOnlyList<TreeTableColumn> columns,
         bool selectable,
+        bool readOnly,
         TreeTableCheckState checkState,
+        TreeNodeLoadState loadState,
+        Func<string, string, string?>? aggregateLookup,
         bool isFocused,
         bool isHovered,
         bool striped,
@@ -43,6 +46,7 @@ internal static class TreeTableRowRenderer
         bool isMixed = checkState == TreeTableCheckState.Indeterminate;
         bool isOddStripe = striped && (line.VisibleIndex & 1) == 1;
         int rowIndex = line.VisibleIndex;
+        bool checkDisabled = row.Disabled || readOnly;
 
         var rowCells = new NodeList(columns.Count + (selectable ? 1 : 0));
 
@@ -51,18 +55,23 @@ internal static class TreeTableRowRenderer
             string rowId = row.Id;
             var cb = new UIButton
             {
-                Disabled = row.Disabled,
+                Disabled = checkDisabled,
                 Class = ArcParts.Cn(
-                    "inline-flex size-4 items-center justify-center rounded border cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-40",
+                    "inline-flex size-4 items-center justify-center rounded border outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    readOnly && !row.Disabled ? "cursor-default opacity-60" : "cursor-pointer disabled:opacity-40",
                     motionLevel == ArcMotionLevel.Off ? null : "transition-colors",
                     isSelected || isMixed
                         ? "border-accent bg-accent text-accent-foreground"
-                        : "border-border-strong bg-surface hover:border-foreground"),
-                OnClick = e =>
-                {
-                    e.StopPropagation();
-                    onToggleSelection(rowId);
-                },
+                        : readOnly
+                            ? "border-border-strong bg-surface"
+                            : "border-border-strong bg-surface hover:border-foreground"),
+                OnClick = checkDisabled
+                    ? null
+                    : e =>
+                    {
+                        e.StopPropagation();
+                        onToggleSelection(rowId);
+                    },
                 Children = isSelected
                     ? [ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none")]
                     : isMixed
@@ -75,6 +84,11 @@ internal static class TreeTableRowRenderer
             cb.Attributes["aria-checked"] = isSelected ? "true" : isMixed ? "mixed" : "false";
             cb.Attributes["aria-label"] = "Select " + row.Id;
             cb.Attributes["data-slot"] = "arc-tree-table-checkbox";
+            if (readOnly)
+            {
+                cb.Attributes["aria-disabled"] = "true";
+                cb.Attributes["data-readonly"] = "true";
+            }
             if (isMixed)
             {
                 cb.Attributes["data-indeterminate"] = "true";
@@ -91,8 +105,19 @@ internal static class TreeTableRowRenderer
         for (int c = 0; c < columns.Count; c++)
         {
             var col = columns[c];
-            row.Cells.TryGetValue(col.Key, out string? cellText);
-            cellText ??= "";
+            string? aggregated = aggregateLookup?.Invoke(row.Id, col.Key);
+            bool isAggregated = aggregated is not null;
+            string cellText;
+            if (isAggregated)
+            {
+                cellText = aggregated!;
+            }
+            else
+            {
+                row.Cells.TryGetValue(col.Key, out string? rawText);
+                cellText = rawText ?? "";
+            }
+
             string alignClass = col.AlignRight ? "justify-end text-right tabular-nums" : "justify-start text-left";
             string flexClass = string.IsNullOrWhiteSpace(col.Width)
                 ? (c == 0 ? "flex-[1.6] min-w-[160px]" : "flex-1 min-w-[96px]")
@@ -130,17 +155,32 @@ internal static class TreeTableRowRenderer
 
                 if (hasChildren)
                 {
-                    string rowId = row.Id;
-                    bool nextExpanded = !isExpanded;
-                    treeCellChildren.Add(TreeTableGlyphButton.BuildChevron(
-                        isExpanded,
-                        palette,
-                        motionLevel,
-                        e =>
+                    if (loadState == TreeNodeLoadState.Loading)
+                    {
+                        var spinner = new Div
                         {
-                            e.StopPropagation();
-                            onSetExpanded(rowId, nextExpanded);
-                        }));
+                            Class = "inline-flex items-center justify-center shrink-0 text-muted",
+                            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0}px; height: {0:0}px;", palette.ChevronExtent),
+                            Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 animate-spin pointer-events-none")],
+                        };
+                        spinner.Attributes["data-slot"] = "arc-tree-table-spinner";
+                        spinner.Attributes["aria-hidden"] = "true";
+                        treeCellChildren.Add(spinner);
+                    }
+                    else
+                    {
+                        string rowId = row.Id;
+                        bool nextExpanded = !isExpanded;
+                        treeCellChildren.Add(TreeTableGlyphButton.BuildChevron(
+                            isExpanded,
+                            palette,
+                            motionLevel,
+                            e =>
+                            {
+                                e.StopPropagation();
+                                onSetExpanded(rowId, nextExpanded);
+                            }));
+                    }
                 }
                 else
                 {
@@ -185,13 +225,21 @@ internal static class TreeTableRowRenderer
                     Children = treeCellChildren,
                 };
                 treeCell.Attributes["role"] = "gridcell";
+                if (isAggregated)
+                {
+                    treeCell.Attributes["data-aggregated"] = "true";
+                }
                 rowCells.Add(treeCell);
             }
             else
             {
                 var valueCell = new Div
                 {
-                    Class = ArcParts.Cn("flex items-center text-sm text-secondary min-w-0", alignClass, flexClass),
+                    Class = ArcParts.Cn(
+                        "flex items-center text-sm min-w-0",
+                        isAggregated ? "font-medium text-foreground" : "text-secondary",
+                        alignClass,
+                        flexClass),
                     Style = string.Format(
                         CultureInfo.InvariantCulture,
                         "padding-left: {0:0}px; padding-right: {0:0}px;{1}",
@@ -200,6 +248,13 @@ internal static class TreeTableRowRenderer
                     Children = [new UIText(cellText) { Class = "truncate" }],
                 };
                 valueCell.Attributes["role"] = "gridcell";
+                if (isAggregated)
+                {
+                    valueCell.Attributes["data-aggregated"] = "true";
+                    valueCell.Attributes["title"] = col.Aggregate == TreeTableAggregateKind.Custom
+                        ? "Roll-up (Custom)"
+                        : "Roll-up (" + col.Aggregate + ")";
+                }
                 rowCells.Add(valueCell);
             }
         }
@@ -260,6 +315,14 @@ internal static class TreeTableRowRenderer
         {
             rowNode.Attributes["aria-expanded"] = isExpanded ? "true" : "false";
         }
+        if (loadState != TreeNodeLoadState.Idle)
+        {
+            rowNode.Attributes["data-load-state"] = loadState.ToString().ToLowerInvariant();
+            if (loadState == TreeNodeLoadState.Loading)
+            {
+                rowNode.Attributes["aria-busy"] = "true";
+            }
+        }
         if (isSelected)
         {
             rowNode.Attributes["data-selected"] = "true";
@@ -270,6 +333,94 @@ internal static class TreeTableRowRenderer
             rowNode.Attributes["data-striped"] = "true";
         }
 
+        return rowNode;
+    }
+
+    public static Div BuildStatusChildRow(
+        TreeTableLine parentLine,
+        TreeNodeLoadState loadState,
+        string? errorMessage,
+        int columnCount,
+        bool selectable,
+        TreeTablePalette palette,
+        ArcMotionLevel motionLevel,
+        Action<string> onRetry)
+    {
+        int childDepth = parentLine.Depth + 1;
+        double padLeft = palette.TreeCellMargin + childDepth * palette.IndentWidth + palette.ChevronExtent + 6;
+        bool isError = loadState == TreeNodeLoadState.Error;
+        string parentId = parentLine.Row.Id;
+
+        var content = new NodeList(3);
+        if (isError)
+        {
+            content.Add(ArcParts.Glyph(ArcIcons.TriangleAlert, "size-3.5 shrink-0 text-danger pointer-events-none"));
+            content.Add(new UIText(string.IsNullOrWhiteSpace(errorMessage) ? "Failed to load items." : errorMessage!)
+            {
+                Class = "min-w-0 truncate text-xs text-danger",
+            });
+            var retryBtn = new UIButton
+            {
+                Class = ArcParts.Cn(
+                    "ml-2 inline-flex shrink-0 items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    motionLevel == ArcMotionLevel.Off ? null : "transition-colors"),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    onRetry(parentId);
+                },
+                Children =
+                [
+                    ArcParts.Glyph(ArcIcons.RefreshCw, "size-3 pointer-events-none"),
+                    new UIText("Retry"),
+                ],
+            };
+            retryBtn.Attributes["type"] = "button";
+            retryBtn.Attributes["data-slot"] = "arc-tree-table-retry";
+            retryBtn.Attributes["aria-label"] = "Retry loading " + parentId;
+            content.Add(retryBtn);
+        }
+        else
+        {
+            content.Add(ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 shrink-0 text-muted animate-spin pointer-events-none"));
+            content.Add(new UIText("Loading…")
+            {
+                Class = "text-xs text-muted",
+            });
+        }
+
+        double checkOffset = selectable ? palette.CheckColumnWidth : 0;
+        var statusCell = new Div
+        {
+            Class = "flex min-w-0 flex-1 items-center gap-2",
+            Children = content,
+        };
+        statusCell.Attributes["role"] = "gridcell";
+        var rowNode = new Div
+        {
+            Key = (isError ? "__tt-err-" : "__tt-load-") + parentId,
+            Role = Role.Row,
+            Class = "flex w-full items-center border-b border-border-subtle last:border-b-0 text-xs",
+            Style = string.Format(
+                CultureInfo.InvariantCulture,
+                "height: {0:0}px; padding-left: {1:0}px; padding-right: {2:0}px;",
+                palette.RowHeight,
+                checkOffset + padLeft,
+                palette.CellInlinePadding),
+            Children = [statusCell],
+        };
+        rowNode.Attributes["aria-level"] = (childDepth + 1).ToString(CultureInfo.InvariantCulture);
+        rowNode.Attributes["data-slot"] = isError ? "arc-tree-table-error-row" : "arc-tree-table-loading-row";
+        rowNode.Attributes["data-parent-id"] = parentId;
+        rowNode.Attributes["aria-colspan"] = (columnCount + (selectable ? 1 : 0)).ToString(CultureInfo.InvariantCulture);
+        if (isError)
+        {
+            rowNode.Attributes["role"] = "row";
+        }
+        else
+        {
+            rowNode.Attributes["aria-busy"] = "true";
+        }
         return rowNode;
     }
 }

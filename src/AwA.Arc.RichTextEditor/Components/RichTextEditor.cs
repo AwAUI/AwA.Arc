@@ -45,6 +45,9 @@ public sealed partial class RichTextEditor : Component
     private string? _lastAppliedMarkdown;
     private string? _lastAppliedHtml;
     private RichTextClipboardFragment? _internalClipboard;
+    private string? _internalClipboardPlainText;
+    private string? _internalClipboardHtml;
+    private bool _internalClipboardSyncedToSystem;
     private int _surfaceLayoutVersion;
     private int _surfacePaintVersion;
 
@@ -538,33 +541,190 @@ public sealed partial class RichTextEditor : Component
     internal void StoreClipboardFragment(RichTextClipboardFragment fragment)
     {
         _internalClipboard = fragment;
+        _internalClipboardPlainText = fragment.PlainText;
+        _internalClipboardHtml = null;
+        _internalClipboardSyncedToSystem = false;
+        _ = WriteClipboardFragmentAsync(fragment);
+    }
+
+    internal void ClearInternalClipboard()
+    {
+        _internalClipboard = null;
+        _internalClipboardPlainText = null;
+        _internalClipboardHtml = null;
+        _internalClipboardSyncedToSystem = false;
+    }
+
+    internal System.Threading.Tasks.Task WriteClipboardFragmentAsync(RichTextClipboardFragment fragment)
+    {
+        if (fragment is null || fragment.IsEmpty)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+        return WriteClipboardFragmentCoreAsync(fragment);
+    }
+
+    private async System.Threading.Tasks.Task WriteClipboardFragmentCoreAsync(RichTextClipboardFragment fragment)
+    {
+        var cb = _surfaceRef.Current?.Root?.Input.Clipboard ?? Root?.Input.Clipboard;
+        if (cb is null || !cb.IsSupported)
+        {
+            return;
+        }
+
+        string plain = fragment.PlainText;
+        string? html = null;
+        bool wrote = false;
+        try
+        {
+            if ((cb.SupportedFormats & ClipboardFormats.Text) != 0)
+            {
+                wrote |= await cb.SetTextAsync(plain).ConfigureAwait(false);
+            }
+            if ((cb.SupportedFormats & ClipboardFormats.Html) != 0)
+            {
+                html = RichTextHtmlConverter.ToHtml(new RichTextDocument(fragment.Blocks));
+                if (await cb.SetHtmlAsync(html).ConfigureAwait(false))
+                {
+                    wrote = true;
+                }
+                else
+                {
+                    html = null;
+                }
+            }
+            if (!wrote)
+            {
+                wrote = await cb.SetTextAsync(plain).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // Ignore clipboard errors in headless or restricted environments
+        }
+
+        if (ReferenceEquals(_internalClipboard, fragment))
+        {
+            _internalClipboardHtml = html;
+            _internalClipboardSyncedToSystem = wrote;
+        }
     }
 
     internal void PasteFromClipboard()
     {
         if (ReadOnly) return;
-        if (_internalClipboard is { IsEmpty: false } internalFrag)
+        _ = PasteFromClipboardAsync();
+    }
+
+    internal async System.Threading.Tasks.Task PasteFromClipboardAsync()
+    {
+        if (ReadOnly) return;
+
+        var cb = _surfaceRef.Current?.Root?.Input.Clipboard ?? Root?.Input.Clipboard;
+        if (cb is null || !cb.IsSupported)
         {
-            _engine.Paste(internalFrag);
-            BumpChrome();
+            if (_internalClipboard is { IsEmpty: false } fallback)
+            {
+                RunOnUiThread(() =>
+                {
+                    if (!ReadOnly)
+                    {
+                        _engine.Paste(fallback);
+                        BumpChrome();
+                    }
+                });
+            }
             return;
         }
 
+        string? sysText = null;
+        string? sysHtml = null;
         try
         {
-            if (_surfaceRef.Current?.Root?.Input.Clipboard is { } cb)
+            sysText = await cb.GetTextAsync().ConfigureAwait(false);
+            if ((cb.SupportedFormats & ClipboardFormats.Html) != 0)
             {
-                var task = cb.GetTextAsync();
-                if (task.IsCompletedSuccessfully && !string.IsNullOrEmpty(task.Result))
-                {
-                    _engine.InsertText(task.Result);
-                    BumpChrome();
-                }
+                sysHtml = await cb.GetHtmlAsync().ConfigureAwait(false);
             }
         }
         catch
         {
-            // Ignore clipboard errors in headless environments
+            // Fall through to internal fallback only if not synced to system
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (ReadOnly) return;
+
+            var internalFrag = _internalClipboard;
+            if (sysText is null && sysHtml is null)
+            {
+                if (internalFrag is { IsEmpty: false } && !_internalClipboardSyncedToSystem)
+                {
+                    _engine.Paste(internalFrag);
+                    BumpChrome();
+                }
+                return;
+            }
+
+            bool textMatchesInternal = internalFrag is not null
+                && string.Equals(
+                    NormalizeLineEndings(sysText ?? string.Empty),
+                    NormalizeLineEndings(_internalClipboardPlainText ?? string.Empty),
+                    StringComparison.Ordinal);
+
+            bool htmlMatchesInternal = internalFrag is not null
+                && (sysHtml is null
+                    || (_internalClipboardHtml is not null
+                        && string.Equals(sysHtml, _internalClipboardHtml, StringComparison.Ordinal)));
+
+            // Only reuse our lossless internal fragment if the external system clipboard still matches what we wrote.
+            if (internalFrag is { IsEmpty: false } && textMatchesInternal && htmlMatchesInternal)
+            {
+                _engine.Paste(internalFrag);
+                BumpChrome();
+                return;
+            }
+
+            // System clipboard contains newer external content: invalidate stale internal fragment.
+            ClearInternalClipboard();
+
+            if (!htmlMatchesInternal && !string.IsNullOrWhiteSpace(sysHtml))
+            {
+                _engine.PasteHtml(sysHtml);
+                BumpChrome();
+            }
+            else if (!textMatchesInternal && !string.IsNullOrEmpty(sysText))
+            {
+                _engine.PastePlainText(sysText);
+                BumpChrome();
+            }
+            else if (!string.IsNullOrWhiteSpace(sysHtml))
+            {
+                _engine.PasteHtml(sysHtml);
+                BumpChrome();
+            }
+            else if (!string.IsNullOrEmpty(sysText))
+            {
+                _engine.PastePlainText(sysText);
+                BumpChrome();
+            }
+        });
+    }
+
+    private static string NormalizeLineEndings(string value)
+        => AwAUI.Platform.Clipboard.NormalizeNewlines(value);
+
+    private static void RunOnUiThread(Action action)
+    {
+        var disp = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is not null)
+        {
+            disp.Post(action);
+        }
+        else
+        {
+            action();
         }
     }
 

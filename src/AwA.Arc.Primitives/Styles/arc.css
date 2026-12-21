@@ -920,6 +920,25 @@ button[data-slot=arc-date-range-day][data-preview-in-range=true] {
   background-color: var(--arc-accent-subtle);
   color: var(--arc-accent);
 }
+button[data-slot=arc-date-range-day][data-closed-period=true],
+button[data-slot=arc-date-period-cell][data-closed-period=true] {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    var(--arc-border-subtle) 4px,
+    var(--arc-border-subtle) 5px
+  );
+  color: var(--arc-text-muted);
+}
+button[data-slot=arc-lookup-row][data-active=true] {
+  background-color: var(--arc-surface-muted);
+}
+mark[data-slot=arc-tree-select-match] {
+  background-color: var(--arc-accent-subtle);
+  color: var(--arc-accent);
+  border-radius: 2px;
+}
 button[data-slot=arc-phone-country-option][data-active=true],
 button[data-slot=arc-money-currency-option][data-active=true] {
   color: var(--arc-foreground);

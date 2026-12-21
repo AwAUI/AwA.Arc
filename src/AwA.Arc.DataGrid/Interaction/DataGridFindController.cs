@@ -2,15 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace AwA.Arc.DataGrid;
 
 /// <summary>
-/// Find-and-replace controller scanning visible cells in row-major order with next/previous navigation
-/// and O(1) cell highlight lookup.
+/// Find-and-replace controller scanning visible cells in row-major order with next/previous navigation,
+/// optional AOT-safe regex matching, and O(1) cell highlight lookup.
 /// </summary>
 public sealed class DataGridFindController
 {
+    private static readonly TimeSpan s_regexTimeout = TimeSpan.FromMilliseconds(200);
     private readonly List<DataGridCellAddress> _matches = new();
     private readonly HashSet<DataGridCellAddress> _matchSet = new();
 
@@ -21,6 +23,12 @@ public sealed class DataGridFindController
     public bool MatchCase { get; set; }
 
     public bool MatchWholeCell { get; set; }
+
+    /// <summary>When true, interprets <see cref="Query"/> as an AOT-safe regular expression.</summary>
+    public bool UseRegex { get; set; }
+
+    /// <summary>Non-null error message when <see cref="UseRegex"/> is true and <see cref="Query"/> is invalid.</summary>
+    public string? RegexError { get; private set; }
 
     public IReadOnlyList<DataGridCellAddress> Matches => _matches;
 
@@ -43,10 +51,28 @@ public sealed class DataGridFindController
         _matches.Clear();
         _matchSet.Clear();
         CurrentIndex = -1;
+        RegexError = null;
 
         if (string.IsNullOrEmpty(Query) || view.DisplayRows.Count == 0 || view.VisibleColumns.Count == 0)
         {
             return 0;
+        }
+
+        Regex? compiledRegex = null;
+        if (UseRegex)
+        {
+            try
+            {
+                RegexOptions opts = RegexOptions.CultureInvariant;
+                if (!MatchCase) opts |= RegexOptions.IgnoreCase;
+                string pattern = MatchWholeCell ? $"^(?:{Query})$" : Query;
+                compiledRegex = new Regex(pattern, opts, s_regexTimeout);
+            }
+            catch (ArgumentException ex)
+            {
+                RegexError = ex.Message;
+                return 0;
+            }
         }
 
         StringComparison comparison = MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
@@ -57,7 +83,25 @@ public sealed class DataGridFindController
             {
                 DataGridColumn col = view.VisibleColumns[c];
                 string text = store.GetFormattedValue(row.Id, col.Key, culture);
-                if (TextMatches(text, comparison))
+                bool hit;
+                if (compiledRegex is not null)
+                {
+                    try
+                    {
+                        hit = compiledRegex.IsMatch(text);
+                    }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        RegexError = "Regex timed out.";
+                        return _matches.Count;
+                    }
+                }
+                else
+                {
+                    hit = TextMatches(text, comparison);
+                }
+
+                if (hit)
                 {
                     var addr = new DataGridCellAddress(r, c);
                     _matches.Add(addr);
@@ -143,6 +187,7 @@ public sealed class DataGridFindController
     public void Reset()
     {
         Query = string.Empty;
+        RegexError = null;
         _matches.Clear();
         _matchSet.Clear();
         CurrentIndex = -1;
@@ -158,6 +203,22 @@ public sealed class DataGridFindController
         StringComparison comparison = MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var updates = new List<(string, string, object?)>(targets.Count);
 
+        Regex? compiledRegex = null;
+        if (UseRegex)
+        {
+            try
+            {
+                RegexOptions opts = RegexOptions.CultureInvariant;
+                if (!MatchCase) opts |= RegexOptions.IgnoreCase;
+                string pattern = MatchWholeCell ? $"^(?:{Query})$" : Query;
+                compiledRegex = new Regex(pattern, opts, s_regexTimeout);
+            }
+            catch (ArgumentException)
+            {
+                return 0;
+            }
+        }
+
         for (int i = 0; i < targets.Count; i++)
         {
             DataGridCellAddress addr = targets[i];
@@ -171,7 +232,22 @@ public sealed class DataGridFindController
             if (!col.Editable) continue;
 
             string text = store.GetFormattedValue(row.Id, col.Key, culture);
-            string? replaced = ReplaceInText(text, replacement, comparison);
+            string? replaced;
+            if (compiledRegex is not null)
+            {
+                try
+                {
+                    replaced = compiledRegex.IsMatch(text) ? compiledRegex.Replace(text, replacement) : null;
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    replaced = null;
+                }
+            }
+            else
+            {
+                replaced = ReplaceInText(text, replacement, comparison);
+            }
             if (replaced is null) continue;
 
             if (DataGridValueParser.TryParse(replaced, col, culture, out object? parsed))

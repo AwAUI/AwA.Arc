@@ -66,6 +66,48 @@ public static class DataGridClipboardText
     public static List<List<string>> ParseCsv(string? text, int maxCells = int.MaxValue)
         => ParseDelimited(text, ',', maxCells);
 
+    /// <summary>
+    /// Auto-detects HTML table, TSV, or CSV clipboard content and parses it into a cell matrix.
+    /// </summary>
+    public static List<List<string>> ParseSmart(string? text, int maxCells = int.MaxValue)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return new List<List<string>>();
+        }
+        if (text.IndexOf("<table", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            List<List<string>>? html = ParseHtmlTable(text, maxCells);
+            if (html is { Count: > 0 })
+            {
+                return html;
+            }
+        }
+        if (text.Contains('\t', StringComparison.Ordinal))
+        {
+            return ParseTsv(text, maxCells);
+        }
+        if (LooksLikeCsv(text))
+        {
+            return ParseCsv(text, maxCells);
+        }
+        return ParseTsv(text, maxCells);
+    }
+
+    private static bool LooksLikeCsv(string text)
+    {
+        bool hasComma = false;
+        bool hasQuote = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (ch == ',') hasComma = true;
+            else if (ch == '"') hasQuote = true;
+            if (hasComma && hasQuote) return true;
+        }
+        return hasComma;
+    }
+
     /// <summary>Prefixes cells that spreadsheets would execute as formulas (<c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>, tab, CR).</summary>
     public static string NeutralizeFormula(string text)
         => text.Length > 0 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' ? "'" + text : text;
@@ -199,7 +241,7 @@ public static class DataGridClipboardText
         string s => s,
         decimal d => d.ToString(CultureInfo.InvariantCulture),
         DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        DateTime dt => dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         bool flag => flag ? "TRUE" : "FALSE",
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString() ?? string.Empty,

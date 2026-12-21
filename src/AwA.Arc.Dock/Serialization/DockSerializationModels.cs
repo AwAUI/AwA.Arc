@@ -50,6 +50,30 @@ public sealed class DockNodeSnapshot
 
     // Document area fields
     public DockNodeSnapshot? DocumentRoot { get; set; }
+
+    public DockDocumentLayoutMode? DocumentLayoutMode { get; set; }
+
+    public List<DockMdiWindowSnapshot>? MdiWindows { get; set; }
+}
+
+/// <summary>AOT-serializable snapshot of a <see cref="DockMdiWindowState"/> inside a <see cref="DockDocumentArea"/>.</summary>
+public sealed class DockMdiWindowSnapshot
+{
+    public string PaneId { get; set; } = "";
+
+    public double X { get; set; }
+
+    public double Y { get; set; }
+
+    public double Width { get; set; } = DockMdiWindowState.DefaultWidth;
+
+    public double Height { get; set; } = DockMdiWindowState.DefaultHeight;
+
+    public int ZOrder { get; set; } = 1;
+
+    public bool IsMinimized { get; set; }
+
+    public bool IsMaximized { get; set; }
 }
 
 /// <summary>AOT-serializable snapshot of a <see cref="DockFloat"/>.</summary>

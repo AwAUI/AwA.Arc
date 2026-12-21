@@ -143,6 +143,16 @@ public sealed class DataGridSelection
         else _selectedRowIds.Remove(rowId);
     }
 
+    public void SetRowsChecked(IEnumerable<string> rowIds, bool isChecked)
+    {
+        if (rowIds is null) return;
+        foreach (string id in rowIds)
+        {
+            if (isChecked) _selectedRowIds.Add(id);
+            else _selectedRowIds.Remove(id);
+        }
+    }
+
     public void ToggleRowChecked(string rowId)
     {
         if (!_selectedRowIds.Remove(rowId))

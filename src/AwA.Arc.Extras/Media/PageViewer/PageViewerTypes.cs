@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
 
 namespace AwA.Arc;
@@ -376,6 +377,9 @@ public sealed class PageLayerPointerArgs
 public abstract class PageLayer
 {
     internal event Action? InvalidateRequested;
+
+    /// <summary>Text engine provided for the active paint pass (may be null outside a text-enabled render host).</summary>
+    protected internal TextEngine? CurrentTextEngine { get; internal set; }
 
     /// <summary>Draws on one visible page. Do not mutate invalidating state inside Render.</summary>
     protected internal abstract void Render(DrawingContext context, in PageLayerContext page);

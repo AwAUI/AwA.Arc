@@ -43,6 +43,9 @@ public sealed partial class RibbonGroup : Component
     /// <summary>Optional callback for the small bottom-right dialog launcher button (button is shown when non-null).</summary>
     public Action? DialogLauncherCallback { get; set; }
 
+    /// <summary>Optional Office-style KeyTip badge displayed on the group's dialog launcher button.</summary>
+    public string? DialogLauncherKeyTip { get; set; }
+
     /// <summary>Ordered command descriptors rendered inside this group.</summary>
     public IReadOnlyList<RibbonCommandItem> Items { get; set; } = Array.Empty<RibbonCommandItem>();
 
@@ -69,6 +72,9 @@ public sealed partial class RibbonGroup : Component
 
     /// <summary>Shows <see cref="RibbonCommandItem.KeyTip"/> badges when <c>true</c>.</summary>
     public bool ShowKeyTips { get; set; }
+
+    /// <summary>Active KeyTip prefix used to filter and highlight matching KeyTip badges.</summary>
+    public string? KeyTipPrefix { get; set; }
 
     /// <summary>Draws a subtle trailing vertical divider between groups (default <c>true</c>).</summary>
     public bool ShowTrailingDivider { get; set; } = true;
@@ -240,12 +246,15 @@ public sealed partial class RibbonGroup : Component
                 stackChildren.Add(BuildCommandNode(slot.Item, slot.EffectiveSize, slot.ItemIndex, invocationSource, closeGroupPopup: isPopupSurface));
             }
 
-            columnNodes.Add(new Div
+            var colNode = new Div
             {
                 Key = "col-" + c.ToString(CultureInfo.InvariantCulture),
                 Class = "flex h-[74px] flex-col items-stretch justify-between gap-0.5",
                 Children = stackChildren,
-            });
+            };
+            colNode.Attributes["data-slot"] = "arc-ribbon-column";
+            colNode.Attributes["data-column-index"] = c.ToString(CultureInfo.InvariantCulture);
+            columnNodes.Add(colNode);
         }
 
         var itemsRow = new Div
@@ -265,20 +274,33 @@ public sealed partial class RibbonGroup : Component
 
         if (DialogLauncherCallback is not null)
         {
+            var launcherContent = new NodeList(2)
+            {
+                ArcRibbonParts.Glyph(ArcIcons.ArrowUpRight, "size-3 pointer-events-none"),
+            };
+            if (ShowKeyTips && ArcRibbonParts.ShouldShowKeyTip(DialogLauncherKeyTip, KeyTipPrefix))
+            {
+                launcherContent.Add(ArcRibbonParts.BuildKeyTipBadge(DialogLauncherKeyTip!, KeyTipPrefix));
+            }
+
             var launcherBtn = new UIButton
             {
-                Class = "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-muted hover:bg-surface-muted hover:text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-muted hover:bg-surface-muted hover:text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     if (e.DefaultPrevented) return;
                     if (isPopupSurface) _dropDownOpen.Set(false);
                     DialogLauncherCallback.Invoke();
                 },
-                Children = [ArcRibbonParts.Glyph(ArcIcons.ArrowUpRight, "size-3 pointer-events-none")],
+                Children = launcherContent,
             };
             launcherBtn.Attributes["type"] = "button";
             launcherBtn.Attributes["aria-label"] = string.IsNullOrEmpty(Header) ? "Group options" : Header + " options";
             launcherBtn.Attributes["data-slot"] = "arc-ribbon-group-launcher";
+            if (!string.IsNullOrEmpty(DialogLauncherKeyTip))
+            {
+                launcherBtn.Attributes["data-keytip"] = DialogLauncherKeyTip;
+            }
             headerRowChildren.Add(ArcRibbonParts.WrapTooltip(
                 launcherBtn,
                 string.IsNullOrEmpty(Header) ? "More options" : Header + " settings"));
@@ -358,6 +380,8 @@ public sealed partial class RibbonGroup : Component
             OnItemInvoked?.Invoke(args);
         };
 
+        bool showCmdKeyTip = ShowKeyTips && ArcRibbonParts.ShouldShowKeyTip(item.KeyTip, KeyTipPrefix);
+
         return item.Kind switch
         {
             RibbonCommandKind.Toggle => new RibbonToggleButton
@@ -379,7 +403,8 @@ public sealed partial class RibbonGroup : Component
                 OnClick = item.OnClick,
                 CanPinToQuickAccess = item.CanPinToQuickAccess,
                 QuickAccessKey = item.QuickAccessKey,
-                ShowKeyTip = ShowKeyTips,
+                ShowKeyTip = showCmdKeyTip,
+                KeyTipPrefix = KeyTipPrefix,
                 IsPinnedToQuickAccess = isPinned,
                 OnToggleQuickAccessPin = OnToggleQuickAccessPin,
                 OnInvoked = handleInvoked,
@@ -406,7 +431,8 @@ public sealed partial class RibbonGroup : Component
                 OnSelectItem = item.OnSelectItem,
                 CanPinToQuickAccess = item.CanPinToQuickAccess,
                 QuickAccessKey = item.QuickAccessKey,
-                ShowKeyTip = ShowKeyTips,
+                ShowKeyTip = showCmdKeyTip,
+                KeyTipPrefix = KeyTipPrefix,
                 IsPinnedToQuickAccess = isPinned,
                 OnToggleQuickAccessPin = OnToggleQuickAccessPin,
                 OnInvoked = handleInvoked,
@@ -433,7 +459,8 @@ public sealed partial class RibbonGroup : Component
                 OnSelectItem = item.OnSelectItem,
                 CanPinToQuickAccess = item.CanPinToQuickAccess,
                 QuickAccessKey = item.QuickAccessKey,
-                ShowKeyTip = ShowKeyTips,
+                ShowKeyTip = showCmdKeyTip,
+                KeyTipPrefix = KeyTipPrefix,
                 IsPinnedToQuickAccess = isPinned,
                 OnToggleQuickAccessPin = OnToggleQuickAccessPin,
                 OnInvoked = handleInvoked,
@@ -458,7 +485,8 @@ public sealed partial class RibbonGroup : Component
                 OnClick = item.OnClick,
                 CanPinToQuickAccess = item.CanPinToQuickAccess,
                 QuickAccessKey = item.QuickAccessKey,
-                ShowKeyTip = ShowKeyTips,
+                ShowKeyTip = showCmdKeyTip,
+                KeyTipPrefix = KeyTipPrefix,
                 IsPinnedToQuickAccess = isPinned,
                 OnToggleQuickAccessPin = OnToggleQuickAccessPin,
                 OnInvoked = handleInvoked,

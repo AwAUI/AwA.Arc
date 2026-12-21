@@ -35,6 +35,8 @@ internal static class BuiltInLanguageSupport
         extensions: [".jsonc"],
         aliases: ["JSON with Comments", "jsonc"]);
 
+    private static readonly BuiltInLanguage s_formulaLanguage = CreateFormulaBuiltInLanguage();
+
     private static readonly BuiltInLanguage s_typescriptReactLanguage = new(
         new LanguageExtensionPoint("typescriptreact")
         {
@@ -86,6 +88,7 @@ internal static class BuiltInLanguageSupport
 
         Add(s_jsonLanguage);
         Add(s_jsoncLanguage);
+        Add(s_formulaLanguage);
         Add(s_typescriptReactLanguage);
         Add(s_javascriptReactLanguage);
 
@@ -898,5 +901,59 @@ internal static class BuiltInLanguageSupport
                     ],
                     Tokenizer = states,
                 };
+            });
+
+    private static BuiltInLanguage CreateFormulaBuiltInLanguage() =>
+        new(
+            new LanguageExtensionPoint("formula")
+            {
+                Extensions = [".formula", ".fx"],
+                Aliases = ["Formula", "formula", "fx"],
+                Mimetypes = ["text/x-formula"],
+            },
+            () => new LanguageConfiguration
+            {
+                Brackets = [("(", ")")],
+                AutoClosingPairs =
+                [
+                    new AutoClosingPairConditional("(", ")"),
+                    new AutoClosingPairConditional("\"", "\"") { NotIn = ["string"] },
+                    new AutoClosingPairConditional("'", "'") { NotIn = ["string"] },
+                ],
+                SurroundingPairs =
+                [
+                    new AutoClosingPair("(", ")"),
+                    new AutoClosingPair("\"", "\""),
+                    new AutoClosingPair("'", "'"),
+                ],
+                WordPattern = new System.Text.RegularExpressions.Regex(@"[A-Za-z_$][A-Za-z0-9_$.]*"),
+            },
+            () => new MonarchLanguage
+            {
+                DefaultToken = "",
+                TokenPostfix = ".formula",
+                IgnoreCase = true,
+                Brackets =
+                [
+                    new("(", ")", "delimiter.parenthesis"),
+                ],
+                Tokenizer = new MonarchStates
+                {
+                    ["root"] =
+                    [
+                        R("[ \\t\\r\\n]+", ""),
+                        R("\"(?:\"\"|[^\"\\\\]|\\\\.)*\"", "string"),
+                        R("'(?:''|[^'\\\\]|\\\\.)*'", "string"),
+                        R("\\b(?:true|false)\\b", "constant"),
+                        R("\\b(?:and|or|not)\\b", "keyword.operator"),
+                        R("[A-Za-z_$][A-Za-z0-9_$.]*(?=\\s*\\()", "entity.name.function"),
+                        R("\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?", "number"),
+                        R("\\.\\d+(?:[eE][+-]?\\d+)?", "number"),
+                        R("[A-Za-z_$][A-Za-z0-9_$.]*", "variable"),
+                        R("<=|>=|<>|!=|==|&&|\\|\\||[=+\\-*/%^&<>!]", "operator"),
+                        R("[()]", "delimiter.parenthesis"),
+                        R(",", "delimiter.comma"),
+                    ],
+                },
             });
 }
