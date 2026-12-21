@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
 
@@ -18,6 +19,8 @@ public enum SideDrawerEdge
 /// </summary>
 public sealed partial class SideDrawer : Component
 {
+    private static int s_nextId;
+    private readonly string _idBase = "arc-mobile-side-drawer-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
     private readonly Ref<Element> _panelRef = new();
     private readonly Ref<Element> _scrimRef = new();
@@ -106,14 +109,17 @@ public sealed partial class SideDrawer : Component
 
         if (isOpen)
         {
+            string? headerId = null;
             var panelSections = new NodeList();
             if (Header is not null)
             {
+                headerId = _idBase + "-header";
                 var headerSlot = new Div
                 {
                     Class = "shrink-0 border-b border-border-subtle p-4",
                     Children = [Header],
                 };
+                headerSlot.Attributes["id"] = headerId;
                 headerSlot.Attributes["data-slot"] = "arc-mobile-side-drawer-header";
                 panelSections.Add(headerSlot);
             }
@@ -178,6 +184,14 @@ public sealed partial class SideDrawer : Component
             panel.Attributes["data-slot"] = "arc-mobile-side-drawer-panel";
             panel.Attributes["role"] = "dialog";
             panel.Attributes["aria-modal"] = "true";
+            if (headerId is not null)
+            {
+                panel.Attributes["aria-labelledby"] = headerId;
+            }
+            else
+            {
+                panel.Attributes["aria-label"] = "Navigation drawer";
+            }
 
             var scrim = new Div
             {
@@ -209,7 +223,13 @@ public sealed partial class SideDrawer : Component
                 },
             };
             overlay.Attributes["data-slot"] = "arc-mobile-side-drawer-overlay";
-            rootChildren.Add(overlay);
+            rootChildren.Add(new FocusScope
+            {
+                Active = true,
+                Loop = true,
+                Trapped = true,
+                Children = [overlay],
+            });
         }
 
         var root = new Div { Children = rootChildren };

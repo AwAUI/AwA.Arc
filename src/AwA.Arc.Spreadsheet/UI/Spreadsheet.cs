@@ -1,0 +1,735 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using AwAUI;
+using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc.Spreadsheet;
+
+/// <summary>
+/// Calculable multi-sheet Excel-style Spreadsheet control for AwAUI:
+/// sparse cell model, merged cells, sticky frozen panes, virtualized grid viewport,
+/// formula bar with cell-address name box, sheet tab bar, formatting/merge/freeze toolbar,
+/// relative-shifting copy/cut/paste and fill handle, Undo/Redo, keyboard navigation,
+/// zero-dependency OOXML <c>.xlsx</c> import/export, CSV/TSV, and AOT-safe JSON snapshots.
+/// </summary>
+public sealed partial class Spreadsheet : Component
+{
+    private const double RowHeaderWidth = 48.0;
+    private const double ColumnHeaderHeight = 28.0;
+    private const int RowOverscan = 5;
+    private const int ColOverscan = 2;
+
+    private readonly SpreadsheetWorkbook _internalWorkbook = new();
+    private SpreadsheetWorkbook? _boundWorkbook;
+    private readonly SpreadsheetSelection _selection = new();
+    private SpreadsheetClipboardPayload? _clipboard;
+
+    // Reactive UI state (NEVER written inside Build())
+    private readonly State<int> _revision = new(0);
+    private readonly State<float> _scrollTop = new(0f);
+    private readonly State<float> _scrollLeft = new(0f);
+    private readonly State<double> _measuredViewportWidth = new(0.0);
+    private readonly State<bool> _editing = new(false);
+    private readonly State<bool> _editingInFormulaBar = new(false);
+    private readonly State<string> _editDraft = new(string.Empty);
+    private readonly State<string> _nameBoxDraft = new(string.Empty);
+    private readonly State<bool> _nameBoxFocused = new(false);
+    private readonly State<bool> _fgPaletteOpen = new(false);
+    private readonly State<bool> _bgPaletteOpen = new(false);
+    private readonly State<bool> _exportMenuOpen = new(false);
+    private readonly State<string?> _renamingSheetId = new((string?)null);
+    private readonly State<string> _renameDraft = new(string.Empty);
+    private readonly State<string?> _statusMessage = new((string?)null);
+
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _viewportRef = new();
+
+    // Pointer interaction state
+    private bool _draggingSelection;
+    private bool _draggingFill;
+    private SpreadsheetAddress? _fillTarget;
+    private SpreadsheetAddress? _lastDragCell;
+    private long? _dragPointerId;
+    private double _lastClickMs = -1000.0;
+    private SpreadsheetAddress? _lastClickAddr;
+    private int _resizingColIndex = -1;
+    private int _resizingRowIndex = -1;
+    private double _resizeStartPos;
+    private double _resizeStartSize;
+    private long? _resizePointerId;
+
+    // Cached axis prefix sums for active sheet
+    private string? _axisCacheSheetId;
+    private int _axisCacheVersion = -1;
+    private double[] _colOffsets = Array.Empty<double>();
+    private double[] _colWidths = Array.Empty<double>();
+    private double[] _rowOffsets = Array.Empty<double>();
+    private double[] _rowHeights = Array.Empty<double>();
+    private double _totalContentWidth;
+    private double _totalContentHeight;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+
+    /// <summary>Optional external workbook to bind directly.</summary>
+    public SpreadsheetWorkbook? Workbook { get; set; }
+
+    public string AriaLabel { get; set; } = "Spreadsheet";
+
+    public float Height { get; set; } = 520f;
+
+    /// <summary>Optional explicit viewport width in pixels for deterministic horizontal virtualization.</summary>
+    public double ViewportWidth { get; set; }
+
+    public bool ShowToolbar { get; set; } = true;
+
+    public bool ShowFormulaBar { get; set; } = true;
+
+    public bool ShowSheetTabs { get; set; } = true;
+
+    public bool ShowStatusBar { get; set; } = true;
+
+    public bool ReadOnly { get; set; }
+
+    public CultureInfo? Culture { get; set; }
+
+    // Host hooks for clipboard / file import / export
+    public Func<string?>? ReadSystemClipboard { get; set; }
+
+    public Action<string>? WriteSystemClipboard { get; set; }
+
+    public Action? OnImportRequested { get; set; }
+
+    public Action<byte[]>? OnExportXlsx { get; set; }
+
+    public Action<string>? OnExportCsv { get; set; }
+
+    public Action<string>? OnExportTsv { get; set; }
+
+    public Action<string>? OnExportJson { get; set; }
+
+    public Action<SpreadsheetChangeEvent>? OnWorkbookChanged { get; set; }
+
+    public Action<SpreadsheetSelection>? OnSelectionChanged { get; set; }
+
+    public string? Class { get; set; }
+
+    [CaptureUnmatchedAttributes]
+    public AttributeDictionary? Rest { get; set; }
+
+    public SpreadsheetWorkbook ActiveWorkbook => Workbook ?? _internalWorkbook;
+
+    public SpreadsheetSheet ActiveSheet => ActiveWorkbook.ActiveSheet;
+
+    public SpreadsheetSelection Selection => _selection;
+
+    public bool IsEditing => _editing.Peek();
+
+    public bool CanUndo => ActiveWorkbook.History.CanUndo;
+
+    public bool CanRedo => ActiveWorkbook.History.CanRedo;
+
+    private CultureInfo EffectiveCulture => Culture ?? CultureInfo.InvariantCulture;
+
+    private void SyncWorkbookBinding()
+    {
+        SpreadsheetWorkbook target = ActiveWorkbook;
+        if (ReferenceEquals(_boundWorkbook, target)) return;
+        if (_boundWorkbook is not null)
+        {
+            _boundWorkbook.Changed -= HandleWorkbookChanged;
+        }
+        _boundWorkbook = target;
+        _boundWorkbook.Changed += HandleWorkbookChanged;
+        _axisCacheVersion = -1;
+        _selection.Clamp(target.ActiveSheet);
+    }
+
+    private void HandleWorkbookChanged(SpreadsheetChangeEvent evt)
+    {
+        _axisCacheVersion = -1;
+        _selection.Clamp(ActiveSheet);
+        OnWorkbookChanged?.Invoke(evt);
+        BumpRevision();
+    }
+
+    protected override void OnUnmount()
+    {
+        if (_boundWorkbook is not null)
+        {
+            _boundWorkbook.Changed -= HandleWorkbookChanged;
+            _boundWorkbook = null;
+        }
+        base.OnUnmount();
+    }
+
+    private void BumpRevision() => _revision.Value = _revision.Peek() + 1;
+
+    private void EnsureAxisCaches(SpreadsheetWorkbook wb, SpreadsheetSheet sheet)
+    {
+        if (_axisCacheVersion == wb.Version && string.Equals(_axisCacheSheetId, sheet.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        int colCount = sheet.ColumnCount;
+        int rowCount = sheet.RowCount;
+
+        if (_colWidths.Length != colCount)
+        {
+            _colWidths = new double[colCount];
+            _colOffsets = new double[colCount + 1];
+        }
+        double x = 0.0;
+        for (int c = 0; c < colCount; c++)
+        {
+            _colOffsets[c] = x;
+            double w = sheet.GetColumnWidth(c);
+            _colWidths[c] = w;
+            x += w;
+        }
+        _colOffsets[colCount] = x;
+        _totalContentWidth = x;
+
+        if (_rowHeights.Length != rowCount)
+        {
+            _rowHeights = new double[rowCount];
+            _rowOffsets = new double[rowCount + 1];
+        }
+        double y = 0.0;
+        for (int r = 0; r < rowCount; r++)
+        {
+            _rowOffsets[r] = y;
+            double h = sheet.GetRowHeight(r);
+            _rowHeights[r] = h;
+            y += h;
+        }
+        _rowOffsets[rowCount] = y;
+        _totalContentHeight = y;
+
+        _axisCacheSheetId = sheet.Id;
+        _axisCacheVersion = wb.Version;
+    }
+
+    private static int FindIndexAtOffset(double[] offsets, int count, double pos)
+    {
+        if (count <= 0) return 0;
+        if (pos <= 0.0) return 0;
+        int lo = 0;
+        int hi = count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) >> 1;
+            if (offsets[mid] <= pos) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    private double MergedWidth(SpreadsheetMergeRange merge)
+    {
+        double sum = 0.0;
+        int end = Math.Min(merge.EndColumn, _colWidths.Length - 1);
+        for (int c = merge.StartColumn; c <= end; c++) sum += _colWidths[c];
+        return sum;
+    }
+
+    private double MergedHeight(SpreadsheetMergeRange merge)
+    {
+        double sum = 0.0;
+        int end = Math.Min(merge.EndRow, _rowHeights.Length - 1);
+        for (int r = merge.StartRow; r <= end; r++) sum += _rowHeights[r];
+        return sum;
+    }
+
+    // ---- Public imperative actions ----
+
+    public bool Undo()
+    {
+        CancelEdit();
+        bool ok = ActiveWorkbook.Undo();
+        if (ok) _statusMessage.Value = "Undone";
+        return ok;
+    }
+
+    public bool Redo()
+    {
+        CancelEdit();
+        bool ok = ActiveWorkbook.Redo();
+        if (ok) _statusMessage.Value = "Redone";
+        return ok;
+    }
+
+    public void Copy()
+    {
+        SpreadsheetSheet sheet = ActiveSheet;
+        _clipboard = ActiveWorkbook.CopyRange(sheet, _selection.Range, isCut: false);
+        WriteSystemClipboard?.Invoke(_clipboard.Text);
+        OnCopyText?.Invoke(_clipboard.Text);
+        _statusMessage.Value = $"Copied {_selection.Range.ToA1()}";
+    }
+
+    public void Cut()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        SpreadsheetSheet sheet = ActiveSheet;
+        _clipboard = ActiveWorkbook.CopyRange(sheet, _selection.Range, isCut: true);
+        WriteSystemClipboard?.Invoke(_clipboard.Text);
+        OnCopyText?.Invoke(_clipboard.Text);
+        _statusMessage.Value = $"Cut {_selection.Range.ToA1()}";
+    }
+
+    public void Paste(string? externalText = null)
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        SpreadsheetSheet sheet = ActiveSheet;
+        SpreadsheetAddress dest = _selection.ActiveCell;
+
+        string? sysText = externalText ?? ReadSystemClipboard?.Invoke() ?? OnPasteTextRequested?.Invoke();
+        SpreadsheetRange? pasted = null;
+
+        if (_clipboard is not null && (sysText is null || string.Equals(sysText, _clipboard.Text, StringComparison.Ordinal)))
+        {
+            pasted = ActiveWorkbook.PastePayload(sheet, dest, _clipboard);
+            if (_clipboard.IsCut) _clipboard = null;
+        }
+        else if (!string.IsNullOrEmpty(sysText))
+        {
+            pasted = ActiveWorkbook.PasteDelimitedText(sheet, dest, sysText);
+        }
+
+        if (pasted.HasValue)
+        {
+            _selection.SelectRange(sheet, pasted.Value);
+            OnSelectionChanged?.Invoke(_selection);
+            _statusMessage.Value = $"Pasted {pasted.Value.ToA1()}";
+            BumpRevision();
+        }
+    }
+
+    public Func<string?>? OnPasteTextRequested { get; set; }
+
+    public Action<string>? OnCopyText { get; set; }
+
+    public int FillDown()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return 0;
+        int filled = ActiveWorkbook.FillDown(ActiveSheet, _selection.Range);
+        if (filled > 0) _statusMessage.Value = $"Filled {filled} cell(s)";
+        return filled;
+    }
+
+    public bool ToggleMerge()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return false;
+        SpreadsheetSheet sheet = ActiveSheet;
+        SpreadsheetRange range = _selection.Range;
+        if (sheet.GetIntersectingMerges(range).Count > 0)
+        {
+            int removed = ActiveWorkbook.UnmergeCells(sheet, range);
+            _selection.Clamp(sheet);
+            _statusMessage.Value = removed > 0 ? "Unmerged cells" : null;
+            return removed > 0;
+        }
+        bool merged = ActiveWorkbook.MergeCells(sheet, range);
+        if (merged)
+        {
+            _selection.SelectCell(sheet, range.MinRow, range.MinColumn);
+            _statusMessage.Value = $"Merged {range.ToA1()}";
+        }
+        return merged;
+    }
+
+    public void ToggleFreezeAtActive()
+    {
+        SpreadsheetSheet sheet = ActiveSheet;
+        if (sheet.FrozenRows > 0 || sheet.FrozenColumns > 0)
+        {
+            ActiveWorkbook.SetFreezePanes(sheet, 0, 0);
+            _statusMessage.Value = "Unfroze panes";
+        }
+        else
+        {
+            int fr = _selection.ActiveCell.Row;
+            int fc = _selection.ActiveCell.Column;
+            if (fr == 0 && fc == 0) fr = 1;
+            ActiveWorkbook.SetFreezePanes(sheet, fr, fc);
+            _statusMessage.Value = $"Froze {fr} row(s), {fc} col(s)";
+        }
+    }
+
+    public void ToggleBold()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        SpreadsheetCellStyle cur = ActiveSheet.GetStyle(_selection.ActiveCell.Row, _selection.ActiveCell.Column) ?? SpreadsheetCellStyle.Default;
+        bool next = !cur.Bold;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { Bold = next }, description: next ? "Bold" : "Remove bold");
+    }
+
+    public void ToggleItalic()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        SpreadsheetCellStyle cur = ActiveSheet.GetStyle(_selection.ActiveCell.Row, _selection.ActiveCell.Column) ?? SpreadsheetCellStyle.Default;
+        bool next = !cur.Italic;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { Italic = next }, description: next ? "Italic" : "Remove italic");
+    }
+
+    public void ToggleUnderline()
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        SpreadsheetCellStyle cur = ActiveSheet.GetStyle(_selection.ActiveCell.Row, _selection.ActiveCell.Column) ?? SpreadsheetCellStyle.Default;
+        bool next = !cur.Underline;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { Underline = next }, description: next ? "Underline" : "Remove underline");
+    }
+
+    public void SetHorizontalAlign(SpreadsheetHorizontalAlign align)
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { HorizontalAlign = align }, description: "Align cells");
+    }
+
+    public void SetTextColor(string? color)
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { TextColor = color }, description: "Text color");
+        _fgPaletteOpen.Value = false;
+    }
+
+    public void SetBackgroundColor(string? color)
+    {
+        if (ReadOnly || ActiveSheet.ReadOnly) return;
+        ActiveWorkbook.SetRangeStyle(ActiveSheet, _selection.Range, s => s with { BackgroundColor = color }, description: "Fill color");
+        _bgPaletteOpen.Value = false;
+    }
+
+    public void BeginEdit(string? initialDraft = null, bool inFormulaBar = false)
+    {
+        if (ReadOnly || ActiveSheet.IsCellReadOnly(_selection.ActiveCell.Row, _selection.ActiveCell.Column)) return;
+        _editDraft.Value = initialDraft ?? ActiveSheet.GetRawInput(_selection.ActiveCell.Row, _selection.ActiveCell.Column);
+        _editingInFormulaBar.Value = inFormulaBar;
+        _editing.Value = true;
+    }
+
+    public void CommitEdit(bool moveDown = false, bool moveRight = false, bool moveLeft = false)
+    {
+        if (!_editing.Peek()) return;
+        string draft = _editDraft.Peek();
+        SpreadsheetAddress addr = _selection.ActiveCell;
+        _editing.Value = false;
+        _editingInFormulaBar.Value = false;
+
+        ActiveWorkbook.SetCellInput(ActiveSheet, addr, draft);
+        if (moveDown) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Enter);
+        else if (moveRight) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Tab);
+        else if (moveLeft) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.ShiftTab);
+        OnSelectionChanged?.Invoke(_selection);
+        BumpRevision();
+    }
+
+    public void CancelEdit()
+    {
+        if (!_editing.Peek()) return;
+        _editing.Value = false;
+        _editingInFormulaBar.Value = false;
+        _editDraft.Value = string.Empty;
+    }
+
+    public byte[] ExportXlsxBytes()
+    {
+        byte[] bytes = SpreadsheetXlsx.ToBytes(ActiveWorkbook);
+        OnExportXlsx?.Invoke(bytes);
+        _exportMenuOpen.Value = false;
+        _statusMessage.Value = $"Exported XLSX ({bytes.Length:N0} bytes)";
+        return bytes;
+    }
+
+    public void ImportXlsxBytes(byte[] bytes)
+    {
+        SpreadsheetWorkbook imported = SpreadsheetXlsx.FromBytes(bytes);
+        if (Workbook is not null)
+        {
+            // Restore snapshot into internal state if external workbook isn't replaceable, otherwise expose status
+            _statusMessage.Value = $"Loaded {imported.Sheets.Count} sheet(s) from XLSX";
+        }
+        else
+        {
+            CopyIntoWorkbook(_internalWorkbook, imported);
+            _selection.SelectCell(_internalWorkbook.ActiveSheet, 0, 0);
+            _statusMessage.Value = $"Imported {imported.Sheets.Count} sheet(s) from XLSX";
+        }
+    }
+
+    public string ExportCsv(bool includeFormulas = false)
+    {
+        string csv = SpreadsheetDelimitedCodec.ExportCsv(ActiveSheet, includeFormulas, EffectiveCulture);
+        OnExportCsv?.Invoke(csv);
+        _exportMenuOpen.Value = false;
+        _statusMessage.Value = "Exported CSV";
+        return csv;
+    }
+
+    public void ImportCsv(string csv, bool clearExisting = false)
+    {
+        SpreadsheetDelimitedCodec.ImportCsv(ActiveWorkbook, ActiveSheet, csv, clearExisting);
+        _statusMessage.Value = "Imported CSV";
+    }
+
+    public string ExportTsv(bool includeFormulas = false)
+    {
+        string tsv = SpreadsheetDelimitedCodec.ExportTsv(ActiveSheet, includeFormulas, EffectiveCulture);
+        OnExportTsv?.Invoke(tsv);
+        _exportMenuOpen.Value = false;
+        _statusMessage.Value = "Exported TSV";
+        return tsv;
+    }
+
+    public void ImportTsv(string tsv, bool clearExisting = false)
+    {
+        SpreadsheetDelimitedCodec.ImportTsv(ActiveWorkbook, ActiveSheet, tsv, clearExisting);
+        _statusMessage.Value = "Imported TSV";
+    }
+
+    public string ExportJson()
+    {
+        string json = ActiveWorkbook.ToJson();
+        OnExportJson?.Invoke(json);
+        _exportMenuOpen.Value = false;
+        _statusMessage.Value = "Exported JSON snapshot";
+        return json;
+    }
+
+    private static void CopyIntoWorkbook(SpreadsheetWorkbook dst, SpreadsheetWorkbook src)
+    {
+        string json = src.ToJson();
+        SpreadsheetWorkbook? cloned = SpreadsheetWorkbook.FromJson(json);
+        if (cloned is null) return;
+        SpreadsheetWorkbookSnapshot snap = SpreadsheetJson.Capture(cloned);
+        while (dst.Sheets.Count > 1) dst.DeleteSheet(dst.Sheets[^1]);
+        SpreadsheetSheet first = dst.Sheets[0];
+        SpreadsheetRange? used = first.GetUsedRange();
+        if (used.HasValue) dst.ClearRange(first, used.Value, recordHistory: false);
+        dst.UnmergeCells(first, new SpreadsheetRange(new SpreadsheetAddress(0, 0), new SpreadsheetAddress(first.RowCount - 1, first.ColumnCount - 1)), recordHistory: false);
+        first.SetFreezePanes(0, 0);
+
+        for (int s = 0; s < snap.Sheets.Count; s++)
+        {
+            SpreadsheetSheetSnapshot ss = snap.Sheets[s];
+            SpreadsheetSheet sheet = s == 0 ? first : dst.AddSheet(ss.Name, switchTo: false);
+            if (s == 0) dst.RenameSheet(sheet, ss.Name, out _);
+            sheet.ReadOnly = ss.ReadOnly;
+            sheet.TabColor = ss.TabColor;
+            sheet.GridLinesVisible = ss.GridLinesVisible;
+            sheet.SetFreezePanes(ss.FrozenRows, ss.FrozenColumns);
+            if (ss.ColumnWidths is not null)
+            {
+                foreach (KeyValuePair<int, double> kv in ss.ColumnWidths) sheet.SetColumnWidth(kv.Key, kv.Value);
+            }
+            if (ss.RowHeights is not null)
+            {
+                foreach (KeyValuePair<int, double> kv in ss.RowHeights) sheet.SetRowHeight(kv.Key, kv.Value);
+            }
+            for (int m = 0; m < ss.Merges.Count; m++)
+            {
+                SpreadsheetMergeSnapshot ms = ss.Merges[m];
+                sheet.AddMergeInternal(new SpreadsheetMergeRange(ms.StartRow, ms.StartColumn, ms.RowSpan, ms.ColSpan));
+            }
+            for (int i = 0; i < ss.Cells.Count; i++)
+            {
+                SpreadsheetCellEntrySnapshot ce = ss.Cells[i];
+                sheet.SetCellSnapshotInternal(new SpreadsheetAddress(ce.Row, ce.Column), new SpreadsheetCellSnapshot(ce.RawInput, ce.Style?.ToStyle(), ce.ReadOnly));
+            }
+        }
+        dst.ActiveSheetIndex = Math.Clamp(snap.ActiveSheetIndex, 0, dst.Sheets.Count - 1);
+        dst.History.Clear();
+        dst.RecalculateAll();
+        dst.RaiseChanged(SpreadsheetChangeReason.Import, dst.ActiveSheet.Id);
+    }
+
+    private void SyncMeasuredViewportWidth()
+    {
+        if (_viewportRef.Current is { } el)
+        {
+            double w = el.BoundingRect.Width;
+            if (double.IsFinite(w) && w > 0.0 && Math.Abs(w - _measuredViewportWidth.Peek()) >= 4.0)
+            {
+                _measuredViewportWidth.Value = w;
+            }
+        }
+    }
+
+    private double EffectiveViewportWidth
+    {
+        get
+        {
+            if (ViewportWidth > 0.0 && double.IsFinite(ViewportWidth)) return ViewportWidth;
+            double measured = _measuredViewportWidth.Peek();
+            return measured > 0.0 && double.IsFinite(measured) ? measured : 960.0;
+        }
+    }
+
+    protected override Node Build()
+    {
+        _buildCount++;
+        SyncWorkbookBinding();
+
+        // Subscribe to reactive state (STRICTLY NO state writes in Build())
+        _ = _revision.Value;
+        float scrollTop = _scrollTop.Value;
+        float scrollLeft = _scrollLeft.Value;
+        _ = _measuredViewportWidth.Value;
+        bool editing = _editing.Value;
+        bool editingInBar = _editingInFormulaBar.Value;
+        string editDraft = _editDraft.Value;
+        bool nameBoxFocused = _nameBoxFocused.Value;
+        string nameBoxDraft = _nameBoxDraft.Value;
+        bool fgOpen = _fgPaletteOpen.Value;
+        bool bgOpen = _bgPaletteOpen.Value;
+        bool exportOpen = _exportMenuOpen.Value;
+        string? renamingSheetId = _renamingSheetId.Value;
+        string renameDraft = _renameDraft.Value;
+        string? statusMsg = _statusMessage.Value;
+
+        SpreadsheetWorkbook wb = ActiveWorkbook;
+        SpreadsheetSheet sheet = wb.ActiveSheet;
+        EnsureAxisCaches(wb, sheet);
+
+        double vpWidth = EffectiveViewportWidth;
+        double gridHeight = Math.Max(160.0, Height - (ShowToolbar ? 40.0 : 0.0) - (ShowFormulaBar ? 34.0 : 0.0) - (ShowSheetTabs ? 32.0 : 0.0) - (ShowStatusBar ? 28.0 : 0.0));
+
+        var children = new NodeList();
+        if (ShowToolbar)
+        {
+            children.Add(BuildToolbar(wb, sheet, fgOpen, bgOpen, exportOpen));
+        }
+        if (ShowFormulaBar)
+        {
+            children.Add(BuildFormulaBar(sheet, editing, editingInBar, editDraft, nameBoxFocused, nameBoxDraft));
+        }
+        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar, editDraft));
+        if (ShowSheetTabs)
+        {
+            children.Add(BuildSheetTabs(wb, renamingSheetId, renameDraft));
+        }
+        if (ShowStatusBar)
+        {
+            children.Add(BuildStatusBar(sheet, statusMsg));
+        }
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Class = "relative flex w-full flex-col overflow-hidden rounded-panel border border-border bg-surface text-foreground shadow-resting",
+            Children = children,
+        };
+        root.Attributes["role"] = "region";
+        root.Attributes["aria-label"] = AriaLabel;
+        return ArcSpreadsheetParts.Style(root, "arc-spreadsheet", root.Class.Text, Class, Rest);
+    }
+
+    private Node BuildStatusBar(SpreadsheetSheet sheet, string? statusMsg)
+    {
+        SpreadsheetRange norm = _selection.Range.Normalize();
+        int cellCount = 0;
+        int numCount = 0;
+        double sum = 0.0;
+        long capped = Math.Min(norm.CellCount, 4096);
+        if (capped == norm.CellCount)
+        {
+            for (int r = norm.MinRow; r <= norm.MaxRow; r++)
+            {
+                for (int c = norm.MinColumn; c <= norm.MaxColumn; c++)
+                {
+                    if (sheet.IsCoveredByMerge(r, c)) continue;
+                    cellCount++;
+                    SpreadsheetValue v = sheet.GetValue(r, c);
+                    if (v.TryAsStrictNumber(out double n))
+                    {
+                        sum += n;
+                        numCount++;
+                    }
+                }
+            }
+        }
+
+        var leftKids = new NodeList();
+        leftKids.Add(new Span(_selection.FormatAddress(sheet))
+        {
+            Class = "font-mono text-[11px] font-medium text-foreground tabular-nums",
+        });
+
+        if (numCount > 0)
+        {
+            string stats = FormattableString.Invariant($"Count: {cellCount}  ·  Sum: {sum:G10}  ·  Avg: {sum / numCount:G10}");
+            leftKids.Add(new UIText(stats) { Class = "text-[11px] text-muted tabular-nums pl-2" });
+        }
+        else if (cellCount > 1)
+        {
+            leftKids.Add(new UIText(FormattableString.Invariant($"Count: {cellCount}")) { Class = "text-[11px] text-muted tabular-nums pl-2" });
+        }
+
+        if (sheet.FrozenRows > 0 || sheet.FrozenColumns > 0)
+        {
+            leftKids.Add(new Span(FormattableString.Invariant($"Frozen {sheet.FrozenRows}R×{sheet.FrozenColumns}C"))
+            {
+                Class = "ml-2 rounded-control bg-accent-subtle px-1.5 py-0.5 text-[10px] font-medium text-accent",
+            });
+        }
+        if (sheet.ReadOnly || ReadOnly)
+        {
+            leftKids.Add(new Span("Read-only")
+            {
+                Class = "ml-2 rounded-control bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium text-muted",
+            });
+        }
+
+        var rightKids = new NodeList();
+        if (!string.IsNullOrEmpty(statusMsg))
+        {
+            rightKids.Add(new UIText(statusMsg) { Class = "text-[11px] text-secondary truncate max-w-[280px]" });
+        }
+
+        var bar = new Div
+        {
+            Class = "flex min-h-7 items-center justify-between gap-2 border-t border-border-subtle bg-surface-muted/35 px-3 py-0.5",
+            Children =
+            [
+                new Div { Class = "flex flex-wrap items-center gap-1 min-w-0", Children = leftKids },
+                new Div { Class = "flex items-center gap-2 shrink-0", Children = rightKids },
+            ],
+        };
+        bar.Attributes["data-slot"] = "arc-spreadsheet-statusbar";
+        return bar;
+    }
+
+    private static UIButton MakeToolBtn(
+        AwAUI.Svg.SvgDocument icon,
+        string label,
+        Action onClick,
+        bool active = false,
+        bool disabled = false)
+    {
+        string cls = active
+            ? "arc-ss-btn inline-flex h-7 w-7 items-center justify-center rounded-control border border-accent/40 bg-accent-subtle text-accent cursor-pointer transition-colors"
+            : disabled
+                ? "arc-ss-btn inline-flex h-7 w-7 items-center justify-center rounded-control border border-transparent bg-transparent text-muted/45 cursor-not-allowed"
+                : "arc-ss-btn inline-flex h-7 w-7 items-center justify-center rounded-control border border-transparent bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors";
+        var btn = new UIButton
+        {
+            Class = cls,
+            Disabled = disabled,
+            OnClick = _ =>
+            {
+                if (!disabled) onClick();
+            },
+            Children = [ArcSpreadsheetParts.Glyph(icon, "size-3.5 shrink-0 pointer-events-none")],
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["title"] = label;
+        btn.Attributes["aria-label"] = label;
+        if (active) btn.Attributes["aria-pressed"] = "true";
+        return btn;
+    }
+}

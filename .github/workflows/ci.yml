@@ -33,6 +33,16 @@ jobs:
       - name: Build solution
         run: dotnet build AwA.Arc.slnx --no-restore
 
+      - name: Verify Release AOT & Trim analyzers
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet build src/AwA.Arc.Core/AwA.Arc.Core.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          dotnet build src/AwA.Arc.Primitives/AwA.Arc.Primitives.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          dotnet build src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          dotnet build src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          dotnet build src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          dotnet build src/AwA.Arc.StreamMark/AwA.Arc.StreamMark.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+
       - name: Validate generated agent documentation
         if: matrix.os == 'ubuntu-latest'
         run: dotnet run --project tools/AwA.Arc.AgentDocs/AwA.Arc.AgentDocs.csproj

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
@@ -22,6 +23,8 @@ public sealed record DialogAction(
 /// </summary>
 public sealed partial class Dialog : Component
 {
+    private static int s_nextId;
+    private readonly string _idBase = "arc-mobile-dialog-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
     private IDisposable? _backRegistration;
 
@@ -77,23 +80,29 @@ public sealed partial class Dialog : Component
             return new Fragment();
         }
 
+        string? titleId = null;
+        string? descId = null;
         var panelChildren = new NodeList();
         if (!string.IsNullOrEmpty(Title))
         {
+            titleId = _idBase + "-title";
             var titleNode = new UIText(Title)
             {
                 Class = "text-center text-[17px] font-semibold leading-snug text-foreground",
             };
+            titleNode.Attributes["id"] = titleId;
             titleNode.Attributes["data-slot"] = "arc-mobile-dialog-title";
             panelChildren.Add(titleNode);
         }
 
         if (!string.IsNullOrEmpty(Message))
         {
+            descId = _idBase + "-desc";
             var msgNode = new UIText(Message)
             {
                 Class = "text-center text-sm leading-relaxed text-secondary",
             };
+            msgNode.Attributes["id"] = descId;
             msgNode.Attributes["data-slot"] = "arc-mobile-dialog-message";
             panelChildren.Add(msgNode);
         }
@@ -153,9 +162,13 @@ public sealed partial class Dialog : Component
         panel.Attributes["data-slot"] = "arc-mobile-dialog-panel";
         panel.Attributes["role"] = "alertdialog";
         panel.Attributes["aria-modal"] = "true";
-        if (!string.IsNullOrEmpty(Title))
+        if (titleId is not null)
         {
-            panel.Attributes["aria-label"] = Title;
+            panel.Attributes["aria-labelledby"] = titleId;
+        }
+        if (descId is not null)
+        {
+            panel.Attributes["aria-describedby"] = descId;
         }
 
         var scrim = new Div
@@ -185,11 +198,19 @@ public sealed partial class Dialog : Component
         };
         root.Attributes["data-state"] = "open";
 
-        return MobileParts.Style(
+        var styledRoot = MobileParts.Style(
             root,
             "arc-mobile-dialog",
             "fixed inset-0 z-50 flex items-center justify-center p-6",
             Class,
             Rest);
+
+        return new FocusScope
+        {
+            Active = true,
+            Loop = true,
+            Trapped = true,
+            Children = [styledRoot],
+        };
     }
 }

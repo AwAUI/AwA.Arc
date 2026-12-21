@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using AwA.Arc.Gestures;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
@@ -18,6 +19,8 @@ public sealed partial class Sheet : Component
     private const double RubberStretch = 72;
     private const double DismissDragThreshold = 84;
 
+    private static int s_nextId;
+    private readonly string _idBase = "arc-mobile-sheet-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
     private readonly ControllableState<int> _detentIndex = new();
     private readonly Ref<Element> _panelRef = new();
@@ -193,12 +196,15 @@ public sealed partial class Sheet : Component
             panelChildren.Add(grabber);
         }
 
+        string? titleId = null;
         if (!string.IsNullOrEmpty(Title))
         {
+            titleId = _idBase + "-title";
             var titleNode = new UIText(Title)
             {
                 Class = "px-5 pb-3 text-[17px] font-semibold tracking-tight text-foreground",
             };
+            titleNode.Attributes["id"] = titleId;
             titleNode.Attributes["data-slot"] = "arc-mobile-sheet-title";
             panelChildren.Add(titleNode);
         }
@@ -225,9 +231,9 @@ public sealed partial class Sheet : Component
         panel.Attributes["data-slot"] = "arc-mobile-sheet-panel";
         panel.Attributes["role"] = "dialog";
         panel.Attributes["aria-modal"] = "true";
-        if (!string.IsNullOrEmpty(Title))
+        if (titleId is not null)
         {
-            panel.Attributes["aria-label"] = Title;
+            panel.Attributes["aria-labelledby"] = titleId;
         }
 
         var scrim = new Div
@@ -258,12 +264,20 @@ public sealed partial class Sheet : Component
         root.Attributes["data-state"] = "open";
         root.Attributes["data-detent-index"] = detentIdx.ToString(CultureInfo.InvariantCulture);
 
-        return MobileParts.Style(
+        var styledRoot = MobileParts.Style(
             root,
             "arc-mobile-sheet",
             "fixed inset-0 z-50 flex flex-col justify-end",
             Class,
             Rest);
+
+        return new FocusScope
+        {
+            Active = true,
+            Loop = true,
+            Trapped = true,
+            Children = [styledRoot],
+        };
     }
 
     private void FinishDrag(PointerEvent e, double[] stops, int detentIdx, bool cancelled)

@@ -8,7 +8,7 @@ namespace AwA.Arc.Motion;
 
 /// <summary>
 /// Zero-rebuild 60Hz accordion expand/collapse row height animator for hierarchical Arc components
-/// (<see cref="TreeTable"/>, <see cref="JsonViewer"/>, etc.).
+/// (<c>TreeTable</c>, <c>JsonViewer</c>, etc.).
 /// <para>
 /// Matches official Arc UI (<c>uiarc.dev</c>): expanding rows smoothly grow <c>height: 0 → rowHeight</c>
 /// using <see cref="ArcMotionPresets.Smooth"/> (<c>visualDuration: 0.40s, bounce: 0</c>) with staggered

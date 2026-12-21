@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Calculable multi-sheet Spreadsheet control for AwAUI (sparse cell model, merged cells, freeze panes, Excel-compatible formula engine with dependency graph and cycle detection, undo/redo, clipboard and fill formula shifting, virtualized UI with formula bar and sheet tabs, zero-dependency OOXML .xlsx import/export, CSV/TSV, and AOT-safe JSON snapshots).</Description>
+    <RootNamespace>AwA.Arc.Spreadsheet</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Svg" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-spreadsheet.css" ClassName="ArcSpreadsheetTailwind" />
+  </ItemGroup>
+</Project>

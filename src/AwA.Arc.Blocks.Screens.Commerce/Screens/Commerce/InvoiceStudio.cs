@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Platform;
@@ -3897,6 +3899,8 @@ public sealed partial class InvoiceStudio : Component
     private sealed partial class SendDialogLeaf : Component
     {
         private readonly State<int> _localRev = new(0);
+        private static int s_nextId;
+        private readonly string _idBase = "arc-invoice-send-dialog-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
         private string? _seededInvoiceId;
         private string _toEmail = "";
         private string _message = "";
@@ -4040,6 +4044,13 @@ public sealed partial class InvoiceStudio : Component
             confirmBtn.Attributes["type"] = "button";
             confirmBtn.Attributes["data-slot"] = "arc-invoice-confirm-send";
 
+            string titleId = _idBase + "-title";
+            string descId = _idBase + "-desc";
+            var titleNode = new Span { Class = "text-[15px] font-semibold text-foreground", Children = [new UIText("Send " + inv.Number)] };
+            titleNode.Attributes["id"] = titleId;
+            var descNode = new Span { Class = "flex-1 text-xs text-muted truncate", Children = [new UIText("Sending is simulated in this preview.")] };
+            descNode.Attributes["id"] = descId;
+
             var dialog = new Div
             {
                 Class = "flex w-[480px] max-w-[calc(100%-16px)] max-h-full flex-col overflow-hidden rounded-[14px] border border-border bg-surface-raised shadow-floating",
@@ -4051,7 +4062,7 @@ public sealed partial class InvoiceStudio : Component
                         Class = "flex items-center justify-between border-b border-border-subtle px-5 py-3.5",
                         Children =
                         [
-                            new Span { Class = "text-[15px] font-semibold text-foreground", Children = [new UIText("Send " + inv.Number)] },
+                            titleNode,
                             closeBtn,
                         ],
                     },
@@ -4061,7 +4072,7 @@ public sealed partial class InvoiceStudio : Component
                         Class = "flex items-center gap-2 border-t border-border-subtle px-5 py-3",
                         Children =
                         [
-                            new Span { Class = "flex-1 text-xs text-muted truncate", Children = [new UIText("Sending is simulated in this preview.")] },
+                            descNode,
                             cancelBtn,
                             confirmBtn,
                         ],
@@ -4070,13 +4081,31 @@ public sealed partial class InvoiceStudio : Component
             };
             dialog.Attributes["role"] = "dialog";
             dialog.Attributes["aria-modal"] = "true";
+            dialog.Attributes["aria-labelledby"] = titleId;
+            dialog.Attributes["aria-describedby"] = descId;
             dialog.Attributes["data-slot"] = "arc-invoice-send-dialog";
 
-            return new Div
+            var backdrop = new Div
             {
                 Class = "absolute inset-0 z-30 flex items-center justify-center bg-scrim p-4",
                 OnPointerDown = _ => owner.CloseSendDialog(),
+                OnKeyDown = e =>
+                {
+                    if (e.Key == "Escape")
+                    {
+                        e.PreventDefault();
+                        owner.CloseSendDialog();
+                    }
+                },
                 Children = [dialog],
+            };
+
+            return new FocusScope
+            {
+                Active = true,
+                Loop = true,
+                Trapped = true,
+                Children = [backdrop],
             };
         }
     }

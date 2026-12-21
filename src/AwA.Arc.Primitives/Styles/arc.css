@@ -443,6 +443,255 @@
   --arc-shadow-thumb: 0 0 0 0.5px rgba(0, 0, 0, 0.30), 0 1px 2px 0 rgba(0, 0, 0, 0.35), 0 2px 6px 0 rgba(0, 0, 0, 0.20);
 }
 
+/* System color-scheme dark fallback; scoped so explicit [data-arc-theme=light] / [data-aw-theme=light] / .light always wins */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-arc-theme=light]):not([data-aw-theme=light]):not(.light) {
+    --arc-background: #141414;
+    --arc-surface: #191919;
+    --arc-surface-raised: #1f1f1f;
+    --arc-surface-muted: #242424;
+    --arc-scrim: #0000008c;
+    --arc-foreground: #f2f2f2;
+    --arc-text-secondary: #b4b4b4;
+    --arc-text-muted: #8c8c8c;
+    --arc-border: #2b2b2b;
+    --arc-border-subtle: #222222;
+    --arc-border-strong: #484848;
+
+    --arc-accent: #bebebe;
+    --arc-accent-strong: #e1e1e1;
+    --arc-accent-subtle: #bebebe21;
+    --arc-accent-foreground: #141414;
+    --arc-control-on: #e8e8e8;
+    --arc-control-on-subtle: #e8e8e81a;
+    --arc-control-glyph: #141414;
+    --arc-control-track: #353535;
+    --arc-control-track-hover: #404040;
+    --arc-control-thumb: #f5f5f5;
+    --arc-control-thumb-on: #141414;
+    --arc-control-fill: #868686;
+
+    --arc-success: #4cd676;
+    --arc-warning: #ffb90f;
+    --arc-danger: #ff817a;
+    --arc-success-subtle: #4cd67629;
+    --arc-warning-subtle: #ffb90f29;
+    --arc-danger-subtle: #ff817a29;
+    --arc-series-1: #55adff;
+    --arc-series-2: #9c37be;
+    --arc-series-3: #e66e00;
+    --arc-series-4: #00a861;
+    --arc-focus-ring: #e1e1e1b8;
+    --arc-danger-disabled: #9b524f;
+    --arc-ghost-raised-hover: #2c2c2c;
+
+    --arc-shadow-resting: 0 1px 2px 0 rgba(0, 0, 0, 0.18);
+    --arc-shadow-raised: 0 8px 22px 0 rgba(0, 0, 0, 0.22);
+    --arc-shadow-floating: 0 22px 55px 0 rgba(0, 0, 0, 0.34);
+    --arc-shadow-thumb: 0 0 0 0.5px rgba(0, 0, 0, 0.30), 0 1px 2px 0 rgba(0, 0, 0, 0.35), 0 2px 6px 0 rgba(0, 0, 0, 0.20);
+  }
+}
+
+/* Global High Contrast mode (WCAG AAA separation) */
+[data-arc-contrast=high] {
+  --arc-background: #ffffff;
+  --arc-surface: #ffffff;
+  --arc-surface-raised: #ffffff;
+  --arc-surface-muted: #f2f2f2;
+  --arc-scrim: #000000a6;
+  --arc-foreground: #000000;
+  --arc-text-secondary: #1a1a1a;
+  --arc-text-muted: #333333;
+  --arc-border: #000000;
+  --arc-border-subtle: #4d4d4d;
+  --arc-border-strong: #000000;
+  --arc-accent: #000000;
+  --arc-accent-strong: #000000;
+  --arc-accent-subtle: #0000002e;
+  --arc-accent-foreground: #ffffff;
+  --arc-control-on: #000000;
+  --arc-control-on-subtle: #00000029;
+  --arc-control-glyph: #ffffff;
+  --arc-control-track: #4d4d4d;
+  --arc-control-track-hover: #262626;
+  --arc-control-thumb: #ffffff;
+  --arc-control-thumb-on: #ffffff;
+  --arc-control-fill: #000000;
+  --arc-success: #005a1b;
+  --arc-warning: #7a4900;
+  --arc-danger: #a40014;
+  --arc-success-subtle: #005a1b29;
+  --arc-warning-subtle: #7a490029;
+  --arc-danger-subtle: #a4001429;
+  --arc-focus-ring: #000000;
+}
+
+.dark[data-arc-contrast=high],
+:root[data-aw-theme=dark][data-arc-contrast=high],
+[data-arc-theme=dark][data-arc-contrast=high] {
+  --arc-background: #000000;
+  --arc-surface: #0a0a0a;
+  --arc-surface-raised: #121212;
+  --arc-surface-muted: #1a1a1a;
+  --arc-scrim: #000000cc;
+  --arc-foreground: #ffffff;
+  --arc-text-secondary: #f0f0f0;
+  --arc-text-muted: #d4d4d4;
+  --arc-border: #ffffff;
+  --arc-border-subtle: #a8a8a8;
+  --arc-border-strong: #ffffff;
+  --arc-accent: #ffffff;
+  --arc-accent-strong: #ffffff;
+  --arc-accent-subtle: #ffffff4d;
+  --arc-accent-foreground: #000000;
+  --arc-control-on: #ffffff;
+  --arc-control-on-subtle: #ffffff3d;
+  --arc-control-glyph: #000000;
+  --arc-control-track: #a8a8a8;
+  --arc-control-track-hover: #d4d4d4;
+  --arc-control-thumb: #000000;
+  --arc-control-thumb-on: #000000;
+  --arc-control-fill: #ffffff;
+  --arc-success: #66ff8c;
+  --arc-warning: #ffd644;
+  --arc-danger: #ff9490;
+  --arc-success-subtle: #66ff8c47;
+  --arc-warning-subtle: #ffd64447;
+  --arc-danger-subtle: #ff949047;
+  --arc-focus-ring: #ffffff;
+}
+
+[data-arc-contrast=high] .arc-btn:focus-visible,
+[data-arc-contrast=high] button:focus-visible,
+[data-arc-contrast=high] input:focus-visible,
+[data-arc-contrast=high] textarea:focus-visible {
+  outline: 2px solid var(--arc-focus-ring);
+  outline-offset: 2px;
+}
+
+[data-arc-contrast=high] div[data-slot=arc-dialog-content],
+[data-arc-contrast=high] div[data-slot=arc-drawer-content],
+[data-arc-contrast=high] div[data-slot=arc-popover-content],
+[data-arc-contrast=high] div[data-slot=arc-menu-content],
+[data-arc-contrast=high] div[data-slot=arc-card] {
+  border-width: 2px;
+  border-color: var(--arc-border-strong);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-arc-contrast=standard]) {
+    --arc-background: #ffffff;
+    --arc-surface: #ffffff;
+    --arc-surface-raised: #ffffff;
+    --arc-surface-muted: #f2f2f2;
+    --arc-foreground: #000000;
+    --arc-text-secondary: #1a1a1a;
+    --arc-text-muted: #333333;
+    --arc-border: #000000;
+    --arc-border-subtle: #4d4d4d;
+    --arc-border-strong: #000000;
+    --arc-success: #005a1b;
+    --arc-warning: #7a4900;
+    --arc-danger: #a40014;
+    --arc-focus-ring: #000000;
+  }
+
+  .dark:not([data-arc-contrast=standard]),
+  :root[data-aw-theme=dark]:not([data-arc-contrast=standard]),
+  [data-arc-theme=dark]:not([data-arc-contrast=standard]) {
+    --arc-background: #000000;
+    --arc-surface: #0a0a0a;
+    --arc-surface-raised: #121212;
+    --arc-surface-muted: #1a1a1a;
+    --arc-foreground: #ffffff;
+    --arc-text-secondary: #f0f0f0;
+    --arc-text-muted: #d4d4d4;
+    --arc-border: #ffffff;
+    --arc-border-subtle: #a8a8a8;
+    --arc-border-strong: #ffffff;
+    --arc-success: #66ff8c;
+    --arc-warning: #ffd644;
+    --arc-danger: #ff9490;
+    --arc-focus-ring: #ffffff;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--arc-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root:not([data-arc-theme=light]):not([data-aw-theme=light]):not(.light):not([data-arc-contrast=standard]) {
+    --arc-background: #000000;
+    --arc-surface: #0a0a0a;
+    --arc-surface-raised: #121212;
+    --arc-surface-muted: #1a1a1a;
+    --arc-foreground: #ffffff;
+    --arc-text-secondary: #f0f0f0;
+    --arc-text-muted: #d4d4d4;
+    --arc-border: #ffffff;
+    --arc-border-subtle: #a8a8a8;
+    --arc-border-strong: #ffffff;
+    --arc-success: #66ff8c;
+    --arc-warning: #ffd644;
+    --arc-danger: #ff9490;
+    --arc-focus-ring: #ffffff;
+  }
+}
+
+/* Windows High Contrast / forced colors system palette mapping */
+@media (forced-colors: active) {
+  :root {
+    forced-color-adjust: auto;
+    --arc-background: Canvas;
+    --arc-surface: Canvas;
+    --arc-surface-raised: Canvas;
+    --arc-surface-muted: Canvas;
+    --arc-foreground: CanvasText;
+    --arc-text-secondary: CanvasText;
+    --arc-text-muted: GrayText;
+    --arc-border: CanvasText;
+    --arc-border-subtle: GrayText;
+    --arc-border-strong: CanvasText;
+    --arc-accent: Highlight;
+    --arc-accent-strong: Highlight;
+    --arc-accent-foreground: HighlightText;
+    --arc-control-on: Highlight;
+    --arc-control-glyph: HighlightText;
+    --arc-control-track: ButtonFace;
+    --arc-control-track-hover: ButtonFace;
+    --arc-control-thumb: ButtonText;
+    --arc-control-thumb-on: HighlightText;
+    --arc-control-fill: Highlight;
+    --arc-focus-ring: Highlight;
+  }
+
+  button,
+  input,
+  textarea,
+  div[data-slot=arc-dialog-content],
+  div[data-slot=arc-drawer-content],
+  div[data-slot=arc-popover-content],
+  div[data-slot=arc-menu-content] {
+    border: 1px solid CanvasText;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  button[data-slot=arc-switch][data-state=checked] {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+}
+
 @layer base {
   * {
     border-color: var(--arc-border);
@@ -1045,4 +1294,68 @@ button[data-slot=arc-money-currency-option][data-active=true] {
   .arc-chevron {
     transition: none;
   }
+}
+
+/* Right-to-left (RTL) logical direction overrides */
+[dir="rtl"] {
+  direction: rtl;
+}
+
+[dir="rtl"] div[data-slot=arc-dialog-header] {
+  text-align: right;
+  padding-right: 0;
+  padding-left: 2rem;
+}
+
+[dir="rtl"] button[data-slot=arc-dialog-close] {
+  right: auto;
+  left: 1.25rem;
+}
+
+[dir="rtl"] button[data-slot=arc-switch][data-state=checked] span[data-slot=arc-switch-thumb] {
+  transform: translateX(-18px);
+}
+
+[dir="rtl"][data-arc-density=compact] button[data-slot=arc-switch][data-state=checked] span[data-slot=arc-switch-thumb] {
+  transform: translateX(-14px);
+}
+
+[dir="rtl"] button[data-slot=arc-switch][data-state=checked]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+  transform: translateX(-13px);
+}
+
+[dir="rtl"][data-arc-density=compact] button[data-slot=arc-switch][data-state=checked]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+  transform: translateX(-10px);
+}
+
+[dir="rtl"] div[data-slot=arc-button-group][data-attached=true][data-orientation=horizontal] > .arc-btn ~ .arc-btn {
+  border-left-width: 0 !important;
+  border-right: 1px solid var(--arc-border) !important;
+}
+
+[dir="rtl"] div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=trigger] {
+  border-left-width: 0 !important;
+  border-right: 1px solid color-mix(in oklab, var(--arc-foreground) 80%, var(--arc-background)) !important;
+}
+
+[dir="rtl"] div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=trigger],
+[dir="rtl"] div[data-slot=arc-split-button][data-variant=danger] button[data-split-part=trigger] {
+  border-left-width: 0 !important;
+  border-right: 1px solid var(--arc-border) !important;
+}
+
+[dir="rtl"] div[data-slot=arc-drawer-content][data-side=right] {
+  --arc-drawer-x: -100%;
+}
+
+[dir="rtl"] div[data-slot=arc-drawer-content][data-side=left] {
+  --arc-drawer-x: 100%;
+}
+
+[dir="rtl"] div[data-slot=arc-popover-content],
+[dir="rtl"] div[data-slot=arc-select-content],
+[dir="rtl"] div[data-slot=arc-menu-content],
+[dir="rtl"] div[data-slot=arc-hover-card-content] {
+  &[data-side=left] { --arc-popup-x: -5px; }
+  &[data-side=right] { --arc-popup-x: 5px; }
 }

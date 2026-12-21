@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -16,8 +18,12 @@ public sealed class ImageViewer : Component
 
     private readonly State<ImageLease?> _fullLease = new((ImageLease?)null);
     private readonly State<double> _zoom = new(1.0);
+    private readonly State<int> _rotation = new(0);
     private readonly State<Point> _offset = new(default(Point));
     private readonly State<bool> _closed = new(false);
+
+    private static readonly VectorPath s_rotateCcwIcon = BuildRotateCcwIcon();
+    private static readonly VectorPath s_rotateCwIcon = BuildRotateCwIcon();
 
     private ImageLease? _previewLease;
     private CancellationTokenSource? _cts;
@@ -74,6 +80,9 @@ public sealed class ImageViewer : Component
     /// <summary>当前缩放百分比（如 100、125）。</summary>
     public int ZoomPercent => (int)Math.Round(_zoom.Peek() * 100.0);
 
+    /// <summary>当前顺时针旋转角度（0、90、180 或 270）。</summary>
+    public int RotationDegrees => _rotation.Peek();
+
     /// <summary>当前平移偏移（逻辑像素）。</summary>
     public Point Offset => _offset.Peek();
 
@@ -116,16 +125,28 @@ public sealed class ImageViewer : Component
         _offset.Value = default;
     }
 
+    /// <summary>顺时针旋转 90°。</summary>
+    public void RotateClockwise() => _rotation.Value = (_rotation.Peek() + 90) % 360;
+
+    /// <summary>逆时针旋转 90°。</summary>
+    public void RotateCounterClockwise() => _rotation.Value = (_rotation.Peek() + 270) % 360;
+
+    /// <summary>重置旋转角度到 0°。</summary>
+    public void ResetRotation() => _rotation.Value = 0;
+
     /// <summary>在适配视图与 100% 原始尺寸之间切换。</summary>
     public void ToggleActualSize()
     {
         var nat = ResolveNaturalSize();
-        if (_actualSize || nat.Width <= 0 || nat.Height <= 0 || _lastViewport.Width <= 0 || _lastViewport.Height <= 0)
+        bool quarterTurn = _rotation.Peek() is 90 or 270;
+        float effW = quarterTurn ? nat.Height : nat.Width;
+        float effH = quarterTurn ? nat.Width : nat.Height;
+        if (_actualSize || effW <= 0 || effH <= 0 || _lastViewport.Width <= 0 || _lastViewport.Height <= 0)
         {
             ResetZoom();
             return;
         }
-        var fit = Math.Min(1.0, Math.Min(_lastViewport.Width / nat.Width, _lastViewport.Height / nat.Height));
+        var fit = Math.Min(1.0, Math.Min(_lastViewport.Width / effW, _lastViewport.Height / effH));
         if (fit > 0.01 && fit < 0.999)
         {
             _actualSize = true;
@@ -325,6 +346,17 @@ public sealed class ImageViewer : Component
                 e.PreventDefault();
                 ResetZoom();
                 break;
+            case "r" or "R" when (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0:
+                e.PreventDefault();
+                if ((e.Modifiers & KeyModifiers.Shift) != 0 || string.Equals(e.Key, "R", StringComparison.Ordinal))
+                {
+                    RotateCounterClockwise();
+                }
+                else
+                {
+                    RotateClockwise();
+                }
+                break;
         }
     }
 
@@ -337,12 +369,27 @@ public sealed class ImageViewer : Component
 
         var activeImage = ResolveActiveImage();
         var zoom = _zoom.Value;
+        var rotation = _rotation.Value;
         var offset = _offset.Value;
         var zoomLabel = FormattableString.Invariant($"{(int)Math.Round(zoom * 100)}%");
 
-        var toolbarButtons = new NodeList(5);
+        var toolbarButtons = new NodeList(7);
         if (ShowToolbar)
         {
+            toolbarButtons.Add(MarkdownActionButton.Build(
+                s_rotateCcwIcon,
+                "Rotate counter-clockwise (Shift+R)",
+                Color.White,
+                Color.FromRgba(255, 255, 255, 48),
+                false,
+                RotateCounterClockwise));
+            toolbarButtons.Add(MarkdownActionButton.Build(
+                s_rotateCwIcon,
+                "Rotate clockwise (R)",
+                Color.White,
+                Color.FromRgba(255, 255, 255, 48),
+                false,
+                RotateClockwise));
             toolbarButtons.Add(MarkdownActionButton.Build(
                 MarkdownIcons.ZoomOut,
                 "Zoom out",
@@ -431,16 +478,24 @@ public sealed class ImageViewer : Component
                         _lastImageRect = default;
                         return;
                     }
-                    var fitScale = MathF.Min(1f, MathF.Min(box.Width / nat.Width, box.Height / nat.Height));
+                    bool quarterTurn = rotation is 90 or 270;
+                    float effNatW = quarterTurn ? nat.Height : nat.Width;
+                    float effNatH = quarterTurn ? nat.Width : nat.Height;
+                    var fitScale = MathF.Min(1f, MathF.Min(box.Width / effNatW, box.Height / effNatH));
                     var effectiveScale = fitScale * (float)zoom;
                     var w = nat.Width * effectiveScale;
                     var h = nat.Height * effectiveScale;
-                    var dst = new Rect(
-                        box.X + (box.Width - w) * 0.5f + offset.X,
-                        box.Y + (box.Height - h) * 0.5f + offset.Y,
-                        w,
-                        h);
-                    _lastImageRect = dst;
+                    float cx = box.X + box.Width * 0.5f + offset.X;
+                    float cy = box.Y + box.Height * 0.5f + offset.Y;
+                    var dst = new Rect(cx - w * 0.5f, cy - h * 0.5f, w, h);
+                    float visualW = quarterTurn ? h : w;
+                    float visualH = quarterTurn ? w : h;
+                    _lastImageRect = new Rect(cx - visualW * 0.5f, cy - visualH * 0.5f, visualW, visualH);
+                    if (rotation != 0)
+                    {
+                        ctx.DrawingContext.Save();
+                        ctx.DrawingContext.Transform(Matrix3x2.CreateRotation(rotation * (MathF.PI / 180f), new Vector2(cx, cy)));
+                    }
                     if (ContentBackground is { } contentBg)
                     {
                         ctx.DrawingContext.FillRoundRect(new RoundRect(dst.Inflate(16f), 8f), contentBg);
@@ -452,6 +507,10 @@ public sealed class ImageViewer : Component
                     else
                     {
                         DrawContent?.Invoke(ctx.DrawingContext, dst);
+                    }
+                    if (rotation != 0)
+                    {
+                        ctx.DrawingContext.Restore();
                     }
                 },
             },
@@ -476,11 +535,34 @@ public sealed class ImageViewer : Component
         };
         backdrop.Attributes["data-slot"] = "streammark-image-viewer";
         backdrop.Attributes["data-zoom"] = zoomLabel;
+        backdrop.Attributes["data-rotation"] = rotation.ToString(CultureInfo.InvariantCulture);
 
         return new Portal
         {
             ZOrder = ZOrder,
             Children = [backdrop],
         };
+    }
+
+    private static VectorPath BuildRotateCcwIcon()
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(3f, 3.5f); pb.LineTo(3f, 7f); pb.LineTo(6.5f, 7f);
+        pb.MoveTo(3.5f, 6.5f);
+        pb.CubicTo(new Point(4.7f, 3.7f), new Point(7.8f, 2.2f), new Point(10.6f, 3.2f));
+        pb.CubicTo(new Point(13.2f, 4.1f), new Point(14.3f, 7.2f), new Point(13.1f, 10f));
+        pb.CubicTo(new Point(12f, 12.6f), new Point(9f, 13.8f), new Point(6.3f, 12.7f));
+        return pb.ToPath();
+    }
+
+    private static VectorPath BuildRotateCwIcon()
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(13f, 3.5f); pb.LineTo(13f, 7f); pb.LineTo(9.5f, 7f);
+        pb.MoveTo(12.5f, 6.5f);
+        pb.CubicTo(new Point(11.3f, 3.7f), new Point(8.2f, 2.2f), new Point(5.4f, 3.2f));
+        pb.CubicTo(new Point(2.8f, 4.1f), new Point(1.7f, 7.2f), new Point(2.9f, 10f));
+        pb.CubicTo(new Point(4f, 12.6f), new Point(7f, 13.8f), new Point(9.7f, 12.7f));
+        return pb.ToPath();
     }
 }

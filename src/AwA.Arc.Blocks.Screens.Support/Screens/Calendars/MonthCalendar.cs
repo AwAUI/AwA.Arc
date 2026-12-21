@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Platform;
@@ -4843,6 +4845,9 @@ public sealed partial class MonthCalendar : Component
     /// <summary>Isolated Keyboard Shortcuts modal overlay leaf.</summary>
     private sealed partial class ShortcutsDialogLeaf : Component
     {
+        private static int s_nextId;
+        private readonly string _idBase = "arc-month-shortcuts-dialog-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
+
         public MonthCalendar Owner { get; set; } = null!;
         public State<int> Version { get; set; } = null!;
 
@@ -4866,6 +4871,10 @@ public sealed partial class MonthCalendar : Component
                 });
             }
 
+            string titleId = _idBase + "-title";
+            var titleNode = new Span { Class = "text-sm font-semibold text-foreground", Children = [new UIText("Keyboard shortcuts")] };
+            titleNode.Attributes["id"] = titleId;
+
             var dialog = new Div
             {
                 Class = "w-full max-w-[400px] rounded-[16px] border border-border bg-surface-raised px-4 py-3.5 shadow-floating",
@@ -4877,7 +4886,7 @@ public sealed partial class MonthCalendar : Component
                         Class = "mb-2 flex items-center justify-between",
                         Children =
                         [
-                            new Span { Class = "text-sm font-semibold text-foreground", Children = [new UIText("Keyboard shortcuts")] },
+                            titleNode,
                             new ArcButton
                             {
                                 Variant = ButtonVariant.Ghost,
@@ -4894,13 +4903,30 @@ public sealed partial class MonthCalendar : Component
             };
             dialog.Attributes["role"] = "dialog";
             dialog.Attributes["aria-modal"] = "true";
+            dialog.Attributes["aria-labelledby"] = titleId;
             dialog.Attributes["data-slot"] = "arc-month-shortcuts-dialog";
 
-            return new Div
+            var backdrop = new Div
             {
                 Class = "absolute inset-0 z-50 flex items-center justify-center bg-scrim p-4",
                 OnPointerDown = _ => Owner.SetShortcutsOpen(false),
+                OnKeyDown = e =>
+                {
+                    if (e.Key == "Escape")
+                    {
+                        e.PreventDefault();
+                        Owner.SetShortcutsOpen(false);
+                    }
+                },
                 Children = [dialog],
+            };
+
+            return new FocusScope
+            {
+                Active = true,
+                Loop = true,
+                Trapped = true,
+                Children = [backdrop],
             };
         }
     }
