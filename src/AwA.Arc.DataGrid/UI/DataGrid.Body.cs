@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
+using UIImage = AwAUI.UI.Image;
 using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
@@ -13,6 +16,10 @@ public sealed partial class DataGrid
 {
     private double GutterWidth => ShowCheckboxes || ShowRowNumbers ? 52.0 : 0.0;
 
+    private double DetailToggleWidth => HasMasterDetail ? 28.0 : 0.0;
+
+    private double LeadingGutterWidth => GutterWidth + DetailToggleWidth;
+
     private Node BuildViewport(
         DataGridStore store,
         DataGridView view,
@@ -20,15 +27,25 @@ public sealed partial class DataGrid
         List<DataGridSort> sorts,
         Dictionary<string, DataGridFilter> filters,
         bool filterRowOpen,
+        DataGridFilterRowMode filterRowMode,
         Dictionary<string, double> colWidths,
+        HashSet<string> wrapOverrides,
         Dictionary<string, DataGridPinSide> pinOverrides,
         HashSet<string> collapsedGroups,
         HashSet<string> flashedKeys,
-        double viewHeight)
+        HashSet<string> expandedDetails,
+        Dictionary<string, string>? errorByCell,
+        DataGridConditionalFormatEngine condEngine,
+        string? searchQuery,
+        string? findQuery,
+        double viewHeight,
+        double vpWidth)
     {
         IReadOnlyList<DataGridColumn> visibleCols = view.VisibleColumns;
         double gutterW = GutterWidth;
-        double totalW = gutterW + layout.TotalContentWidth;
+        double detailW = DetailToggleWidth;
+        double leadingW = gutterW + detailW;
+        double totalW = leadingW + layout.TotalContentWidth;
 
         // Precompute sticky left & right offsets for pinned columns
         int leftPinCount = view.LeftPinnedColumns.Count;
@@ -40,7 +57,7 @@ public sealed partial class DataGrid
         Array.Fill(stickyLeft, -1.0);
         Array.Fill(stickyRight, -1.0);
 
-        double leftCursor = gutterW;
+        double leftCursor = leadingW;
         for (int c = 0; c < leftPinCount; c++)
         {
             stickyLeft[c] = leftCursor;
@@ -54,12 +71,38 @@ public sealed partial class DataGrid
             rightCursor += layout.ColumnWidths[c];
         }
 
+        // Compute horizontal virtualization window for center scrollable columns (preserving sticky pinned columns!)
+        double availForCols = double.IsFinite(vpWidth) ? Math.Max(1.0, vpWidth - leadingW) : double.PositiveInfinity;
+        var centerWin = layout.ComputeCenterWindow(leftPinCount, rightPinCount, _scrollLeft.Peek(), availForCols, overscanColumns: 2);
+        _lastCenterWindow = centerWin;
+        int visCenterStart = leftPinCount + centerWin.FirstCenterOffset;
+        int visCenterEnd = centerWin.LastCenterOffset >= centerWin.FirstCenterOffset
+            ? leftPinCount + centerWin.LastCenterOffset
+            : leftPinCount - 1;
+
+        // Precompute cell merge spans for any column with MergeSameValue or MergePredicate
+        Dictionary<string, DataGridCellMergeSpan[]>? mergeMaps = null;
+        for (int c = 0; c < visibleCols.Count; c++)
+        {
+            DataGridColumn col = visibleCols[c];
+            if (col.MergeSameValue || col.MergePredicate is not null)
+            {
+                DataGridCellMergeSpan[]? spans = DataGridCellMerge.ComputeForColumn(store, view, col);
+                if (spans is not null)
+                {
+                    mergeMaps ??= new Dictionary<string, DataGridCellMergeSpan[]>(StringComparer.Ordinal);
+                    mergeMaps[col.Key] = spans;
+                }
+            }
+        }
+
         var scrollKids = new NodeList();
 
-        // 1. Sticky Header + Optional Filter Row
+        // 1. Sticky Banded Headers + Column Header Row + Optional Filter Row
         scrollKids.Add(BuildHeaderSection(
-            store, view, layout, sorts, filters, filterRowOpen,
-            gutterW, totalW, stickyLeft, stickyRight, leftPinCount, rightPinStart));
+            store, view, layout, sorts, filters, filterRowOpen, filterRowMode,
+            gutterW, detailW, leadingW, totalW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
+            visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth));
 
         // 2. Pinned Top Rows band
         if (view.TopPinnedRows.Count > 0)
@@ -68,9 +111,11 @@ public sealed partial class DataGrid
             for (int i = 0; i < view.TopPinnedRows.Count; i++)
             {
                 topNodes.Add(BuildDataRow(
-                    store, view, view.TopPinnedRows[i], displayRowIndex: i, rowNumber: i + 1,
-                    layout, gutterW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
-                    flashedKeys, topPx: null, isPinnedBand: true));
+                    store, view, view.TopPinnedRows[i], displayRowIndex: i, rowNumber: i + 1, bodyLineIdx: -1,
+                    layout, gutterW, detailW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
+                    visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth,
+                    flashedKeys, wrapOverrides, expandedDetails, errorByCell, mergeMaps, condEngine,
+                    searchQuery, findQuery, topPx: null, rowHeightPx: layout.RowHeight, isPinnedBand: true));
             }
             var topBand = new Div
             {
@@ -84,8 +129,10 @@ public sealed partial class DataGrid
 
         // 3. Virtualized Scrollable Body
         scrollKids.Add(BuildVirtualizedBody(
-            store, view, layout, gutterW, totalW, stickyLeft, stickyRight,
-            leftPinCount, rightPinStart, collapsedGroups, flashedKeys));
+            store, view, layout, gutterW, detailW, leadingW, totalW, stickyLeft, stickyRight,
+            leftPinCount, rightPinStart, visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth,
+            collapsedGroups, flashedKeys, wrapOverrides, expandedDetails, errorByCell, mergeMaps, condEngine,
+            searchQuery, findQuery));
 
         // 4. Pinned Bottom Rows band
         if (view.BottomPinnedRows.Count > 0)
@@ -96,9 +143,11 @@ public sealed partial class DataGrid
             {
                 bottomNodes.Add(BuildDataRow(
                     store, view, view.BottomPinnedRows[i], displayRowIndex: bottomStartDisplayIdx + i,
-                    rowNumber: bottomStartDisplayIdx + i + 1,
-                    layout, gutterW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
-                    flashedKeys, topPx: null, isPinnedBand: true));
+                    rowNumber: bottomStartDisplayIdx + i + 1, bodyLineIdx: -1,
+                    layout, gutterW, detailW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
+                    visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth,
+                    flashedKeys, wrapOverrides, expandedDetails, errorByCell, mergeMaps, condEngine,
+                    searchQuery, findQuery, topPx: null, rowHeightPx: layout.RowHeight, isPinnedBand: true));
             }
             var bottomBand = new Div
             {
@@ -113,31 +162,46 @@ public sealed partial class DataGrid
         // 5. Sticky Totals Footer Row
         if (ShowTotals && view.FilteredRows.Count > 0)
         {
-            scrollKids.Add(BuildTotalsRow(view, layout, gutterW, totalW, stickyLeft, stickyRight, leftPinCount, rightPinStart));
+            scrollKids.Add(BuildTotalsRow(
+                view, layout, gutterW, detailW, totalW, stickyLeft, stickyRight,
+                leftPinCount, rightPinStart, visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth));
         }
 
         var viewport = new Div
         {
+            Ref = _viewportRef,
             TabIndex = 0,
             Class = "relative w-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
             Style = FormattableString.Invariant($"max-height: {viewHeight:0}px;"),
             OnScroll = e =>
             {
-                // Horizontal scrolling does not virtualize columns (viewportWidth is Infinity); avoid rebuilding the entire grid on X scroll.
-                // Vertical scrolling only needs to rebuild when approaching the edge of the already-rendered overscan window.
+                SyncMeasuredViewportWidth();
+                // Vertical virtualization rebuild only when approaching overscan edge
                 double rowH = layout.RowHeight;
-                if (rowH <= 0.0 || view.BodyLines.Count == 0)
+                if (rowH > 0.0 && view.BodyLines.Count > 0)
                 {
-                    return;
+                    double bufferPx = rowH * 2.0;
+                    double renderedTop = layout.RowTop(layout.FirstVisibleRow);
+                    double renderedBottom = layout.RowTop(layout.LastVisibleRow) + layout.RowHeightAt(layout.LastVisibleRow);
+                    bool nearTop = layout.FirstVisibleRow > 0 && e.Offset.Y < renderedTop + bufferPx;
+                    bool nearBottom = layout.LastVisibleRow < view.BodyLines.Count - 1 && (e.Offset.Y + viewHeight) > renderedBottom - bufferPx;
+                    if (nearTop || nearBottom || Math.Abs(e.Offset.Y - _scrollTop.Peek()) > viewHeight * 0.5)
+                    {
+                        _scrollTop.Value = e.Offset.Y;
+                    }
                 }
-                double bufferPx = rowH * 2.0;
-                double renderedTop = layout.FirstVisibleRow * rowH;
-                double renderedBottom = (layout.LastVisibleRow + 1) * rowH;
-                bool nearTop = layout.FirstVisibleRow > 0 && e.Offset.Y < renderedTop + bufferPx;
-                bool nearBottom = layout.LastVisibleRow < view.BodyLines.Count - 1 && (e.Offset.Y + viewHeight) > renderedBottom - bufferPx;
-                if (nearTop || nearBottom)
+
+                // Horizontal column virtualization rebuild when approaching rendered center-column window edge
+                if (double.IsFinite(availForCols) && view.CenterColumns.Count > 0)
                 {
-                    _scrollTop.Value = e.Offset.Y;
+                    double curX = _scrollLeft.Peek();
+                    double nextX = Math.Max(0.0, e.Offset.X);
+                    if (Math.Abs(nextX - curX) >= 48.0 ||
+                        (centerWin.LeftSpacerWidth > 0 && nextX < centerWin.LeftSpacerWidth + 60.0) ||
+                        (centerWin.RightSpacerWidth > 0 && nextX + availForCols > (layout.TotalContentWidth - centerWin.RightSpacerWidth - 60.0)))
+                    {
+                        _scrollLeft.Value = (float)nextX;
+                    }
                 }
             },
             OnPointerUp = e => EndPointerInteractions(e, store, view),
@@ -150,6 +214,53 @@ public sealed partial class DataGrid
         return viewport;
     }
 
+    private void AppendVisibleColumnRange(
+        int leftPinCount,
+        int rightPinStart,
+        int totalCols,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW,
+        NodeList target,
+        Func<int, Node> buildCol)
+    {
+        for (int c = 0; c < leftPinCount; c++)
+        {
+            target.Add(buildCol(c));
+        }
+        if (leftSpacerW > 0.0)
+        {
+            var spacer = new Div
+            {
+                Key = "__dg-hspacer-l",
+                Class = "shrink-0 pointer-events-none",
+                Style = FormattableString.Invariant($"flex: 0 0 {leftSpacerW:0.##}px; width: {leftSpacerW:0.##}px;"),
+            };
+            spacer.Attributes["aria-hidden"] = "true";
+            target.Add(spacer);
+        }
+        for (int c = visCenterStart; c <= visCenterEnd && c < rightPinStart; c++)
+        {
+            target.Add(buildCol(c));
+        }
+        if (rightSpacerW > 0.0)
+        {
+            var spacer = new Div
+            {
+                Key = "__dg-hspacer-r",
+                Class = "shrink-0 pointer-events-none",
+                Style = FormattableString.Invariant($"flex: 0 0 {rightSpacerW:0.##}px; width: {rightSpacerW:0.##}px;"),
+            };
+            spacer.Attributes["aria-hidden"] = "true";
+            target.Add(spacer);
+        }
+        for (int c = rightPinStart; c < totalCols; c++)
+        {
+            target.Add(buildCol(c));
+        }
+    }
+
     private Node BuildHeaderSection(
         DataGridStore store,
         DataGridView view,
@@ -157,19 +268,41 @@ public sealed partial class DataGrid
         List<DataGridSort> sorts,
         Dictionary<string, DataGridFilter> filters,
         bool filterRowOpen,
+        DataGridFilterRowMode filterRowMode,
         double gutterW,
+        double detailW,
+        double leadingW,
         double totalW,
         double[] stickyLeft,
         double[] stickyRight,
         int leftPinCount,
-        int rightPinStart)
+        int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW)
     {
         IReadOnlyList<DataGridColumn> visibleCols = view.VisibleColumns;
-        var headerCells = new NodeList(visibleCols.Count + 1);
+        var headerSectionKids = new NodeList();
 
+        // 0. Optional banded / multi-level column header rows
+        if (BuildBandHeaderRows(view, layout, leadingW, totalW, visCenterStart, visCenterEnd, leftPinCount, rightPinStart, leftSpacerW, rightSpacerW) is { Count: > 0 } bandRows)
+        {
+            for (int i = 0; i < bandRows.Count; i++) headerSectionKids.Add(bandRows[i]);
+        }
+
+        // 1. Main column header row
+        var headerCells = new NodeList(visibleCols.Count + 2);
         if (gutterW > 0)
         {
-            bool allChecked = view.FilteredRows.Count > 0 && _selection.SelectedRowIds.Count >= Math.Min(view.FilteredRows.Count, 500);
+            int checkedInView = 0;
+            for (int i = 0; i < view.FilteredRows.Count; i++)
+            {
+                if (_selection.SelectedRowIds.Contains(view.FilteredRows[i].Id)) checkedInView++;
+            }
+            bool allChecked = view.FilteredRows.Count > 0 && checkedInView >= view.FilteredRows.Count;
+            bool indeterminate = checkedInView > 0 && checkedInView < view.FilteredRows.Count;
+
             var gutterHeadKids = new NodeList();
             if (ShowCheckboxes)
             {
@@ -183,6 +316,7 @@ public sealed partial class DataGrid
                         new Checkbox
                         {
                             Checked = allChecked,
+                            Indeterminate = indeterminate,
                             CheckedChanged = check => ToggleSelectAllRows(view, check),
                         },
                     ],
@@ -193,7 +327,7 @@ public sealed partial class DataGrid
                 gutterHeadKids.Add(new Span("#") { Class = "text-[11px] font-medium text-muted" });
             }
 
-            var gutterHead = new Div
+            headerCells.Add(new Div
             {
                 Class = "sticky left-0 z-30 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface-muted/85 cursor-pointer",
                 Style = FormattableString.Invariant($"flex: 0 0 {gutterW:0}px; width: {gutterW:0}px;"),
@@ -204,11 +338,22 @@ public sealed partial class DataGrid
                     BumpRevision();
                 },
                 Children = gutterHeadKids,
-            };
-            headerCells.Add(gutterHead);
+            });
+        }
+        if (detailW > 0)
+        {
+            headerCells.Add(new Div
+            {
+                Class = "sticky z-30 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface-muted/85",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+            });
         }
 
-        for (int c = 0; c < visibleCols.Count; c++)
+        string? openFilterCol = _openFilterColKey.Peek();
+        string? dragCol = _draggingHeaderColKey.Peek();
+        string? dropTarget = _dropTargetHeaderColKey.Peek();
+
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, visibleCols.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, headerCells, c =>
         {
             int colIdx = c;
             DataGridColumn col = visibleCols[c];
@@ -229,8 +374,10 @@ public sealed partial class DataGrid
             var motion = ArcThemeManager.Peek().MotionLevel;
             bool isSorted = sortDir != DataGridSortDirection.None;
             bool sortDesc = sortDir == DataGridSortDirection.Descending;
+            bool isFiltered = filters.ContainsKey(col.Key);
+            bool isDropTarget = string.Equals(dropTarget, col.Key, StringComparison.Ordinal) && !string.Equals(dragCol, col.Key, StringComparison.Ordinal);
 
-            var titleKids = new NodeList(3);
+            var titleKids = new NodeList(4);
             var headerLabel = new UIText(col.Header)
             {
                 Class = ArcDataGridParts.Cn("truncate text-xs font-semibold", isSorted ? "text-foreground" : "text-secondary"),
@@ -251,9 +398,7 @@ public sealed partial class DataGrid
                     Key = "__dg-sort-glyph",
                     Class = ArcDataGridParts.Cn(
                         "inline-flex size-3.5 shrink-0 items-center justify-center pointer-events-none",
-                        isSorted
-                            ? "opacity-100 text-foreground"
-                            : "opacity-0 text-muted group-hover/hdr:opacity-35"),
+                        isSorted ? "opacity-100 text-foreground" : "opacity-0 text-muted group-hover/hdr:opacity-35"),
                     Style = glyphStyle,
                     Children = [ArcDataGridParts.Glyph(ArcIcons.ArrowUp, "size-3 shrink-0 pointer-events-none")],
                 };
@@ -294,36 +439,42 @@ public sealed partial class DataGrid
             var headerBtn = new UIButton
             {
                 Class = ArcDataGridParts.Cn(
-                    "group/hdr flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-3 cursor-pointer outline-none",
+                    "group/hdr flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-2.5 cursor-pointer outline-none",
                     AlignClass(col.EffectiveAlign)),
-                OnPointerDown = e =>
-                {
-                    if (e.Button != PointerButtons.Left) return;
-                    bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
-                    bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
-                    if (ctrl)
-                    {
-                        _selection.SelectColumn(colIdx, view.DisplayRows.Count, extend: false, additive: true);
-                        OnSelectionChanged?.Invoke(_selection);
-                        BumpRevision();
-                        return;
-                    }
-                    if (col.Sortable)
-                    {
-                        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
-                        {
-                            _flipAnimator.CaptureBeforeReorder(_bodyRef.Current, fadeNewRows: true);
-                        }
-                        _sorts.Value = new List<DataGridSort>(DataGridSorting.ToggleSort(_sorts.Peek(), col.Key, multiSort: shift));
-                        _cachedViewKey = int.MinValue;
-                        NotifyLayoutChanged();
-                    }
-                },
+                OnPointerDown = e => HandleHeaderPointerDown(e, store, view, col, colIdx),
+                OnPointerMove = e => HandleHeaderPointerMove(e, col),
+                OnPointerUp = e => HandleHeaderPointerUp(e, store, view, col, colIdx),
                 Children = titleKids,
             };
             headerBtn.Attributes["type"] = "button";
 
-            // Resize handle on right edge of header cell
+            var cellKids = new NodeList { headerBtn };
+
+            // Header filter popup trigger icon
+            if (col.Filterable)
+            {
+                var fltBtn = new UIButton
+                {
+                    Class = ArcDataGridParts.Cn(
+                        "mr-1.5 inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] border-0 cursor-pointer",
+                        isFiltered
+                            ? "bg-accent-subtle text-accent"
+                            : "bg-transparent text-muted/60 hover:bg-surface-muted hover:text-foreground"),
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        OpenHeaderFilterPopup(col, filters);
+                    },
+                    Children = [ArcDataGridParts.Glyph(ArcIcons.Filter, "size-3 pointer-events-none")],
+                };
+                fltBtn.Attributes["type"] = "button";
+                fltBtn.Attributes["aria-label"] = "Filter " + col.Header;
+                fltBtn.Attributes["data-slot"] = "arc-datagrid-header-filter-btn";
+                cellKids.Add(fltBtn);
+            }
+
+            // Resize handle
             var resizeHandle = new Div
             {
                 Class = "absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-accent/60 transition-colors",
@@ -333,89 +484,51 @@ public sealed partial class DataGrid
                 OnPointerCancel = e => EndColumnResize(e),
             };
             resizeHandle.Attributes["data-slot"] = "arc-datagrid-resize-handle";
+            cellKids.Add(resizeHandle);
 
-            string pinStyle = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]);
-            string pinClass = BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: true);
+            // Anchored filter popup dialog
+            if (string.Equals(openFilterCol, col.Key, StringComparison.Ordinal))
+            {
+                cellKids.Add(BuildHeaderFilterPopup(store, col, filters));
+            }
 
             var cell = new Div
             {
                 Key = "hdr-" + col.Key,
-                Class = ArcDataGridParts.Cn(pinClass, "flex h-9 shrink-0 items-center border-r border-border-subtle/60 select-none"),
-                Style = pinStyle,
-                Children = [headerBtn, resizeHandle],
+                Class = ArcDataGridParts.Cn(
+                    BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: true),
+                    "flex h-9 shrink-0 items-center border-r border-border-subtle/60 select-none",
+                    isDropTarget ? "border-l-2 border-l-accent" : null,
+                    string.Equals(openFilterCol, col.Key, StringComparison.Ordinal) ? "z-50 overflow-visible" : null),
+                Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
+                OnPointerEnter = _ =>
+                {
+                    if (_draggingHeaderColKey.Peek() is { } dk && !string.Equals(dk, col.Key, StringComparison.Ordinal))
+                    {
+                        _dropTargetHeaderColKey.Value = col.Key;
+                    }
+                },
+                Children = cellKids,
             };
             cell.Attributes["role"] = "columnheader";
             cell.Attributes["data-col-key"] = col.Key;
-            headerCells.Add(cell);
-        }
+            return cell;
+        });
 
-        var headerSectionKids = new NodeList
+        headerSectionKids.Add(new Div
         {
-            new Div
-            {
-                Class = "flex w-full items-stretch border-b border-border bg-surface-muted/85",
-                Style = FormattableString.Invariant($"min-width: {totalW:0}px;"),
-                Children = headerCells,
-            },
-        };
+            Class = "flex w-full items-stretch border-b border-border bg-surface-muted/85",
+            Style = FormattableString.Invariant($"min-width: {totalW:0}px;"),
+            Children = headerCells,
+        });
 
+        // 2. Typed filter row
         if (filterRowOpen)
         {
-            var filterCells = new NodeList(visibleCols.Count + 1);
-            if (gutterW > 0)
-            {
-                filterCells.Add(new Div
-                {
-                    Class = "sticky left-0 z-30 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface",
-                    Style = FormattableString.Invariant($"flex: 0 0 {gutterW:0}px; width: {gutterW:0}px;"),
-                    Children = [ArcDataGridParts.Glyph(ArcIcons.Filter, "size-3 text-muted")],
-                });
-            }
-
-            for (int c = 0; c < visibleCols.Count; c++)
-            {
-                DataGridColumn col = visibleCols[c];
-                double colW = layout.ColumnWidths[c];
-                string expr = filters.TryGetValue(col.Key, out DataGridFilter? f) ? (f.Expression ?? string.Empty) : string.Empty;
-                bool invalid = col.Filterable && DataGridFilterExpression.IsInvalid(col.ColumnType, expr, EffectiveCulture);
-
-                Node filterContent;
-                if (col.Filterable)
-                {
-                    var finput = new UIInput
-                    {
-                        Value = expr,
-                        Placeholder = col.IsNumeric ? ">100, 10..20" : col.ColumnType == DataGridColumnType.Date ? "2026-01.." : "Filter...",
-                        Class = ArcDataGridParts.Cn(
-                            "h-6 w-full min-w-0 rounded-[4px] border bg-surface px-1.5 text-[11px] text-foreground placeholder:text-muted outline-none",
-                            invalid ? "border-danger text-danger" : "border-border-subtle focus:border-accent"),
-                        OnInput = e => SetColumnFilter(col.Key, e.Value),
-                    };
-                    finput.Attributes["aria-label"] = "Filter " + col.Header;
-                    filterContent = finput;
-                }
-                else
-                {
-                    filterContent = new Span(string.Empty);
-                }
-
-                filterCells.Add(new Div
-                {
-                    Key = "flt-" + col.Key,
-                    Class = ArcDataGridParts.Cn(
-                        BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                        "flex h-8 shrink-0 items-center border-r border-border-subtle/60 bg-surface px-2"),
-                    Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                    Children = [filterContent],
-                });
-            }
-
-            headerSectionKids.Add(new Div
-            {
-                Class = "flex w-full items-stretch border-b border-border bg-surface",
-                Style = FormattableString.Invariant($"min-width: {totalW:0}px;"),
-                Children = filterCells,
-            });
+            headerSectionKids.Add(BuildTypedFilterRow(
+                view, layout, filters, filterRowMode, gutterW, detailW, totalW,
+                stickyLeft, stickyRight, leftPinCount, rightPinStart,
+                visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW));
         }
 
         var stickyHeader = new Div
@@ -428,54 +541,409 @@ public sealed partial class DataGrid
         return stickyHeader;
     }
 
-    private Node BuildVirtualizedBody(
-        DataGridStore store,
+    private List<Node>? BuildBandHeaderRows(
         DataGridView view,
         DataGridViewportLayout layout,
+        double leadingW,
+        double totalW,
+        int visCenterStart,
+        int visCenterEnd,
+        int leftPinCount,
+        int rightPinStart,
+        double leftSpacerW,
+        double rightSpacerW)
+    {
+        // Resolve band path per column from ColumnGroups or Column.Band
+        var colBands = new string?[view.VisibleColumns.Count];
+        bool anyBand = false;
+        var explicitMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (ColumnGroups is { Count: > 0 } groups)
+        {
+            void WalkGroup(IReadOnlyList<DataGridColumnGroup> list, string prefix)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    DataGridColumnGroup g = list[i];
+                    string path = string.IsNullOrEmpty(prefix) ? g.Header : prefix + "/" + g.Header;
+                    for (int k = 0; k < g.ColumnKeys.Count; k++)
+                    {
+                        explicitMap[g.ColumnKeys[k]] = path;
+                    }
+                    if (g.Children is { Count: > 0 } kids)
+                    {
+                        WalkGroup(kids, path);
+                    }
+                }
+            }
+            WalkGroup(groups, string.Empty);
+        }
+
+        int maxDepth = 0;
+        for (int c = 0; c < view.VisibleColumns.Count; c++)
+        {
+            DataGridColumn col = view.VisibleColumns[c];
+            string? band = explicitMap.TryGetValue(col.Key, out string? mapped) ? mapped : col.Band;
+            if (!string.IsNullOrWhiteSpace(band))
+            {
+                colBands[c] = band;
+                anyBand = true;
+                int depth = band.Split('/').Length;
+                if (depth > maxDepth) maxDepth = depth;
+            }
+        }
+        if (!anyBand || maxDepth == 0) return null;
+
+        var rows = new List<Node>(maxDepth);
+        for (int level = 0; level < maxDepth; level++)
+        {
+            var bandCells = new NodeList();
+            if (leadingW > 0)
+            {
+                bandCells.Add(new Div
+                {
+                    Class = "sticky left-0 z-30 shrink-0 border-r border-border-subtle bg-surface-muted/95",
+                    Style = FormattableString.Invariant($"flex: 0 0 {leadingW:0}px; width: {leadingW:0}px;"),
+                });
+            }
+
+            void EmitRuns(int start, int end)
+            {
+                int i = start;
+                while (i <= end)
+                {
+                    string seg = GetBandSegment(colBands[i], level);
+                    double widthSum = layout.ColumnWidths[i];
+                    int j = i + 1;
+                    while (j <= end && string.Equals(GetBandSegment(colBands[j], level), seg, StringComparison.Ordinal))
+                    {
+                        widthSum += layout.ColumnWidths[j];
+                        j++;
+                    }
+                    bandCells.Add(new Div
+                    {
+                        Key = $"band-{level}-{i}",
+                        Class = ArcDataGridParts.Cn(
+                            "flex h-7 shrink-0 items-center justify-center border-r border-border-subtle px-2 text-[11px] font-semibold",
+                            seg.Length > 0 ? "bg-surface-muted text-foreground" : "bg-surface-muted/50 text-transparent"),
+                        Style = FormattableString.Invariant($"flex: 0 0 {widthSum:0.##}px; width: {widthSum:0.##}px;"),
+                        Children = [new UIText(seg) { Class = "truncate" }],
+                    });
+                    i = j;
+                }
+            }
+
+            if (leftPinCount > 0) EmitRuns(0, leftPinCount - 1);
+            if (leftSpacerW > 0)
+            {
+                bandCells.Add(new Div
+                {
+                    Class = "shrink-0",
+                    Style = FormattableString.Invariant($"flex: 0 0 {leftSpacerW:0.##}px; width: {leftSpacerW:0.##}px;"),
+                });
+            }
+            if (visCenterEnd >= visCenterStart) EmitRuns(visCenterStart, Math.Min(visCenterEnd, rightPinStart - 1));
+            if (rightSpacerW > 0)
+            {
+                bandCells.Add(new Div
+                {
+                    Class = "shrink-0",
+                    Style = FormattableString.Invariant($"flex: 0 0 {rightSpacerW:0.##}px; width: {rightSpacerW:0.##}px;"),
+                });
+            }
+            if (rightPinStart < view.VisibleColumns.Count) EmitRuns(rightPinStart, view.VisibleColumns.Count - 1);
+
+            var rowDiv = new Div
+            {
+                Key = "band-row-" + level,
+                Class = "flex w-full items-stretch border-b border-border-subtle bg-surface-muted/90",
+                Style = FormattableString.Invariant($"min-width: {totalW:0}px;"),
+                Children = bandCells,
+            };
+            rowDiv.Attributes["data-slot"] = "arc-datagrid-band-header";
+            rows.Add(rowDiv);
+        }
+        return rows;
+    }
+
+    private static string GetBandSegment(string? band, int level)
+    {
+        if (string.IsNullOrWhiteSpace(band)) return string.Empty;
+        string[] parts = band.Split('/');
+        return level < parts.Length ? parts[level].Trim() : string.Empty;
+    }
+
+    private Node BuildTypedFilterRow(
+        DataGridView view,
+        DataGridViewportLayout layout,
+        Dictionary<string, DataGridFilter> filters,
+        DataGridFilterRowMode mode,
         double gutterW,
+        double detailW,
         double totalW,
         double[] stickyLeft,
         double[] stickyRight,
         int leftPinCount,
         int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW)
+    {
+        IReadOnlyList<DataGridColumn> visibleCols = view.VisibleColumns;
+        var pendingDrafts = _pendingFilterRowDrafts.Value;
+        var filterCells = new NodeList(visibleCols.Count + 2);
+
+        if (gutterW > 0)
+        {
+            var modeToggle = new UIButton(mode == DataGridFilterRowMode.Live ? "Live" : "↵")
+            {
+                Class = "h-5 rounded-[3px] border border-border-subtle bg-surface-muted/60 px-1 text-[9px] font-semibold text-muted hover:text-foreground cursor-pointer",
+                OnClick = _ => _filterRowMode.Value = _filterRowMode.Peek() == DataGridFilterRowMode.Live
+                    ? DataGridFilterRowMode.Enter
+                    : DataGridFilterRowMode.Live,
+            };
+            modeToggle.Attributes["type"] = "button";
+            modeToggle.Attributes["title"] = mode == DataGridFilterRowMode.Live ? "Live filter mode (click for Enter mode)" : "Enter-to-apply filter mode (click for Live mode)";
+            modeToggle.Attributes["aria-label"] = "Toggle filter row apply mode";
+            filterCells.Add(new Div
+            {
+                Class = "sticky left-0 z-30 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface",
+                Style = FormattableString.Invariant($"flex: 0 0 {gutterW:0}px; width: {gutterW:0}px;"),
+                Children = [modeToggle],
+            });
+        }
+        if (detailW > 0)
+        {
+            filterCells.Add(new Div
+            {
+                Class = "sticky z-30 shrink-0 border-r border-border-subtle bg-surface",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+            });
+        }
+
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, visibleCols.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, filterCells, c =>
+        {
+            DataGridColumn col = visibleCols[c];
+            double colW = layout.ColumnWidths[c];
+            string committedExpr = filters.TryGetValue(col.Key, out DataGridFilter? f) ? (f.Expression ?? string.Empty) : string.Empty;
+            string currentText = mode == DataGridFilterRowMode.Enter && pendingDrafts.TryGetValue(col.Key, out string? draft)
+                ? draft
+                : committedExpr;
+            bool hasFilter = filters.ContainsKey(col.Key) || !string.IsNullOrEmpty(currentText);
+            bool invalid = col.Filterable && DataGridFilterExpression.IsInvalid(col.ColumnType, currentText, EffectiveCulture);
+
+            Node filterContent;
+            if (!col.Filterable)
+            {
+                filterContent = new Span(string.Empty);
+            }
+            else if (col.ColumnType == DataGridColumnType.Boolean)
+            {
+                string nextVal = currentText switch
+                {
+                    "" => "true",
+                    "true" => "false",
+                    "false" => "=empty",
+                    _ => "",
+                };
+                string lbl = currentText switch
+                {
+                    "true" => "Yes",
+                    "false" => "No",
+                    "=empty" => "(Empty)",
+                    _ => "All",
+                };
+                var boolBtn = new UIButton(lbl)
+                {
+                    Class = ArcDataGridParts.Cn(
+                        "h-6 flex-1 rounded-[4px] border px-1.5 text-[11px] font-medium cursor-pointer",
+                        currentText.Length > 0 ? "border-accent bg-accent-subtle text-accent" : "border-border-subtle bg-surface text-muted"),
+                    OnClick = _ => SetColumnFilter(col.Key, nextVal),
+                };
+                boolBtn.Attributes["type"] = "button";
+                boolBtn.Attributes["aria-label"] = "Filter " + col.Header;
+                filterContent = boolBtn;
+            }
+            else if (col.ColumnType == DataGridColumnType.Select && col.SelectOptions is { Count: > 0 } opts)
+            {
+                string selLabel = currentText.TrimStart('=');
+                if (selLabel.Length == 0) selLabel = "All";
+                var selBtn = new UIButton(selLabel)
+                {
+                    Class = ArcDataGridParts.Cn(
+                        "h-6 flex-1 min-w-0 rounded-[4px] border px-1.5 text-left text-[11px] truncate cursor-pointer",
+                        currentText.Length > 0 ? "border-accent bg-accent-subtle text-accent" : "border-border-subtle bg-surface text-muted"),
+                    OnClick = _ =>
+                    {
+                        string cur = currentText.TrimStart('=');
+                        int curIdx = -1;
+                        for (int i = 0; i < opts.Count; i++)
+                        {
+                            if (string.Equals(opts[i], cur, StringComparison.OrdinalIgnoreCase)) { curIdx = i; break; }
+                        }
+                        string next = curIdx == opts.Count - 1 ? string.Empty : "=" + opts[curIdx + 1];
+                        SetColumnFilter(col.Key, next);
+                    },
+                };
+                selBtn.Attributes["type"] = "button";
+                selBtn.Attributes["aria-label"] = "Filter " + col.Header;
+                filterContent = selBtn;
+            }
+            else
+            {
+                string placeholder = col.ColumnType switch
+                {
+                    DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent => ">100, 10..20",
+                    DataGridColumnType.Date or DataGridColumnType.DateTime => "2026-01..",
+                    _ => "Filter...",
+                };
+                var finput = new UIInput
+                {
+                    Value = currentText,
+                    InputType = col.ColumnType == DataGridColumnType.Date ? "date" : null,
+                    Placeholder = placeholder,
+                    Class = ArcDataGridParts.Cn(
+                        "h-6 w-full min-w-0 flex-1 rounded-[4px] border bg-surface px-1.5 text-[11px] text-foreground placeholder:text-muted outline-none",
+                        invalid ? "border-danger text-danger" : "border-border-subtle focus:border-accent"),
+                    OnInput = e =>
+                    {
+                        if (mode == DataGridFilterRowMode.Live)
+                        {
+                            SetColumnFilter(col.Key, e.Value);
+                        }
+                        else
+                        {
+                            var nextDrafts = new Dictionary<string, string>(_pendingFilterRowDrafts.Peek(), StringComparer.Ordinal)
+                            {
+                                [col.Key] = e.Value,
+                            };
+                            _pendingFilterRowDrafts.Value = nextDrafts;
+                        }
+                    },
+                    OnSubmit = e =>
+                    {
+                        if (mode == DataGridFilterRowMode.Enter)
+                        {
+                            var nextDrafts = new Dictionary<string, string>(_pendingFilterRowDrafts.Peek(), StringComparer.Ordinal);
+                            nextDrafts.Remove(col.Key);
+                            _pendingFilterRowDrafts.Value = nextDrafts;
+                            SetColumnFilter(col.Key, e.Value);
+                        }
+                    },
+                };
+                finput.Attributes["aria-label"] = "Filter " + col.Header;
+                filterContent = finput;
+            }
+
+            var innerKids = new NodeList { filterContent };
+            if (col.Filterable && hasFilter)
+            {
+                var clr = new UIButton("×")
+                {
+                    Class = "inline-flex size-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-xs text-muted hover:text-foreground cursor-pointer",
+                    OnClick = _ =>
+                    {
+                        var nextDrafts = new Dictionary<string, string>(_pendingFilterRowDrafts.Peek(), StringComparer.Ordinal);
+                        nextDrafts.Remove(col.Key);
+                        _pendingFilterRowDrafts.Value = nextDrafts;
+                        ClearColumnFilter(col.Key);
+                    },
+                };
+                clr.Attributes["type"] = "button";
+                clr.Attributes["aria-label"] = "Clear filter " + col.Header;
+                innerKids.Add(clr);
+            }
+
+            return new Div
+            {
+                Key = "flt-" + col.Key,
+                Class = ArcDataGridParts.Cn(
+                    BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
+                    "flex h-8 shrink-0 items-center gap-0.5 border-r border-border-subtle/60 bg-surface px-1.5"),
+                Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
+                Children = innerKids,
+            };
+        });
+
+        return new Div
+        {
+            Class = "flex w-full items-stretch border-b border-border bg-surface",
+            Style = FormattableString.Invariant($"min-width: {totalW:0}px;"),
+            Children = filterCells,
+        };
+    }
+
+    private Node BuildVirtualizedBody(
+        DataGridStore store,
+        DataGridView view,
+        DataGridViewportLayout layout,
+        double gutterW,
+        double detailW,
+        double leadingW,
+        double totalW,
+        double[] stickyLeft,
+        double[] stickyRight,
+        int leftPinCount,
+        int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW,
         HashSet<string> collapsedGroups,
-        HashSet<string> flashedKeys)
+        HashSet<string> flashedKeys,
+        HashSet<string> wrapOverrides,
+        HashSet<string> expandedDetails,
+        Dictionary<string, string>? errorByCell,
+        Dictionary<string, DataGridCellMergeSpan[]>? mergeMaps,
+        DataGridConditionalFormatEngine condEngine,
+        string? searchQuery,
+        string? findQuery)
     {
         if (view.BodyLines.Count == 0 && view.TopPinnedRows.Count == 0 && view.BottomPinnedRows.Count == 0)
         {
-            return new Div
-            {
-                Class = "flex h-36 w-full flex-col items-center justify-center gap-1.5 text-xs text-muted",
-                Children =
-                [
-                    ArcDataGridParts.Glyph(ArcIcons.Table, "size-5 text-muted/70"),
-                    new UIText("No matching rows"),
-                ],
-            };
+            return BuildEmptyStateOverlay(HasAnyActiveFilter);
         }
 
         var motion = ArcThemeManager.Peek().MotionLevel;
         _flipAnimator.BeginBuild(isAbsolutePositioned: true);
         var bodyNodes = new NodeList(Math.Max(4, layout.VisibleRowCount + 4));
 
-        // Render only the visible virtualized window [FirstVisibleRow..LastVisibleRow]
         for (int lineIdx = layout.FirstVisibleRow; lineIdx <= layout.LastVisibleRow && lineIdx < view.BodyLines.Count; lineIdx++)
         {
             DataGridViewLine line = view.BodyLines[lineIdx];
             double topPx = layout.RowTop(lineIdx);
+            double lineH = layout.RowHeightAt(lineIdx);
+
             if (line.IsGroupHeader && line.Group is { } group)
             {
                 bodyNodes.Add(BuildGroupHeaderRow(
-                    view, group, layout, gutterW, totalW, stickyLeft, stickyRight,
-                    leftPinCount, rightPinStart, collapsedGroups.Contains(group.Id), topPx));
+                    view, group, layout, gutterW, detailW, totalW, stickyLeft, stickyRight,
+                    leftPinCount, rightPinStart, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW,
+                    collapsedGroups.Contains(group.Id), topPx, lineH));
+            }
+            else if (line.IsGroupFooter && line.Group is { } fGroup)
+            {
+                bodyNodes.Add(BuildGroupFooterRow(
+                    view, fGroup, layout, gutterW, detailW, totalW, stickyLeft, stickyRight,
+                    leftPinCount, rightPinStart, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW,
+                    topPx, lineH));
             }
             else if (line.Row is { } row)
             {
+                bool hasDetail = HasMasterDetail && expandedDetails.Contains(row.Id);
+                double dataRowH = hasDetail ? Math.Max(layout.RowHeight, lineH - Math.Max(60.0, DetailRowHeight)) : lineH;
                 _flipAnimator.RegisterRow(row.Id, topPx);
                 bodyNodes.Add(BuildDataRow(
-                    store, view, row, line.DisplayRowIndex, line.RowNumber,
-                    layout, gutterW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
-                    flashedKeys, topPx, isPinnedBand: false, rowRef: _flipAnimator.GetRowRef(row.Id)));
+                    store, view, row, line.DisplayRowIndex, line.RowNumber, lineIdx,
+                    layout, gutterW, detailW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
+                    visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW,
+                    flashedKeys, wrapOverrides, expandedDetails, errorByCell, mergeMaps, condEngine,
+                    searchQuery, findQuery, topPx, dataRowH, isPinnedBand: false, rowRef: _flipAnimator.GetRowRef(row.Id)));
+
+                if (hasDetail)
+                {
+                    bodyNodes.Add(BuildDetailPanel(row, totalW, topPx + dataRowH, Math.Max(60.0, DetailRowHeight)));
+                }
             }
         }
 
@@ -483,7 +951,7 @@ public sealed partial class DataGrid
 
         // Fill preview dashed overlay & draggable fill handle corner square
         int topPinCount = view.TopPinnedRows.Count;
-        if (_selection.PrimaryRange is { } primary && view.BodyLines.Count > 0 && view.VisibleColumns.Count > 0)
+        if (!layout.HasVariableRowHeights && _selection.PrimaryRange is { } primary && view.BodyLines.Count > 0 && view.VisibleColumns.Count > 0)
         {
             DataGridCellRange norm = primary.Normalize();
             int bodyMinR = norm.MinRow - topPinCount;
@@ -497,7 +965,7 @@ public sealed partial class DataGrid
                     int fMaxR = Math.Clamp(fillBounds.MaxRow - topPinCount, 0, view.BodyLines.Count - 1);
                     int fMinC = Math.Clamp(fillBounds.MinColumn, 0, layout.ColumnWidths.Count - 1);
                     int fMaxC = Math.Clamp(fillBounds.MaxColumn, 0, layout.ColumnWidths.Count - 1);
-                    double fx = gutterW + layout.ColumnLefts[fMinC];
+                    double fx = leadingW + layout.ColumnLefts[fMinC];
                     double fy = fMinR * layout.RowHeight;
                     double fw = (layout.ColumnLefts[fMaxC] + layout.ColumnWidths[fMaxC]) - layout.ColumnLefts[fMinC];
                     double fh = (fMaxR - fMinR + 1) * layout.RowHeight;
@@ -510,10 +978,9 @@ public sealed partial class DataGrid
                     });
                 }
 
-                // Draggable fill handle square at bottom-right corner of selection
                 if (!_editSession.IsEditing && view.VisibleColumns[norm.MaxColumn].Editable)
                 {
-                    double hx = gutterW + layout.ColumnLefts[norm.MaxColumn] + layout.ColumnWidths[norm.MaxColumn] - 7.0;
+                    double hx = leadingW + layout.ColumnLefts[norm.MaxColumn] + layout.ColumnWidths[norm.MaxColumn] - 7.0;
                     double hy = (bodyMaxR + 1) * layout.RowHeight - 7.0;
                     var fillHandle = new Div
                     {
@@ -523,10 +990,7 @@ public sealed partial class DataGrid
                         OnPointerDown = e => BeginFillDrag(e, norm.MaxRow, norm.MaxColumn),
                         Children =
                         [
-                            new Div
-                            {
-                                Class = "pointer-events-none size-[8px] rounded-[1.5px] border-[1.5px] border-surface bg-accent shadow-sm",
-                            },
+                            new Div { Class = "pointer-events-none size-[8px] rounded-[1.5px] border-[1.5px] border-surface bg-accent shadow-sm" },
                         ],
                     };
                     fillHandle.Attributes["data-slot"] = "arc-datagrid-fill-handle";
@@ -552,15 +1016,21 @@ public sealed partial class DataGrid
         DataGridGroupNode group,
         DataGridViewportLayout layout,
         double gutterW,
+        double detailW,
         double totalW,
         double[] stickyLeft,
         double[] stickyRight,
         int leftPinCount,
         int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW,
         bool isCollapsed,
-        double topPx)
+        double topPx,
+        double rowH)
     {
-        var cells = new NodeList(view.VisibleColumns.Count + 1);
+        var cells = new NodeList(view.VisibleColumns.Count + 2);
         if (gutterW > 0)
         {
             cells.Add(new Div
@@ -569,8 +1039,16 @@ public sealed partial class DataGrid
                 Style = FormattableString.Invariant($"flex: 0 0 {gutterW:0}px; width: {gutterW:0}px;"),
             });
         }
+        if (detailW > 0)
+        {
+            cells.Add(new Div
+            {
+                Class = "sticky z-10 shrink-0 border-r border-border-subtle bg-surface-muted/65",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+            });
+        }
 
-        for (int c = 0; c < view.VisibleColumns.Count; c++)
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, view.VisibleColumns.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, cells, c =>
         {
             DataGridColumn col = view.VisibleColumns[c];
             double colW = layout.ColumnWidths[c];
@@ -596,23 +1074,26 @@ public sealed partial class DataGrid
                 toggleBtn.Attributes["type"] = "button";
                 inner = toggleBtn;
             }
-            else if (group.Aggregates.TryGetValue(col.Key, out decimal? aggVal) && aggVal.HasValue)
+            else if (group.AllAggregates.TryGetValue(col.Key, out var aggList) && aggList.Count > 0)
             {
-                DataGridAggregate aggKind = col.Aggregate != DataGridAggregate.None
-                    ? col.Aggregate
-                    : DataGridAggregates.DefaultFor(col.ColumnType);
-                string formatted = DataGridValueFormat.FormatAggregate(aggVal.Value, col, aggKind, EffectiveCulture);
-                inner = new UIText(formatted)
+                var aggTexts = new NodeList(aggList.Count);
+                for (int i = 0; i < aggList.Count; i++)
                 {
-                    Class = "truncate text-xs font-medium text-secondary tabular-nums",
-                };
+                    aggTexts.Add(new UIText(aggList[i].Format(col, EffectiveCulture))
+                    {
+                        Class = "truncate text-xs font-medium text-secondary tabular-nums",
+                    });
+                }
+                inner = aggList.Count == 1
+                    ? aggTexts[0]
+                    : new Div { Class = "flex flex-col items-end leading-tight", Children = aggTexts };
             }
             else
             {
                 inner = new Span(string.Empty);
             }
 
-            cells.Add(new Div
+            return new Div
             {
                 Key = "gc-" + col.Key,
                 Class = ArcDataGridParts.Cn(
@@ -621,17 +1102,114 @@ public sealed partial class DataGrid
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
                 Children = [inner],
-            });
-        }
+            };
+        });
 
         var rowDiv = new Div
         {
             Key = "grp-row-" + group.Id,
             Class = "absolute inset-x-0 top-0 flex items-stretch border-b border-border-subtle bg-surface-muted/65",
-            Style = FormattableString.Invariant($"height: {layout.RowHeight:0}px; min-width: {totalW:0}px; transform: translateY({topPx:0.##}px);"),
+            Style = FormattableString.Invariant($"height: {rowH:0}px; min-width: {totalW:0}px; transform: translateY({topPx:0.##}px);"),
             Children = cells,
         };
         rowDiv.Attributes["data-slot"] = "arc-datagrid-group-row";
+        return rowDiv;
+    }
+
+    private Node BuildGroupFooterRow(
+        DataGridView view,
+        DataGridGroupNode group,
+        DataGridViewportLayout layout,
+        double gutterW,
+        double detailW,
+        double totalW,
+        double[] stickyLeft,
+        double[] stickyRight,
+        int leftPinCount,
+        int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW,
+        double topPx,
+        double rowH)
+    {
+        var cells = new NodeList(view.VisibleColumns.Count + 2);
+        if (gutterW > 0)
+        {
+            cells.Add(new Div
+            {
+                Class = "sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface-muted/45",
+                Style = FormattableString.Invariant($"flex: 0 0 {gutterW:0}px; width: {gutterW:0}px;"),
+                Children = [new Span("Σ") { Class = "text-[11px] text-muted" }],
+            });
+        }
+        if (detailW > 0)
+        {
+            cells.Add(new Div
+            {
+                Class = "sticky z-10 shrink-0 border-r border-border-subtle bg-surface-muted/45",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+            });
+        }
+
+        string? openAggTarget = _aggMenuTarget.Peek();
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, view.VisibleColumns.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, cells, c =>
+        {
+            DataGridColumn col = view.VisibleColumns[c];
+            double colW = layout.ColumnWidths[c];
+            Node inner;
+            if (group.AllAggregates.TryGetValue(col.Key, out var aggList) && aggList.Count > 0)
+            {
+                var parts = new NodeList(aggList.Count);
+                for (int i = 0; i < aggList.Count; i++)
+                {
+                    parts.Add(new UIText($"{aggList[i].Label}: {aggList[i].Format(col, EffectiveCulture)}")
+                    {
+                        Class = "truncate text-[11px] font-medium text-foreground tabular-nums",
+                    });
+                }
+                inner = new Div { Class = "flex flex-col items-end leading-tight", Children = parts };
+            }
+            else if (c == 0)
+            {
+                inner = new UIText($"{group.DisplayLabel} subtotal ({group.RowCount})") { Class = "truncate text-[11px] font-medium text-muted" };
+            }
+            else
+            {
+                inner = new Span(string.Empty);
+            }
+
+            string targetId = "grp:" + group.Id + ":" + col.Key;
+            bool menuOpen = string.Equals(openAggTarget, targetId, StringComparison.Ordinal);
+            var cellKids = new NodeList { inner };
+            if (menuOpen)
+            {
+                cellKids.Add(BuildAggregateSelectorMenu(col));
+            }
+
+            return new Div
+            {
+                Key = "gfc-" + col.Key,
+                Class = ArcDataGridParts.Cn(
+                    BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
+                    "relative flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
+                    menuOpen ? "z-50 overflow-visible" : null,
+                    AlignClass(col.EffectiveAlign)),
+                Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
+                OnClick = _ => _aggMenuTarget.Value = menuOpen ? null : targetId,
+                Children = cellKids,
+            };
+        });
+
+        var rowDiv = new Div
+        {
+            Key = "grp-ftr-" + group.Id,
+            Class = "absolute inset-x-0 top-0 flex items-stretch border-b border-border bg-surface-muted/45",
+            Style = FormattableString.Invariant($"height: {rowH:0}px; min-width: {totalW:0}px; transform: translateY({topPx:0.##}px);"),
+            Children = cells,
+        };
+        rowDiv.Attributes["data-slot"] = "arc-datagrid-group-footer";
         return rowDiv;
     }
 
@@ -641,20 +1219,34 @@ public sealed partial class DataGrid
         DataGridRow row,
         int displayRowIndex,
         int rowNumber,
+        int bodyLineIdx,
         DataGridViewportLayout layout,
         double gutterW,
+        double detailW,
         double[] stickyLeft,
         double[] stickyRight,
         int leftPinCount,
         int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW,
         HashSet<string> flashedKeys,
+        HashSet<string> wrapOverrides,
+        HashSet<string> expandedDetails,
+        Dictionary<string, string>? errorByCell,
+        Dictionary<string, DataGridCellMergeSpan[]>? mergeMaps,
+        DataGridConditionalFormatEngine condEngine,
+        string? searchQuery,
+        string? findQuery,
         double? topPx,
+        double rowHeightPx,
         bool isPinnedBand,
         Ref<Element>? rowRef = null)
     {
         bool isChecked = _selection.SelectedRowIds.Contains(row.Id);
         IReadOnlyList<DataGridColumn> visibleCols = view.VisibleColumns;
-        var rowCells = new NodeList(visibleCols.Count + 1);
+        var rowCells = new NodeList(visibleCols.Count + 2);
 
         if (gutterW > 0)
         {
@@ -689,7 +1281,7 @@ public sealed partial class DataGrid
                 });
             }
 
-            var gutterCell = new Div
+            rowCells.Add(new Div
             {
                 Class = ArcDataGridParts.Cn(
                     "sticky left-0 z-10 flex shrink-0 items-center justify-center gap-1 border-r border-border-subtle cursor-pointer",
@@ -705,17 +1297,51 @@ public sealed partial class DataGrid
                     BumpRevision();
                 },
                 Children = gKids,
-            };
-            rowCells.Add(gutterCell);
+            });
         }
 
-        for (int c = 0; c < visibleCols.Count; c++)
+        if (detailW > 0)
+        {
+            bool isExpanded = expandedDetails.Contains(row.Id);
+            var toggleBtn = new UIButton
+            {
+                Class = "inline-flex size-5 items-center justify-center rounded border-0 bg-transparent text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    ToggleDetail(row.Id);
+                },
+                Children = [ArcDataGridParts.Glyph(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight, "size-3.5 pointer-events-none")],
+            };
+            toggleBtn.Attributes["type"] = "button";
+            toggleBtn.Attributes["aria-label"] = isExpanded ? "Collapse row details" : "Expand row details";
+            toggleBtn.Attributes["aria-expanded"] = isExpanded ? "true" : "false";
+            toggleBtn.Attributes["data-slot"] = "arc-datagrid-detail-toggle";
+
+            rowCells.Add(new Div
+            {
+                Class = "sticky z-10 flex shrink-0 items-center justify-center border-r border-border-subtle bg-surface",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+                Children = [toggleBtn],
+            });
+        }
+
+        string? rowCondStyle = condEngine.EvaluateRowStyle(store, row);
+
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, visibleCols.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, rowCells, c =>
         {
             int colIdx = c;
             DataGridColumn col = visibleCols[c];
             double colW = layout.ColumnWidths[c];
             object? val = store.GetValue(row.Id, col.Key);
             string formatted = DataGridValueFormat.Format(val, col, EffectiveCulture);
+
+            bool mergedHidden = false;
+            if (bodyLineIdx >= 0 && mergeMaps is not null && mergeMaps.TryGetValue(col.Key, out var spanArr) && bodyLineIdx < spanArr.Length)
+            {
+                mergedHidden = spanArr[bodyLineIdx].IsHiddenByMerge;
+            }
 
             bool isSelected = _selection.ContainsCell(displayRowIndex, colIdx);
             bool isActive = _selection.ActiveCell is { } act && act.Row == displayRowIndex && act.Column == colIdx;
@@ -725,10 +1351,36 @@ public sealed partial class DataGrid
             bool isFlashed = flashedKeys.Contains(row.Id + ":" + col.Key);
             bool isFindCurrent = _findController.IsOpen && _findController.IsCurrentMatch(displayRowIndex, colIdx);
             bool isFindMatch = !isFindCurrent && _findController.IsOpen && _findController.IsMatch(displayRowIndex, colIdx);
+            string? cellErr = null;
+            bool hasError = errorByCell is not null && errorByCell.TryGetValue(row.Id + ":" + col.Key, out cellErr);
 
-            Node cellContent = isEditing
-                ? BuildCellEditor(store, view, col, val)
-                : BuildTypedCellContent(store, row, col, val, formatted, c == 0);
+            DataGridConditionalCellResult cond = condEngine.EvaluateCell(col, row, val);
+            bool wrap = IsColumnWrapped(col, wrapOverrides);
+
+            Node cellContent;
+            if (mergedHidden && !isEditing)
+            {
+                cellContent = new Span(string.Empty);
+            }
+            else if (isEditing)
+            {
+                cellContent = BuildRichCellEditor(store, view, col, val);
+            }
+            else
+            {
+                Node core = BuildTypedCellContent(store, row, col, val, formatted, c == 0, wrap, cond, searchQuery, findQuery);
+                cellContent = hasError
+                    ? new Div
+                    {
+                        Class = "flex w-full min-w-0 items-center justify-between gap-1",
+                        Children =
+                        [
+                            new Div { Class = "min-w-0 flex-1 overflow-hidden", Children = [core] },
+                            WrapErrorBadge(cellErr ?? "Invalid"),
+                        ],
+                    }
+                    : core;
+            }
 
             string bgClass = isEditing
                 ? "z-30 bg-surface"
@@ -742,6 +1394,12 @@ public sealed partial class DataGrid
                                 ? "bg-accent-subtle/25"
                                 : string.Empty;
 
+            string cellStyle = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]);
+            if (cond.InlineStyle is not null && !isEditing && !mergedHidden)
+            {
+                cellStyle += " " + cond.InlineStyle;
+            }
+
             var cellDiv = new Div
             {
                 Key = col.Key,
@@ -749,10 +1407,13 @@ public sealed partial class DataGrid
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     isEditing
                         ? "relative flex shrink-0 items-center overflow-visible border-r border-border-subtle/40 px-3 cursor-cell select-none"
-                        : "flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
+                        : "relative flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
                     AlignClass(col.EffectiveAlign),
-                    ArcDataGridParts.Cn(bgClass, isActive && !isEditing ? "ring-2 ring-inset ring-accent z-20" : null)),
-                Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
+                    ArcDataGridParts.Cn(
+                        bgClass,
+                        isActive && !isEditing ? "ring-2 ring-inset ring-accent z-20" : null,
+                        hasError && !isEditing ? "ring-1 ring-inset ring-danger/70" : null)),
+                Style = cellStyle,
                 OnPointerDown = e => HandleCellPointerDown(e, store, view, displayRowIndex, colIdx),
                 OnPointerEnter = _ => HandleCellPointerEnter(displayRowIndex, colIdx),
                 Children = [cellContent],
@@ -760,14 +1421,21 @@ public sealed partial class DataGrid
             cellDiv.Attributes["role"] = "gridcell";
             cellDiv.Attributes["data-slot"] = "arc-datagrid-cell";
             cellDiv.Attributes["data-col-key"] = col.Key;
-            rowCells.Add(cellDiv);
-        }
+            if (hasError) cellDiv.Attributes["aria-invalid"] = "true";
+            if (mergedHidden) cellDiv.Attributes["data-merged"] = "hidden";
+            return cellDiv;
+        });
 
         bool isEditingRow = _editSession.IsEditing && string.Equals(_editSession.RowId, row.Id, StringComparison.Ordinal);
         string stripeClass = Striped && (displayRowIndex % 2 == 1) ? "bg-surface-muted/25" : "bg-surface";
         string rowPosClass = topPx.HasValue
             ? "arc-dg-row absolute inset-x-0 top-0 flex items-stretch border-b border-border-subtle"
             : "arc-dg-row flex items-stretch border-b border-border-subtle";
+
+        string rowStyle = topPx.HasValue
+            ? FormattableString.Invariant($"height: {rowHeightPx:0}px; transform: translateY({topPx.Value:0.##}px);")
+            : FormattableString.Invariant($"height: {rowHeightPx:0}px;");
+        if (rowCondStyle is not null) rowStyle += " " + rowCondStyle;
 
         var rowEl = new Div
         {
@@ -778,9 +1446,7 @@ public sealed partial class DataGrid
                 isEditingRow ? (topPx.HasValue ? "z-40" : "relative z-40") : null,
                 isChecked ? "bg-accent-subtle/30" : (isPinnedBand ? "bg-surface-muted/35" : stripeClass),
                 "hover:bg-surface-muted/40"),
-            Style = topPx.HasValue
-                ? FormattableString.Invariant($"height: {layout.RowHeight:0}px; transform: translateY({topPx.Value:0.##}px);")
-                : FormattableString.Invariant($"height: {layout.RowHeight:0}px;"),
+            Style = rowStyle,
             OnClick = _ => OnRowClick?.Invoke(row),
             Children = rowCells,
         };
@@ -789,13 +1455,30 @@ public sealed partial class DataGrid
         return rowEl;
     }
 
+    private Node WrapErrorBadge(string message)
+    {
+        var badge = new Span
+        {
+            Class = "inline-flex size-4 shrink-0 items-center justify-center text-danger",
+            Children = [ArcDataGridParts.Glyph(ArcIcons.CircleAlert, "size-3.5 pointer-events-none")],
+        };
+        badge.Attributes["title"] = message;
+        badge.Attributes["aria-label"] = "Validation error: " + message;
+        badge.Attributes["data-slot"] = "arc-datagrid-cell-error";
+        return badge;
+    }
+
     private Node BuildTypedCellContent(
         DataGridStore store,
         DataGridRow row,
         DataGridColumn col,
         object? value,
         string formatted,
-        bool isFirstCol)
+        bool isFirstCol,
+        bool wrapText,
+        DataGridConditionalCellResult cond,
+        string? searchQuery,
+        string? findQuery)
     {
         if (col.ColumnType == DataGridColumnType.Boolean)
         {
@@ -816,6 +1499,7 @@ public sealed partial class DataGrid
                             if (col.Editable)
                             {
                                 store.SetCellValue(row.Id, col.Key, next, DataGridChangeReason.Edit);
+                                RefreshValidationStateIfNeeded(store);
                                 BumpRevision();
                             }
                         },
@@ -824,118 +1508,178 @@ public sealed partial class DataGrid
             };
         }
 
+        if (col.ColumnType == DataGridColumnType.Image)
+        {
+            double sz = Math.Clamp(col.ImageSize, 16.0, 48.0);
+            if (value is string src && src.Length > 0)
+            {
+                return new UIImage
+                {
+                    Source = src,
+                    Alt = col.Header,
+                    Class = "rounded-[4px] object-cover border border-border-subtle",
+                    Style = FormattableString.Invariant($"width: {sz:0}px; height: {sz:0}px;"),
+                };
+            }
+            return ArcDataGridParts.Glyph(ArcIcons.Image, "size-4 text-muted/60");
+        }
+
+        if (col.ColumnType == DataGridColumnType.Sparkline)
+        {
+            return BuildSparklineNode(col, value);
+        }
+
         if (col.ColumnType == DataGridColumnType.Badge)
         {
             return BuildStatusBadge(formatted);
         }
 
-        return new UIText(formatted)
-        {
-            Class = ArcDataGridParts.Cn(
-                "truncate text-xs",
-                isFirstCol ? "font-medium text-foreground" : "text-secondary",
-                col.IsNumeric ? "tabular-nums font-medium text-foreground" : null),
-        };
-    }
+        string textClass = ArcDataGridParts.Cn(
+            wrapText ? "whitespace-pre-wrap break-words text-xs leading-snug" : "truncate text-xs",
+            isFirstCol ? "font-medium text-foreground" : "text-secondary",
+            col.IsNumeric ? "tabular-nums font-medium text-foreground" : null);
 
-    private Node BuildCellEditor(DataGridStore store, DataGridView view, DataGridColumn col, object? currentVal)
-    {
-        if (col.ColumnType == DataGridColumnType.Select && col.SelectOptions is { Count: > 0 } opts)
+        Node textNode = cond.HideValue
+            ? new Span(string.Empty)
+            : BuildHighlightedTextNode(formatted, textClass, findQuery, _findMatchCase.Value, _findRegex.Value, searchQuery);
+
+        // Conditional IconSet prefix
+        if (cond.IconSet.HasValue)
         {
-            string currentStr = DataGridValueFormat.Format(currentVal, col, EffectiveCulture);
-            var optNodes = new NodeList(opts.Count);
-            for (int i = 0; i < opts.Count; i++)
+            Node iconNode = BuildConditionalIcon(cond.IconSet.Value, cond.IconLevel);
+            textNode = new Div
             {
-                string opt = opts[i];
-                var btn = new UIButton(opt)
-                {
-                    Key = opt,
-                    Class = ArcDataGridParts.Cn(
-                        "flex w-full items-center justify-start rounded-[5px] border-0 px-2 py-1 text-left text-xs cursor-pointer",
-                        string.Equals(opt, currentStr, StringComparison.OrdinalIgnoreCase)
-                            ? "bg-accent-subtle text-accent font-medium"
-                            : "bg-transparent text-foreground hover:bg-surface-muted"),
-                    OnPointerDown = e => e.StopPropagation(),
-                    OnClick = _ =>
-                    {
-                        _editSession.CommitValue(store, opt);
-                        BumpRevision();
-                    },
-                };
-                btn.Attributes["type"] = "button";
-                optNodes.Add(btn);
-            }
-            return new Div
-            {
-                Class = "absolute top-full left-0 z-40 mt-0.5 flex min-w-[140px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
-                OnPointerDown = e => e.StopPropagation(),
-                Children = optNodes,
+                Class = "inline-flex min-w-0 items-center gap-1",
+                Children = [iconNode, textNode],
             };
         }
 
-        bool invalid = !_editSession.Validation.IsValid;
-        var input = new UIInput
+        // Conditional DataBar background bar
+        if (cond.DataBarFraction.HasValue)
         {
-            Value = _editSession.DraftText,
-            Class = ArcDataGridParts.Cn(
-                "h-7 w-full min-w-0 rounded-[4px] border bg-surface px-1.5 text-xs text-foreground outline-none",
-                invalid ? "border-danger arc-dg-shake" : "border-accent",
-                col.EffectiveAlign == DataGridAlign.Right ? "text-right tabular-nums" : null),
-            OnInput = e =>
+            double pct = Math.Clamp(cond.DataBarFraction.Value * 100.0, 0.0, 100.0);
+            string barColor = cond.DataBarColorCss ?? "var(--arc-accent-subtle)";
+            var barEl = new Div
             {
-                _editSession.UpdateDraft(e.Value);
-                BumpRevision();
-            },
-            OnSubmit = _ => CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false),
-            OnKeyDown = e =>
+                Class = "pointer-events-none absolute inset-y-1 left-1 rounded-[2px]",
+                Style = FormattableString.Invariant($"width: calc({pct:0.#}% - 8px); background-color: {barColor};"),
+            };
+            barEl.Attributes["data-slot"] = "arc-datagrid-databar";
+            return new Div
             {
-                if (e.Key == "Escape")
-                {
-                    e.PreventDefault();
-                    _editSession.Cancel();
-                    BumpRevision();
-                }
-                else if (e.Key == "Tab")
-                {
-                    e.PreventDefault();
-                    bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
-                    CommitActiveEditAndMove(store, view, moveDown: false, moveRight: !shift, moveLeft: shift);
-                }
-            },
-        };
-        input.Attributes["aria-label"] = "Edit " + col.Header;
-
-        if (!invalid)
-        {
-            return input;
+                Class = ArcDataGridParts.Cn("relative flex h-full w-full items-center", AlignClass(col.EffectiveAlign)),
+                Children =
+                [
+                    barEl,
+                    new Div { Class = "relative z-10 min-w-0", Children = [textNode] },
+                ],
+            };
         }
 
-        return new Div
+        return textNode;
+    }
+
+    private static Node BuildSparklineNode(DataGridColumn col, object? value)
+    {
+        double[] series = DataGridSparklineSvg.ExtractSeries(value);
+        if (series.Length == 0)
         {
-            Class = "relative flex w-full flex-col",
-            Children =
-            [
-                input,
-                new Div
-                {
-                    Class = "absolute top-full left-0 z-40 mt-0.5 whitespace-nowrap rounded border border-danger/40 bg-danger-subtle px-2 py-0.5 text-[11px] font-medium text-danger shadow-raised",
-                    Children = [new UIText(_editSession.Validation.ErrorMessage ?? "Invalid value")],
-                },
-            ],
+            return new Span("—") { Class = "text-[11px] text-muted" };
+        }
+        string color = !string.IsNullOrEmpty(col.SparklineColor) ? col.SparklineColor! : "var(--arc-accent)";
+        SvgDocument? doc = DataGridSparklineSvg.Build(series, col.SparklineMode, width: 88, height: 22, strokeColor: color);
+        if (doc is null) return new Span("—") { Class = "text-[11px] text-muted" };
+        var svg = new AwAUI.UI.Svg(doc) { Class = "h-[22px] w-[88px] shrink-0" };
+        svg.Attributes["data-slot"] = "arc-datagrid-sparkline";
+        svg.Attributes["aria-label"] = $"Sparkline ({series.Length} points)";
+        return svg;
+    }
+
+    private static Node BuildConditionalIcon(DataGridConditionalIconSet iconSet, int level)
+    {
+        (SvgDocument doc, string colorClass) = (iconSet, Math.Clamp(level, 0, 2)) switch
+        {
+            (DataGridConditionalIconSet.Arrows, 2) => (ArcIcons.ArrowUp, "text-success"),
+            (DataGridConditionalIconSet.Arrows, 1) => (ArcIcons.ArrowRight, "text-warning"),
+            (DataGridConditionalIconSet.Arrows, _) => (ArcIcons.ArrowDown, "text-danger"),
+            (DataGridConditionalIconSet.Trend, 2) => (ArcIcons.TrendingUp, "text-success"),
+            (DataGridConditionalIconSet.Trend, 1) => (ArcIcons.Minus, "text-warning"),
+            (DataGridConditionalIconSet.Trend, _) => (ArcIcons.TrendingDown, "text-danger"),
+            (DataGridConditionalIconSet.Checks, 2) => (ArcIcons.CircleCheck, "text-success"),
+            (DataGridConditionalIconSet.Checks, 1) => (ArcIcons.CircleAlert, "text-warning"),
+            (DataGridConditionalIconSet.Checks, _) => (ArcIcons.CircleX, "text-danger"),
+            (_, 2) => (ArcIcons.CircleDot, "text-success"),
+            (_, 1) => (ArcIcons.CircleDot, "text-warning"),
+            _ => (ArcIcons.CircleDot, "text-danger"),
         };
+        var icon = ArcDataGridParts.Glyph(doc, "size-3 shrink-0 " + colorClass);
+        icon.Attributes["data-slot"] = "arc-datagrid-cond-icon";
+        return icon;
+    }
+
+    private static Node BuildHighlightedTextNode(
+        string text,
+        string className,
+        string? findQuery,
+        bool findMatchCase,
+        bool findUseRegex,
+        string? searchQuery)
+    {
+        string? activeQuery = !string.IsNullOrEmpty(findQuery)
+            ? findQuery
+            : (!string.IsNullOrWhiteSpace(searchQuery) ? searchQuery!.Trim() : null);
+
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(activeQuery))
+        {
+            return new UIText(text) { Class = className };
+        }
+
+        bool useRegex = !string.IsNullOrEmpty(findQuery) && findUseRegex;
+        bool matchCase = !string.IsNullOrEmpty(findQuery) && findMatchCase;
+        List<(string Text, bool Highlighted)> segments = DataGridSearchHighlighter.SplitSegments(text, activeQuery, matchCase, useRegex);
+        if (segments.Count == 1 && !segments[0].Highlighted)
+        {
+            return new UIText(text) { Class = className };
+        }
+
+        var kids = new NodeList(segments.Count);
+        for (int i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            if (seg.Highlighted)
+            {
+                var mark = new Span(seg.Text)
+                {
+                    Class = "rounded-[2px] bg-warning-subtle px-0.5 text-foreground",
+                };
+                mark.Attributes["data-slot"] = "arc-datagrid-highlight";
+                kids.Add(mark);
+            }
+            else
+            {
+                kids.Add(new Span(seg.Text));
+            }
+        }
+        return new Span { Class = className, Children = kids };
     }
 
     private Node BuildTotalsRow(
         DataGridView view,
         DataGridViewportLayout layout,
         double gutterW,
+        double detailW,
         double totalW,
         double[] stickyLeft,
         double[] stickyRight,
         int leftPinCount,
-        int rightPinStart)
+        int rightPinStart,
+        int visCenterStart,
+        int visCenterEnd,
+        double leftSpacerW,
+        double rightSpacerW)
     {
-        var cells = new NodeList(view.VisibleColumns.Count + 1);
+        string? openAggTarget = _aggMenuTarget.Peek();
+        var cells = new NodeList(view.VisibleColumns.Count + 2);
         if (gutterW > 0)
         {
             cells.Add(new Div
@@ -945,45 +1689,56 @@ public sealed partial class DataGrid
                 Children = [new Span("Σ") { Class = "text-xs font-semibold text-muted" }],
             });
         }
+        if (detailW > 0)
+        {
+            cells.Add(new Div
+            {
+                Class = "sticky z-30 shrink-0 border-r border-border-subtle bg-surface",
+                Style = FormattableString.Invariant($"flex: 0 0 {detailW:0}px; width: {detailW:0}px; left: {gutterW:0}px;"),
+            });
+        }
 
-        for (int c = 0; c < view.VisibleColumns.Count; c++)
+        AppendVisibleColumnRange(leftPinCount, rightPinStart, view.VisibleColumns.Count, visCenterStart, visCenterEnd, leftSpacerW, rightSpacerW, cells, c =>
         {
             DataGridColumn col = view.VisibleColumns[c];
             double colW = layout.ColumnWidths[c];
-            Node content;
+            IReadOnlyList<DataGridAggregateResult>? results =
+                _remoteAllTotals is not null && _remoteAllTotals.TryGetValue(col.Key, out var rAll)
+                    ? rAll
+                    : (view.AllTotals.TryGetValue(col.Key, out var localAll) ? localAll : null);
 
-            if (view.Totals.TryGetValue(col.Key, out decimal? aggVal) && aggVal.HasValue)
+            Node content;
+            if (results is { Count: > 0 })
             {
-                DataGridAggregate aggKind = col.Aggregate != DataGridAggregate.None
-                    ? col.Aggregate
-                    : DataGridAggregates.DefaultFor(col.ColumnType);
-                string prefix = aggKind switch
+                var lines = new NodeList(results.Count);
+                for (int i = 0; i < results.Count; i++)
                 {
-                    DataGridAggregate.Avg => "Avg",
-                    DataGridAggregate.Min => "Min",
-                    DataGridAggregate.Max => "Max",
-                    DataGridAggregate.Count => "Cnt",
-                    _ => "Sum",
-                };
-                string formatted = DataGridValueFormat.FormatAggregate(aggVal.Value, col, aggKind, EffectiveCulture);
-                content = new Div
-                {
-                    Class = "inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-foreground",
-                    Children =
-                    [
-                        new Span(prefix) { Class = "text-[11px] font-normal text-muted" },
-                        new ArcRollingDigits { Text = formatted },
-                    ],
-                };
+                    DataGridAggregateResult ar = results[i];
+                    lines.Add(new Div
+                    {
+                        Class = "inline-flex items-center gap-1 text-[11px] font-medium tabular-nums text-foreground",
+                        Children =
+                        [
+                            new Span(ar.Label) { Class = "text-[10px] font-normal text-muted" },
+                            i == 0
+                                ? new ArcRollingDigits { Text = ar.Format(col, EffectiveCulture) }
+                                : new UIText(ar.Format(col, EffectiveCulture)),
+                        ],
+                    });
+                }
+                content = results.Count == 1
+                    ? lines[0]
+                    : new Div { Class = "flex flex-col items-end leading-tight", Children = lines };
             }
             else if (c == 0)
             {
+                int rowTotal = RemoteSource is not null ? _remoteTotalCount.Value : view.FilteredRows.Count;
                 content = new Div
                 {
                     Class = "inline-flex items-center gap-1 text-xs font-medium text-muted tabular-nums",
                     Children =
                     [
-                        new ArcRollingDigits { Text = view.FilteredRows.Count.ToString("N0", CultureInfo.InvariantCulture) },
+                        new ArcRollingDigits { Text = rowTotal.ToString("N0", CultureInfo.InvariantCulture) },
                         new UIText("rows"),
                     ],
                 };
@@ -993,19 +1748,29 @@ public sealed partial class DataGrid
                 content = new Span(string.Empty);
             }
 
+            string targetId = "tot:" + col.Key;
+            bool menuOpen = string.Equals(openAggTarget, targetId, StringComparison.Ordinal);
+            var cellKids = new NodeList { content };
+            if (menuOpen)
+            {
+                cellKids.Add(BuildAggregateSelectorMenu(col));
+            }
+
             var totCell = new Div
             {
                 Key = "tot-" + col.Key,
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                    "flex h-9 shrink-0 items-center overflow-hidden bg-surface px-3",
+                    "relative flex min-h-9 shrink-0 items-center bg-surface px-3 cursor-pointer hover:bg-surface-muted/50",
+                    menuOpen ? "z-50 overflow-visible" : "overflow-hidden",
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                Children = [content],
+                OnClick = _ => _aggMenuTarget.Value = menuOpen ? null : targetId,
+                Children = cellKids,
             };
             totCell.Attributes["data-col-key"] = col.Key;
-            cells.Add(totCell);
-        }
+            return totCell;
+        });
 
         var row = new Div
         {
@@ -1015,6 +1780,58 @@ public sealed partial class DataGrid
         };
         row.Attributes["data-slot"] = "arc-datagrid-totals";
         return row;
+    }
+
+    private Node BuildAggregateSelectorMenu(DataGridColumn col)
+    {
+        DataGridAggregate[] kinds =
+        [
+            DataGridAggregate.None,
+            DataGridAggregate.Sum,
+            DataGridAggregate.Avg,
+            DataGridAggregate.Min,
+            DataGridAggregate.Max,
+            DataGridAggregate.Count,
+        ];
+        IReadOnlyList<DataGridAggregateDefinition> current = DataGridView.ResolveColumnAggregates(col, _aggregateOverrides.Peek());
+        var activeKinds = new HashSet<DataGridAggregate>(current.Select(static d => d.Kind));
+
+        var items = new NodeList(kinds.Length);
+        for (int i = 0; i < kinds.Length; i++)
+        {
+            DataGridAggregate k = kinds[i];
+            bool active = k == DataGridAggregate.None ? activeKinds.Count == 0 : activeKinds.Contains(k);
+            var btn = new UIButton
+            {
+                Key = "aggopt-" + k,
+                Class = ArcDataGridParts.Cn(
+                    "flex w-full items-center justify-between gap-2 rounded-[4px] border-0 px-2 py-1 text-left text-xs cursor-pointer",
+                    active ? "bg-accent-subtle text-accent font-medium" : "bg-transparent text-foreground hover:bg-surface-muted"),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    bool multi = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift)) != 0;
+                    SetColumnAggregateOverride(col.Key, k, toggleMulti: multi);
+                    if (!multi) _aggMenuTarget.Value = null;
+                },
+                Children =
+                [
+                    new UIText(k == DataGridAggregate.None ? "None" : k.ToString()),
+                    active ? ArcDataGridParts.Glyph(ArcIcons.Check, "size-3 text-accent") : new Span(string.Empty),
+                ],
+            };
+            btn.Attributes["type"] = "button";
+            items.Add(btn);
+        }
+
+        var menu = new Div
+        {
+            Class = "absolute bottom-full right-0 z-50 mb-1 flex min-w-[140px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
+            OnClick = e => e.StopPropagation(),
+            Children = items,
+        };
+        menu.Attributes["data-slot"] = "arc-datagrid-aggregate-menu";
+        return menu;
     }
 
     private static string AlignClass(DataGridAlign align) => align switch

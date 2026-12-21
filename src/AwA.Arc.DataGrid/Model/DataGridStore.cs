@@ -64,6 +64,9 @@ public sealed class DataGridStore
         set => _undoStack.Limit = value;
     }
 
+    /// <summary>Optional cross-field / row-level validator invoked during <see cref="ValidateAll"/> and <see cref="ValidateRow"/>.</summary>
+    public Func<DataGridRow, IReadOnlyList<DataGridCellError>>? RowValidator { get; set; }
+
     public int IndexOfColumn(string key)
         => _colIndexByKey.TryGetValue(key, out int idx) ? idx : -1;
 
@@ -195,6 +198,17 @@ public sealed class DataGridStore
                 return DataGridValidationResult.Error($"Value '{s}' is not a valid option for {col.Header}.");
             }
         }
+        if (col.ValidationRules is { Count: > 0 } rules)
+        {
+            for (int i = 0; i < rules.Count; i++)
+            {
+                DataGridValidationResult ruleRes = rules[i].Validate(value);
+                if (!ruleRes.IsValid)
+                {
+                    return ruleRes;
+                }
+            }
+        }
         if (col.Validator is { } validator)
         {
             return validator(value);
@@ -202,14 +216,44 @@ public sealed class DataGridStore
         return DataGridValidationResult.Ok;
     }
 
-    /// <summary>Validates every cell in the store and returns all validation errors.</summary>
+    /// <summary>Validates a single row against column rules and <see cref="RowValidator"/>.</summary>
+    public IReadOnlyList<DataGridCellError> ValidateRow(DataGridRow row)
+    {
+        var errors = new List<DataGridCellError>();
+        if (row is null) return errors;
+        for (int c = 0; c < _columns.Count; c++)
+        {
+            DataGridColumn col = _columns[c];
+            if (col.Validator is null && col.ValidationRules is not { Count: > 0 } && col.ColumnType != DataGridColumnType.Select)
+            {
+                continue;
+            }
+            object? normalized = DataGridValueParser.Normalize(row[col.Key], col.ColumnType);
+            DataGridValidationResult res = ValidateCell(col.Key, normalized);
+            if (!res.IsValid)
+            {
+                errors.Add(new DataGridCellError(row.Id, col.Key, res.ErrorMessage ?? "Invalid value"));
+            }
+        }
+        if (RowValidator is { } rv)
+        {
+            IReadOnlyList<DataGridCellError>? rowErrs = rv(row);
+            if (rowErrs is { Count: > 0 })
+            {
+                errors.AddRange(rowErrs);
+            }
+        }
+        return errors;
+    }
+
+    /// <summary>Validates every cell in the store (including declarative rules and <see cref="RowValidator"/>) and returns all validation errors.</summary>
     public IReadOnlyList<DataGridCellError> ValidateAll()
     {
         var errors = new List<DataGridCellError>();
         for (int c = 0; c < _columns.Count; c++)
         {
             DataGridColumn col = _columns[c];
-            if (col.Validator is null && col.ColumnType != DataGridColumnType.Select)
+            if (col.Validator is null && col.ValidationRules is not { Count: > 0 } && col.ColumnType != DataGridColumnType.Select)
             {
                 continue;
             }
@@ -220,6 +264,17 @@ public sealed class DataGridStore
                 if (!result.IsValid)
                 {
                     errors.Add(new DataGridCellError(_rows[r].Id, col.Key, result.ErrorMessage ?? "Invalid value"));
+                }
+            }
+        }
+        if (RowValidator is { } rv)
+        {
+            for (int r = 0; r < _rows.Count; r++)
+            {
+                IReadOnlyList<DataGridCellError>? rowErrs = rv(_rows[r]);
+                if (rowErrs is { Count: > 0 })
+                {
+                    errors.AddRange(rowErrs);
                 }
             }
         }
@@ -508,6 +563,69 @@ public sealed class DataGridStore
     public int PasteTsv(DataGridView view, DataGridCellAddress anchor, string tsvText, CultureInfo? culture = null, int maxCells = 100_000)
     {
         List<List<string>> matrix = DataGridClipboardText.ParseTsv(tsvText, maxCells);
+        return PasteMatrix(view, anchor, matrix, culture);
+    }
+
+    /// <summary>Parses RFC-4180 CSV clipboard text and pastes it starting at <paramref name="anchor"/>.</summary>
+    public int PasteCsv(DataGridView view, DataGridCellAddress anchor, string csvText, CultureInfo? culture = null, int maxCells = 100_000)
+    {
+        List<List<string>> matrix = DataGridClipboardText.ParseCsv(csvText, maxCells);
+        return PasteMatrix(view, anchor, matrix, culture);
+    }
+
+    /// <summary>Parses HTML table clipboard text and pastes it starting at <paramref name="anchor"/>.</summary>
+    public int PasteHtml(DataGridView view, DataGridCellAddress anchor, string html, CultureInfo? culture = null, int maxCells = 100_000)
+    {
+        List<List<string>>? matrix = DataGridClipboardText.ParseHtmlTable(html, maxCells);
+        return matrix is null ? 0 : PasteMatrix(view, anchor, matrix, culture);
+    }
+
+    /// <summary>
+    /// Auto-detects clipboard format (HTML table, TSV, or CSV) and pastes it.
+    /// When the clipboard holds a single cell and <paramref name="selection"/> spans multiple cells,
+    /// tiles that value across every editable cell in the selected range(s) as one atomic Undo step.
+    /// </summary>
+    public int PasteSmart(
+        DataGridView view,
+        DataGridCellAddress anchor,
+        string clipboardText,
+        DataGridSelection? selection = null,
+        CultureInfo? culture = null,
+        int maxCells = 100_000)
+    {
+        if (string.IsNullOrEmpty(clipboardText) || view.DisplayRows.Count == 0 || view.VisibleColumns.Count == 0)
+        {
+            return 0;
+        }
+
+        List<List<string>> matrix = DataGridClipboardText.ParseSmart(clipboardText, maxCells);
+        if (matrix.Count == 0)
+        {
+            return 0;
+        }
+
+        bool isSingleCell = matrix.Count == 1 && matrix[0].Count == 1;
+        if (isSingleCell && selection is { Ranges.Count: > 0 })
+        {
+            IReadOnlyList<DataGridCellAddress> targets = selection.GetSelectedCells(view.DisplayRows.Count, view.VisibleColumns.Count);
+            if (targets.Count > 1)
+            {
+                string singleText = matrix[0][0];
+                var updates = new List<(string, string, object?)>(targets.Count);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    DataGridCellAddress addr = targets[i];
+                    DataGridColumn col = view.VisibleColumns[addr.Column];
+                    if (!col.Editable) continue;
+                    if (DataGridValueParser.TryParse(singleText, col, culture, out object? parsed))
+                    {
+                        updates.Add((view.DisplayRows[addr.Row].Id, col.Key, parsed));
+                    }
+                }
+                return ApplyCellChanges(updates, DataGridChangeReason.Paste, $"Pasted value into {updates.Count} cells", selection.PrimaryRange);
+            }
+        }
+
         return PasteMatrix(view, anchor, matrix, culture);
     }
 

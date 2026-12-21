@@ -103,6 +103,60 @@ public sealed class DataGridColumn
     /// <summary>Optional validator invoked before committing edits to cells in this column.</summary>
     public Func<object?, DataGridValidationResult>? Validator { get; set; }
 
+    /// <summary>Declarative validation rules evaluated alongside <see cref="Validator"/>.</summary>
+    public IReadOnlyList<DataGridValidationRule>? ValidationRules { get; set; }
+
+    /// <summary>Optional column band/group header path (e.g. <c>"Sales"</c> or <c>"Sales/Q1"</c>) for multi-level headers.</summary>
+    public string? Band { get; set; }
+
+    /// <summary>When true, cell text wraps across multiple lines instead of single-line ellipsis truncation.</summary>
+    public bool WrapText { get; set; }
+
+    /// <summary>Optional max wrapped lines when <see cref="WrapText"/> is enabled.</summary>
+    public int? MaxLines { get; set; }
+
+    /// <summary>When true, contiguous rows with equal values merge vertically in this column.</summary>
+    public bool MergeSameValue { get; set; }
+
+    /// <summary>Optional custom predicate determining whether two contiguous rows merge vertically.</summary>
+    public Func<DataGridRow, DataGridRow, DataGridColumn, bool>? MergePredicate { get; set; }
+
+    /// <summary>Optional custom aggregate delegate used when <see cref="Aggregate"/> is <see cref="DataGridAggregate.Custom"/>.</summary>
+    public Func<IReadOnlyList<object?>, decimal?>? CustomAggregate { get; set; }
+
+    /// <summary>Optional custom text formatter aggregate delegate.</summary>
+    public Func<IReadOnlyList<object?>, string>? CustomAggregateText { get; set; }
+
+    /// <summary>Additional summary definitions displayed alongside <see cref="Aggregate"/> (multi-summary per column).</summary>
+    public IReadOnlyList<DataGridAggregateDefinition>? AdditionalAggregates { get; set; }
+
+    /// <summary>When true on numeric columns, renders +/- stepper controls inside the inline editor.</summary>
+    public bool UseStepper { get; set; }
+
+    /// <summary>Step increment for numeric stepper editors.</summary>
+    public decimal NumberStep { get; set; } = 1m;
+
+    /// <summary>Optional minimum allowed value for numeric stepper editors.</summary>
+    public decimal? NumberMin { get; set; }
+
+    /// <summary>Optional maximum allowed value for numeric stepper editors.</summary>
+    public decimal? NumberMax { get; set; }
+
+    /// <summary>Optional callback providing filtered options for <see cref="DataGridColumnType.Lookup"/> inline editors.</summary>
+    public Func<string, IReadOnlyList<string>>? LookupProvider { get; set; }
+
+    /// <summary>Optional input mask for <see cref="DataGridColumnType.Masked"/> editors (e.g. <c>"(###) ###-####"</c>).</summary>
+    public string? InputMask { get; set; }
+
+    /// <summary>Sparkline rendering mode for <see cref="DataGridColumnType.Sparkline"/> columns.</summary>
+    public DataGridSparklineMode SparklineMode { get; set; } = DataGridSparklineMode.Line;
+
+    /// <summary>Optional stroke/fill CSS color for sparklines.</summary>
+    public string? SparklineColor { get; set; }
+
+    /// <summary>Thumbnail pixel size for <see cref="DataGridColumnType.Image"/> cells.</summary>
+    public double ImageSize { get; set; } = 28.0;
+
     /// <summary>True when <see cref="ColumnType"/> is Number, Currency, or Percent.</summary>
     public bool IsNumeric => ColumnType is DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent;
 
@@ -110,7 +164,7 @@ public sealed class DataGridColumn
     public DataGridAlign EffectiveAlign => Align ?? ColumnType switch
     {
         DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent => DataGridAlign.Right,
-        DataGridColumnType.Boolean => DataGridAlign.Center,
+        DataGridColumnType.Boolean or DataGridColumnType.Image or DataGridColumnType.Sparkline => DataGridAlign.Center,
         _ => DataGridAlign.Left,
     };
 

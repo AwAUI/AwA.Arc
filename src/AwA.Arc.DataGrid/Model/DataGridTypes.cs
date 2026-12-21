@@ -14,6 +14,12 @@ public enum DataGridColumnType
     Date = 5,
     Select = 6,
     Badge = 7,
+    DateTime = 8,
+    MultilineText = 9,
+    Image = 10,
+    Sparkline = 11,
+    Lookup = 12,
+    Masked = 13,
 }
 
 /// <summary>Horizontal text alignment of a <see cref="DataGridColumn"/>.</summary>
@@ -48,7 +54,7 @@ public enum DataGridSortDirection
     Descending = 2,
 }
 
-/// <summary>Summary aggregation function for totals and group headers.</summary>
+/// <summary>Summary aggregation function for totals and group headers/footers.</summary>
 public enum DataGridAggregate
 {
     None = 0,
@@ -57,6 +63,7 @@ public enum DataGridAggregate
     Min = 3,
     Max = 4,
     Count = 5,
+    Custom = 6,
 }
 
 /// <summary>Row height density preset (Compact 32px / Standard 40px / Comfortable 48px).</summary>
@@ -74,9 +81,11 @@ public enum DataGridExportFormat
     Tsv = 1,
     Json = 2,
     Xlsx = 3,
+    Html = 4,
+    Pdf = 5,
 }
 
-/// <summary>Row scope for export operations.</summary>
+/// <summary>Row scope for export and print operations.</summary>
 public enum DataGridExportScope
 {
     All = 0,
@@ -113,6 +122,79 @@ public enum DataGridNavigationKey
     End,
     PageUp,
     PageDown,
+}
+
+/// <summary>Type-aware filter condition operator.</summary>
+public enum DataGridFilterOperator
+{
+    Contains = 0,
+    NotContains = 1,
+    Equals = 2,
+    NotEquals = 3,
+    StartsWith = 4,
+    EndsWith = 5,
+    GreaterThan = 6,
+    GreaterThanOrEqual = 7,
+    LessThan = 8,
+    LessThanOrEqual = 9,
+    Between = 10,
+    IsEmpty = 11,
+    IsNotEmpty = 12,
+}
+
+/// <summary>Logical combinator for compound filter rules and groups.</summary>
+public enum DataGridFilterCombinator
+{
+    And = 0,
+    Or = 1,
+}
+
+/// <summary>Trigger mode for inline filter row editors.</summary>
+public enum DataGridFilterRowMode
+{
+    Live = 0,
+    Enter = 1,
+}
+
+/// <summary>Rendering style for <see cref="DataGridColumnType.Sparkline"/> cells.</summary>
+public enum DataGridSparklineMode
+{
+    Line = 0,
+    Bar = 1,
+}
+
+/// <summary>Active pluggable display mode of a <see cref="DataGrid"/>.</summary>
+public enum DataGridViewMode
+{
+    Table = 0,
+    Card = 1,
+    Tile = 2,
+    Layout = 3,
+}
+
+/// <summary>Async loading state for both local and server-side remote data sources.</summary>
+public enum DataGridLoadState
+{
+    Idle = 0,
+    Loading = 1,
+    Loaded = 2,
+    Empty = 3,
+    Error = 4,
+}
+
+/// <summary>Paper size presets for print preview and PDF export.</summary>
+public enum DataGridPageSize
+{
+    A4 = 0,
+    Letter = 1,
+    Legal = 2,
+}
+
+/// <summary>Page orientation for print preview and PDF export.</summary>
+public enum DataGridPageOrientation
+{
+    Portrait = 0,
+    Landscape = 1,
 }
 
 /// <summary>Result of validating a cell value.</summary>
@@ -156,8 +238,18 @@ public readonly record struct DataGridCellRange(int Row0, int Column0, int Row1,
 /// <summary>Single sort key in multi-column sort priority order.</summary>
 public readonly record struct DataGridSort(string Key, DataGridSortDirection Direction = DataGridSortDirection.Ascending);
 
-/// <summary>Column filter definition: an expression string or an explicit set of kept values.</summary>
-public sealed record DataGridFilter(string? Expression = null, IReadOnlyList<string>? Values = null);
+/// <summary>
+/// Column filter definition: an expression string, an explicit set of kept values,
+/// and/or compound typed rules combined with AND/OR.
+/// </summary>
+public sealed record DataGridFilter(string? Expression = null, IReadOnlyList<string>? Values = null)
+{
+    /// <summary>Optional logical combinator joining <see cref="Rules"/> (defaults to AND).</summary>
+    public DataGridFilterCombinator Combinator { get; init; } = DataGridFilterCombinator.And;
+
+    /// <summary>Optional structured condition rules applied to this column.</summary>
+    public IReadOnlyList<DataGridFilterRule>? Rules { get; init; }
+}
 
 /// <summary>Formatting descriptor for a column's values.</summary>
 public readonly record struct DataGridCellFormat(

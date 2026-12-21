@@ -25,16 +25,21 @@ public sealed class DataGridGroupNode
     public IReadOnlyList<DataGridGroupNode>? Children { get; init; }
 
     public required IReadOnlyDictionary<string, decimal?> Aggregates { get; init; }
+
+    /// <summary>All computed summaries per column (supports multiple aggregates and custom delegates).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateResult>> AllAggregates { get; init; } =
+        new Dictionary<string, IReadOnlyList<DataGridAggregateResult>>(StringComparer.Ordinal);
 }
 
-/// <summary>One display line in the grid body: either a collapsible group header or a data row.</summary>
+/// <summary>One display line in the grid body: a group header, group footer, or data row.</summary>
 public readonly record struct DataGridViewLine(
     bool IsGroupHeader,
     DataGridGroupNode? Group,
     DataGridRow? Row,
     int SourceIndex,
     int DisplayRowIndex,
-    int RowNumber);
+    int RowNumber,
+    bool IsGroupFooter = false);
 
 /// <summary>Input specification for building a <see cref="DataGridView"/>.</summary>
 public sealed class DataGridViewQuery
@@ -44,11 +49,23 @@ public sealed class DataGridViewQuery
     public IReadOnlyDictionary<string, DataGridFilter> Filters { get; init; } =
         new Dictionary<string, DataGridFilter>(StringComparer.Ordinal);
 
+    /// <summary>Optional compound AND/OR filter group tree.</summary>
+    public DataGridFilterGroup? FilterGroup { get; init; }
+
     public string SearchQuery { get; init; } = string.Empty;
+
+    /// <summary>When true, evaluates <see cref="SearchQuery"/> as an AOT-safe regular expression.</summary>
+    public bool SearchRegex { get; init; }
 
     public IReadOnlyList<string> GroupBy { get; init; } = Array.Empty<string>();
 
     public IReadOnlySet<string>? CollapsedGroups { get; init; }
+
+    /// <summary>When true, emits a summary footer row beneath each expanded group.</summary>
+    public bool ShowGroupFooters { get; init; }
+
+    /// <summary>Optional runtime aggregate overrides keyed by column key (supports multiple summaries per column).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateDefinition>>? AggregateOverrides { get; init; }
 
     public IReadOnlySet<string>? HiddenColumns { get; init; }
 
@@ -113,6 +130,30 @@ public sealed class DataGridView
     /// <summary>Summary totals keyed by column key across all filtered rows.</summary>
     public IReadOnlyDictionary<string, decimal?> Totals { get; private set; } =
         new Dictionary<string, decimal?>(StringComparer.Ordinal);
+
+    /// <summary>All summary totals per column (supports multiple aggregates and custom delegates).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateResult>> AllTotals { get; private set; } =
+        new Dictionary<string, IReadOnlyList<DataGridAggregateResult>>(StringComparer.Ordinal);
+
+    /// <summary>Flattened IDs of every group node in the current view (for Expand All / Collapse All).</summary>
+    public IReadOnlyList<string> GetAllGroupIds()
+    {
+        var ids = new List<string>();
+        if (Groups is null) return ids;
+        static void Walk(IReadOnlyList<DataGridGroupNode> nodes, List<string> target)
+        {
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                target.Add(nodes[i].Id);
+                if (nodes[i].Children is { Count: > 0 } kids)
+                {
+                    Walk(kids, target);
+                }
+            }
+        }
+        Walk(Groups, ids);
+        return ids;
+    }
 
     /// <summary>Builds a complete view from <paramref name="store"/> and <paramref name="query"/>.</summary>
     public static DataGridView Build(DataGridStore store, DataGridViewQuery? query = null)
@@ -210,11 +251,13 @@ public sealed class DataGridView
 
         if (groupCols.Count > 0)
         {
-            DataGridGroupNode[] groups = BuildGroups(store, visibleCols, sortedBody, groupCols, 0, string.Empty, activeSorts, culture);
+            DataGridGroupNode[] groups = BuildGroups(
+                store, visibleCols, sortedBody, groupCols, 0, string.Empty, activeSorts, query.AggregateOverrides, culture);
             view.Groups = groups;
 
             var flattened = new List<int>(sortedBody.Length);
             IReadOnlySet<string>? collapsed = query.CollapsedGroups;
+            bool showGroupFooters = query.ShowGroupFooters;
             int rowNumber = topRows.Count + 1;
 
             void ExpandGroup(DataGridGroupNode node)
@@ -230,6 +273,10 @@ public sealed class DataGridView
                     {
                         ExpandGroup(children[i]);
                     }
+                    if (showGroupFooters)
+                    {
+                        bodyLines.Add(new DataGridViewLine(false, node, null, -1, -1, 0, IsGroupFooter: true));
+                    }
                     return;
                 }
                 for (int i = 0; i < node.SourceIndices.Length; i++)
@@ -239,6 +286,10 @@ public sealed class DataGridView
                     int dispIdx = displayRows.Count;
                     displayRows.Add(row);
                     bodyLines.Add(new DataGridViewLine(false, null, row, srcIdx, dispIdx, rowNumber++));
+                }
+                if (showGroupFooters)
+                {
+                    bodyLines.Add(new DataGridViewLine(false, node, null, -1, -1, 0, IsGroupFooter: true));
                 }
             }
 
@@ -294,7 +345,9 @@ public sealed class DataGridView
         view.FilteredRows = allFilteredRows;
 
         // 5. Compute column totals across all filtered rows
-        view.Totals = ComputeAggregates(store, visibleCols, allFilteredIndices);
+        ComputeAggregates(store, visibleCols, allFilteredIndices, query.AggregateOverrides, out var primaryTotals, out var allTotals);
+        view.Totals = primaryTotals;
+        view.AllTotals = allTotals;
         return view;
     }
 
@@ -400,10 +453,49 @@ public sealed class DataGridView
             {
                 var set = new HashSet<string>(keepValues, StringComparer.OrdinalIgnoreCase);
                 tests.Add(rowIdx => set.Contains(DataGridSorting.TextOf(colVals[rowIdx])));
-                continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(filter.Expression))
+            if (filter.Rules is { Count: > 0 } rules)
+            {
+                var rulePreds = new List<Func<object?, bool>>(rules.Count);
+                for (int r = 0; r < rules.Count; r++)
+                {
+                    DataGridFilterRule rule = rules[r];
+                    if (!rule.IsEffective) continue;
+                    Func<object?, bool>? rp = DataGridFilterExpression.CompileOperator(
+                        col.ColumnType, rule.Operator, rule.Value, rule.ValueTo, culture);
+                    if (rp is not null) rulePreds.Add(rp);
+                }
+                if (rulePreds.Count > 0)
+                {
+                    Func<object?, bool>[] compiled = rulePreds.ToArray();
+                    if (filter.Combinator == DataGridFilterCombinator.Or)
+                    {
+                        tests.Add(rowIdx =>
+                        {
+                            object? v = colVals[rowIdx];
+                            for (int i = 0; i < compiled.Length; i++)
+                            {
+                                if (compiled[i](v)) return true;
+                            }
+                            return false;
+                        });
+                    }
+                    else
+                    {
+                        tests.Add(rowIdx =>
+                        {
+                            object? v = colVals[rowIdx];
+                            for (int i = 0; i < compiled.Length; i++)
+                            {
+                                if (!compiled[i](v)) return false;
+                            }
+                            return true;
+                        });
+                    }
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(filter.Expression))
             {
                 Func<object?, bool>? pred = DataGridFilterExpression.Compile(col.ColumnType, filter.Expression, culture);
                 if (pred is not null)
@@ -413,50 +505,103 @@ public sealed class DataGridView
             }
         }
 
+        if (query.FilterGroup is { IsActive: true } group)
+        {
+            Func<int, bool>? groupPred = group.Compile(store, culture);
+            if (groupPred is not null)
+            {
+                tests.Add(groupPred);
+            }
+        }
+
         string search = (query.SearchQuery ?? string.Empty).Trim();
         if (search.Length > 0 && visibleCols.Count > 0)
         {
-            string[] words = search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (words.Length > 0)
+            var searchCols = new (object?[] Values, DataGridColumn Col)[visibleCols.Count];
+            for (int i = 0; i < visibleCols.Count; i++)
             {
-                var searchCols = new (object?[] Values, DataGridColumn Col)[visibleCols.Count];
-                for (int i = 0; i < visibleCols.Count; i++)
+                int colIdx = store.IndexOfColumn(visibleCols[i].Key);
+                searchCols[i] = (store.GetNormalizedColumn(colIdx), visibleCols[i]);
+            }
+
+            if (query.SearchRegex)
+            {
+                System.Text.RegularExpressions.Regex? regex = null;
+                try
                 {
-                    int colIdx = store.IndexOfColumn(visibleCols[i].Key);
-                    searchCols[i] = (store.GetNormalizedColumn(colIdx), visibleCols[i]);
+                    regex = new System.Text.RegularExpressions.Regex(
+                        search,
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                        TimeSpan.FromMilliseconds(200));
                 }
-
-                CompareInfo compare = culture.CompareInfo;
-                const CompareOptions opts = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
-
-                tests.Add(rowIdx =>
+                catch (ArgumentException)
                 {
-                    for (int w = 0; w < words.Length; w++)
+                }
+                if (regex is not null)
+                {
+                    System.Text.RegularExpressions.Regex compiledRx = regex;
+                    tests.Add(rowIdx =>
                     {
-                        string word = words[w];
-                        bool matched = false;
                         for (int c = 0; c < searchCols.Length; c++)
                         {
                             object? val = searchCols[c].Values[rowIdx];
                             if (val is null) continue;
-                            string rawText = DataGridSorting.TextOf(val);
-                            if (compare.IndexOf(rawText, word, opts) >= 0)
+                            try
                             {
-                                matched = true;
-                                break;
+                                string rawText = DataGridSorting.TextOf(val);
+                                if (compiledRx.IsMatch(rawText)) return true;
+                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, culture);
+                                if (!string.Equals(dispText, rawText, StringComparison.Ordinal) && compiledRx.IsMatch(dispText))
+                                {
+                                    return true;
+                                }
                             }
-                            string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, culture);
-                            if (!string.Equals(dispText, rawText, StringComparison.Ordinal) &&
-                                compare.IndexOf(dispText, word, opts) >= 0)
+                            catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
                             {
-                                matched = true;
-                                break;
+                                return false;
                             }
                         }
-                        if (!matched) return false;
-                    }
-                    return true;
-                });
+                        return false;
+                    });
+                }
+            }
+            else
+            {
+                string[] words = search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (words.Length > 0)
+                {
+                    CompareInfo compare = culture.CompareInfo;
+                    const CompareOptions opts = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+
+                    tests.Add(rowIdx =>
+                    {
+                        for (int w = 0; w < words.Length; w++)
+                        {
+                            string word = words[w];
+                            bool matched = false;
+                            for (int c = 0; c < searchCols.Length; c++)
+                            {
+                                object? val = searchCols[c].Values[rowIdx];
+                                if (val is null) continue;
+                                string rawText = DataGridSorting.TextOf(val);
+                                if (compare.IndexOf(rawText, word, opts) >= 0)
+                                {
+                                    matched = true;
+                                    break;
+                                }
+                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, culture);
+                                if (!string.Equals(dispText, rawText, StringComparison.Ordinal) &&
+                                    compare.IndexOf(dispText, word, opts) >= 0)
+                                {
+                                    matched = true;
+                                    break;
+                                }
+                            }
+                            if (!matched) return false;
+                        }
+                        return true;
+                    });
+                }
             }
         }
 
@@ -487,6 +632,7 @@ public sealed class DataGridView
         int level,
         string parentId,
         List<DataGridSort> activeSorts,
+        IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateDefinition>>? aggregateOverrides,
         CultureInfo culture)
     {
         int colIdx = groupCols[level];
@@ -547,12 +693,13 @@ public sealed class DataGridView
             DataGridGroupNode[]? children = null;
             if (level + 1 < groupCols.Count)
             {
-                children = BuildGroups(store, visibleCols, members, groupCols, level + 1, id, activeSorts, culture);
+                children = BuildGroups(store, visibleCols, members, groupCols, level + 1, id, activeSorts, aggregateOverrides, culture);
                 var combined = new List<int>(members.Length);
                 for (int c = 0; c < children.Length; c++) combined.AddRange(children[c].SourceIndices);
                 members = combined.ToArray();
             }
 
+            ComputeAggregates(store, visibleCols, members, aggregateOverrides, out var primaryAgg, out var allAgg);
             nodes[i] = new DataGridGroupNode
             {
                 Id = id,
@@ -562,41 +709,122 @@ public sealed class DataGridView
                 Level = level,
                 SourceIndices = members,
                 Children = children,
-                Aggregates = ComputeAggregates(store, visibleCols, members),
+                Aggregates = primaryAgg,
+                AllAggregates = allAgg,
             };
         }
 
         return nodes;
     }
 
-    private static Dictionary<string, decimal?> ComputeAggregates(
+    internal static IReadOnlyList<DataGridAggregateDefinition> ResolveColumnAggregates(
+        DataGridColumn col,
+        IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateDefinition>>? overrides)
+    {
+        if (overrides is not null && overrides.TryGetValue(col.Key, out var customList))
+        {
+            return customList;
+        }
+
+        var defs = new List<DataGridAggregateDefinition>();
+        DataGridAggregate primary = col.Aggregate != DataGridAggregate.None
+            ? col.Aggregate
+            : (col.CustomAggregate is not null || col.CustomAggregateText is not null
+                ? DataGridAggregate.Custom
+                : DataGridAggregates.DefaultFor(col.ColumnType));
+
+        if (primary != DataGridAggregate.None)
+        {
+            defs.Add(new DataGridAggregateDefinition(
+                primary,
+                customDelegate: col.CustomAggregate,
+                customTextDelegate: col.CustomAggregateText));
+        }
+
+        if (col.AdditionalAggregates is { Count: > 0 } extra)
+        {
+            for (int i = 0; i < extra.Count; i++)
+            {
+                if (extra[i].Kind != DataGridAggregate.None || extra[i].CustomDelegate is not null || extra[i].CustomTextDelegate is not null)
+                {
+                    defs.Add(extra[i]);
+                }
+            }
+        }
+        return defs;
+    }
+
+    private static void ComputeAggregates(
         DataGridStore store,
         IReadOnlyList<DataGridColumn> columns,
-        int[] rowIndices)
+        int[] rowIndices,
+        IReadOnlyDictionary<string, IReadOnlyList<DataGridAggregateDefinition>>? aggregateOverrides,
+        out Dictionary<string, decimal?> primaryTotals,
+        out Dictionary<string, IReadOnlyList<DataGridAggregateResult>> allTotals)
     {
-        var result = new Dictionary<string, decimal?>(columns.Count, StringComparer.Ordinal);
+        primaryTotals = new Dictionary<string, decimal?>(columns.Count, StringComparer.Ordinal);
+        allTotals = new Dictionary<string, IReadOnlyList<DataGridAggregateResult>>(columns.Count, StringComparer.Ordinal);
+
         for (int c = 0; c < columns.Count; c++)
         {
             DataGridColumn col = columns[c];
-            DataGridAggregate agg = col.Aggregate != DataGridAggregate.None
-                ? col.Aggregate
-                : DataGridAggregates.DefaultFor(col.ColumnType);
-            if (agg == DataGridAggregate.None)
+            IReadOnlyList<DataGridAggregateDefinition> defs = ResolveColumnAggregates(col, aggregateOverrides);
+            if (defs.Count == 0)
             {
                 continue;
             }
 
             int colIdx = store.IndexOfColumn(col.Key);
             if (colIdx < 0) continue;
-            object?[] values = store.GetNormalizedColumn(colIdx);
+            object?[] colVals = store.GetNormalizedColumn(colIdx);
+
+            bool needsList = false;
+            for (int d = 0; d < defs.Count; d++)
+            {
+                if (defs[d].Kind == DataGridAggregate.Custom || defs[d].CustomDelegate is not null || defs[d].CustomTextDelegate is not null)
+                {
+                    needsList = true;
+                    break;
+                }
+            }
 
             var acc = new DataGridAggregates.Accumulator();
+            object?[]? memberValues = needsList ? new object?[rowIndices.Length] : null;
             for (int r = 0; r < rowIndices.Length; r++)
             {
-                acc.Add(values[rowIndices[r]]);
+                object? v = colVals[rowIndices[r]];
+                acc.Add(v);
+                if (memberValues is not null) memberValues[r] = v;
             }
-            result[col.Key] = acc.Result(agg);
+
+            var results = new List<DataGridAggregateResult>(defs.Count);
+            for (int d = 0; d < defs.Count; d++)
+            {
+                DataGridAggregateDefinition def = defs[d];
+                if (def.CustomTextDelegate is not null && memberValues is not null)
+                {
+                    string text = def.CustomTextDelegate(memberValues);
+                    decimal? num = def.CustomDelegate?.Invoke(memberValues);
+                    results.Add(new DataGridAggregateResult(DataGridAggregate.Custom, def.EffectiveLabel, num, text));
+                }
+                else if ((def.Kind == DataGridAggregate.Custom || def.CustomDelegate is not null) && memberValues is not null)
+                {
+                    Func<IReadOnlyList<object?>, decimal?>? fn = def.CustomDelegate ?? col.CustomAggregate;
+                    decimal? customVal = fn?.Invoke(memberValues);
+                    results.Add(new DataGridAggregateResult(DataGridAggregate.Custom, def.EffectiveLabel, customVal));
+                }
+                else if (def.Kind != DataGridAggregate.None)
+                {
+                    decimal? aggVal = acc.Result(def.Kind);
+                    results.Add(new DataGridAggregateResult(def.Kind, def.EffectiveLabel, aggVal));
+                }
+            }
+
+            if (results.Count > 0)
+            {
+                allTotals[col.Key] = results;
+                primaryTotals[col.Key] = results[0].Value;
+            }
         }
-        return result;
     }
 }

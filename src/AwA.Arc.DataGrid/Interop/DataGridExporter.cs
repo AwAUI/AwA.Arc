@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace AwA.Arc.DataGrid;
 
 /// <summary>
-/// Exports filtered, selected, or full grid data to CSV, TSV, AOT-safe JSON, and zero-dependency OOXML <c>.xlsx</c>.
+/// Exports filtered, selected, or full grid data to CSV, TSV, AOT-safe JSON, OOXML <c>.xlsx</c>, HTML, and PDF.
 /// </summary>
 public static class DataGridExporter
 {
@@ -176,7 +176,129 @@ public static class DataGridExporter
         return matrix;
     }
 
-    private static (IReadOnlyList<DataGridColumn> Columns, IReadOnlyList<DataGridRow> Rows) ResolveScope(
+    /// <summary>Exports rows as a standalone printable HTML document with print styles.</summary>
+    public static string ExportToHtml(
+        DataGridStore store,
+        DataGridView view,
+        DataGridExportScope scope = DataGridExportScope.Filtered,
+        DataGridSelection? selection = null,
+        DataGridPrintOptions? printOptions = null,
+        CultureInfo? culture = null)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(view);
+        culture ??= CultureInfo.InvariantCulture;
+        printOptions ??= new DataGridPrintOptions { Scope = scope };
+
+        (IReadOnlyList<DataGridColumn> cols, IReadOnlyList<DataGridRow> rows) = ResolveScope(store, view, scope, selection);
+        var sb = new StringBuilder(4096);
+        string title = HtmlEscape(printOptions.Title);
+        string orientation = printOptions.Orientation == DataGridPageOrientation.Landscape ? "landscape" : "portrait";
+        string pageSize = printOptions.PageSize.ToString();
+
+        sb.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+        sb.Append("<title>").Append(title).Append("</title>");
+        sb.Append("<style>");
+        sb.Append(CultureInfo.InvariantCulture, $"@page{{size:{pageSize} {orientation};margin:{printOptions.MarginPoints:0.##}pt;}}");
+        sb.Append("body{font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#111827;margin:16px;}");
+        sb.Append("h1{font-size:16px;margin:0 0 12px 0;}");
+        sb.Append("table{width:100%;border-collapse:collapse;table-layout:auto;}");
+        sb.Append("th,td{padding:6px 8px;text-align:left;");
+        if (printOptions.ShowGridLines) sb.Append("border:1px solid #d1d5db;");
+        sb.Append("}th{background:#f3f4f6;font-weight:600;}");
+        sb.Append("tr:nth-child(even) td{background:#f9fafb;}");
+        sb.Append(".num{text-align:right;font-variant-numeric:tabular-nums;}");
+        sb.Append(".ctr{text-align:center;}");
+        sb.Append("tfoot td{background:#eef2f7;font-weight:600;}");
+        sb.Append("@media print{body{margin:0;}thead{display:table-header-group;}}");
+        sb.Append("</style></head><body>");
+        if (!string.IsNullOrWhiteSpace(printOptions.Title))
+        {
+            sb.Append("<h1>").Append(title).Append("</h1>");
+        }
+        sb.Append("<table><thead><tr>");
+        for (int c = 0; c < cols.Count; c++)
+        {
+            string cls = AlignCssClass(cols[c].EffectiveAlign);
+            sb.Append("<th").Append(cls).Append('>').Append(HtmlEscape(cols[c].Header)).Append("</th>");
+        }
+        sb.Append("</tr></thead><tbody>");
+        for (int r = 0; r < rows.Count; r++)
+        {
+            DataGridRow row = rows[r];
+            sb.Append("<tr>");
+            for (int c = 0; c < cols.Count; c++)
+            {
+                string cls = AlignCssClass(cols[c].EffectiveAlign);
+                string formatted = store.GetFormattedValue(row.Id, cols[c].Key, culture);
+                sb.Append("<td").Append(cls).Append('>').Append(HtmlEscape(formatted)).Append("</td>");
+            }
+            sb.Append("</tr>");
+        }
+        sb.Append("</tbody>");
+        if (printOptions.ShowTotals && view.Totals.Count > 0 && rows.Count > 0)
+        {
+            sb.Append("<tfoot><tr>");
+            for (int c = 0; c < cols.Count; c++)
+            {
+                DataGridColumn col = cols[c];
+                string cls = AlignCssClass(col.EffectiveAlign);
+                string cellText = string.Empty;
+                if (view.Totals.TryGetValue(col.Key, out decimal? aggVal) && aggVal.HasValue && scope != DataGridExportScope.Selected)
+                {
+                    DataGridAggregate aggKind = col.Aggregate != DataGridAggregate.None
+                        ? col.Aggregate
+                        : DataGridAggregates.DefaultFor(col.ColumnType);
+                    cellText = DataGridValueFormat.FormatAggregate(aggVal.Value, col, aggKind, culture);
+                }
+                else if (c == 0)
+                {
+                    cellText = FormattableString.Invariant($"Total ({rows.Count})");
+                }
+                sb.Append("<td").Append(cls).Append('>').Append(HtmlEscape(cellText)).Append("</td>");
+            }
+            sb.Append("</tr></tfoot>");
+        }
+        sb.Append("</table></body></html>");
+        return sb.ToString();
+    }
+
+    /// <summary>Exports rows to a zero-dependency printable PDF 1.4 byte array.</summary>
+    public static byte[] ExportToPdf(
+        DataGridStore store,
+        DataGridView view,
+        DataGridExportScope scope = DataGridExportScope.Filtered,
+        DataGridSelection? selection = null,
+        DataGridPrintOptions? printOptions = null,
+        CultureInfo? culture = null)
+    {
+        using var ms = new MemoryStream();
+        WritePdf(ms, store, view, scope, selection, printOptions, culture);
+        return ms.ToArray();
+    }
+
+    /// <summary>Writes a zero-dependency printable PDF 1.4 document to <paramref name="stream"/>.</summary>
+    public static void WritePdf(
+        Stream stream,
+        DataGridStore store,
+        DataGridView view,
+        DataGridExportScope scope = DataGridExportScope.Filtered,
+        DataGridSelection? selection = null,
+        DataGridPrintOptions? printOptions = null,
+        CultureInfo? culture = null)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(view);
+
+        (IReadOnlyList<DataGridColumn> cols, IReadOnlyList<DataGridRow> rows) = ResolveScope(store, view, scope, selection);
+        var opts = printOptions ?? new DataGridPrintOptions { Scope = scope };
+        IReadOnlyDictionary<string, decimal?>? totals = scope == DataGridExportScope.Selected ? null : view.Totals;
+        DataGridPdfWriter.Write(stream, cols, rows, store, opts, totals, culture);
+    }
+
+    /// <summary>Resolves the columns and rows for a given <see cref="DataGridExportScope"/> (also used by print preview).</summary>
+    public static (IReadOnlyList<DataGridColumn> Columns, IReadOnlyList<DataGridRow> Rows) ResolveScope(
         DataGridStore store,
         DataGridView view,
         DataGridExportScope scope,
@@ -291,4 +413,17 @@ public static class DataGridExporter
                 break;
         }
     }
+
+    private static string AlignCssClass(DataGridAlign align) => align switch
+    {
+        DataGridAlign.Right => " class=\"num\"",
+        DataGridAlign.Center => " class=\"ctr\"",
+        _ => string.Empty,
+    };
+
+    private static string HtmlEscape(string text)
+        => text.Replace("&", "&amp;", StringComparison.Ordinal)
+               .Replace("<", "&lt;", StringComparison.Ordinal)
+               .Replace(">", "&gt;", StringComparison.Ordinal)
+               .Replace("\"", "&quot;", StringComparison.Ordinal);
 }

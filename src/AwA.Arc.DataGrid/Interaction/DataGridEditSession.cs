@@ -138,6 +138,7 @@ public sealed class DataGridEditSession
         {
             decimal d => d.ToString(culture ?? CultureInfo.InvariantCulture),
             DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            DateTime dt => dt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
             bool b => b ? "true" : "false",
             _ => DataGridValueFormat.Format(value, column, culture),
         };

@@ -47,6 +47,10 @@ public static class DataGridValueParser
                 {
                     return iso;
                 }
+                if (type == DataGridColumnType.DateTime && TryParseDateTime(text, CultureInfo.InvariantCulture, out DateTime parsedDt))
+                {
+                    return parsedDt;
+                }
                 if (type == DataGridColumnType.Boolean && TryParseBoolean(text, out bool flag))
                 {
                     return flag;
@@ -87,11 +91,23 @@ public static class DataGridValueParser
             }
         }
 
+        if (type == DataGridColumnType.DateTime)
+        {
+            switch (raw)
+            {
+                case DateTime dtVal:
+                    return dtVal;
+                case DateTimeOffset dtoVal:
+                    return dtoVal.DateTime;
+                case DateOnly dayVal:
+                    return dayVal.ToDateTime(TimeOnly.MinValue);
+            }
+        }
+
         return raw switch
         {
-            decimal or DateOnly or bool => raw,
-            DateTime dt => DateOnly.FromDateTime(dt),
-            DateTimeOffset dto => DateOnly.FromDateTime(dto.DateTime),
+            decimal or DateOnly or DateTime or bool => raw,
+            DateTimeOffset dto => type == DataGridColumnType.DateTime ? dto.DateTime : DateOnly.FromDateTime(dto.DateTime),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => raw.ToString(),
         };
@@ -175,6 +191,14 @@ public static class DataGridValueParser
                 if (TryParseDate(trimmed, culture, out DateOnly day))
                 {
                     value = day;
+                    return true;
+                }
+                return false;
+
+            case DataGridColumnType.DateTime:
+                if (TryParseDateTime(trimmed, culture, out DateTime dateTime))
+                {
+                    value = dateTime;
                     return true;
                 }
                 return false;
@@ -332,6 +356,28 @@ public static class DataGridValueParser
             builder.Append(ch);
         }
         return builder.ToString().Trim();
+    }
+
+    public static bool TryParseDateTime(string? text, CultureInfo? culture, out DateTime value)
+    {
+        culture ??= CultureInfo.InvariantCulture;
+        value = default;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+        string s = text.Trim();
+        if (DateTime.TryParse(s, culture, DateTimeStyles.AllowWhiteSpaces, out value) ||
+            DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out value))
+        {
+            return true;
+        }
+        if (TryParseDate(s, culture, out DateOnly day))
+        {
+            value = day.ToDateTime(TimeOnly.MinValue);
+            return true;
+        }
+        return false;
     }
 
     public static bool TryParseDate(string? text, CultureInfo? culture, out DateOnly date)
@@ -521,10 +567,23 @@ public static class DataGridValueFormat
                     ? FormatDate(date, format.FormatString, culture)
                     : date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             case DateTime dt:
-                DateOnly d = DateOnly.FromDateTime(dt);
-                return format.Type == DataGridColumnType.Date
-                    ? FormatDate(d, format.FormatString, culture)
-                    : dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (format.Type == DataGridColumnType.Date)
+                {
+                    return FormatDate(DateOnly.FromDateTime(dt), format.FormatString, culture);
+                }
+                if (format.Type == DataGridColumnType.DateTime)
+                {
+                    string pat = string.IsNullOrEmpty(format.FormatString) ? "yyyy-MM-dd HH:mm" : format.FormatString;
+                    try
+                    {
+                        return dt.ToString(pat, culture);
+                    }
+                    catch (FormatException)
+                    {
+                        return dt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                    }
+                }
+                return dt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             case bool flag:
                 return format.Type == DataGridColumnType.Boolean ? FormatBoolean(flag, culture) : flag ? bool.TrueString : bool.FalseString;
             case IFormattable formattable:
