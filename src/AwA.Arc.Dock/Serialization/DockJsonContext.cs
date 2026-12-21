@@ -16,9 +16,11 @@ namespace AwA.Arc.Dock;
 [JsonSerializable(typeof(DockNodeSnapshot))]
 [JsonSerializable(typeof(DockFloatSnapshot))]
 [JsonSerializable(typeof(DockAutoHideSnapshot))]
+[JsonSerializable(typeof(DockMdiWindowSnapshot))]
 [JsonSerializable(typeof(List<DockNodeSnapshot>))]
 [JsonSerializable(typeof(List<DockFloatSnapshot>))]
 [JsonSerializable(typeof(List<DockAutoHideSnapshot>))]
+[JsonSerializable(typeof(List<DockMdiWindowSnapshot>))]
 [JsonSerializable(typeof(List<string>))]
 public sealed partial class DockJsonContext : JsonSerializerContext
 {

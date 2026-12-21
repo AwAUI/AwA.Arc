@@ -175,6 +175,19 @@ public sealed partial class DockSplitView : Component
 
     private Node RenderDocumentArea(DockDocumentArea area)
     {
+        if (area.LayoutMode == DockDocumentLayoutMode.Mdi)
+        {
+            return new DockMdiArea
+            {
+                Key = area.Id,
+                DocumentArea = area,
+                Workspace = Workspace,
+                IsLocked = IsLocked,
+                Revision = Revision,
+                EmptyDocumentContent = EmptyDocumentContent,
+            };
+        }
+
         Node inner;
         if (area.Root is not null)
         {
@@ -201,6 +214,7 @@ public sealed partial class DockSplitView : Component
         };
         wrapper.Attributes["data-slot"] = "arc-dock-document-area";
         wrapper.Attributes["data-node-id"] = area.Id;
+        wrapper.Attributes["data-layout-mode"] = "tabbed";
         return wrapper;
     }
 

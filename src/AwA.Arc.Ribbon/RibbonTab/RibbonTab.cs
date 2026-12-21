@@ -15,6 +15,9 @@ public sealed class RibbonTab
     /// <summary>Visible header text shown in the tab strip.</summary>
     public string Header { get; set; } = "";
 
+    /// <summary>Optional Office-style keyboard access hint (e.g. <c>"H"</c>, <c>"PT"</c>) shown in KeyTip mode.</summary>
+    public string? KeyTip { get; set; }
+
     /// <summary>Optional contextual group title (e.g. <c>"Picture Tools"</c>, <c>"Table Design"</c>). Non-empty marks the tab as contextual.</summary>
     public string? ContextualGroup { get; set; }
 

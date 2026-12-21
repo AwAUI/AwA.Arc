@@ -247,13 +247,17 @@ public sealed class WorkflowHistory
 
     private sealed record HistoryEntry(string? Label, GraphStateSnapshot Before, GraphStateSnapshot After);
 
-    private readonly record struct NodeGeometryState(
+    private readonly record struct NodeSnapshotState(
         WorkflowNode Node,
+        string Title,
+        string? Subtitle,
         double X,
         double Y,
         double Width,
         double Height,
-        bool IsLocked);
+        bool IsLocked,
+        KeyValuePair<string, string>[] Metadata,
+        WorkflowPort[] Ports);
 
     private readonly record struct EdgeLinkState(
         WorkflowEdge Edge,
@@ -268,10 +272,10 @@ public sealed class WorkflowHistory
 
     private sealed class GraphStateSnapshot
     {
-        private readonly NodeGeometryState[] _nodes;
+        private readonly NodeSnapshotState[] _nodes;
         private readonly EdgeLinkState[] _edges;
 
-        private GraphStateSnapshot(NodeGeometryState[] nodes, EdgeLinkState[] edges)
+        private GraphStateSnapshot(NodeSnapshotState[] nodes, EdgeLinkState[] edges)
         {
             _nodes = nodes;
             _edges = edges;
@@ -279,11 +283,27 @@ public sealed class WorkflowHistory
 
         public static GraphStateSnapshot Capture(WorkflowGraph graph)
         {
-            var nodes = new NodeGeometryState[graph.Nodes.Count];
+            var nodes = new NodeSnapshotState[graph.Nodes.Count];
             for (int i = 0; i < graph.Nodes.Count; i++)
             {
                 var n = graph.Nodes[i];
-                nodes[i] = new NodeGeometryState(n, n.X, n.Y, n.Width, n.Height, n.IsLocked);
+                var meta = n.Metadata.Count == 0
+                    ? Array.Empty<KeyValuePair<string, string>>()
+                    : CaptureMetadata(n.Metadata);
+                var ports = n.Ports.Count == 0
+                    ? Array.Empty<WorkflowPort>()
+                    : CapturePorts(n.Ports);
+                nodes[i] = new NodeSnapshotState(
+                    n,
+                    n.Title,
+                    n.Subtitle,
+                    n.X,
+                    n.Y,
+                    n.Width,
+                    n.Height,
+                    n.IsLocked,
+                    meta,
+                    ports);
             }
 
             var edges = new EdgeLinkState[graph.Edges.Count];
@@ -316,11 +336,15 @@ public sealed class WorkflowHistory
                 var a = _nodes[i];
                 var b = other._nodes[i];
                 if (!ReferenceEquals(a.Node, b.Node)
+                    || !string.Equals(a.Title, b.Title, StringComparison.Ordinal)
+                    || !string.Equals(a.Subtitle, b.Subtitle, StringComparison.Ordinal)
                     || !SameDouble(a.X, b.X)
                     || !SameDouble(a.Y, b.Y)
                     || !SameDouble(a.Width, b.Width)
                     || !SameDouble(a.Height, b.Height)
-                    || a.IsLocked != b.IsLocked)
+                    || a.IsLocked != b.IsLocked
+                    || !SameMetadata(a.Metadata, b.Metadata)
+                    || !SamePorts(a.Ports, b.Ports))
                 {
                     return false;
                 }
@@ -351,11 +375,26 @@ public sealed class WorkflowHistory
             for (int i = 0; i < _nodes.Length; i++)
             {
                 var s = _nodes[i];
+                s.Node.Title = s.Title;
+                s.Node.Subtitle = s.Subtitle;
                 s.Node.X = s.X;
                 s.Node.Y = s.Y;
                 s.Node.Width = s.Width;
                 s.Node.Height = s.Height;
                 s.Node.IsLocked = s.IsLocked;
+
+                s.Node.Metadata.Clear();
+                for (int m = 0; m < s.Metadata.Length; m++)
+                {
+                    s.Node.Metadata[s.Metadata[m].Key] = s.Metadata[m].Value;
+                }
+
+                s.Node.Ports.Clear();
+                for (int p = 0; p < s.Ports.Length; p++)
+                {
+                    s.Node.Ports.Add(s.Ports[p].Clone());
+                }
+
                 restoredNodes.Add(s.Node);
             }
 
@@ -377,7 +416,71 @@ public sealed class WorkflowHistory
             graph.RestoreInternalState(restoredNodes, restoredEdges);
         }
 
+        private static KeyValuePair<string, string>[] CaptureMetadata(Dictionary<string, string> metadata)
+        {
+            var arr = new KeyValuePair<string, string>[metadata.Count];
+            int idx = 0;
+            foreach (var kv in metadata)
+            {
+                arr[idx++] = kv;
+            }
+            return arr;
+        }
+
+        private static WorkflowPort[] CapturePorts(List<WorkflowPort> ports)
+        {
+            var arr = new WorkflowPort[ports.Count];
+            for (int i = 0; i < ports.Count; i++)
+            {
+                arr[i] = ports[i].Clone();
+            }
+            return arr;
+        }
+
+        private static bool SameMetadata(KeyValuePair<string, string>[] a, KeyValuePair<string, string>[] b)
+        {
+            if (a.Length != b.Length) return false;
+            if (a.Length == 0) return true;
+            var map = new Dictionary<string, string>(b.Length, StringComparer.Ordinal);
+            for (int i = 0; i < b.Length; i++)
+            {
+                map[b[i].Key] = b[i].Value;
+            }
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (!map.TryGetValue(a[i].Key, out var bVal) || !string.Equals(a[i].Value, bVal, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool SamePorts(WorkflowPort[] a, WorkflowPort[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                var pa = a[i];
+                var pb = b[i];
+                if (!string.Equals(pa.Id, pb.Id, StringComparison.Ordinal)
+                    || !string.Equals(pa.Label, pb.Label, StringComparison.Ordinal)
+                    || pa.Direction != pb.Direction
+                    || pa.Side != pb.Side
+                    || !string.Equals(pa.DataType, pb.DataType, StringComparison.Ordinal)
+                    || pa.MaxConnections != pb.MaxConnections
+                    || !SameNullableDouble(pa.Offset, pb.Offset))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private static bool SameDouble(double a, double b)
             => a == b || (double.IsNaN(a) && double.IsNaN(b));
+
+        private static bool SameNullableDouble(double? a, double? b)
+            => a.HasValue == b.HasValue && (!a.HasValue || SameDouble(a.Value, b!.Value));
     }
 }

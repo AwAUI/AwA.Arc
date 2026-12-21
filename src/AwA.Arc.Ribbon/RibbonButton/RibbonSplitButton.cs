@@ -100,9 +100,9 @@ public sealed partial class RibbonSplitButton : RibbonDropDownButton
                 Children = [secondaryButton],
             },
         };
-        if (ShowKeyTip && !string.IsNullOrEmpty(KeyTip))
+        if (ShowKeyTip && ArcRibbonParts.ShouldShowKeyTip(KeyTip, KeyTipPrefix))
         {
-            frameChildren.Add(ArcRibbonParts.BuildKeyTipBadge(KeyTip));
+            frameChildren.Add(ArcRibbonParts.BuildKeyTipBadge(KeyTip!, KeyTipPrefix));
         }
 
         string frameLayoutClass = isLarge

@@ -125,14 +125,41 @@ internal static class ArcRibbonParts
         };
     }
 
-    internal static Node BuildKeyTipBadge(string keyTip)
+    internal static bool ShouldShowKeyTip(string? keyTip, string? activePrefix)
     {
-        var badge = new Span(keyTip)
+        if (string.IsNullOrWhiteSpace(keyTip))
         {
-            Class = "pointer-events-none absolute -top-1.5 -right-1 z-20 inline-flex min-w-[16px] items-center justify-center rounded-[4px] border border-border bg-foreground px-1 py-[1px] text-[9px] font-semibold leading-none tracking-tight text-background shadow-resting",
+            return false;
+        }
+        if (string.IsNullOrEmpty(activePrefix))
+        {
+            return true;
+        }
+        return keyTip.Trim().StartsWith(activePrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Node BuildKeyTipBadge(string keyTip, string? activePrefix = null)
+    {
+        string normalized = keyTip.Trim().ToUpperInvariant();
+        bool hasPrefix = !string.IsNullOrEmpty(activePrefix);
+        bool exact = hasPrefix && string.Equals(normalized, activePrefix, StringComparison.OrdinalIgnoreCase);
+        bool partial = hasPrefix && !exact && normalized.StartsWith(activePrefix!, StringComparison.OrdinalIgnoreCase);
+
+        var badge = new Span(normalized)
+        {
+            Class = Cn(
+                "pointer-events-none absolute -top-1.5 -right-1 z-20 inline-flex min-w-[16px] items-center justify-center rounded-[4px] border px-1 py-[1px] text-[9px] font-semibold leading-none tracking-tight shadow-resting",
+                exact || partial
+                    ? "border-accent bg-accent text-accent-foreground"
+                    : "border-border bg-foreground text-background"),
         };
         badge.Attributes["aria-hidden"] = "true";
         badge.Attributes["data-slot"] = "arc-ribbon-keytip";
+        badge.Attributes["data-keytip-value"] = normalized;
+        if (hasPrefix)
+        {
+            badge.Attributes["data-keytip-match"] = exact ? "exact" : partial ? "prefix" : "none";
+        }
         return badge;
     }
 

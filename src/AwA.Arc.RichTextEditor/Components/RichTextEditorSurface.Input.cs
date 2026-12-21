@@ -242,6 +242,7 @@ internal sealed partial class RichTextEditorSurface
         _copiedCodeBlockId = block.Id;
         _copiedCodeUntilTick = Environment.TickCount64 + 1600;
         _owner.OnCodeCopy?.Invoke(code);
+        _owner.ClearInternalClipboard();
         _ = TryWriteSystemClipboardAsync(code);
         InvalidatePaint();
     }
@@ -444,7 +445,6 @@ internal sealed partial class RichTextEditorSurface
             if (!frag.IsEmpty)
             {
                 _owner.StoreClipboardFragment(frag);
-                _ = TryWriteSystemClipboardAsync(frag.PlainText);
             }
             return true;
         }
@@ -466,7 +466,6 @@ internal sealed partial class RichTextEditorSurface
             if (!frag.IsEmpty)
             {
                 _owner.StoreClipboardFragment(frag);
-                _ = TryWriteSystemClipboardAsync(frag.PlainText);
             }
             _owner.NotifyOverlayStateChanged();
             return true;

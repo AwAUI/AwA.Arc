@@ -214,6 +214,27 @@ public static class DockLayoutSerializer
             }
 
             case DockDocumentArea area:
+            {
+                List<DockMdiWindowSnapshot>? mdiList = null;
+                if (area.MdiWindowStates.Count > 0)
+                {
+                    mdiList = new List<DockMdiWindowSnapshot>(area.MdiWindowStates.Count);
+                    foreach (var kv in area.MdiWindowStates)
+                    {
+                        var st = kv.Value;
+                        mdiList.Add(new DockMdiWindowSnapshot
+                        {
+                            PaneId = st.PaneId,
+                            X = Round(st.X),
+                            Y = Round(st.Y),
+                            Width = Round(st.Width),
+                            Height = Round(st.Height),
+                            ZOrder = st.ZOrder,
+                            IsMinimized = st.IsMinimized,
+                            IsMaximized = st.IsMaximized,
+                        });
+                    }
+                }
                 return new DockNodeSnapshot
                 {
                     Kind = "documents",
@@ -221,7 +242,10 @@ public static class DockLayoutSerializer
                     Weight = Round(area.Weight),
                     MinSize = Round(area.MinSize),
                     DocumentRoot = CaptureNode(area.Root),
+                    DocumentLayoutMode = area.LayoutMode,
+                    MdiWindows = mdiList,
                 };
+            }
 
             default:
                 return null;
