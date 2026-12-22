@@ -24,8 +24,6 @@ namespace AwA.Arc.Special;
 public sealed partial class PromptCache : Component
 {
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
-    private static readonly PromptCacheLabels s_defaultLabels = new();
-    private static readonly PromptCachePlaybackLabels s_defaultPlaybackLabels = new();
     private static readonly IReadOnlyList<PromptCacheSegment> s_defaultSegments = PromptCacheDefaults.CreateSegments();
     private static readonly IReadOnlyList<PromptCacheRequest> s_defaultRequests = PromptCacheDefaults.CreateRequests();
     private static readonly PromptCacheModel s_defaultModel = PromptCacheDefaults.CreateModel();
@@ -92,10 +90,22 @@ public sealed partial class PromptCache : Component
     public PromptCacheFirstTokenEstimator? FirstTokenEstimator { get; set; }
 
     /// <summary>Localized or customized copy.</summary>
-    public PromptCacheLabels? Labels { get; set; }
+    private PromptCacheLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PromptCacheLabels Labels
+    {
+        get => _labelsOverride ?? PromptCacheLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Localized or customized playback button labels.</summary>
-    public PromptCachePlaybackLabels? PlaybackLabels { get; set; }
+    private PromptCachePlaybackLabels? _playbacklabelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PromptCachePlaybackLabels PlaybackLabels
+    {
+        get => _playbacklabelsOverride ?? PromptCachePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _playbacklabelsOverride = value; }
+    }
 
     /// <summary>Starts playback automatically on mount in Full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
@@ -156,8 +166,10 @@ public sealed partial class PromptCache : Component
 
     internal PromptCacheEngine Engine => _engine;
 
-    private PromptCacheLabels EffectiveLabels => Labels ?? s_defaultLabels;
-    private PromptCachePlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private PromptCacheLabels EffectiveLabels =>
+        _labelsOverride ?? PromptCacheLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+    private PromptCachePlaybackLabels EffectivePlaybackLabels =>
+        PlaybackLabels ?? PromptCachePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);
@@ -317,6 +329,7 @@ public sealed partial class PromptCache : Component
         {
             _engine.SetLooping(IsLooping);
             _engine.SetMotionLevel(IsTravelEnabled);
+            _engine.SetLabels(EffectiveLabels);
             return;
         }
         _configured = true;
@@ -503,6 +516,8 @@ public sealed partial class PromptCache : Component
     protected override Node Build()
     {
         _ = _chromeRev.Value;
+        _ = _labelsOverride is null ? PromptCacheLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _playbacklabelsOverride is null ? PromptCachePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureConfigured();
 
         var labels = EffectiveLabels;

@@ -30,7 +30,6 @@ public sealed partial class ControlCenter : Component
     private static readonly IReadOnlyList<ControlCenterFocusMode> s_defaultFocusModes = ControlCenterSamples.FocusModes();
     private static readonly IReadOnlyList<ControlCenterChannel> s_defaultChannels = ControlCenterSamples.Channels();
     private static readonly IReadOnlyList<ControlCenterPerson> s_defaultPeople = ControlCenterSamples.People();
-    private static readonly ControlCenterLabels s_defaultLabels = new();
 
     private const double TintDuration = 0.240;
     private const double TintReducedDuration = 0.120;
@@ -313,7 +312,13 @@ public sealed partial class ControlCenter : Component
     public IReadOnlyList<ControlCenterPerson>? People { get; set; }
 
     /// <summary>All strings, formats, and accessible names.</summary>
-    public ControlCenterLabels? Labels { get; set; }
+    private ControlCenterLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ControlCenterLabels Labels
+    {
+        get => _labelsOverride ?? ControlCenterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Clock for session end times (defaults to <see cref="TimeProvider.System"/>).</summary>
     public TimeProvider? TimeProvider { get; set; }
@@ -357,7 +362,9 @@ public sealed partial class ControlCenter : Component
     internal bool IsCompactLayout => _compact;
     internal bool IsFlushLayout => _flush;
 
-    private ControlCenterLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private ControlCenterLabels EffectiveLabels =>
+        _labelsOverride ?? ControlCenterLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+
     private TimeProvider EffectiveClock => TimeProvider ?? System.TimeProvider.System;
 
     private ArcMotionLevel ResolveMotionLevel(bool subscribe = false)
@@ -367,9 +374,15 @@ public sealed partial class ControlCenter : Component
     }
 
     private string EffectivePanelName
-        => Labels is not null
-            ? Labels.PanelName
-            : (!string.IsNullOrEmpty(Title) ? Title : s_defaultLabels.PanelName);
+    {
+        get
+        {
+            var labels = EffectiveLabels;
+            return _labelsOverride is not null
+                ? labels.PanelName
+                : (!string.IsNullOrEmpty(Title) ? Title : labels.PanelName);
+        }
+    }
 
     /// <summary>Returns the current snapshot of all panel controls.</summary>
     public ControlCenterState GetState()
@@ -702,6 +715,7 @@ public sealed partial class ControlCenter : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? ControlCenterLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         _ = ResolveMotionLevel(subscribe: true);
         InitializeOrSyncProps();
@@ -878,7 +892,7 @@ public sealed partial class ControlCenter : Component
                 wide: false, compact: _compact, onAmount: _notifOn,
                 focusVisible: _notifTileFocusVisible,
                 iconSwap: _notifIconSwap,
-                title: EffectiveLabels.NotificationsTitle,
+                title: labels.NotificationsTitle,
                 statusSwap: _notifStatusSwap);
         })
         {
@@ -958,7 +972,7 @@ public sealed partial class ControlCenter : Component
                 wide: false, compact: _compact, onAmount: _presentOn,
                 focusVisible: _presentTileFocusVisible,
                 iconSwap: _presentIconSwap,
-                title: EffectiveLabels.PresentingTitle,
+                title: labels.PresentingTitle,
                 statusSwap: _presentStatusSwap);
         })
         {
@@ -1001,7 +1015,7 @@ public sealed partial class ControlCenter : Component
         // Alert volume meter
         var volHeader = new DrawingSurface(ctx =>
         {
-            var lbl = EffectiveLabels;
+            var lbl = labels;
             int shown = ControlCenterMath.Snap(_volMeter.Displayed, ControlCenterMath.VolumeMinimum, ControlCenterMath.VolumeMaximum, 1);
             ControlCenterPainter.PaintMeterHeader(
                 ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(),
@@ -1058,7 +1072,7 @@ public sealed partial class ControlCenter : Component
         // Text size meter
         var txtHeader = new DrawingSurface(ctx =>
         {
-            var lbl = EffectiveLabels;
+            var lbl = labels;
             int shown = ControlCenterMath.Snap(_txtMeter.Displayed, ControlCenterMath.TextSizeMinimum, ControlCenterMath.TextSizeMaximum, ControlCenterMath.TextSizeStep);
             ControlCenterPainter.PaintMeterHeader(
                 ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(),
@@ -1328,7 +1342,7 @@ public sealed partial class ControlCenter : Component
         // Session-length circular dial
         var dialSurface = new DrawingSurface(ctx =>
         {
-            var lbl = EffectiveLabels;
+            var lbl = labels;
             int shownNum = ControlCenterMath.DialNumber(_dialKnob);
             var until = ControlCenterMath.Until(EffectiveClock.GetLocalNow(), shownNum);
             string untilText = lbl.Until(lbl.FormatTime(until));
@@ -1377,7 +1391,7 @@ public sealed partial class ControlCenter : Component
 
         var startSurface = new DrawingSurface(ctx =>
         {
-            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveLabels.StartSession, primary: true, _startState.Scale, _startState.FocusVisible);
+            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), labels.StartSession, primary: true, _startState.Scale, _startState.FocusVisible);
         })
         {
             Ref = _startSurfaceRef,
@@ -1407,7 +1421,7 @@ public sealed partial class ControlCenter : Component
 
         var endSurface = new DrawingSurface(ctx =>
         {
-            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveLabels.EndSession, primary: false, _endState.Scale, _endState.FocusVisible);
+            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), labels.EndSession, primary: false, _endState.Scale, _endState.FocusVisible);
         })
         {
             Ref = _endSurfaceRef,
@@ -1442,7 +1456,7 @@ public sealed partial class ControlCenter : Component
 
         var updateSurface = new DrawingSurface(ctx =>
         {
-            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveLabels.UpdateSession, primary: true, _updateState.Scale, _updateState.FocusVisible);
+            ControlCenterPainter.PaintActionButton(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), labels.UpdateSession, primary: true, _updateState.Scale, _updateState.FocusVisible);
         })
         {
             Ref = _updateSurfaceRef,

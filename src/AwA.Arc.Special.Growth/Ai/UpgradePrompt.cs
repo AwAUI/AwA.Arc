@@ -115,7 +115,7 @@ public sealed partial class UpgradePrompt : Component
     private UpgradePromptInterval _interval = UpgradePromptInterval.Yearly;
     private string? _title;
     private string? _description;
-    private UpgradePromptLabels _labels = UpgradePromptLabels.Default;
+    private UpgradePromptLabels? _labels;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -253,15 +253,15 @@ public sealed partial class UpgradePrompt : Component
         }
     }
 
-    /// <summary>Every word the prompt shows or announces.</summary>
+    /// <summary>Every word the prompt shows or announces; null uses the active localization catalogs.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public UpgradePromptLabels Labels
     {
-        get => _labels;
+        get => _labels ?? UpgradePromptLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            var next = value ?? UpgradePromptLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted) RefreshImperative(animate: false);
         }
     }
@@ -383,6 +383,9 @@ public sealed partial class UpgradePrompt : Component
 
     private ArcMotionLevel EffectiveMotion => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
+    private UpgradePromptLabels EffectiveLabels =>
+        _labels ?? UpgradePromptLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+
     // ---- Public Imperative Commands (1:1 TKCode.Arc) ----
 
     /// <summary>Switches the billing interval with smooth pill glide &amp; rolling price odometer (0 DOM rebuilds).</summary>
@@ -417,8 +420,8 @@ public sealed partial class UpgradePrompt : Component
         _errorMessage = null;
         SetStateInternal(UpgradePromptState.Processing, animate: true);
         Announce(handler is null
-            ? _labels.AnnounceSimulating(selection.Plan.Name)
-            : _labels.AnnounceUpgrading(selection.Plan.Name));
+            ? EffectiveLabels.AnnounceSimulating(selection.Plan.Name)
+            : EffectiveLabels.AnnounceUpgrading(selection.Plan.Name));
 
         if (handler is null)
         {
@@ -459,9 +462,9 @@ public sealed partial class UpgradePrompt : Component
         {
             if (_upgradeCts == cts) _upgradeCts = null;
             cts.Dispose();
-            _errorMessage = string.IsNullOrWhiteSpace(ex.Message) ? _labels.GenericError : ex.Message;
+            _errorMessage = string.IsNullOrWhiteSpace(ex.Message) ? EffectiveLabels.GenericError : ex.Message;
             SetStateInternal(UpgradePromptState.Error, animate: true);
-            Announce(_labels.AnnounceFailed(_errorMessage));
+            Announce(EffectiveLabels.AnnounceFailed(_errorMessage));
             OnUpgradeFailed?.Invoke(selection, ex);
             return;
         }
@@ -480,7 +483,7 @@ public sealed partial class UpgradePrompt : Component
         }
         _errorMessage = null;
         SetStateInternal(UpgradePromptState.Reminder, animate: true);
-        Announce(_labels.AnnounceReminder(_resetsOn));
+        Announce(EffectiveLabels.AnnounceReminder(_resetsOn));
         OnDismiss?.Invoke();
     }
 
@@ -536,8 +539,9 @@ public sealed partial class UpgradePrompt : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? UpgradePromptLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var plan = ShownPlan;
-        var labels = _labels;
+        var labels = EffectiveLabels;
         int savePct = UpgradePromptFormat.SavingPercent(plan);
         var tokens = ArcThemeManager.PeekTokens();
         string markTileCss = ArcSpecialAiParts.CssColor(UpgradePromptTokens.MarkTileFill(tokens));
@@ -987,7 +991,7 @@ public sealed partial class UpgradePrompt : Component
         _lastSelection = selection;
         _lastSimulated = simulated;
         SetStateInternal(UpgradePromptState.Success, animate: true);
-        Announce(_labels.AnnounceUpgraded(selection.Plan.Name, UpgradePromptFormat.Count(selection.Plan.NewLimit), _unit));
+        Announce(EffectiveLabels.AnnounceUpgraded(selection.Plan.Name, UpgradePromptFormat.Count(selection.Plan.NewLimit), _unit));
         OnUpgraded?.Invoke(selection);
     }
 
@@ -1043,7 +1047,7 @@ public sealed partial class UpgradePrompt : Component
     private void RefreshImperative(bool animate)
     {
         var plan = ShownPlan;
-        var labels = _labels;
+        var labels = EffectiveLabels;
         var state = _state;
         var motion = EffectiveMotion;
         bool empty = IsEmpty;

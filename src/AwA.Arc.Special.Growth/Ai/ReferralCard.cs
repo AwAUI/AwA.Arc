@@ -194,8 +194,14 @@ public sealed partial class ReferralCard : Component
     /// <summary>Async invite handler. When null, sends are simulated on the <see cref="UIClock"/>.</summary>
     public Func<IReadOnlyList<string>, CancellationToken, Task>? InviteHandler { get; set; }
 
-    /// <summary>Localized strings and screen-reader announcements.</summary>
-    public ReferralCardLabels Labels { get; set; } = ReferralCardLabels.Default;
+    /// <summary>Localized strings and screen-reader announcements; null uses the active localization catalogs.</summary>
+    private ReferralCardLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReferralCardLabels Labels
+    {
+        get => _labelsOverride ?? ReferralCardLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Shows or hides the milestone bar section (default true).</summary>
     public bool ShowMilestone { get; set; } = true;
@@ -263,7 +269,8 @@ public sealed partial class ReferralCard : Component
     internal ReferralHintEngine HintEngine => _hintEngine;
     internal ReferralSendButtonEngine SendEngine => _sendEngine;
 
-    private ReferralCardLabels EffectiveLabels => Labels ?? ReferralCardLabels.Default;
+    private ReferralCardLabels EffectiveLabels =>
+        _labelsOverride ?? ReferralCardLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
 
@@ -297,6 +304,7 @@ public sealed partial class ReferralCard : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? ReferralCardLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureItems();
         var labels = EffectiveLabels;
 

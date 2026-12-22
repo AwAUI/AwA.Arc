@@ -145,7 +145,13 @@ public sealed partial class SheetStack : Component
     public bool IsContained { get; set; }
 
     /// <summary>Customizable labels for the close button and back button accessible name.</summary>
-    public SheetStackLabels? Labels { get; set; }
+    private SheetStackLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SheetStackLabels Labels
+    {
+        get => _labelsOverride ?? SheetStackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -429,7 +435,7 @@ public sealed partial class SheetStack : Component
     private Node BuildOverlayLayer(ArcDesignTokens tokens, bool contained, double containerRadius)
     {
         int liveCount = LiveCount;
-        var labels = Labels ?? SheetStackLabels.Default;
+        var labels = Labels ?? SheetStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         var motion = ResolveMotionLevel(subscribe: false);
         bool fullPose = motion != ArcMotionLevel.Reduced;
 

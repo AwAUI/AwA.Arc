@@ -24,7 +24,6 @@ public sealed partial class VoiceControls : Component
     internal static readonly SpringSpec EndSpring = SpringSpec.FromPhysical(10.6 * 10.6, 2.0 * 0.9 * 10.6);
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly VoiceControlsLabels s_defaultLabels = new();
 
     private readonly State<bool> _active = new(false);
     private readonly State<bool> _muted = new(false);
@@ -51,7 +50,13 @@ public sealed partial class VoiceControls : Component
     public TimeSpan Elapsed { get; set; }
 
     /// <summary>Optional labels override (English defaults when null).</summary>
-    public VoiceControlsLabels? Labels { get; set; }
+    private VoiceControlsLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VoiceControlsLabels Labels
+    {
+        get => _labelsOverride ?? VoiceControlsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override.</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -84,7 +89,7 @@ public sealed partial class VoiceControls : Component
         bool muted = IsMuted ?? _muted.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         var tokens = ArcThemeManager.Tokens;
-        var labels = Labels ?? s_defaultLabels;
+        var labels = Labels ?? VoiceControlsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
         if (!_hasMounted)
         {

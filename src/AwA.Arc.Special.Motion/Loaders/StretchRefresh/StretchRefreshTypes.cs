@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -81,6 +82,36 @@ public sealed class StretchRefreshCompletedEventArgs : EventArgs
 /// </summary>
 public sealed class StretchRefreshLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static StretchRefreshLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static StretchRefreshLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static StretchRefreshLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new StretchRefreshLabels();
+        return new StretchRefreshLabels
+        {
+            PullHint = ArcLocalization.Text(localization, "arc.StretchRefresh.PullHint", d.PullHint),
+            ReleaseHint = ArcLocalization.Text(localization, "arc.StretchRefresh.ReleaseHint", d.ReleaseHint),
+            Refreshing = ArcLocalization.Text(localization, "arc.StretchRefresh.Refreshing", d.Refreshing),
+            Done = ArcLocalization.Text(localization, "arc.StretchRefresh.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.StretchRefresh.Error", d.Error),
+            RefreshButton = ArcLocalization.Text(localization, "arc.StretchRefresh.RefreshButton", d.RefreshButton),
+        };
+    }
+
     /// <summary>The hint under the line while pulling: "Pull to refresh".</summary>
     public string PullHint { get; set; } = "Pull to refresh";
 
