@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Core'">
-    <Compile Remove="Demos/DemosSpecial.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosApplications.cs;Demos/DemosMarkdownAndEditor.cs;Demos/MediaDemoAssets.cs;Demos/DemosShowpieces.cs;Demos/StreamRevealPlaygroundDemo.cs" />
+    <Compile Remove="Demos/DemosSpecial.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosHeadersFooters.cs;Demos/DemosApplications.cs;Demos/DemosMarkdownAndEditor.cs;Demos/MediaDemoAssets.cs;Demos/DemosShowpieces.cs;Demos/StreamRevealPlaygroundDemo.cs" />
     <Compile Remove="Demos/Components/ActionMorphDemo.cs" />
     <Compile Remove="Demos/Components/ActivityRingsDemo.cs" />
     <Compile Remove="Demos/Components/AgentCursorDemo.cs" />
@@ -160,7 +160,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Ai'">
-    <Compile Remove="Demos/DemosBatchA.cs;Demos/DemosBatchB.cs;Demos/DemosBatchC.cs;Demos/DemosPro.cs;Demos/DemosTrack1.cs;Demos/DemosTrack2.cs;Demos/DemosTrack3.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosApplications.cs;Demos/DemosMarkdownAndEditor.cs;Demos/MediaDemoAssets.cs;Demos/DemosShowpieces.cs;Demos/StreamRevealPlaygroundDemo.cs" />
+    <Compile Remove="Demos/DemosBatchA.cs;Demos/DemosBatchB.cs;Demos/DemosBatchC.cs;Demos/DemosPro.cs;Demos/DemosTrack1.cs;Demos/DemosTrack2.cs;Demos/DemosTrack3.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosHeadersFooters.cs;Demos/DemosApplications.cs;Demos/DemosMarkdownAndEditor.cs;Demos/MediaDemoAssets.cs;Demos/DemosShowpieces.cs;Demos/StreamRevealPlaygroundDemo.cs" />
     <Compile Remove="Demos/Components/ActivityHeatmapDemo.cs" />
     <Compile Remove="Demos/Components/AnimatedCounterDemo.cs" />
     <Compile Remove="Demos/Components/AvatarUploadDemo.cs" />
@@ -449,7 +449,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Studio'">
-    <Compile Remove="Demos/DemosBatchA.cs;Demos/DemosBatchB.cs;Demos/DemosBatchC.cs;Demos/DemosPro.cs;Demos/DemosTrack1.cs;Demos/DemosTrack2.cs;Demos/DemosTrack3.cs;Demos/DemosSpecial.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosShowpieces.cs" />
+    <Compile Remove="Demos/DemosBatchA.cs;Demos/DemosBatchB.cs;Demos/DemosBatchC.cs;Demos/DemosPro.cs;Demos/DemosTrack1.cs;Demos/DemosTrack2.cs;Demos/DemosTrack3.cs;Demos/DemosSpecial.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosHeadersFooters.cs;Demos/DemosShowpieces.cs" />
     <Compile Remove="Demos/Components/ActivityHeatmapDemo.cs" />
     <Compile Remove="Demos/Components/AnimatedCounterDemo.cs" />
     <Compile Remove="Demos/Components/AvatarUploadDemo.cs" />
