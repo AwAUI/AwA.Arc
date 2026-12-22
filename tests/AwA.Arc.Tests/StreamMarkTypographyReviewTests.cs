@@ -12,7 +12,7 @@ namespace AwA.Arc.Tests;
 [Collection("StreamMarkSequential")]
 public sealed class StreamMarkTypographyReviewTests : IDisposable
 {
-    private const string Document = "## ForegroundHeading\n\n### FullRuleHeading\n\nBody paragraph.\n\n> Quoted text\n";
+    private const string Document = "## ForegroundHeading\n\n### FullRuleHeading\n\n#### ChipHeading\n\nBody paragraph.\n\n> Quoted text\n";
 
     private readonly CultureInfo _originalCulture;
 
@@ -44,6 +44,13 @@ public sealed class StreamMarkTypographyReviewTests : IDisposable
                 BackgroundPaddingX = 10,
                 BackgroundPaddingY = 6,
                 BackgroundCornerRadius = 0.5f,
+            },
+            [4] = new()
+            {
+                BackgroundColor = Color.FromRgb(0xF0, 0xFD, 0xF4),
+                BackgroundPaddingX = 10,
+                BackgroundPaddingY = 6,
+                BackgroundCornerRadius = 4f,
             },
         },
         QuoteBackgroundColor = Color.FromRgb(0xF6, 0xF8, 0xFA),
@@ -110,6 +117,16 @@ public sealed class StreamMarkTypographyReviewTests : IDisposable
     }
 
     [Fact]
+    public void Heading_BackgroundOnlyChip_PreservesBottomPadding()
+    {
+        using var host = new ArcTestHost(900, 640);
+        host.Mount(new MarkdownView { Markdown = Document, Style = BuildReviewStyle() });
+        var chips = CollectStyles(host, "padding:6.00px 10.00px 6.00px 10.00px;");
+        Assert.NotEmpty(chips);
+        Assert.All(chips, style => Assert.DoesNotContain("padding-bottom:", style, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Quote_RadiusAndPadding_StayInvariantUnderCommaCulture()
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
@@ -119,5 +136,8 @@ public sealed class StreamMarkTypographyReviewTests : IDisposable
         Assert.NotEmpty(radiusStyles);
         Assert.Contains(radiusStyles, style => style.Contains("border-radius:0.5px;", StringComparison.Ordinal));
         Assert.DoesNotContain(radiusStyles, style => style.Contains("0,5", StringComparison.Ordinal));
+        var borderStyles = CollectStyles(host, "border-bottom");
+        Assert.Contains(borderStyles, style => style.Contains("border-bottom:2.00px solid", StringComparison.Ordinal));
+        Assert.DoesNotContain(borderStyles, style => style.Contains("2,00", StringComparison.Ordinal));
     }
 }

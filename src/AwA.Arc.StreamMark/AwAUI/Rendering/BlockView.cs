@@ -383,15 +383,16 @@ public sealed class TextBlockView : BlockView
         var hasDefaultRule = _level is 1 or 2 && rule is not { BorderColor: not null };
         var borderBottomPadding = rule is { BorderColor: not null } ? rule.BorderBottomPadding ?? 8 : hasDefaultRule ? 8 : 0;
         var borderCss = rule is { BorderColor: { } borderColor }
-            ? $"border-bottom:{rule.BorderThickness ?? 1:F2}px solid {MarkdownStyle.ToCss(borderColor)};"
+            ? FormattableString.Invariant($"border-bottom:{rule.BorderThickness ?? 1:F2}px solid {MarkdownStyle.ToCss(borderColor)};")
             : hasDefaultRule && style is not null
                 ? $"border-bottom:1px solid {MarkdownStyle.ToCss(style.TableBorderColor)};"
                 : "";
+        var backgroundPaddingBottom = borderCss.Length > 0 ? borderBottomPadding : (rule?.BackgroundPaddingY ?? 0);
         var backgroundCss = rule is { BackgroundColor: { } background }
             ? FormattableString.Invariant(
-                $"background-color:{MarkdownStyle.ToCss(background)};padding:{rule.BackgroundPaddingY ?? 0:F2}px {rule.BackgroundPaddingX ?? 0:F2}px {borderBottomPadding:F2}px {rule.BackgroundPaddingX ?? 0:F2}px;border-radius:{rule.BackgroundCornerRadius ?? 0:F1}px;")
+                $"background-color:{MarkdownStyle.ToCss(background)};padding:{rule.BackgroundPaddingY ?? 0:F2}px {rule.BackgroundPaddingX ?? 0:F2}px {backgroundPaddingBottom:F2}px {rule.BackgroundPaddingX ?? 0:F2}px;border-radius:{rule.BackgroundCornerRadius ?? 0:F1}px;")
             : "";
-        var layoutCss = borderCss.Length > 0 || backgroundCss.Length > 0
+        var layoutCss = borderCss.Length > 0 && backgroundCss.Length == 0
             ? FormattableString.Invariant($"padding-bottom:{borderBottomPadding:F2}px;")
             : "";
         return new Div
