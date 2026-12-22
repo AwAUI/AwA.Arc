@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,67 @@ public sealed class AgentHandoffLabels
 {
     /// <summary>The English defaults.</summary>
     public static AgentHandoffLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentHandoffLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static AgentHandoffLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AgentHandoffLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AgentHandoffLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.AgentHandoff.Title", d.Title),
+            AssistantStatus = ArcLocalization.Text(localization, "arc.AgentHandoff.AssistantStatus", d.AssistantStatus),
+            Transferring = ArcLocalization.Text(localization, "arc.AgentHandoff.Transferring", d.Transferring),
+            With = name => ArcLocalization.Text(localization, "arc.AgentHandoff.With", "With {0}", name),
+            Resolved = ArcLocalization.Text(localization, "arc.AgentHandoff.Resolved", d.Resolved),
+            Unavailable = ArcLocalization.Text(localization, "arc.AgentHandoff.Unavailable", d.Unavailable),
+            TalkToPerson = ArcLocalization.Text(localization, "arc.AgentHandoff.TalkToPerson", d.TalkToPerson),
+            Thinking = ArcLocalization.Text(localization, "arc.AgentHandoff.Thinking", d.Thinking),
+            IsTyping = name => ArcLocalization.Text(localization, "arc.AgentHandoff.IsTyping", "{0} is typing", name),
+            CardTransferring = ArcLocalization.Text(localization, "arc.AgentHandoff.CardTransferring", d.CardTransferring),
+            CardConnected = (name, provider) => ArcLocalization.Text(localization, "arc.AgentHandoff.CardConnected", "{0} joined from {1}", name, provider),
+            CardResolved = name => ArcLocalization.Text(localization, "arc.AgentHandoff.CardResolved", "Resolved by {0}", name),
+            CardUnavailable = ArcLocalization.Text(localization, "arc.AgentHandoff.CardUnavailable", d.CardUnavailable),
+            TypicalReply = estimate => ArcLocalization.Text(localization, "arc.AgentHandoff.TypicalReply", "Typical reply {0}", estimate),
+            UnavailableHint = ArcLocalization.Text(localization, "arc.AgentHandoff.UnavailableHint", d.UnavailableHint),
+            ViaProvider = provider => ArcLocalization.Text(localization, "arc.AgentHandoff.ViaProvider", "Conversation moved to {0}", provider),
+            Cancel = ArcLocalization.Text(localization, "arc.AgentHandoff.Cancel", d.Cancel),
+            TryAgain = ArcLocalization.Text(localization, "arc.AgentHandoff.TryAgain", d.TryAgain),
+            SummaryShared = ArcLocalization.Text(localization, "arc.AgentHandoff.SummaryShared", d.SummaryShared),
+            ShowSummary = ArcLocalization.Text(localization, "arc.AgentHandoff.ShowSummary", d.ShowSummary),
+            HideSummary = ArcLocalization.Text(localization, "arc.AgentHandoff.HideSummary", d.HideSummary),
+            Joined = name => ArcLocalization.Text(localization, "arc.AgentHandoff.Joined", "{0} joined", name),
+            ResolvedStep = ArcLocalization.Text(localization, "arc.AgentHandoff.ResolvedStep", d.ResolvedStep),
+            AgentFallback = ArcLocalization.Text(localization, "arc.AgentHandoff.AgentFallback", d.AgentFallback),
+            PlaceholderAssistant = ArcLocalization.Text(localization, "arc.AgentHandoff.PlaceholderAssistant", d.PlaceholderAssistant),
+            PlaceholderTransferring = ArcLocalization.Text(localization, "arc.AgentHandoff.PlaceholderTransferring", d.PlaceholderTransferring),
+            PlaceholderAgent = name => ArcLocalization.Text(localization, "arc.AgentHandoff.PlaceholderAgent", "Message {0}", name),
+            PlaceholderUnavailable = ArcLocalization.Text(localization, "arc.AgentHandoff.PlaceholderUnavailable", d.PlaceholderUnavailable),
+            Composer = ArcLocalization.Text(localization, "arc.AgentHandoff.Composer", d.Composer),
+            Send = ArcLocalization.Text(localization, "arc.AgentHandoff.Send", d.Send),
+            Thread = ArcLocalization.Text(localization, "arc.AgentHandoff.Thread", d.Thread),
+            SimulatedNotice = ArcLocalization.Text(localization, "arc.AgentHandoff.SimulatedNotice", d.SimulatedNotice),
+            AnnounceTransferring = ArcLocalization.Text(localization, "arc.AgentHandoff.AnnounceTransferring", d.AnnounceTransferring),
+            AnnounceConnected = name => ArcLocalization.Text(localization, "arc.AgentHandoff.AnnounceConnected", "{0} joined the chat.", name),
+            AnnounceResolved = ArcLocalization.Text(localization, "arc.AgentHandoff.AnnounceResolved", d.AnnounceResolved),
+            AnnounceUnavailable = ArcLocalization.Text(localization, "arc.AgentHandoff.AnnounceUnavailable", d.AnnounceUnavailable),
+            AnnounceAssistant = ArcLocalization.Text(localization, "arc.AgentHandoff.AnnounceAssistant", d.AnnounceAssistant),
+        };
+    }
 
     /// <summary>The header title when none is set.</summary>
     public string Title { get; init; } = "Support chat";

@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,38 @@ public sealed class GhostMascotLabels
 {
     /// <summary>Shared default English labels instance.</summary>
     internal static readonly GhostMascotLabels Default = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static GhostMascotLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static GhostMascotLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static GhostMascotLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new GhostMascotLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.GhostMascot.Idle", d.Idle),
+            Listening = ArcLocalization.Text(localization, "arc.GhostMascot.Listening", d.Listening),
+            Thinking = ArcLocalization.Text(localization, "arc.GhostMascot.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.GhostMascot.Writing", d.Writing),
+            Done = ArcLocalization.Text(localization, "arc.GhostMascot.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.GhostMascot.Error", d.Error),
+            Sleeping = ArcLocalization.Text(localization, "arc.GhostMascot.Sleeping", d.Sleeping),
+            LabelFormat = ArcLocalization.Text(localization, "arc.GhostMascot.LabelFormat", d.LabelFormat),
+        };
+    }
 
     /// <summary>The status word while idle.</summary>
     public string Idle { get; set; } = "idle";

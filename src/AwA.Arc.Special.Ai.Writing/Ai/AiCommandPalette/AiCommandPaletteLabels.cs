@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,64 @@ public sealed class AiCommandPaletteLabels
 {
     /// <summary>The English defaults.</summary>
     public static AiCommandPaletteLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AiCommandPaletteLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static AiCommandPaletteLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AiCommandPaletteLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AiCommandPaletteLabels
+        {
+            PaletteName = ArcLocalization.Text(localization, "arc.AiCommandPalette.PaletteName", d.PaletteName),
+            SearchPlaceholder = ArcLocalization.Text(localization, "arc.AiCommandPalette.SearchPlaceholder", d.SearchPlaceholder),
+            AskPlaceholder = ArcLocalization.Text(localization, "arc.AiCommandPalette.AskPlaceholder", d.AskPlaceholder),
+            SearchMode = ArcLocalization.Text(localization, "arc.AiCommandPalette.SearchMode", d.SearchMode),
+            AskMode = ArcLocalization.Text(localization, "arc.AiCommandPalette.AskMode", d.AskMode),
+            AskAbout = query => ArcLocalization.Text(localization, "arc.AiCommandPalette.AskAbout", "Ask AI about “{0}”", query),
+            AskGroup = ArcLocalization.Text(localization, "arc.AiCommandPalette.AskGroup", d.AskGroup),
+            DefaultGroup = ArcLocalization.Text(localization, "arc.AiCommandPalette.DefaultGroup", d.DefaultGroup),
+            NoResults = query => ArcLocalization.Text(localization, "arc.AiCommandPalette.NoResults", "No pages or actions match “{0}”", query),
+            SuggestedQuestions = ArcLocalization.Text(localization, "arc.AiCommandPalette.SuggestedQuestions", d.SuggestedQuestions),
+            Thinking = ArcLocalization.Text(localization, "arc.AiCommandPalette.Thinking", d.Thinking),
+            SuggestedActions = ArcLocalization.Text(localization, "arc.AiCommandPalette.SuggestedActions", d.SuggestedActions),
+            AnswerFailed = ArcLocalization.Text(localization, "arc.AiCommandPalette.AnswerFailed", d.AnswerFailed),
+            Retry = ArcLocalization.Text(localization, "arc.AiCommandPalette.Retry", d.Retry),
+            Running = label => ArcLocalization.Text(localization, "arc.AiCommandPalette.Running", "{0}…", label),
+            Done = ArcLocalization.Text(localization, "arc.AiCommandPalette.Done", d.Done),
+            ActionFailed = ArcLocalization.Text(localization, "arc.AiCommandPalette.ActionFailed", d.ActionFailed),
+            Simulated = ArcLocalization.Text(localization, "arc.AiCommandPalette.Simulated", d.Simulated),
+            SourceName = (number, title) => ArcLocalization.Text(localization, "arc.AiCommandPalette.SourceName", "Source {0}: {1}", number, title),
+            AnsweredBy = model => ArcLocalization.Text(localization, "arc.AiCommandPalette.AnsweredBy", "Answered by {0}", model),
+            Asking = question => ArcLocalization.Text(localization, "arc.AiCommandPalette.Asking", "Asking: {0}", question),
+            Copy = ArcLocalization.Text(localization, "arc.AiCommandPalette.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.AiCommandPalette.Copied", d.Copied),
+            Regenerate = ArcLocalization.Text(localization, "arc.AiCommandPalette.Regenerate", d.Regenerate),
+            HintNavigate = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintNavigate", d.HintNavigate),
+            HintOpen = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintOpen", d.HintOpen),
+            HintAsk = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintAsk", d.HintAsk),
+            HintRun = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintRun", d.HintRun),
+            HintRetry = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintRetry", d.HintRetry),
+            HintAskAi = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintAskAi", d.HintAskAi),
+            HintSearch = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintSearch", d.HintSearch),
+            HintBack = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintBack", d.HintBack),
+            HintClear = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintClear", d.HintClear),
+            HintClose = ArcLocalization.Text(localization, "arc.AiCommandPalette.HintClose", d.HintClose),
+        };
+    }
 
     /// <summary>The accessible name of the palette.</summary>
     public string PaletteName { get; init; } = "Command palette";

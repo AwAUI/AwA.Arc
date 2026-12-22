@@ -1,3 +1,6 @@
+using System;
+using AwAUI.Localization;
+
 namespace AwA.Arc.Special.Ai;
 
 /// <summary>
@@ -7,6 +10,40 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class AiSparkLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AiSparkLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static AiSparkLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AiSparkLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new AiSparkLabels();
+        return new AiSparkLabels
+        {
+            Ready = ArcLocalization.Text(localization, "arc.AiSpark.Ready", d.Ready),
+            Thinking = ArcLocalization.Text(localization, "arc.AiSpark.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.AiSpark.Writing", d.Writing),
+            Done = ArcLocalization.Text(localization, "arc.AiSpark.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.AiSpark.Error", d.Error),
+            ReadyPhrase = ArcLocalization.Text(localization, "arc.AiSpark.ReadyPhrase", d.ReadyPhrase),
+            ThinkingPhrase = ArcLocalization.Text(localization, "arc.AiSpark.ThinkingPhrase", d.ThinkingPhrase),
+            WritingPhrase = ArcLocalization.Text(localization, "arc.AiSpark.WritingPhrase", d.WritingPhrase),
+            DonePhrase = ArcLocalization.Text(localization, "arc.AiSpark.DonePhrase", d.DonePhrase),
+            ErrorPhrase = ArcLocalization.Text(localization, "arc.AiSpark.ErrorPhrase", d.ErrorPhrase),
+        };
+    }
+
     /// <summary>The label while idle.</summary>
     public string Ready { get; set; } = "Ready";
 

@@ -21,7 +21,6 @@ namespace AwA.Arc.Special.Ai;
 public sealed partial class AiSpark : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly AiSparkLabels s_defaultLabels = new();
     private static readonly Stroke s_borderStroke = new(1f);
 
     private readonly Ref<Element> _rootRef = new();
@@ -74,7 +73,16 @@ public sealed partial class AiSpark : Component
     public string? Label { get; set; }
 
     /// <summary>Customizable status labels and spoken accessible phrases.</summary>
-    public AiSparkLabels? Labels { get; set; }
+    private AiSparkLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiSparkLabels Labels
+    {
+        get => _labelsOverride ?? AiSparkLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private AiSparkLabels EffectiveLabels =>
+        _labelsOverride ?? AiSparkLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Speed multiplier applied to every loop and spin (1.0 is the designed pace).</summary>
     public double Speed { get; set; } = 1.0;
@@ -129,7 +137,7 @@ public sealed partial class AiSpark : Component
 
     /// <summary>The label text shown by Pill, Button, and Inline variants.</summary>
     public string LabelText => string.IsNullOrEmpty(Label)
-        ? (Labels ?? s_defaultLabels).LabelFor(EffectiveStatus)
+        ? EffectiveLabels.LabelFor(EffectiveStatus)
         : Label;
 
     /// <summary>The accessible name: <see cref="AccessibleName"/>, the visible label, or the spoken status phrase.</summary>
@@ -143,7 +151,7 @@ public sealed partial class AiSpark : Component
             }
             return HasLabel
                 ? LabelText
-                : (Labels ?? s_defaultLabels).PhraseFor(EffectiveStatus);
+                : EffectiveLabels.PhraseFor(EffectiveStatus);
         }
     }
 
@@ -205,6 +213,7 @@ public sealed partial class AiSpark : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? AiSparkLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         _tokens = tokens;

@@ -382,9 +382,10 @@ public sealed partial class AgentStatus : Component
     }
 
     /// <summary>Localization and formatting labels.</summary>
-    public AgentStatusLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentStatusLabels Labels
     {
-        get => _labels;
+        get => _labels ?? AgentStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
             if (ReferenceEquals(_labels, value)) return;
@@ -481,7 +482,8 @@ public sealed partial class AgentStatus : Component
     // ------------------------------------------------------------------ Effective helpers
 
     private IAgentStatusScheduler ActiveScheduler => _schedulerProp ?? _uiScheduler;
-    private AgentStatusLabels EffectiveLabels => _labels ?? AgentStatusLabels.Default;
+    private AgentStatusLabels EffectiveLabels =>
+        _labels ?? AgentStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool EffectiveExpanded => _isExpandedProp ?? _expanded;
 
@@ -1620,6 +1622,7 @@ public sealed partial class AgentStatus : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? AgentStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
 
         var faceSurface = new DrawingSurface(_paintFace)

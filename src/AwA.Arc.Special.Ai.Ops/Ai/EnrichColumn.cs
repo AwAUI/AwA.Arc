@@ -85,7 +85,7 @@ public sealed partial class EnrichColumn : Component
     private EnrichColumnSimulation? _cachedDefaultSim;
     private IReadOnlyDictionary<string, EnrichColumnCell>? _initialCells;
     private int _concurrency = 2;
-
+    private EnrichColumnLabels? _customLabels;
     // ---- Runtime state (no per-frame State<T>!) ----
     private readonly State<int> _structuralRevision = new(0);
     private IReadOnlyList<EnrichColumnRow> _activeRows = [];
@@ -120,7 +120,7 @@ public sealed partial class EnrichColumn : Component
             () => _activeRows,
             () => EffectiveColumn,
             RunCellAsync,
-            () => Labels.UnknownError,
+            () => EffectiveLabels.UnknownError,
             _uiClock)
         {
             Concurrency = _concurrency,
@@ -215,7 +215,23 @@ public sealed partial class EnrichColumn : Component
     }
 
     /// <summary>Localized labels and formatters.</summary>
-    public EnrichColumnLabels Labels { get; set; } = EnrichColumnLabels.Default;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public EnrichColumnLabels Labels
+    {
+        get => _customLabels ?? EnrichColumnLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set
+        {
+            if (ReferenceEquals(_customLabels, value)) return;
+            _customLabels = value;
+            if (IsMounted)
+            {
+                _ = _customLabels is null ? EnrichColumnLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+                SyncAllRowsImperative(instant: false);
+                SyncChromeImperative();
+                InvalidateAllSurfaces();
+            }
+        }
+    }
 
     /// <summary>Whether the user can edit the AI column name &amp; prompt inline.</summary>
     public bool IsEditable { get; set; } = true;
@@ -373,6 +389,8 @@ public sealed partial class EnrichColumn : Component
     internal bool HasActiveAnimationLoop => _animLoop is not null;
     internal bool HasActiveTimers => _uiClock.ActiveDelayCount > 0;
     internal EnrichColumnDensity EffectiveDensity => DensityOverride ?? _density;
+    internal EnrichColumnLabels EffectiveLabels =>
+        _customLabels ?? EnrichColumnLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<string> AnnouncementHistory => _announcementHistory;
     internal double ProgressDoneRatio => _progressEngine.DoneRatio;
@@ -494,7 +512,7 @@ public sealed partial class EnrichColumn : Component
         EnrichColumnContext context,
         Func<EnrichColumnRow, string, int, EnrichColumnResult> syncFn)
     {
-        context.SetActivity(Labels.Working(row));
+        context.SetActivity(EffectiveLabels.Working(row));
         await _uiClock.Delay(TimeSpan.FromMilliseconds(260), context.CancellationToken);
         return syncFn(row, context.Prompt, context.Attempt);
     }
@@ -522,8 +540,8 @@ public sealed partial class EnrichColumn : Component
     private void OnRunnerStarted(int count)
     {
         _simulatedRun = IsSimulated;
-        string text = Labels.AnnounceRun(count);
-        Announce(_simulatedRun ? text + " " + Labels.AnnounceSimulated : text);
+        string text = EffectiveLabels.AnnounceRun(count);
+        Announce(_simulatedRun ? text + " " + EffectiveLabels.AnnounceSimulated : text);
         SyncChromeImperative();
         EnsureAnimLoop();
     }
@@ -532,8 +550,8 @@ public sealed partial class EnrichColumn : Component
     {
         var (done, failed, total) = Counts();
         Announce(settle == EnrichColumnSettle.Stopped
-            ? Labels.AnnounceStopped(done, total)
-            : Labels.AnnounceFinished(done, failed, total));
+            ? EffectiveLabels.AnnounceStopped(done, total)
+            : EffectiveLabels.AnnounceFinished(done, failed, total));
 
         SyncChromeImperative();
         EnsureAnimLoop();
@@ -749,7 +767,7 @@ public sealed partial class EnrichColumn : Component
         if (_runBtnRef.Current is { } runBtn)
         {
             bool enabled = running || (CanRun && total > 0);
-            string label = running ? Labels.Stop : hasValues ? Labels.Rerun : Labels.RunColumn;
+            string label = running ? EffectiveLabels.Stop : hasValues ? EffectiveLabels.Rerun : EffectiveLabels.RunColumn;
             runBtn.SetAttributeOverride("aria-label", label);
             runBtn.SetAttributeOverride("aria-disabled", enabled ? "false" : "true");
             runBtn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
@@ -816,7 +834,7 @@ public sealed partial class EnrichColumn : Component
         }
         InvalidateSurface(ctrl.StatusSurfaceRef);
 
-        ctrl.CellEngine.Update(ctrl.Row, cell, Labels, density, level, instant);
+        ctrl.CellEngine.Update(ctrl.Row, cell, EffectiveLabels, density, level, instant);
         InvalidateSurface(ctrl.CellSurfaceRef);
 
         if (ctrl.RowRef.Current is { } rowEl)
@@ -832,7 +850,7 @@ public sealed partial class EnrichColumn : Component
             srcBtn.SetStyleOverride("display", hasSource ? "inline-flex" : "none");
             if (hasSource)
             {
-                srcBtn.SetAttributeOverride("aria-label", Labels.OpenSource(cell.Source!.Label));
+                srcBtn.SetAttributeOverride("aria-label", EffectiveLabels.OpenSource(cell.Source!.Label));
                 srcBtn.SetAttributeOverride("title", cell.Source.Href);
             }
         }
@@ -846,7 +864,7 @@ public sealed partial class EnrichColumn : Component
             bool visible = !busy && CanRun;
             actBtn.SetStyleOverride("opacity", visible ? (failed ? "1" : "0.75") : "0");
             actBtn.SetStyleOverride("pointer-events", visible ? "auto" : "none");
-            actBtn.SetAttributeOverride("aria-label", failed ? Labels.RetryRow(ctrl.Row.Primary) : Labels.RunRow(ctrl.Row.Primary));
+            actBtn.SetAttributeOverride("aria-label", failed ? EffectiveLabels.RetryRow(ctrl.Row.Primary) : EffectiveLabels.RunRow(ctrl.Row.Primary));
             actBtn.SetAttributeOverride("data-action", failed ? "retry" : "run");
         }
         InvalidateSurface(ctrl.ActionSurfaceRef);
@@ -854,11 +872,11 @@ public sealed partial class EnrichColumn : Component
 
     private string SpokenStatus(EnrichColumnCell cell, EnrichColumnRow row) => cell.Status switch
     {
-        EnrichColumnCellStatus.Queued => Labels.Queued,
-        EnrichColumnCellStatus.Running => cell.Activity ?? Labels.Working(row),
+        EnrichColumnCellStatus.Queued => EffectiveLabels.Queued,
+        EnrichColumnCellStatus.Running => cell.Activity ?? EffectiveLabels.Working(row),
         EnrichColumnCellStatus.Done => cell.Value ?? string.Empty,
-        EnrichColumnCellStatus.Failed => Labels.Failed + ", " + (cell.Error ?? Labels.UnknownError),
-        _ => Labels.NotRun,
+        EnrichColumnCellStatus.Failed => EffectiveLabels.Failed + ", " + (cell.Error ?? EffectiveLabels.UnknownError),
+        _ => EffectiveLabels.NotRun,
     };
 
     private void InvalidateAllSurfaces()
@@ -913,6 +931,7 @@ public sealed partial class EnrichColumn : Component
             {
                 existing.Row = row;
                 existing.Cell = _runner.Get(row.Id);
+                existing.CellEngine.Update(row, existing.Cell, EffectiveLabels, EffectiveDensity, EffectiveMotionLevel, instant: true);
                 next.Add(existing);
             }
             else
@@ -935,7 +954,7 @@ public sealed partial class EnrichColumn : Component
                     Cell = _runner.Get(row.Id),
                 };
                 ctrl.StatusEngine.SetInstantly(ctrl.Cell.Status);
-                ctrl.CellEngine.Update(row, ctrl.Cell, Labels, EffectiveDensity, EffectiveMotionLevel, instant: true);
+                ctrl.CellEngine.Update(row, ctrl.Cell, EffectiveLabels, EffectiveDensity, EffectiveMotionLevel, instant: true);
                 _byId[row.Id] = ctrl;
                 next.Add(ctrl);
             }
@@ -961,6 +980,7 @@ public sealed partial class EnrichColumn : Component
     {
         _ = _structuralRevision.Value;
         BuildCount++;
+        _ = _customLabels is null ? EnrichColumnLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         var rows = ResolveRows();
         ReconcileControllers(rows);
@@ -972,10 +992,10 @@ public sealed partial class EnrichColumn : Component
         string gutterClass = density == EnrichColumnDensity.Narrow ? "px-4" : "px-5";
         var col = EffectiveColumn;
         var model = EffectiveModel;
-        string? note = Note ?? (IsSimulated ? Labels.SampleNote : null);
+        string? note = Note ?? (IsSimulated ? EffectiveLabels.SampleNote : null);
         string metaText = string.IsNullOrEmpty(note)
-            ? Labels.Rows(total)
-            : Labels.Rows(total) + " · " + note;
+            ? EffectiveLabels.Rows(total)
+            : EffectiveLabels.Rows(total) + " · " + note;
 
         _progressEngine.SetTarget(done, failed, total, running, EffectiveMotionLevel);
         _counterEngine.Update(done, failed, total, EffectiveMotionLevel);
@@ -986,7 +1006,7 @@ public sealed partial class EnrichColumn : Component
             var (d, f, _) = Counts();
             _runBtnEngine.Paint(
                 ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-                IsRunning, d > 0 || f > 0, Labels, ArcThemeManager.PeekTokens(), _iconCache);
+                IsRunning, d > 0 || f > 0, EffectiveLabels, ArcThemeManager.PeekTokens(), _iconCache);
         })
         {
             Ref = _runSurfaceRef,
@@ -994,7 +1014,7 @@ public sealed partial class EnrichColumn : Component
             Measure = ctx =>
             {
                 var (d, f, _) = Counts();
-                return _runBtnEngine.Measure(ctx.TextEngine, IsRunning, d > 0 || f > 0, Labels);
+                return _runBtnEngine.Measure(ctx.TextEngine, IsRunning, d > 0 || f > 0, EffectiveLabels);
             },
         };
         runSurface.Attributes["aria-hidden"] = "true";
@@ -1011,7 +1031,7 @@ public sealed partial class EnrichColumn : Component
             Children = [runSurface],
         };
         runBtn.Attributes["data-slot"] = "arc-enrich-column-run";
-        runBtn.Attributes["aria-label"] = running ? Labels.Stop : hasValues ? Labels.Rerun : Labels.RunColumn;
+        runBtn.Attributes["aria-label"] = running ? EffectiveLabels.Stop : hasValues ? EffectiveLabels.Rerun : EffectiveLabels.RunColumn;
 
         var retryFailedBtn = new UIButton
         {
@@ -1022,7 +1042,7 @@ public sealed partial class EnrichColumn : Component
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0"),
-                new UIText(Labels.RetryFailed),
+                new UIText(EffectiveLabels.RetryFailed),
             ],
         };
         retryFailedBtn.Attributes["data-slot"] = "arc-enrich-column-retry-failed";
@@ -1033,7 +1053,7 @@ public sealed partial class EnrichColumn : Component
             Class = "inline-flex h-[30px] items-center gap-1 rounded-pill border border-border-subtle bg-surface px-2.5 text-xs font-medium text-secondary hover:text-foreground cursor-pointer",
             Style = (hasValues && !running) ? "display:inline-flex" : "display:none",
             OnClick = _ => Reset(),
-            Children = [new UIText(Labels.Reset)],
+            Children = [new UIText(EffectiveLabels.Reset)],
         };
         resetBtn.Attributes["data-slot"] = "arc-enrich-column-reset";
 
@@ -1086,7 +1106,7 @@ public sealed partial class EnrichColumn : Component
             Children = [ArcSpecialAiParts.Glyph(ArcIcons.Pencil, "size-3.5 shrink-0")],
         };
         editBtn.Attributes["data-slot"] = "arc-enrich-column-edit";
-        editBtn.Attributes["aria-label"] = Labels.EditColumn;
+        editBtn.Attributes["aria-label"] = EffectiveLabels.EditColumn;
 
         var headerRow = new Div
         {
@@ -1095,7 +1115,7 @@ public sealed partial class EnrichColumn : Component
                 gutterClass),
             Children =
             [
-                new UIText(Labels.RowHeader) { Class = "truncate text-xs font-medium text-muted" },
+                new UIText(EffectiveLabels.RowHeader) { Class = "truncate text-xs font-medium text-muted" },
                 new Div
                 {
                     Class = "flex min-w-0 items-center gap-2",
@@ -1113,30 +1133,30 @@ public sealed partial class EnrichColumn : Component
         var nameInput = new UIInput
         {
             Value = col.Name,
-            Placeholder = Labels.ColumnName,
+            Placeholder = EffectiveLabels.ColumnName,
             Class = "w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none",
             OnInput = e => _nameDraft = e.Value,
             OnSubmit = _ => SaveEdit(),
         };
         nameInput.Attributes["data-slot"] = "arc-enrich-column-name-input";
-        nameInput.Attributes["aria-label"] = Labels.ColumnName;
+        nameInput.Attributes["aria-label"] = EffectiveLabels.ColumnName;
 
         var promptInput = new UIInput
         {
             Value = col.Prompt,
-            Placeholder = Labels.Prompt,
+            Placeholder = EffectiveLabels.Prompt,
             Class = "w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none",
             OnInput = e => _promptDraft = e.Value,
             OnSubmit = _ => SaveEdit(),
         };
         promptInput.Attributes["data-slot"] = "arc-enrich-column-prompt-input";
-        promptInput.Attributes["aria-label"] = Labels.Prompt;
+        promptInput.Attributes["aria-label"] = EffectiveLabels.Prompt;
 
         var cancelBtn = new UIButton
         {
             Class = "inline-flex h-[30px] items-center rounded-pill px-3 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => CancelEdit(),
-            Children = [new UIText(Labels.Cancel)],
+            Children = [new UIText(EffectiveLabels.Cancel)],
         };
         cancelBtn.Attributes["data-slot"] = "arc-enrich-column-cancel";
 
@@ -1144,7 +1164,7 @@ public sealed partial class EnrichColumn : Component
         {
             Class = "inline-flex h-[30px] items-center rounded-pill bg-accent px-3 text-xs font-medium text-accent-foreground cursor-pointer",
             OnClick = _ => SaveEdit(),
-            Children = [new UIText(Labels.SaveAndRun)],
+            Children = [new UIText(EffectiveLabels.SaveAndRun)],
         };
         saveBtn.Attributes["data-slot"] = "arc-enrich-column-save";
 
@@ -1162,7 +1182,7 @@ public sealed partial class EnrichColumn : Component
                     Class = "flex flex-col gap-1",
                     Children =
                     [
-                        new UIText(Labels.ColumnName) { Class = "text-[11px] font-medium text-muted" },
+                        new UIText(EffectiveLabels.ColumnName) { Class = "text-[11px] font-medium text-muted" },
                         nameInput,
                     ],
                 },
@@ -1171,7 +1191,7 @@ public sealed partial class EnrichColumn : Component
                     Class = "flex flex-col gap-1",
                     Children =
                     [
-                        new UIText(Labels.Prompt) { Class = "text-[11px] font-medium text-muted" },
+                        new UIText(EffectiveLabels.Prompt) { Class = "text-[11px] font-medium text-muted" },
                         promptInput,
                     ],
                 },
@@ -1180,7 +1200,7 @@ public sealed partial class EnrichColumn : Component
                     Class = "flex items-center justify-between gap-3 pt-0.5",
                     Children =
                     [
-                        new UIText(Labels.SaveHint) { Class = "truncate text-xs text-muted" },
+                        new UIText(EffectiveLabels.SaveHint) { Class = "truncate text-xs text-muted" },
                         new Div
                         {
                             Class = "flex shrink-0 items-center gap-2",
@@ -1304,7 +1324,7 @@ public sealed partial class EnrichColumn : Component
                 Children = [actionSurface],
             };
             actionBtn.Attributes["data-slot"] = "arc-enrich-column-retry";
-            actionBtn.Attributes["aria-label"] = Labels.RunRow(row.Primary);
+            actionBtn.Attributes["aria-label"] = EffectiveLabels.RunRow(row.Primary);
 
             var nameChildren = new NodeList
             {
@@ -1371,12 +1391,12 @@ public sealed partial class EnrichColumn : Component
 
         var counterSurface = new DrawingSurface(ctx =>
         {
-            _counterEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Labels, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+            _counterEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), EffectiveLabels, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
         })
         {
             Ref = _counterSurfaceRef,
             Class = "block shrink-0 pointer-events-none",
-            Measure = ctx => _counterEngine.Measure(ctx.TextEngine, Labels),
+            Measure = ctx => _counterEngine.Measure(ctx.TextEngine, EffectiveLabels),
         };
         counterSurface.Attributes["data-slot"] = "arc-enrich-column-counter";
         counterSurface.Attributes["aria-hidden"] = "true";

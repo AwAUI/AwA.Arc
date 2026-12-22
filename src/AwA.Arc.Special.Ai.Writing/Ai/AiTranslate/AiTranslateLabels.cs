@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,67 @@ public sealed class AiTranslateLabels
 {
     /// <summary>The English defaults.</summary>
     public static AiTranslateLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AiTranslateLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static AiTranslateLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AiTranslateLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AiTranslateLabels
+        {
+            Translate = ArcLocalization.Text(localization, "arc.AiTranslate.Translate", d.Translate),
+            TranslateTo = ArcLocalization.Text(localization, "arc.AiTranslate.TranslateTo", d.TranslateTo),
+            Original = ArcLocalization.Text(localization, "arc.AiTranslate.Original", d.Original),
+            ShowOriginal = ArcLocalization.Text(localization, "arc.AiTranslate.ShowOriginal", d.ShowOriginal),
+            ShowTranslation = ArcLocalization.Text(localization, "arc.AiTranslate.ShowTranslation", d.ShowTranslation),
+            Retry = ArcLocalization.Text(localization, "arc.AiTranslate.Retry", d.Retry),
+            Failed = ArcLocalization.Text(localization, "arc.AiTranslate.Failed", d.Failed),
+            ShowingOriginal = ArcLocalization.Text(localization, "arc.AiTranslate.ShowingOriginal", d.ShowingOriginal),
+            Copy = ArcLocalization.Text(localization, "arc.AiTranslate.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.AiTranslate.Copied", d.Copied),
+            TranslatingTo = language => ArcLocalization.Text(localization, "arc.AiTranslate.TranslatingTo", "Translating to {0}", language),
+            TranslatedFrom = language => ArcLocalization.Text(localization, "arc.AiTranslate.TranslatedFrom", "Translated from {0}", language),
+            Simulated = ArcLocalization.Text(localization, "arc.AiTranslate.Simulated", d.Simulated),
+            Detected = language => ArcLocalization.Text(localization, "arc.AiTranslate.Detected", "Detected · {0}", language),
+            WrittenIn = language => ArcLocalization.Text(localization, "arc.AiTranslate.WrittenIn", "Written in {0}", language),
+            Missing = language => ArcLocalization.Text(localization, "arc.AiTranslate.Missing", "No {0} translation is available.", language),
+            Region = name => string.IsNullOrEmpty(name)
+                ? ArcLocalization.Text(localization, "arc.AiTranslate.Region", "Message")
+                : ArcLocalization.Text(localization, "arc.AiTranslate.RegionFrom", "Message from {0}", name),
+            LanguageName = language => language switch
+            {
+                AiTranslateLanguage.German => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNameGerman", "German"),
+                AiTranslateLanguage.French => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNameFrench", "French"),
+                AiTranslateLanguage.Spanish => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNameSpanish", "Spanish"),
+                AiTranslateLanguage.Japanese => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNameJapanese", "Japanese"),
+                AiTranslateLanguage.Portuguese => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNamePortuguese", "Portuguese"),
+                _ => ArcLocalization.Text(localization, "arc.AiTranslate.LanguageNameEnglish", "English"),
+            },
+            NativeName = language => language switch
+            {
+                AiTranslateLanguage.German => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNameGerman", "Deutsch"),
+                AiTranslateLanguage.French => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNameFrench", "Français"),
+                AiTranslateLanguage.Spanish => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNameSpanish", "Español"),
+                AiTranslateLanguage.Japanese => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNameJapanese", "日本語"),
+                AiTranslateLanguage.Portuguese => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNamePortuguese", "Português"),
+                _ => ArcLocalization.Text(localization, "arc.AiTranslate.NativeNameEnglish", "English"),
+            },
+        };
+    }
 
     /// <summary>The picker's label while the original is on screen.</summary>
     public string Translate { get; init; } = "Translate";

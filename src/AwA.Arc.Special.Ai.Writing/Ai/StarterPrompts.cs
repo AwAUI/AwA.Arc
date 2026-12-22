@@ -227,7 +227,13 @@ public sealed partial class StarterPrompts : Component
     public SvgDocument? ModelMark { get; set; } = ArcIcons.Sparkles;
 
     /// <summary>Localized UI copy and accessibility announcements.</summary>
-    public StarterPromptsLabels? Labels { get; set; }
+    private StarterPromptsLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public StarterPromptsLabels Labels
+    {
+        get => _labelsOverride ?? StarterPromptsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional motion-level override; null follows <see cref="ArcThemeManager"/>.</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -321,7 +327,8 @@ public sealed partial class StarterPrompts : Component
         }
     }
 
-    private StarterPromptsLabels EffectiveLabels => Labels ?? StarterPromptsLabels.Default;
+    private StarterPromptsLabels EffectiveLabels =>
+        _labelsOverride ?? StarterPromptsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -552,6 +559,7 @@ public sealed partial class StarterPrompts : Component
     protected override Node Build()
     {
         BuildCount++;
+        _ = _labelsOverride is null ? StarterPromptsLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var prompts = ResolvedPrompts;
         var categories = ResolvedCategories;

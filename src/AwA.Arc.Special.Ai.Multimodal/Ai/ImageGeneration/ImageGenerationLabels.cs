@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,66 @@ public sealed class ImageGenerationLabels
 {
     /// <summary>The English defaults.</summary>
     public static ImageGenerationLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ImageGenerationLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static ImageGenerationLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ImageGenerationLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ImageGenerationLabels
+        {
+            Placeholder = ArcLocalization.Text(localization, "arc.ImageGeneration.Placeholder", d.Placeholder),
+            Prompt = ArcLocalization.Text(localization, "arc.ImageGeneration.Prompt", d.Prompt),
+            Models = ArcLocalization.Text(localization, "arc.ImageGeneration.Models", d.Models),
+            AspectRatios = ArcLocalization.Text(localization, "arc.ImageGeneration.AspectRatios", d.AspectRatios),
+            Generate = ArcLocalization.Text(localization, "arc.ImageGeneration.Generate", d.Generate),
+            Stop = ArcLocalization.Text(localization, "arc.ImageGeneration.Stop", d.Stop),
+            Upscale = ArcLocalization.Text(localization, "arc.ImageGeneration.Upscale", d.Upscale),
+            Upscaling = ArcLocalization.Text(localization, "arc.ImageGeneration.Upscaling", d.Upscaling),
+            Upscaled = ArcLocalization.Text(localization, "arc.ImageGeneration.Upscaled", d.Upscaled),
+            Vary = ArcLocalization.Text(localization, "arc.ImageGeneration.Vary", d.Vary),
+            Download = ArcLocalization.Text(localization, "arc.ImageGeneration.Download", d.Download),
+            Saved = ArcLocalization.Text(localization, "arc.ImageGeneration.Saved", d.Saved),
+            Close = ArcLocalization.Text(localization, "arc.ImageGeneration.Close", d.Close),
+            Suggestions = ArcLocalization.Text(localization, "arc.ImageGeneration.Suggestions", d.Suggestions),
+            Failed = ArcLocalization.Text(localization, "arc.ImageGeneration.Failed", d.Failed),
+            Stopped = ArcLocalization.Text(localization, "arc.ImageGeneration.Stopped", d.Stopped),
+            Retry = ArcLocalization.Text(localization, "arc.ImageGeneration.Retry", d.Retry),
+            Simulated = ArcLocalization.Text(localization, "arc.ImageGeneration.Simulated", d.Simulated),
+            Image = (number, description) => string.IsNullOrEmpty(description)
+                ? ArcLocalization.Text(localization, "arc.ImageGeneration.Image", "Image {0}", number)
+                : ArcLocalization.Text(localization, "arc.ImageGeneration.ImageWithDescription", "Image {0}, {1}", number, description),
+            ImageRunning = number => ArcLocalization.Text(localization, "arc.ImageGeneration.ImageRunning", "Image {0}, generating", number),
+            ImageFailed = number => ArcLocalization.Text(localization, "arc.ImageGeneration.ImageFailed", "Image {0} failed, press to retry", number),
+            ImageStopped = number => ArcLocalization.Text(localization, "arc.ImageGeneration.ImageStopped", "Image {0} stopped, press to retry", number),
+            Empty = ArcLocalization.Text(localization, "arc.ImageGeneration.Empty", d.Empty),
+            Generating = (count, model) => ArcLocalization.Text(localization, "arc.ImageGeneration.Generating", "Generating {0} images with {1}", count, model),
+            Ready = (done, total) => done == total
+                ? ArcLocalization.Text(localization, "arc.ImageGeneration.ReadyAll", "{0} images ready, pick one", done)
+                : ArcLocalization.Text(localization, "arc.ImageGeneration.Ready", "{0} of {1} images ready", done, total),
+            StoppedStatus = (done, total) => ArcLocalization.Text(localization, "arc.ImageGeneration.StoppedStatus", "Stopped, {0} of {1} finished", done, total),
+            Selected = (number, width, height) => ArcLocalization.Text(localization, "arc.ImageGeneration.Selected", "Image {0} · {1} × {2}", number, width, height),
+            UpscalingStatus = number => ArcLocalization.Text(localization, "arc.ImageGeneration.UpscalingStatus", "Upscaling image {0}", number),
+            UpscaledStatus = (number, width, height) => ArcLocalization.Text(localization, "arc.ImageGeneration.UpscaledStatus", "Image {0} upscaled to {1} × {2}", number, width, height),
+            FailedStatus = number => ArcLocalization.Text(localization, "arc.ImageGeneration.FailedStatus", "Image {0} failed", number),
+            UpscaleFailed = number => ArcLocalization.Text(localization, "arc.ImageGeneration.UpscaleFailed", "Upscaling image {0} failed", number),
+            Downloaded = number => ArcLocalization.Text(localization, "arc.ImageGeneration.Downloaded", "Downloaded image {0}", number),
+        };
+    }
 
     /// <summary>The prompt field's placeholder.</summary>
     public string Placeholder { get; init; } = "Describe the image you want";
