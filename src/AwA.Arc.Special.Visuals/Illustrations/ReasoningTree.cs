@@ -188,7 +188,7 @@ public sealed partial class ReasoningTree : Component
     private ReasoningTreeLabels EffectiveLabels =>
         _labelsOverride ?? ReasoningTreeLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ReasoningTreePlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? ReasoningTreePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        _playbacklabelsOverride ?? ReasoningTreePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;

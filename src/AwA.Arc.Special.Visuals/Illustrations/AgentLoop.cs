@@ -168,7 +168,7 @@ public sealed partial class AgentLoop : Component
         }
     }
     private AgentLoopPlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? AgentLoopPlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        _playbacklabelsOverride ?? AgentLoopPlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;

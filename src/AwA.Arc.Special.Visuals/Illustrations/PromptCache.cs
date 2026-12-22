@@ -169,7 +169,7 @@ public sealed partial class PromptCache : Component
     private PromptCacheLabels EffectiveLabels =>
         _labelsOverride ?? PromptCacheLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private PromptCachePlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? PromptCachePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        _playbacklabelsOverride ?? PromptCachePlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);

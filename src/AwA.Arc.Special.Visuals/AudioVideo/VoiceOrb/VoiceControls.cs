@@ -89,7 +89,7 @@ public sealed partial class VoiceControls : Component
         bool muted = IsMuted ?? _muted.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         var tokens = ArcThemeManager.Tokens;
-        var labels = Labels ?? VoiceControlsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        var labels = _labelsOverride ?? VoiceControlsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
         if (!_hasMounted)
         {

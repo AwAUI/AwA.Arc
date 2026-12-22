@@ -435,7 +435,7 @@ public sealed partial class SheetStack : Component
     private Node BuildOverlayLayer(ArcDesignTokens tokens, bool contained, double containerRadius)
     {
         int liveCount = LiveCount;
-        var labels = Labels ?? SheetStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        var labels = _labelsOverride ?? SheetStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         var motion = ResolveMotionLevel(subscribe: false);
         bool fullPose = motion != ArcMotionLevel.Reduced;
 

@@ -1040,7 +1040,7 @@ public sealed partial class DnsResolution : Component
         // 3. Footer: 36px round icon buttons (Play/Pause, Step, Restart) + Speed label + 0.5× / 1× / 2× SegmentedControl
         if (AreControlsVisible)
         {
-            DnsResolutionPlaybackLabels pbLabels = PlaybackLabels ?? DnsResolutionPlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+            DnsResolutionPlaybackLabels pbLabels = _playbacklabelsOverride ?? DnsResolutionPlaybackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
             bool playingNow = _isPlaying && !_isFinished;
             SvgDocument playGlyph = playingNow ? ArcIcons.Pause : ArcIcons.Play;
             string playName = playingNow ? pbLabels.Pause : _isFinished ? pbLabels.Replay : pbLabels.Play;

@@ -153,7 +153,7 @@ public sealed partial class ResponseFeedback : Component
     protected override Node Build()
     {
         _buildCount++;
-        var labels = Labels ?? ResponseFeedbackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        var labels = _labelsOverride ?? ResponseFeedbackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         var children = new NodeList(4);
 
         // 1. Optional user prompt bubble (right-aligned, 18px radius, 48px left inset)
