@@ -148,11 +148,11 @@ public sealed partial class TabsList : Component
                 Ref = _indicatorRef,
                 Class = isLine
                     ? "pointer-events-none absolute -bottom-px left-0 z-0 h-[2px] rounded-pill bg-foreground"
-                    : "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
+                    : "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[calc(var(--arc-radius-control)-4px)] border border-border bg-surface shadow-resting",
                 Style = string.Concat(
                     "transform: translateX(",
                     left.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "px) translateY(0px); width: ",
                     width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -203,7 +203,7 @@ public sealed partial class TabsList : Component
                 if (prev.Ready && _indicatorRef.Current is { IsAttached: true } indEl)
                 {
                     indEl.SetStyleOverrides([
-                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px) translateY(0px)")),
                         new("width", FormattableString.Invariant($"{width:0.##}px")),
                     ]);
                     return;
@@ -271,9 +271,9 @@ public sealed partial class TabsTrigger : Component
                 : "relative z-10 inline-flex items-center justify-center gap-2 border-b-2 border-transparent -mb-px px-3.5 py-2 text-sm font-medium text-secondary hover:text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40"
             : active
                 ? indicatorReady
-                    ? "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[14px] px-3.5 text-sm font-medium text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40"
-                    : "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[14px] border border-border bg-surface px-3.5 text-sm font-medium text-foreground shadow-resting transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40"
-                : "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[14px] px-3.5 text-sm font-medium text-muted hover:text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40";
+                    ? "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[calc(var(--arc-radius-control)-4px)] px-3.5 text-sm font-medium text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40"
+                    : "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[calc(var(--arc-radius-control)-4px)] border border-border bg-surface px-3.5 text-sm font-medium text-foreground shadow-resting transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40"
+                : "relative z-10 inline-flex min-h-[var(--arc-control-sm)] items-center justify-center gap-2 rounded-[calc(var(--arc-radius-control)-4px)] px-3.5 text-sm font-medium text-muted hover:text-foreground transition-colors outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40";
 
         var content = new NodeList();
         if (Icon is not null)

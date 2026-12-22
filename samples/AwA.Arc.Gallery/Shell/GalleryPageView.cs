@@ -124,7 +124,7 @@ public sealed partial class GalleryPageView : Component
         string installCmd = $"dotnet add package {entry.Package}";
         var installBox = new Div
         {
-            Class = "inline-flex h-9 items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-muted pl-3 pr-1",
+            Class = "inline-flex h-9 items-center gap-2 rounded-control border border-border-subtle bg-surface-muted pl-3 pr-1",
             Children =
             [
                 new UIText("$") { Class = "font-mono text-[13px] text-muted select-none" },
@@ -195,7 +195,7 @@ public sealed partial class GalleryPageView : Component
         {
             bodyChildren.Add(new Div
             {
-                Class = "mt-6 rounded-[18px] border border-border-subtle bg-surface px-4 py-3 text-sm leading-relaxed text-secondary",
+                Class = "mt-6 rounded-control border border-border-subtle bg-surface px-4 py-3 text-sm leading-relaxed text-secondary",
                 Children = [new UIText(spec.Guidance)],
             });
         }
@@ -241,7 +241,7 @@ public sealed partial class GalleryPageView : Component
                         {
                             ["prop"] = new Span
                             {
-                                Class = "rounded-[6px] bg-surface-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground",
+                                Class = "rounded-[calc(var(--arc-radius-control)*0.33)] bg-surface-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground",
                                 Children = [new UIText(p.Name)],
                             },
                             ["type"] = new UIText(p.Type) { Class = "font-mono text-xs text-accent-strong" },

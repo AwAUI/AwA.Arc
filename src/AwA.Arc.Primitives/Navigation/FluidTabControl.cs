@@ -138,7 +138,7 @@ public sealed partial class FluidTabControl : Component
                 Style = string.Concat(
                     "transform: translateX(",
                     left.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "px) translateY(0px); width: ",
                     width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -253,7 +253,7 @@ public sealed partial class FluidTabControl : Component
                 if (_indicator.Peek().Ready && _indicatorRef.Current is { IsAttached: true } indEl)
                 {
                     indEl.SetStyleOverrides([
-                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px) translateY(0px)")),
                         new("width", FormattableString.Invariant($"{width:0.##}px")),
                     ]);
                     return;

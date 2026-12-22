@@ -153,10 +153,10 @@ public sealed partial class GalleryDemoView : Component
 
             bool hasPlayground = section.IsHero && section.Playground is not null;
             string stageClass = hasPlayground
-                ? "relative flex min-h-[360px] w-full items-center justify-center rounded-[26px] border border-border-subtle bg-surface-muted px-8 py-10"
+                ? "relative flex min-h-[360px] w-full items-center justify-center rounded-panel border border-border-subtle bg-surface-muted px-8 py-10"
                 : section.IsHero
-                    ? "relative flex min-h-[340px] w-full items-center justify-center rounded-[26px] border border-border-subtle bg-surface-muted px-8 py-10"
-                    : "relative flex min-h-[180px] w-full items-center justify-center rounded-[26px] border border-border-subtle bg-surface-muted px-8 py-10";
+                    ? "relative flex min-h-[340px] w-full items-center justify-center rounded-panel border border-border-subtle bg-surface-muted px-8 py-10"
+                    : "relative flex min-h-[180px] w-full items-center justify-center rounded-panel border border-border-subtle bg-surface-muted px-8 py-10";
 
             var stage = new Div
             {
@@ -284,7 +284,7 @@ public sealed partial class GalleryDemoView : Component
                     },
                     new Div
                     {
-                        Class = "relative flex flex-1 min-h-0 items-center justify-center rounded-[26px] border border-border-subtle bg-surface-muted p-10 overflow-auto overscroll-contain",
+                        Class = "relative flex flex-1 min-h-0 items-center justify-center rounded-panel border border-border-subtle bg-surface-muted p-10 overflow-auto overscroll-contain",
                         Children = [WrapViewport(fsPreview, mobile)],
                     },
                 ],

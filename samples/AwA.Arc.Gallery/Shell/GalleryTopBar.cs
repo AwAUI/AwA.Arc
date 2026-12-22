@@ -33,7 +33,7 @@ public sealed partial class GalleryTopBar : Component
         // Left: Brand mark (click returns to Home, matching ArcGallery)
         var brandTile = new Div
         {
-            Class = "flex size-7 items-center justify-center rounded-[9px] bg-foreground text-background shadow-resting",
+            Class = "flex size-7 items-center justify-center rounded-[calc(var(--arc-radius-control)*0.5)] bg-foreground text-background shadow-resting",
             Children = [Glyph(ArcIcons.Sparkles, "size-4 pointer-events-none")],
         };
 

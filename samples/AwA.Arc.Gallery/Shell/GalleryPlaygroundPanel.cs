@@ -102,7 +102,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
 
         var snippetBox = new Div
         {
-            Class = "flex shrink-0 flex-col gap-1.5 rounded-[12px] bg-surface-muted px-2.5 py-2",
+            Class = "flex shrink-0 flex-col gap-1.5 rounded-control bg-surface-muted px-2.5 py-2",
             Children =
             [
                 new Div
@@ -150,7 +150,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
 
         var panel = new Div
         {
-            Class = "self-start flex w-full flex-col gap-3 rounded-[20px] border border-border-subtle bg-surface px-4 py-3.5",
+            Class = "self-start flex w-full flex-col gap-3 rounded-panel border border-border-subtle bg-surface px-4 py-3.5",
             Children = [titleRow, knobsScroll, snippetBox],
         };
         panel.Attributes["data-slot"] = "gallery-playground-panel";

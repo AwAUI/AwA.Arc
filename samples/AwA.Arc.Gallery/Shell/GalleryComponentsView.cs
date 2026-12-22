@@ -24,14 +24,14 @@ public sealed partial class GalleryComponentsView : Component
     private static readonly string[] s_monoFonts = ["Geist Mono", "JetBrains Mono", "SF Mono", "ui-monospace", "monospace"];
     private static readonly Stroke s_borderStroke = new(1f);
 
-    private const float CardRadius = 22f;
+    private const float BaseCardRadius = 22f;
     private const float CardPad = 16f;
     private const float CardGap = 16f;
     private const float HeaderH = 22f;
     private const float HeaderGap = 12f;
     private const float PillPadX = 12f;
     private const float PillH = 30f;
-    private const float PillRadius = 10f;
+    private const float BasePillRadius = 10f;
     private const float PillGap = 6f;
     private const float CullOverscanY = 280f;
 
@@ -342,6 +342,8 @@ public sealed partial class GalleryComponentsView : Component
 
         var dc = ctx.DrawingContext;
         var tokens = ArcThemeManager.PeekTokens();
+        float cardRadius = (float)Math.Round(tokens.RadiusPanel * (BaseCardRadius / 26.0), 2);
+        float pillRadius = (float)Math.Round(tokens.RadiusControl * (BasePillRadius / 18.0), 2);
 
         Color cardBg = tokens.Surface;
         Color cardBorder = tokens.BorderSubtle;
@@ -378,7 +380,7 @@ public sealed partial class GalleryComponentsView : Component
             }
             paintedCards++;
 
-            var rrect = new RoundRect(card.Bounds, CardRadius);
+            var rrect = new RoundRect(card.Bounds, cardRadius);
             dc.FillRoundRect(rrect, cardBg);
             dc.StrokeRoundRect(rrect, cardBorder, s_borderStroke);
 
@@ -397,7 +399,7 @@ public sealed partial class GalleryComponentsView : Component
                 var pill = pills[j];
 
                 bool hovered = i == _hoveredCard && j == _hoveredPill;
-                var prrect = new RoundRect(pill.Bounds, PillRadius);
+                var prrect = new RoundRect(pill.Bounds, pillRadius);
                 dc.FillRoundRect(prrect, hovered ? pillBgHover : pillBg);
                 dc.StrokeRoundRect(prrect, hovered ? pillBorderHover : pillBorder, s_borderStroke);
 

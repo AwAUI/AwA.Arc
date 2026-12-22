@@ -31,7 +31,7 @@ public sealed partial class GalleryHomeView : Component
         const string installCmd = "dotnet add package AwA.Arc";
         var heroCard = new Div
         {
-            Class = "arc-aurora-hero w-full rounded-[34px] border border-border-subtle px-10 py-12 shadow-resting",
+            Class = "arc-aurora-hero w-full rounded-surface border border-border-subtle px-10 py-12 shadow-resting",
             Children =
             [
                 new Div
@@ -337,7 +337,7 @@ public sealed partial class GalleryHomeView : Component
 
         return new Div
         {
-            Class = "flex flex-col gap-4 rounded-[26px] border border-border-subtle bg-surface p-5 shadow-resting",
+            Class = "flex flex-col gap-4 rounded-panel border border-border-subtle bg-surface p-5 shadow-resting",
             Children =
             [
                 new Div
@@ -359,7 +359,7 @@ public sealed partial class GalleryHomeView : Component
                 },
                 new Div
                 {
-                    Class = "flex min-h-[168px] w-full items-center justify-center rounded-[18px] border border-border-subtle bg-surface-muted px-5 py-6",
+                    Class = "flex min-h-[168px] w-full items-center justify-center rounded-control border border-border-subtle bg-surface-muted px-5 py-6",
                     Children = [demo],
                 },
             ],
@@ -368,7 +368,7 @@ public sealed partial class GalleryHomeView : Component
 
     private static Node StatTile(string value, string label, string detail) => new Div
     {
-        Class = "flex flex-col gap-1 rounded-[22px] border border-border-subtle bg-surface px-5 py-4",
+        Class = "flex flex-col gap-1 rounded-panel border border-border-subtle bg-surface px-5 py-4",
         Children =
         [
             new UIText(value) { Class = "text-[26px] font-semibold tracking-tight text-foreground" },

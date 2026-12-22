@@ -223,7 +223,7 @@ public sealed partial class GallerySidebar : Component
         int total = GalleryCatalog.TotalComponentCount;
         var footerCard = new UIButton
         {
-            Class = "flex h-10 w-full items-center gap-2.5 rounded-[20px] border border-border bg-surface pl-4 pr-3 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
+            Class = "flex h-10 w-full items-center gap-2.5 rounded-control border border-border bg-surface pl-4 pr-3 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
             OnClick = _ => _query.Value = "",
             Children =
             [
@@ -289,7 +289,7 @@ public sealed partial class GallerySidebar : Component
     {
         var btn = new UIButton
         {
-            Class = "mt-1 mb-0.5 flex h-9 w-full items-center justify-start gap-2.5 rounded-[10px] px-2 text-left text-sm font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
+            Class = "mt-1 mb-0.5 flex h-9 w-full items-center justify-start gap-2.5 rounded-[calc(var(--arc-radius-control)*0.55)] px-2 text-left text-sm font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
             OnClick = _ => onClick(),
             Children =
             [
@@ -310,7 +310,7 @@ public sealed partial class GallerySidebar : Component
         var btn = new UIButton
         {
             Key = $"hdr-{cat.Code}",
-            Class = "flex h-8 w-full items-center justify-start gap-2.5 rounded-[10px] px-2 text-left text-sm text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
+            Class = "flex h-8 w-full items-center justify-start gap-2.5 rounded-[calc(var(--arc-radius-control)*0.55)] px-2 text-left text-sm text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
             OnClick = _ => onClick(),
             Children =
             [
@@ -340,8 +340,8 @@ public sealed partial class GallerySidebar : Component
         {
             Key = entry.Slug,
             Class = selected
-                ? "relative flex h-8 w-full items-center justify-start rounded-r-[8px] pl-3.5 pr-2 text-left text-[13px] font-medium text-foreground bg-surface-muted/70 transition-colors cursor-pointer outline-none"
-                : "relative flex h-8 w-full items-center justify-start rounded-r-[8px] pl-3.5 pr-2 text-left text-[13px] font-normal text-secondary hover:text-foreground hover:bg-surface-muted/50 transition-colors cursor-pointer outline-none",
+                ? "relative flex h-8 w-full items-center justify-start rounded-r-[calc(var(--arc-radius-control)*0.45)] pl-3.5 pr-2 text-left text-[13px] font-medium text-foreground bg-surface-muted/70 transition-colors cursor-pointer outline-none"
+                : "relative flex h-8 w-full items-center justify-start rounded-r-[calc(var(--arc-radius-control)*0.45)] pl-3.5 pr-2 text-left text-[13px] font-normal text-secondary hover:text-foreground hover:bg-surface-muted/50 transition-colors cursor-pointer outline-none",
             OnClick = _ => OnSelect?.Invoke(entry),
             Children = rowChildren,
         };

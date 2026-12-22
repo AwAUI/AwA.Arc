@@ -136,7 +136,7 @@ public sealed partial class BillingToggle : Component
                 Style = string.Concat(
                     "transform: translateX(",
                     left.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "px) translateY(0px); width: ",
                     width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -184,7 +184,7 @@ public sealed partial class BillingToggle : Component
                 if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
                 {
                     thumbEl.SetStyleOverrides([
-                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px) translateY(0px)")),
                         new("width", FormattableString.Invariant($"{width:0.##}px")),
                     ]);
                     return;

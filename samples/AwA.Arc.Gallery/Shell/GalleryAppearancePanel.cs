@@ -253,7 +253,7 @@ public sealed partial class GalleryAppearancePanel : Component
 
         return new Div
         {
-            Class = "flex w-[300px] flex-col gap-3.5 rounded-[26px] border border-border bg-surface p-4 shadow-floating",
+            Class = "flex w-[300px] flex-col gap-3.5 rounded-panel border border-border bg-surface p-4 shadow-floating",
             Children =
             [
                 Section("Mode", new SegmentedControl

@@ -25,7 +25,7 @@ public sealed partial class SegmentedControl : Component
     // Always reserve a 1px border so removing SegmentFallbackActiveClass when the sliding thumb
     // mounts on frame 1 does not shift active segment geometry and trigger a spurious mount transition.
     private const string SegmentBaseClass =
-        "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[14px] border border-transparent font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
+        "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[calc(var(--arc-radius-control)-3px)] border border-transparent font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
         "focus-visible:ring-2 focus-visible:ring-focus-ring " +
         "disabled:pointer-events-none disabled:opacity-45 " +
         "data-[state=active]:text-foreground " +
@@ -175,7 +175,7 @@ public sealed partial class SegmentedControl : Component
             {
                 Key = "__arc-segmented-thumb",
                 Ref = _thumbRef,
-                Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
+                Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[calc(var(--arc-radius-control)-3px)] border border-border bg-surface shadow-resting",
                 Style = string.Concat(
                     "transform: ",
                     FormatThumbTransform(left),

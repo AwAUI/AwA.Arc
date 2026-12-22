@@ -71,7 +71,7 @@ public sealed partial class Pagination : Component
                 Style = string.Concat(
                     "transform: translateX(",
                     _pillLeft.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "px) translateY(0px); width: ",
                     _pillWidth.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -203,7 +203,7 @@ public sealed partial class Pagination : Component
                 _pillWidth = pageRect.Width;
                 if (wasReady && _indicatorRef.Current is { IsAttached: true } indicatorEl)
                 {
-                    string transformVal = FormattableString.Invariant($"translateX({relLeft:0.##}px)");
+                    string transformVal = FormattableString.Invariant($"translateX({relLeft:0.##}px) translateY(0px)");
                     string widthVal = FormattableString.Invariant($"{pageRect.Width:0.##}px");
                     indicatorEl.SetStyleOverrides(
                     [

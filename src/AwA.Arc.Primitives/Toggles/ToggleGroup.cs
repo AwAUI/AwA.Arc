@@ -164,14 +164,14 @@ public sealed partial class ToggleGroup : Component
                 radiusClass = (prevPressed, nextPressed) switch
                 {
                     (true, true) => "rounded-none",
-                    (true, false) => "rounded-l-none rounded-r-[10px]",
-                    (false, true) => "rounded-l-[10px] rounded-r-none",
-                    _ => "rounded-[10px]",
+                    (true, false) => "rounded-l-none rounded-r-[calc(var(--arc-radius-control)-2px)]",
+                    (false, true) => "rounded-l-[calc(var(--arc-radius-control)-2px)] rounded-r-none",
+                    _ => "rounded-[calc(var(--arc-radius-control)-2px)]",
                 };
             }
             else
             {
-                radiusClass = "rounded-[10px]";
+                radiusClass = "rounded-[calc(var(--arc-radius-control)-2px)]";
             }
 
             bool disabled = Disabled || !opt.IsEnabled;
@@ -224,11 +224,11 @@ public sealed partial class ToggleGroup : Component
             {
                 Key = "__arc-toggle-group-fill",
                 Ref = _thumbRef,
-                Class = "pointer-events-none absolute top-0 bottom-0 left-0 z-0 rounded-[10px] bg-accent-subtle transition-[transform,width] duration-[220ms] ease-arc-morph",
+                Class = "pointer-events-none absolute top-0 bottom-0 left-0 z-0 rounded-[calc(var(--arc-radius-control)-2px)] bg-accent-subtle transition-[transform,width] duration-[220ms] ease-arc-morph",
                 Style = string.Concat(
                     "transform: translateX(",
                     left.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "px) translateY(0px); width: ",
                     width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -286,7 +286,7 @@ public sealed partial class ToggleGroup : Component
                 if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
                 {
                     thumbEl.SetStyleOverrides([
-                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px) translateY(0px)")),
                         new("width", FormattableString.Invariant($"{width:0.##}px")),
                     ]);
                     return;
@@ -314,7 +314,7 @@ public sealed partial class ToggleGroup : Component
             new Div { Ref = _trackRef, Children = items },
             "arc-toggle-group",
             ArcParts.Cn(
-                "relative isolate inline-flex w-fit items-center rounded-[12px] border border-border bg-surface p-0.5 shadow-resting",
+                "relative isolate inline-flex w-fit items-center rounded-control border border-border bg-surface p-0.5 shadow-resting",
                 isMultiple ? "gap-0" : "gap-0.5"),
             Class,
             Rest);
