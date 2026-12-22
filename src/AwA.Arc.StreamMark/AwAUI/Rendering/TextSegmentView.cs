@@ -29,6 +29,9 @@ public sealed class TextSegmentView : ISelectableSegment
     private Color? _foreground;
     private global::AwAUI.Text.TextAlign _alignment = global::AwAUI.Text.TextAlign.Left;
     private bool _wrap = true;
+    internal double TextIndent => _textIndent;
+
+    private double _textIndent;
 
     private DrawingSurfaceElement? _surface;
     private UIRoot? _root;
@@ -132,7 +135,8 @@ public sealed class TextSegmentView : ISelectableSegment
         FontWeight weight = default,
         Color? foreground = null,
         global::AwAUI.Text.TextAlign alignment = global::AwAUI.Text.TextAlign.Left,
-        bool wrap = true)
+        bool wrap = true,
+        double textIndent = 0)
     {
         if (weight == default) weight = FontWeight.Normal;
         if (context.Inherited is { } inherited)
@@ -158,7 +162,8 @@ public sealed class TextSegmentView : ISelectableSegment
         var changed = !ReferenceEquals(_context, context)
             || (!ReferenceEquals(_content, content) && _content != content)
             || _fontSize != fontSize || _fontWeight != weight || _foreground != foreground
-            || _alignment != alignment || _wrap != wrap;
+            || _alignment != alignment || _wrap != wrap
+            || _textIndent != textIndent;
         if (!changed)
         {
             if (keyChanged) InvalidateVisual();
@@ -180,6 +185,7 @@ public sealed class TextSegmentView : ISelectableSegment
         _foreground = foreground;
         _alignment = alignment;
         _wrap = wrap;
+        _textIndent = textIndent;
         _layoutDirty = true;
         RecordRevealDelta(context.Streaming, content.Text.Length);
         SyncStreamingSubscription();
@@ -572,6 +578,7 @@ public sealed class TextSegmentView : ISelectableSegment
             TextStyle = baseTextStyle,
             TextAlign = _alignment,
             LineHeight = baseLineHeight,
+            TextIndent = (float)TextIndent,
             WhiteSpace = _wrap ? WhiteSpace.PreWrap : WhiteSpace.Pre,
             OverflowWrap = _wrap ? OverflowWrap.BreakWord : OverflowWrap.Normal,
         };

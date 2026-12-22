@@ -62,6 +62,32 @@ public sealed class MarkdownStyle
         _ => FontSize,
     };
 
+    /// <summary>单级标题的排版规则；未指定的属性回落到内建默认。</summary>
+    public sealed record HeadingRule
+    {
+        public double? FontSizeScale { get; init; }
+        public int? FontWeight { get; init; }
+        public global::AwAUI.Text.TextAlign? Alignment { get; init; }
+        public Color? Foreground { get; init; }
+        public Color? BorderColor { get; init; }
+        public double? BorderThickness { get; init; }
+        public double? BorderBottomPadding { get; init; }
+        public double? TopMargin { get; init; }
+        public Color? BackgroundColor { get; init; }
+        public double? BackgroundPaddingX { get; init; }
+        public double? BackgroundPaddingY { get; init; }
+        public float? BackgroundCornerRadius { get; init; }
+    }
+
+    public IReadOnlyDictionary<int, HeadingRule>? HeadingRules { get; init; }
+
+    public HeadingRule? HeadingRuleFor(int level) =>
+        HeadingRules is { } rules && rules.TryGetValue(level, out var rule) ? rule : null;
+
+    public Color? QuoteBackgroundColor { get; init; }
+    public float? QuoteCornerRadius { get; init; }
+    public double? ParagraphTextIndent { get; init; }
+
     public Color AlertColor(string kind) => kind switch
     {
         "TIP" => IsDark ? Color.FromRgb(0x3F, 0xB9, 0x50) : Color.FromRgb(0x1A, 0x7F, 0x37),
