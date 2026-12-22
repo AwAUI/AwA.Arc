@@ -4,6 +4,7 @@ using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Localization;
 using AwAUI.Text;
 
 namespace AwA.Arc;
@@ -40,6 +41,48 @@ public sealed record DataFlowCore(
 /// <summary>Every visible word of a <see cref="DataFlow"/> (override for another language or domain).</summary>
 public sealed class DataFlowLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static DataFlowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static DataFlowLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DataFlowLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new DataFlowLabels();
+        return new DataFlowLabels
+        {
+            Stream = ArcLocalization.Text(localization, "arc.DataFlow.Stream", d.Stream),
+            StreamDetail = ArcLocalization.Text(localization, "arc.DataFlow.StreamDetail", d.StreamDetail),
+            Transform = ArcLocalization.Text(localization, "arc.DataFlow.Transform", d.Transform),
+            TransformDetail = ArcLocalization.Text(localization, "arc.DataFlow.TransformDetail", d.TransformDetail),
+            Warehouse = ArcLocalization.Text(localization, "arc.DataFlow.Warehouse", d.Warehouse),
+            WarehouseDetail = ArcLocalization.Text(localization, "arc.DataFlow.WarehouseDetail", d.WarehouseDetail),
+            Realtime = ArcLocalization.Text(localization, "arc.DataFlow.Realtime", d.Realtime),
+            RealtimeDetail = ArcLocalization.Text(localization, "arc.DataFlow.RealtimeDetail", d.RealtimeDetail),
+            ProcessedWord = ArcLocalization.Text(localization, "arc.DataFlow.ProcessedWord", d.ProcessedWord),
+            EventsPerSecond = n => ArcLocalization.Text(localization, "arc.DataFlow.EventsPerSecond", "{0} events/s", n),
+            Rows = n => ArcLocalization.Text(localization, "arc.DataFlow.Rows", "{0:N0} processed", n),
+            Updates = n => ArcLocalization.Text(localization, "arc.DataFlow.Updates", "{0:N0} updates", n),
+            Ingest = sources => ArcLocalization.Text(
+                localization, "arc.DataFlow.Ingest",
+                "Raw records leave {0} sources as hollow dots along curved paths", sources),
+            TransformStep = ArcLocalization.Text(localization, "arc.DataFlow.TransformStep", d.TransformStep),
+            StoreStep = ArcLocalization.Text(localization, "arc.DataFlow.StoreStep", d.StoreStep),
+            Summary = ArcLocalization.Text(localization, "arc.DataFlow.Summary", d.Summary),
+        };
+    }
+
     public string Stream { get; init; } = "Event stream";
     public string StreamDetail { get; init; } = "buffered";
     public string Transform { get; init; } = "Transform";
@@ -94,7 +137,7 @@ public sealed partial class DataFlow : Illustration
 
     private double _eventsPerSecond = 18.0;
     private double _filterRatio = 0.14;
-    private DataFlowLabels _labels = new();
+    private DataFlowLabels? _labels;
     private DataFlowCore _core = new();
 
     // Cached layout geometry
@@ -151,11 +194,14 @@ public sealed partial class DataFlow : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public DataFlowLabels Labels
     {
-        get => _labels;
-        set => _labels = value ?? new DataFlowLabels();
+        get => _labels ?? DataFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set => _labels = value;
     }
+
+    private DataFlowLabels EffectiveLabels => _labels ?? DataFlowLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Live processed record count shown underneath the core.</summary>
     public long ProcessedCount => _core.CountStart + _processedDelta;
@@ -285,6 +331,7 @@ public sealed partial class DataFlow : Illustration
 
     protected override void SyncSubclassProps()
     {
+        _ = _labels is null ? DataFlowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         if (!ReferenceEquals(EffectiveSources, _activeSources) || !ReferenceEquals(EffectiveDestinations, _activeDestinations))
         {
             _layoutReady = false;
@@ -304,13 +351,14 @@ public sealed partial class DataFlow : Illustration
         _filteredDelta = 0;
         _updatesDelta = 0;
         _lastProcessedSlot = -1;
+        var labels = EffectiveLabels;
         if (IsPoster)
         {
-            SetOfficialStep(0, _labels.Summary);
+            SetOfficialStep(0, labels.Summary);
         }
         else
         {
-            SetOfficialStep(0, _labels.Ingest(_sourceRects.Length));
+            SetOfficialStep(0, labels.Ingest(_sourceRects.Length));
         }
         SetOfficialPhase(0f);
     }
@@ -359,11 +407,12 @@ public sealed partial class DataFlow : Illustration
         double cycleT = _flowTime % CycleDuration;
         SetOfficialPhase((float)(cycleT / CycleDuration));
         int step = cycleT < 2.2 ? 0 : cycleT < 4.4 ? 1 : 2;
+        var labels = EffectiveLabels;
         string caption = step switch
         {
-            0 => _labels.Ingest(_sourceRects.Length),
-            1 => _labels.TransformStep,
-            _ => _labels.StoreStep,
+            0 => labels.Ingest(_sourceRects.Length),
+            1 => labels.TransformStep,
+            _ => labels.StoreStep,
         };
         SetOfficialStep(step, caption);
     }
@@ -658,7 +707,7 @@ public sealed partial class DataFlow : Illustration
         }
         else if (_hoverKind == 2)
         {
-            string? tag = _core.HoverDetail ?? _labels.TransformDetail;
+            string? tag = _core.HoverDetail ?? EffectiveLabels.TransformDetail;
             if (!string.IsNullOrEmpty(tag))
             {
                 IllustrationArcDrawing.DrawHoverTag(
@@ -822,7 +871,8 @@ public sealed partial class DataFlow : Illustration
         }
 
         // Labels below core: "Transform" + live "12,483 processed"
-        string coreTitle = !string.IsNullOrEmpty(_core.Label) ? _core.Label : _labels.Transform;
+        var labels = EffectiveLabels;
+        string coreTitle = !string.IsNullOrEmpty(_core.Label) ? _core.Label : labels.Transform;
         var titleLayout = pal.GetTextSized(textEngine, coreTitle, 14f, FontWeight.SemiBold);
         if (titleLayout is not null)
         {
@@ -833,7 +883,7 @@ public sealed partial class DataFlow : Illustration
                 fg);
         }
 
-        string countWord = !string.IsNullOrEmpty(_core.CountLabel) ? _core.CountLabel : _labels.ProcessedWord;
+        string countWord = !string.IsNullOrEmpty(_core.CountLabel) ? _core.CountLabel : labels.ProcessedWord;
         string countText = string.Create(CultureInfo.InvariantCulture, $"{ProcessedCount:N0} {countWord}");
         var countLayout = pal.GetTextSized(textEngine, countText, 12.5f, FontWeight.Normal, tabular: true);
         if (countLayout is not null)

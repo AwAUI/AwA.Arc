@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AwAUI.Localization;
 
 namespace AwA.Arc;
 
@@ -236,6 +237,74 @@ public sealed record CommentThreadLabels
 {
     /// <summary>The English defaults.</summary>
     public static CommentThreadLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static CommentThreadLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static CommentThreadLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static CommentThreadLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new CommentThreadLabels
+        {
+            Thread = ArcLocalization.Text(localization, "arc.CommentThread.Thread", d.Thread),
+            CommentCount = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.CommentThread.CommentCountOne", "1 comment")
+                : ArcLocalization.Text(localization, "arc.CommentThread.CommentCount", "{0} comments", count),
+            PeopleCount = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.CommentThread.PeopleCountOne", "1 person")
+                : ArcLocalization.Text(localization, "arc.CommentThread.PeopleCount", "{0} people", count),
+            Resolve = ArcLocalization.Text(localization, "arc.CommentThread.Resolve", d.Resolve),
+            Resolved = ArcLocalization.Text(localization, "arc.CommentThread.Resolved", d.Resolved),
+            Reopen = ArcLocalization.Text(localization, "arc.CommentThread.Reopen", d.Reopen),
+            Empty = ArcLocalization.Text(localization, "arc.CommentThread.Empty", d.Empty),
+            Reply = ArcLocalization.Text(localization, "arc.CommentThread.Reply", d.Reply),
+            Edit = ArcLocalization.Text(localization, "arc.CommentThread.Edit", d.Edit),
+            Delete = ArcLocalization.Text(localization, "arc.CommentThread.Delete", d.Delete),
+            Cancel = ArcLocalization.Text(localization, "arc.CommentThread.Cancel", d.Cancel),
+            Send = ArcLocalization.Text(localization, "arc.CommentThread.Send", d.Send),
+            Save = ArcLocalization.Text(localization, "arc.CommentThread.Save", d.Save),
+            EditComment = ArcLocalization.Text(localization, "arc.CommentThread.EditComment", d.EditComment),
+            Edited = ArcLocalization.Text(localization, "arc.CommentThread.Edited", d.Edited),
+            DeleteConfirm = ArcLocalization.Text(localization, "arc.CommentThread.DeleteConfirm", d.DeleteConfirm),
+            DeletedText = ArcLocalization.Text(localization, "arc.CommentThread.DeletedText", d.DeletedText),
+            DeletedComment = ArcLocalization.Text(localization, "arc.CommentThread.DeletedComment", d.DeletedComment),
+            Undo = ArcLocalization.Text(localization, "arc.CommentThread.Undo", d.Undo),
+            DeletedBanner = ArcLocalization.Text(localization, "arc.CommentThread.DeletedBanner", d.DeletedBanner),
+            ReplyingTo = name => ArcLocalization.Text(localization, "arc.CommentThread.ReplyingTo", "Replying to {0}", name),
+            CancelReply = ArcLocalization.Text(localization, "arc.CommentThread.CancelReply", d.CancelReply),
+            ShowReplies = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.CommentThread.ShowRepliesOne", "Show 1 reply")
+                : ArcLocalization.Text(localization, "arc.CommentThread.ShowReplies", "Show {0} replies", count),
+            HideReplies = ArcLocalization.Text(localization, "arc.CommentThread.HideReplies", d.HideReplies),
+            CollapseThread = ArcLocalization.Text(localization, "arc.CommentThread.CollapseThread", d.CollapseThread),
+            ExpandThread = ArcLocalization.Text(localization, "arc.CommentThread.ExpandThread", d.ExpandThread),
+            AddReaction = ArcLocalization.Text(localization, "arc.CommentThread.AddReaction", d.AddReaction),
+            CloseReactions = ArcLocalization.Text(localization, "arc.CommentThread.CloseReactions", d.CloseReactions),
+            Reactions = ArcLocalization.Text(localization, "arc.CommentThread.Reactions", d.Reactions),
+            ReactWith = emoji => ArcLocalization.Text(localization, "arc.CommentThread.ReactWith", "React with {0}", emoji),
+            ReactionCount = (emoji, count, includesYou) => includesYou
+                ? ArcLocalization.Text(localization, "arc.CommentThread.ReactionCountIncludingYou", "{0} {1}, including you", emoji, count)
+                : ArcLocalization.Text(localization, "arc.CommentThread.ReactionCount", "{0} {1}", emoji, count),
+            Mentions = ArcLocalization.Text(localization, "arc.CommentThread.Mentions", d.Mentions),
+            SortOldest = ArcLocalization.Text(localization, "arc.CommentThread.SortOldest", d.SortOldest),
+            SortNewest = ArcLocalization.Text(localization, "arc.CommentThread.SortNewest", d.SortNewest),
+            SortTop = ArcLocalization.Text(localization, "arc.CommentThread.SortTop", d.SortTop),
+            ShowResolvedLabel = ArcLocalization.Text(localization, "arc.CommentThread.ShowResolvedLabel", d.ShowResolvedLabel),
+        };
+    }
 
     public string Thread { get; init; } = "Comment thread";
     public Func<int, string> CommentCount { get; init; } = static count => $"{count} {(count == 1 ? "comment" : "comments")}";
