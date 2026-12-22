@@ -2,6 +2,34 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.3] - 2026-12-22
+
+**AwA.Arc 0.3.3 补丁版**，将 `AwAUI` 依赖升级至 **`0.3.5`**，完成 **12 个扩展与 AI 包的本地化目录与标签迁移**（新增 2,609 条中英对称 key），为 `AwA.Arc.StreamMark` 新增分级标题排版规则、引用块背景与段落首行缩进，并修复 `NotificationPreferences` 样式层叠、导航/切换控件与 Gallery Shell 圆角设计令牌以及 Gallery 非 `Blocks` Bundle 裁剪问题；同步更新 `agentdocs/` 至 `0.3.3`（546 个文件、9,777 条 API）。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.3` 升级至 **`0.3.5`**。
+
+### 新特性
+
+- **12 个包本地化目录与组件标签迁移（[#31](https://github.com/AwAUI/AwA.Arc/pull/31)、[#32](https://github.com/AwAUI/AwA.Arc/pull/32)、[#33](https://github.com/AwAUI/AwA.Arc/pull/33)）**：
+  - 覆盖 `AwA.Arc.Chat`、`AwA.Arc.Extras`、`AwA.Arc.Pro`、`AwA.Arc.Special.Growth`、`AwA.Arc.Special.Motion`、`AwA.Arc.Special.Surfaces`、`AwA.Arc.Special.Visuals` 及 `AwA.Arc.Special.Ai.{Agents,Mascots,Multimodal,Ops,Writing}`，新增 **2,609 条** `en` / `zh-Hans` 对称本地化资源。
+  - 各组件 `Labels` 属性接入 `ArcLocalization` 响应式解析与缓存，同时保留可空覆写契约与 NativeAOT 兼容；并修复 `SheetStack`、`VoiceControls`、`AgentLoop`、`DnsResolution`、`PromptCache`、`ReasoningTree`、`ResponseFeedback` 7 处 `ResolveCached` 缓存分支判断后备字段。
+- **`AwA.Arc.StreamMark` 分级标题排版、引用背景与段落首行缩进（[#30](https://github.com/AwAUI/AwA.Arc/pull/30)）**：
+  - `MarkdownStyle` 新增不可变 `HeadingRule` 记录（按标题级别控制 `FontSizeScale`、`FontWeight`、`Alignment`、`Foreground`、`BorderColor`、`BorderThickness`、`BorderBottomPadding`、`TopMargin`、`BackgroundColor`、`BackgroundPaddingX/Y`、`BackgroundCornerRadius`），以及 `QuoteBackgroundColor`、`QuoteCornerRadius` 与 `ParagraphTextIndent`。
+  - `StreamMarkTheme.ToMarkdownStyle(...)` 支持可选排版覆写并保持无参共享缓存隔离；`TextSegmentView.SetTracked` 将 `textIndent` 纳入脏检查并在复用切换为标题/HTML 块时清零；`BlockView` 与 `QuoteBlockView` 统一使用 `FormattableString.Invariant` 格式化并保留无边框背景芯片底边距。
+
+### 修复与改进
+
+- **修复 `NotificationPreferences` 布局受样式注册顺序影响（[#29](https://github.com/AwAUI/AwA.Arc/pull/29)）**：为 4 个容器查询变体补充 Tailwind v4 `!` 修饰符（`@max-[560px]:p-3!`、`@[880px]:flex-row!`、`@max-[560px]:gap-y-0!`、`@[880px]:w-[320px]!`），确保在 `Reporting` / `Spreadsheet` 等包晚于 `Blocks.App` 注册时 560px / 880px 布局与预览区宽度保持稳定。
+- **统一导航/切换控件与 Gallery Shell 圆角设计令牌**：`FluidTabControl`、`Pagination`、`Tabs`、`BillingToggle`、`SegmentedControl`、`ToggleGroup` 及 Gallery Shell（8 个视图）全面改用圆角设计令牌（`rounded-panel`、`rounded-control`、`calc(var(--arc-radius-control)-2px)`），随 `ArcCorners`（`Default` / `Half` / `Square`）一致缩放，并补充 `SegmentedControlReopenTests` 回归测试。
+- **修复 Gallery 非 `Blocks` Bundle 编译**：`GalleryBundles.props` 在 `Core` / `Ai` / `Studio` bundle 中排除 `Demos/DemosHeadersFooters.cs`。
+
+### 测试与验证
+
+- 全解决方案 `AwA.Arc.slnx`（`net10.0;net11.0`）Release 构建：**0 警告、0 错误**；`AwA.Arc.AgentDocs` 生成与校验 0 错误（546 个文件、9,777 条 API）。
+- 本地化迁移测试（26/26）、`StreamMark` 测试（28/28）、`NotificationPreferencesLayoutTests`（5/5）与 `SegmentedControlReopenTests` 均全部通过。
+
 ## [0.3.2] - 2026-12-22
 
 **AwA.Arc 0.3.2 补丁版**，1:1 补齐上游 Arc UI（`uiarc.dev`，2026-12-15 至 2026-12-21）全部 **7 个最新组件、Block 与整页 Screen**，并对渲染热路径、离屏图层与检索分配进行深度性能优化；同步更新 `BlockCatalog` / `BlockRegistry`（159 项）、`AwA.Arc.Gallery` 示例与 `agentdocs/`（546 个文件、9,777 条 API）。

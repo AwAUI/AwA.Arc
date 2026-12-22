@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-21T16:40:18.6684840Z",
-  "version": "0.3.2",
+  "generatedAt": "2026-12-22T09:33:58.1190110Z",
+  "version": "0.3.3",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -68007,7 +68007,7 @@
           "defaultValue": "DataFlowLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All visible strings (override for localization)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -68848,7 +68848,7 @@
           "defaultValue": "MultiRegionFailoverLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All visible strings (override for localization)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LatencyMs",
@@ -69587,7 +69587,7 @@
           "defaultValue": "PaymentFlowLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All visible strings (override for localization)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MerchantName",
@@ -70280,7 +70280,7 @@
           "defaultValue": "VectorSearchLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All visible strings (override for localization)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -121537,7 +121537,7 @@
           "defaultValue": "ShareSheetLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Customizable labels and screen-reader announcements."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Link",
@@ -124497,7 +124497,7 @@
           "defaultValue": "CardToArticleLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Customizable English/localized labels and accessible names."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevel",
@@ -124928,11 +124928,11 @@
         },
         {
           "name": "Labels",
-          "type": "ControlCenterLabels?",
-          "defaultValue": "null",
+          "type": "ControlCenterLabels",
+          "defaultValue": "ControlCenterLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All strings, formats, and accessible names."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevel",
@@ -125560,11 +125560,11 @@
         },
         {
           "name": "Labels",
-          "type": "LinkUnfurlLabels?",
-          "defaultValue": "null",
+          "type": "LinkUnfurlLabels",
+          "defaultValue": "LinkUnfurlLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized labels and announcements (defaults to English)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LinkAccent",
@@ -126107,11 +126107,11 @@
         },
         {
           "name": "Labels",
-          "type": "SheetStackLabels?",
-          "defaultValue": "null",
+          "type": "SheetStackLabels",
+          "defaultValue": "SheetStackLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Customizable labels for the close button and back button accessible name."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MinHeight",
@@ -129061,11 +129061,11 @@
         },
         {
           "name": "Labels",
-          "type": "NowPlayingLabels?",
-          "defaultValue": "null",
+          "type": "NowPlayingLabels",
+          "defaultValue": "NowPlayingLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional localized labels override; defaults to English NowPlayingLabels."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -129642,11 +129642,11 @@
         },
         {
           "name": "Labels",
-          "type": "VoiceOrbLabels?",
-          "defaultValue": "null",
+          "type": "VoiceOrbLabels",
+          "defaultValue": "VoiceOrbLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional per-state accessible labels (English defaults when null)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LevelSource",
@@ -129957,11 +129957,11 @@
         },
         {
           "name": "Labels",
-          "type": "VoiceRecorderLabels?",
-          "defaultValue": "null",
+          "type": "VoiceRecorderLabels",
+          "defaultValue": "VoiceRecorderLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Every visible and accessible word; null uses Default."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MaxDuration",
@@ -135628,11 +135628,11 @@
         },
         {
           "name": "Labels",
-          "type": "ChargeSessionLabels?",
-          "defaultValue": "null",
+          "type": "ChargeSessionLabels",
+          "defaultValue": "ChargeSessionLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized labels and formatters; null uses English defaults."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Limit",
@@ -138462,7 +138462,7 @@
           "defaultValue": "StretchRefreshLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Every word the control shows or announces (English by default)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MaxWidth",
@@ -143503,7 +143503,7 @@
         },
         {
           "name": "Labels",
-          "type": "AgentStatusLabels?",
+          "type": "AgentStatusLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -144738,7 +144738,7 @@
               "defaultValue": "ToolCallLabels",
               "access": "set",
               "kind": "configuration",
-              "description": "Localizable labels shared with all child rows."
+              "description": "Label and localization strings consumed by the component."
             },
             {
               "name": "MotionLevelOverride",
@@ -147905,7 +147905,7 @@
         },
         {
           "name": "Labels",
-          "type": "ContextWindowLabels?",
+          "type": "ContextWindowLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -151790,7 +151790,7 @@
           "defaultValue": "CodeSuggestionLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localizable UI strings and screen-reader announcements."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MaxCodeHeight",
@@ -153222,7 +153222,7 @@
         },
         {
           "name": "Labels",
-          "type": "ImageGenerationLabels?",
+          "type": "ImageGenerationLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -154124,7 +154124,7 @@
         },
         {
           "name": "Labels",
-          "type": "DictationButtonLabels?",
+          "type": "DictationButtonLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -154467,11 +154467,11 @@
             },
             {
               "name": "Labels",
-              "type": "DictationButtonLabels?",
-              "defaultValue": "null",
+              "type": "DictationButtonLabels",
+              "defaultValue": "DictationButtonLabels",
               "access": "set",
               "kind": "configuration",
-              "description": "Customizable labels, error copy, time formatter, and screen-reader announcements."
+              "description": "Label and localization strings consumed by the component."
             },
             {
               "name": "MaxDuration",
@@ -156461,7 +156461,7 @@
           "defaultValue": "MeetingSummaryLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localizable labels and announcement formatters."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Meeting",
@@ -160370,7 +160370,7 @@
               "defaultValue": "ResponseFeedbackLabels",
               "access": "set",
               "kind": "configuration",
-              "description": "Localized labels and screen-reader announcements."
+              "description": "Label and localization strings consumed by the component."
             },
             {
               "name": "MessageId",
@@ -160939,7 +160939,7 @@
             {
               "name": "Labels",
               "type": "ResponseFeedbackLabels",
-              "description": "Localized labels and screen-reader announcements."
+              "description": "Structured data supplied by the consuming application."
             },
             {
               "name": "MotionLevelOverride",
@@ -167478,7 +167478,7 @@
           "defaultValue": "TicketRouterLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localizable labels and accessibility announcements."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LayoutModeOverride",
@@ -169259,7 +169259,7 @@
           "defaultValue": "AgentCursorLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized labels and format functions for every visible string and announcement."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Loop",
@@ -172910,11 +172910,11 @@
         },
         {
           "name": "Labels",
-          "type": "AiCommandPaletteLabels?",
-          "defaultValue": "null",
+          "type": "AiCommandPaletteLabels",
+          "defaultValue": "AiCommandPaletteLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localizable strings and formatters."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Mode",
@@ -173654,7 +173654,7 @@
         },
         {
           "name": "Labels",
-          "type": "StarterPromptsLabels?",
+          "type": "StarterPromptsLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -174290,7 +174290,7 @@
         },
         {
           "name": "Labels",
-          "type": "AiMascotLabels?",
+          "type": "AiMascotLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -175318,11 +175318,11 @@
         },
         {
           "name": "Labels",
-          "type": "AiSparkLabels?",
-          "defaultValue": "null",
+          "type": "AiSparkLabels",
+          "defaultValue": "AiSparkLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Customizable status labels and spoken accessible phrases."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Luminescence",
@@ -175990,7 +175990,7 @@
         },
         {
           "name": "Labels",
-          "type": "SketchToImageLabels?",
+          "type": "SketchToImageLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -176622,7 +176622,7 @@
         },
         {
           "name": "Labels",
-          "type": "BuildingBlocksLabels?",
+          "type": "BuildingBlocksLabels",
           "defaultValue": "Default",
           "access": "set",
           "kind": "configuration",
@@ -178399,7 +178399,7 @@
         },
         {
           "name": "Labels",
-          "type": "CubeMascotLabels?",
+          "type": "CubeMascotLabels",
           "defaultValue": "English defaults",
           "access": "set",
           "kind": "configuration",
@@ -178760,7 +178760,7 @@
           "defaultValue": "ToneTunerLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "All localized labels and formatters."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Model",
@@ -181020,7 +181020,7 @@
           "defaultValue": "TrialBannerLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Every word the banner shows or announces."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LossSummary",
@@ -183322,7 +183322,7 @@
           "defaultValue": "SocialProofToastLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Every word the stack shows or announces."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Limit",
@@ -184555,11 +184555,11 @@
         },
         {
           "name": "Labels",
-          "type": "AgentLoopLabels?",
-          "defaultValue": "null",
+          "type": "AgentLoopLabels",
+          "defaultValue": "AgentLoopLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional localized or customized copy."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Model",
@@ -184587,11 +184587,11 @@
         },
         {
           "name": "PlaybackLabels",
-          "type": "AgentLoopPlaybackLabels?",
-          "defaultValue": "null",
+          "type": "AgentLoopPlaybackLabels",
+          "defaultValue": "AgentLoopPlaybackLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional localized or customized playback button labels."
+          "description": "Controls the playback labels setting."
         },
         {
           "name": "Speed",
@@ -185331,8 +185331,8 @@
         },
         {
           "name": "Labels",
-          "type": "BranchGraphLabels?",
-          "defaultValue": "null",
+          "type": "BranchGraphLabels",
+          "defaultValue": "BranchGraphLabels",
           "access": "set",
           "kind": "configuration",
           "description": "Label and localization strings consumed by the component."
@@ -185936,7 +185936,7 @@
           "defaultValue": "DnsResolutionLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Every word the card shows or announces."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -185952,7 +185952,7 @@
           "defaultValue": "DnsResolutionPlaybackLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "The names of the playback buttons."
+          "description": "Controls the playback labels setting."
         },
         {
           "name": "Speed",
@@ -186509,11 +186509,11 @@
         },
         {
           "name": "Labels",
-          "type": "ObservabilityTraceLabels?",
-          "defaultValue": "null",
+          "type": "ObservabilityTraceLabels",
+          "defaultValue": "ObservabilityTraceLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Word before the slow duration, badge text for a failed span without text, and the counts in the header."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -186870,11 +186870,11 @@
         },
         {
           "name": "Labels",
-          "type": "MixtureOfExpertsLabels?",
-          "defaultValue": "null",
+          "type": "MixtureOfExpertsLabels",
+          "defaultValue": "MixtureOfExpertsLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional localized or customized labels."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -187626,11 +187626,11 @@
         },
         {
           "name": "Labels",
-          "type": "ModelTrainingLabels?",
-          "defaultValue": "null",
+          "type": "ModelTrainingLabels",
+          "defaultValue": "ModelTrainingLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Custom or localized labels; null uses English defaults."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "LearningRate",
@@ -188392,11 +188392,11 @@
         },
         {
           "name": "Labels",
-          "type": "PromptCacheLabels?",
-          "defaultValue": "null",
+          "type": "PromptCacheLabels",
+          "defaultValue": "PromptCacheLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized or customized copy."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Model",
@@ -188424,11 +188424,11 @@
         },
         {
           "name": "PlaybackLabels",
-          "type": "PromptCachePlaybackLabels?",
-          "defaultValue": "null",
+          "type": "PromptCachePlaybackLabels",
+          "defaultValue": "PromptCachePlaybackLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized or customized playback button labels."
+          "description": "Controls the playback labels setting."
         },
         {
           "name": "Pricing",
@@ -189464,11 +189464,11 @@
         },
         {
           "name": "Labels",
-          "type": "ReasoningTreeLabels?",
-          "defaultValue": "null",
+          "type": "ReasoningTreeLabels",
+          "defaultValue": "ReasoningTreeLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional customized or localized copy."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "ModelName",
@@ -189488,11 +189488,11 @@
         },
         {
           "name": "PlaybackLabels",
-          "type": "ReasoningTreePlaybackLabels?",
-          "defaultValue": "null",
+          "type": "ReasoningTreePlaybackLabels",
+          "defaultValue": "ReasoningTreePlaybackLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional customized or localized playback button labels."
+          "description": "Controls the playback labels setting."
         },
         {
           "name": "Question",
@@ -190143,11 +190143,11 @@
         },
         {
           "name": "Labels",
-          "type": "SpeculativeDecodingLabels?",
-          "defaultValue": "null",
+          "type": "SpeculativeDecodingLabels",
+          "defaultValue": "SpeculativeDecodingLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized/custom labels (defaults to Default)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MotionLevelOverride",
@@ -190890,7 +190890,7 @@
           "defaultValue": "UndoToastLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Accessible labels and confirmation copy (English defaults)."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "MaxToastWidth",
@@ -191282,11 +191282,11 @@
         },
         {
           "name": "Labels",
-          "type": "TocProgressLabels?",
-          "defaultValue": "null",
+          "type": "TocProgressLabels",
+          "defaultValue": "TocProgressLabels",
           "access": "set",
           "kind": "configuration",
-          "description": "Localized labels and accessible names."
+          "description": "Label and localization strings consumed by the component."
         },
         {
           "name": "Progress",
