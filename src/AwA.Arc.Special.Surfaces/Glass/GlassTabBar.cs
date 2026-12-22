@@ -58,6 +58,7 @@ public sealed partial class GlassTabBar : Component
     private Rect _lastPaintedBarRect;
     private int _lastPaintedTabCount;
     private IDisposable? _animTimer;
+    private TimeSpan _lastTick;
 
     /// <summary>Tabs rendered inside the floating bar. Defaults to 4 canonical navigation destinations.</summary>
     public IReadOnlyList<GlassTab>? Tabs { get; set; }
@@ -694,20 +695,26 @@ public sealed partial class GlassTabBar : Component
             return;
         }
 
+        _lastTick = Root.Clock.Now;
         ScheduleTick();
     }
 
     private void ScheduleTick()
     {
-        _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
+        // Advance once per display frame by the time that really passed. A free-running 16 ms timer drifts against vsync
+        // (some frames step twice, others not at all), caps the motion at ~60 updates per second on 90/120 Hz screens,
+        // and with a fixed step plays in slow motion whenever a frame runs long.
+        _animTimer = Root?.Clock?.ScheduleFrame(() =>
         {
             _animTimer = null;
-            if (!IsMounted)
+            if (!IsMounted || Root?.Clock is not { } clock)
             {
                 return;
             }
 
-            bool more = _track.StepFrame(1.0 / 60.0);
+            var now = clock.Now;
+            bool more = _track.StepFrame((now - _lastTick).TotalSeconds);
+            _lastTick = now;
             (_lensRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             if (more)
             {
