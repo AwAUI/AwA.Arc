@@ -6,6 +6,7 @@ using AwAUI.UI;
 
 namespace AwA.Arc.Tests.Issue24FormulaEditor;
 
+[Xunit.Collection("ArcTheme")]
 public sealed class Issue24FormulaEditorTests
 {
     private sealed class EditorTestHost : IDisposable

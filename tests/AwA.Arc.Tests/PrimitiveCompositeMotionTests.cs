@@ -6,6 +6,7 @@ using Xunit;
 namespace AwA.Arc.Tests;
 
 /// <summary>Continuous transform, opacity and clip motion must run as composite-only frames: no build, style, layout or repaint.</summary>
+[Collection("ArcTheme")]
 public sealed class PrimitiveCompositeMotionTests
 {
     private static void AssertCompositeFrames(ArcTestHost host, int frames)

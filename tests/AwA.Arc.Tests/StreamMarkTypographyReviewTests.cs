@@ -9,7 +9,7 @@ using Xunit;
 
 namespace AwA.Arc.Tests;
 
-[Collection("StreamMarkSequential")]
+[Collection("ArcTheme")]
 public sealed class StreamMarkTypographyReviewTests : IDisposable
 {
     private const string Document = "## ForegroundHeading\n\n### FullRuleHeading\n\n#### ChipHeading\n\nBody paragraph.\n\n> Quoted text\n";

@@ -528,7 +528,19 @@ public sealed class ArcMotionFidelityTests
         Assert.NotNull(pending);
 
         // Complete async with failure before 450ms min spinner floor
-        if (failAsync) pending!.SetException(new InvalidOperationException("Simulated deploy failure"));
+        // ActionSwap awaits with ConfigureAwait(false). Without a SynchronizationContext the continuation runs inline
+        // here, on the test thread, instead of racing the clock from the thread pool.
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            if (failAsync) pending!.SetException(new InvalidOperationException("Simulated deploy failure"));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+
         host.AdvanceClock(100);
         Assert.Equal("working", asyncBtn.GetAttribute("data-phase"));
 
