@@ -59,6 +59,47 @@ public sealed class DataGridTests
         return new DataGridStore(cols, rows);
     }
 
+    [Theory]
+    [InlineData("double-click", "Escape", "Approved")]
+    [InlineData("double-click", "Enter", "zx")]
+    [InlineData("F2", "Enter", "zx")]
+    [InlineData("Enter", "Enter", "zx")]
+    [InlineData("a", "Enter", "azx")]
+    public void TextEditor_ReceivesTypingWithoutExtraClick(string start, string key, string expected)
+    {
+        using var host = new ProductivityHost();
+        var store = new DataGridStore(
+            [new DataGridColumn("status", "Status", DataGridColumnType.Text) { Width = 180 }],
+            [new DataGridRow("order", new Dictionary<string, object?> { ["status"] = "Approved" })]);
+        host.Mount(new AwA.Arc.DataGrid.DataGrid { Store = store });
+        var cell = Assert.Single(host.FindAll(e => e.GetAttribute("role") == "gridcell" &&
+            e.GetAttribute("data-col-key") == "status"));
+        void Press(PhysicalKey physical, string logical)
+        {
+            foreach (var type in new[] { RawKeyEventType.Down, RawKeyEventType.Up })
+                host.Root.Input.DispatchKey(new RawKeyEvent(type, physical, KeyModifiers.None, false, 0, host.Clock.Now, logical));
+            host.Frame();
+        }
+
+        host.Click(cell);
+        if (start == "double-click") host.Click(cell);
+        else Press(start switch { "F2" => PhysicalKey.F2, "Enter" => PhysicalKey.Enter, _ => PhysicalKey.KeyA }, start);
+        host.Frame();
+        var editor = Assert.Single(host.FindAll(e => e.GetAttribute("aria-label") == "Edit Status"));
+        Assert.Same(editor, host.Root.FocusManager.FocusedElement);
+        host.Root.Input.DispatchTextInput("z");
+        host.Frame();
+        host.Root.Input.DispatchTextInput("x");
+        host.Frame();
+        var input = Assert.IsType<InputElement>(editor);
+        Assert.Equal(start == "a" ? "azx" : "zx", input.Value);
+        Assert.Equal("Approved", store.GetValue("order", "status"));
+        Press(key == "Enter" ? PhysicalKey.Enter : PhysicalKey.Escape, key);
+        Assert.Equal("grid", host.Root.FocusManager.FocusedElement?.GetAttribute("role"));
+        Assert.Equal(expected, store.GetValue("order", "status"));
+        Assert.Empty(host.FindAll(e => e.GetAttribute("aria-label") == "Edit Status"));
+    }
+
     [Fact]
     public void DataGrid_InitialDensityAndHiddenColumns_AreAppliedWithoutBuildWrites()
     {

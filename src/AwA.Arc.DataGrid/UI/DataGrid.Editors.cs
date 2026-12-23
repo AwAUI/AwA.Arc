@@ -263,6 +263,7 @@ public sealed partial class DataGrid
 
         var standardInput = new UIInput
         {
+            Ref = _inlineInput,
             Value = _editSession.DraftText,
             InputType = inputType,
             Placeholder = placeholder,
@@ -291,6 +292,7 @@ public sealed partial class DataGrid
         {
             e.PreventDefault();
             _editSession.Cancel();
+            _viewportRef.Current?.Focus();
             BumpRevision();
         }
         else if (e.Key == "Tab")
