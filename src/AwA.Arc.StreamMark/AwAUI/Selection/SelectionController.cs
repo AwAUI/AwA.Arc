@@ -32,6 +32,7 @@ public interface ISelectionHost
 public sealed class SelectionController
 {
     private const float DragThreshold = 3f;
+    private static readonly FocusOptions PressFocus = new() { Origin = FocusOrigin.Pointer, PreventScroll = true };
     private static readonly TimeSpan MultiClickInterval = TimeSpan.FromMilliseconds(450);
 
     private readonly ISelectionHost _host;
@@ -58,7 +59,8 @@ public sealed class SelectionController
         if (e.Button != PointerButtons.Left) return;
         if (_host.IsHostContent(e.Target)) return;
 
-        _host.HostElement?.Focus();
+        // 不带 PreventScroll 时框架会把刚获得焦点的整个视图滚动到可见；内容比视口高时会跳回开头
+        _host.HostElement?.Focus(PressFocus);
         var now = StreamClock.Now;
         if (now - _lastClickTime <= MultiClickInterval
             && Math.Abs(e.Position.X - _lastClickPoint.X) <= 6

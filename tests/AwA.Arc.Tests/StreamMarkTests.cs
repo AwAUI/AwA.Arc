@@ -74,6 +74,43 @@ public sealed class StreamMarkTests
     }
 
     [Fact]
+    public void MarkdownView_PressInsideTallContent_FocusesWithoutScrollingToItsStart()
+    {
+        MarkdownView? live = null;
+        using var host = new ArcTestHost(width: 800f, height: 600f);
+        host.Mount(new Div
+        {
+            Id = "scroller",
+            Style = "width:760px;height:400px;overflow-y:auto;",
+            Children =
+            [
+                new MarkdownView
+                {
+                    Markdown = string.Join("\n\n", Enumerable.Range(1, 80).Select(i => $"Paragraph {i} with enough words to select.")),
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        var scroller = host.FindById("scroller")!;
+        scroller.ScrollController.JumpTo(0, 700);
+        host.Frame();
+        Assert.Equal(700, scroller.ScrollController.OffsetY, 1);
+
+        var rect = scroller.BoundingRect;
+        host.PointerDown(new Point(rect.Left + 30, rect.Top + 100));
+        host.Frame();
+        Assert.True(live!.GetRootElements()[0].IsFocused);
+        Assert.Equal(700, scroller.ScrollController.OffsetY, 1);
+
+        host.PointerMove(new Point(rect.Left + 160, rect.Top + 180));
+        host.PointerUp(new Point(rect.Left + 160, rect.Top + 180));
+        host.Frame();
+        Assert.False(live.Selection.IsEmpty);
+        Assert.Equal(700, scroller.ScrollController.OffsetY, 1);
+    }
+
+    [Fact]
     public void MarkdownView_RendersHeadless_SupportsSearchSelectionOutlineRefreshAndTaskToggle()
     {
         const string markdown = """
