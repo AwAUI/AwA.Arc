@@ -26,7 +26,7 @@ public sealed partial class ActionButton : Component
 {
     private const string CheckPathData = "M4 12l5 5L20 6";
 
-    private readonly ControllableState<ActionButtonState> _state = new();
+    private ControllableState<ActionButtonState> _state => field ??= new();
     private ActionButtonState _previousState = ActionButtonState.Idle;
     private IDisposable? _resetTimer;
     private int _generation;

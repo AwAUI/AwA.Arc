@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using AwAUI;
 using AwAUI.UI;
 
@@ -12,14 +11,13 @@ namespace AwA.Arc.Motion;
 /// <para>
 /// Captures each keyed item's visual (X, Y) position and in-flight spring velocity before a layout
 /// change commits, measures its post-layout position in <see cref="UIRoot.RequestAfterLayout"/>,
-/// synchronously inverts via imperative <see cref="Element.SetStyleOverride"/> (<c>translate3d</c>)
+/// synchronously inverts via imperative <see cref="Element.SetVisualOverride"/> (composite-only)
 /// before paint (zero-frame flash), and springs smoothly to rest on <see cref="ArcMotionPresets.Smooth"/>
 /// with velocity-preserving interruption, zero per-frame VDOM rebuilds, and zero idle timers.
 /// </para>
 /// </summary>
 public sealed class LayoutFlipAnimator : IDisposable
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private sealed class ItemMotionState
     {
@@ -357,7 +355,7 @@ public sealed class LayoutFlipAnimator : IDisposable
             return;
         }
         _tickAction ??= OnTick;
-        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+        _frameSchedule = clock.ScheduleFrame(_tickAction);
     }
 
     private void StopLoop()
@@ -478,30 +476,26 @@ public sealed class LayoutFlipAnimator : IDisposable
                 continue;
             }
 
+            // Composite-only: layered on top of the item's own CSS transform and opacity.
+            var props = VisualProps.Identity;
             if (state.HasEnter)
             {
                 double t = Math.Clamp(state.EnterElapsed / Math.Max(0.01, state.EnterDuration), 0.0, 1.0);
                 double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
-                double scale = 0.96 + 0.04 * eased;
-                el.SetStyleOverride("opacity", eased.ToString("0.###", CultureInfo.InvariantCulture));
-                el.SetStyleOverride(
-                    "transform",
-                    FormattableString.Invariant($"translate3d({state.OffsetX:0.##}px, {state.OffsetY:0.##}px, 0) scale({scale:0.####})"));
+                float scale = (float)(0.96 + 0.04 * eased);
+                props.TranslateX = (float)state.OffsetX;
+                props.TranslateY = (float)state.OffsetY;
+                props.ScaleX = scale;
+                props.ScaleY = scale;
+                props.Opacity = (float)eased;
             }
-            else
+            else if (Math.Abs(state.OffsetX) > 0.05 || Math.Abs(state.OffsetY) > 0.05)
             {
-                el.SetStyleOverride("opacity", null);
-                if (Math.Abs(state.OffsetX) > 0.05 || Math.Abs(state.OffsetY) > 0.05)
-                {
-                    el.SetStyleOverride(
-                        "transform",
-                        FormattableString.Invariant($"translate3d({state.OffsetX:0.##}px, {state.OffsetY:0.##}px, 0)"));
-                }
-                else
-                {
-                    el.SetStyleOverride("transform", null);
-                }
+                props.TranslateX = (float)state.OffsetX;
+                props.TranslateY = (float)state.OffsetY;
             }
+
+            el.SetVisualOverride(in props);
         }
     }
 
@@ -509,8 +503,7 @@ public sealed class LayoutFlipAnimator : IDisposable
     {
         if (_itemRefs.TryGetValue(id, out var itemRef) && itemRef.Current is { } el)
         {
-            el.SetStyleOverride("transform", null);
-            el.SetStyleOverride("opacity", null);
+            el.ClearVisualOverride();
         }
     }
 

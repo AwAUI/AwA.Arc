@@ -22,9 +22,9 @@ public enum TabsVariant
 /// <summary>Tab container coordinating active selection across <see cref="TabsTrigger"/> and <see cref="TabsContent"/>.</summary>
 public sealed partial class Tabs : Component
 {
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly string _id = ArcParts.NextId("arc-tabs");
-    private readonly List<string> _triggerOrder = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private string _id => field ??= ArcParts.NextId("arc-tabs");
+    private List<string> _triggerOrder => field ??= new();
     private string? _previousValue;
     private int _direction = 1;
 
@@ -89,10 +89,10 @@ public sealed partial class Tabs : Component
 /// <summary>Horizontal strip containing <see cref="TabsTrigger"/> buttons.</summary>
 public sealed partial class TabsList : Component
 {
-    private readonly Ref<Element> _listRef = new();
-    private readonly Ref<Element> _indicatorRef = new();
+    private Ref<Element> _listRef => field ??= new();
+    private Ref<Element> _indicatorRef => field ??= new();
     private Dictionary<string, Ref<Element>>? _triggerRefs;
-    private readonly State<(float Left, float Width, bool Ready)> _indicator = new((0f, 0f, false));
+    private State<(float Left, float Width, bool Ready)> _indicator => field ??= new((0f, 0f, false));
     private float _lastListWidth = float.NaN;
     private float _lastTriggerRelLeft = float.NaN;
     private float _lastTriggerWidth = float.NaN;

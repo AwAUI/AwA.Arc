@@ -5,6 +5,7 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI.Svg;
 using AwAUI.Tailwind;
+using AwAUI;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -19,7 +20,6 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class HoldToConfirm : Component
 {
-    private const int StepIntervalMs = 16;
     private const int ConfirmedResetMs = 1400;
     private const string CheckPathData = "M20 6 9 17l-5-5";
 
@@ -42,10 +42,12 @@ public sealed partial class HoldToConfirm : Component
             [ControlSize.Large] = "min-h-[var(--arc-control-lg)] px-5 text-[15px] gap-2.5",
         });
 
-    private readonly MotionValue _progress = new(0d);
-    private readonly State<bool> _holding = new(false);
-    private readonly State<bool> _confirmed = new(false);
-    private readonly Ref<Element> _fillRef = new();
+    private MotionValue _progress => field ??= new(0d);
+    private State<bool> _holding => field ??= new(false);
+    private State<bool> _confirmed => field ??= new(false);
+    private Ref<Element> _fillRef => field ??= new();
+    private VisualBindCallback? _fillVisual;
+    private Action? _holdTick;
 
     private IDisposable? _tickTimer;
     private IDisposable? _resetTimer;
@@ -148,7 +150,6 @@ public sealed partial class HoldToConfirm : Component
                 _ => "bg-accent text-accent-foreground",
             };
 
-            double rightInset = Math.Clamp((1d - progress) * 100d, 0d, 100d);
             var invertedOverlay = new Div
             {
                 Ref = _fillRef,
@@ -156,7 +157,7 @@ public sealed partial class HoldToConfirm : Component
                     "pointer-events-none absolute inset-0 z-20 flex items-center justify-center overflow-hidden whitespace-nowrap",
                     gapClass,
                     invertedSurfaceClass),
-                Style = FormattableString.Invariant($"clip-path: inset(0 {rightInset:0.##}% 0 0);"),
+                BindVisual = _fillVisual ??= ApplyFillVisual,
                 Children = BuildFaceChildren(activeLabel, iconSizeClass),
             };
             invertedOverlay.Attributes["data-slot"] = "arc-hold-fill";
@@ -202,12 +203,22 @@ public sealed partial class HoldToConfirm : Component
         _progress.Dispose();
     }
 
-    private void ApplyProgressOverride(double value)
+    private void ApplyProgressOverride(double _)
     {
         if (_fillRef.Current is not { IsAttached: true } fill) return;
-        double p = Math.Clamp(value, 0d, 1d);
-        double rightInset = Math.Clamp((1d - p) * 100d, 0d, 100d);
-        fill.SetStyleOverride("clip-path", FormattableString.Invariant($"inset(0 {rightInset:0.##}% 0 0)"));
+        var props = VisualProps.Identity;
+        ApplyFillVisual(ref props);
+        fill.SetVisualOverride(in props);
+    }
+
+    /// <summary>Reveals the inverted face from the left. Composite-only, so a hold never restyles or repaints.</summary>
+    private void ApplyFillVisual(ref VisualProps props)
+    {
+        double p = Math.Clamp(_progress.Peek(), 0d, 1d);
+        if (p >= 1d) return;
+        var box = _fillRef.Current?.BoundingRect ?? default;
+        props.Opacity = p > 0d ? 1f : 0f;
+        props.ClipRect = new Rect(0f, 0f, (float)(box.Width * p), box.Height);
     }
 
     private NodeList BuildFaceChildren(string text, string iconSizeClass)
@@ -248,7 +259,7 @@ public sealed partial class HoldToConfirm : Component
         _holding.Value = true;
         _progress.Jump(existingProgress);
 
-        ScheduleStep(clock, durationMs);
+        ScheduleStep(clock);
     }
 
     private void HandleKeyDown(KeyEvent e)
@@ -275,7 +286,7 @@ public sealed partial class HoldToConfirm : Component
         _startedAt = clock.Now - TimeSpan.FromMilliseconds(existingProgress * durationMs);
         _holding.Value = true;
         _progress.Jump(existingProgress);
-        ScheduleStep(clock, durationMs);
+        ScheduleStep(clock);
     }
 
     private void HandleKeyUp(KeyEvent e)
@@ -286,28 +297,26 @@ public sealed partial class HoldToConfirm : Component
         }
     }
 
-    private void ScheduleStep(UIClock clock, int durationMs)
-    {
-        _tickTimer = clock.Schedule(TimeSpan.FromMilliseconds(StepIntervalMs), () =>
-        {
-            _tickTimer = null;
-            if (!IsMounted || !_isHolding || Disabled)
-            {
-                return;
-            }
+    private void ScheduleStep(UIClock clock) => _tickTimer = clock.ScheduleFrame(_holdTick ??= StepHold);
 
-            double elapsed = (clock.Now - _startedAt).TotalMilliseconds;
-            double ratio = Math.Clamp(elapsed / durationMs, 0d, 1d);
-            if (ratio >= 1d)
-            {
-                CompleteHold();
-            }
-            else
-            {
-                _progress.Jump(ratio);
-                ScheduleStep(clock, durationMs);
-            }
-        });
+    private void StepHold()
+    {
+        _tickTimer = null;
+        if (!IsMounted || !_isHolding || Disabled || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+
+        double ratio = Math.Clamp((clock.Now - _startedAt).TotalMilliseconds / Math.Max(100, HoldDurationMs), 0d, 1d);
+        if (ratio >= 1d)
+        {
+            CompleteHold();
+        }
+        else
+        {
+            _progress.Jump(ratio);
+            ScheduleStep(clock);
+        }
     }
 
     private void CompleteHold()

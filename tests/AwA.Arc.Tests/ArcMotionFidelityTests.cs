@@ -438,7 +438,7 @@ public sealed class ArcMotionFidelityTests
     }
 
     [Fact]
-    public void TextShimmer_SweepsPerCharacterColors_And_HoldToConfirm_AppliesClipPathReveal()
+    public void TextShimmer_SweepsPerCharacterColors_And_HoldToConfirm_AppliesClipReveal()
     {
         using var host = new ArcTestHost(width: 600f, height: 300f);
         host.Mount(new Div
@@ -463,7 +463,8 @@ public sealed class ArcMotionFidelityTests
         host.PointerDown(pt);
         host.AdvanceClock(200);
         var fill = host.FindBySlot("arc-hold-fill")!;
-        Assert.Contains("clip-path: inset(", fill.GetAttribute("style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(1f, fill.VisualOverride.Opacity);
+        Assert.InRange(fill.VisualOverride.ClipRect!.Value.Width / fill.BoundingRect.Width, 0.4f, 0.55f);
         host.PointerUp(pt);
     }
 

@@ -30,7 +30,7 @@ public sealed partial class RadioCards : Component
         "disabled:cursor-not-allowed disabled:opacity-50 " +
         "data-[state=checked]:border-control-on data-[state=checked]:bg-control-on-subtle data-[state=checked]:ring-1 data-[state=checked]:ring-control-on";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
 
     public IReadOnlyList<RadioCardOption>? Options { get; set; }
     public string? Value { get; set; }

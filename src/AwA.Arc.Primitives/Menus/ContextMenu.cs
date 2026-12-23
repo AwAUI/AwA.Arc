@@ -11,7 +11,7 @@ namespace AwA.Arc;
 /// <summary>Right-click (secondary pointer button) context menu anchored at the pointer position.</summary>
 public sealed partial class ContextMenu : Component
 {
-    private readonly ArcContextAnchorState _anchorState = new();
+    private ArcContextAnchorState _anchorState => field ??= new();
 
     public IReadOnlyList<ArcMenuItem>? Items { get; set; }
     public NodeList? Children { get; set; }

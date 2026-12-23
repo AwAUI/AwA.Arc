@@ -24,11 +24,10 @@ public enum ThemeSwitcherVariant
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Snapshot bitmap and frame timer are disposed in Component.OnUnmount.")]
 public sealed partial class ThemeSwitcher : Component
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _btnRef = new();
-    private readonly Ref<Element> _overlaySurfaceRef = new();
-    private readonly State<bool> _overlayActive = new(false);
+    private Ref<Element> _btnRef => field ??= new();
+    private Ref<Element> _overlaySurfaceRef => field ??= new();
+    private State<bool> _overlayActive => field ??= new(false);
     private Action<DrawingSurfacePaintContext>? _overlayDrawDelegate;
     private Action? _frameTickAction;
     private Bitmap? _snapshot;
@@ -250,7 +249,7 @@ public sealed partial class ThemeSwitcher : Component
             return;
         }
         _frameTickAction ??= StepTransitionFrame;
-        _frameTimer = _animClock.Schedule(FrameStep, _frameTickAction);
+        _frameTimer = _animClock.ScheduleFrame(_frameTickAction);
     }
 
     private void StepTransitionFrame()

@@ -35,18 +35,18 @@ public sealed partial class ShortcutRecorder : Component
     private const string ClearedAnnouncement = "Shortcut cleared";
     private const string KeptAnnouncement = "Kept the previous shortcut";
 
-    private readonly State<KeyGesture?> _uncontrolled = new((KeyGesture?)null);
-    private readonly State<bool> _recording = new(false);
-    private readonly State<KeyModifiers> _liveModifiers = new(KeyModifiers.None);
-    private readonly State<PendingConflict?> _pending = new((PendingConflict?)null);
-    private readonly State<string?> _nudge = new((string?)null);
-    private readonly State<bool> _settled = new(false);
-    private readonly State<string> _announcement = new("");
+    private State<KeyGesture?> _uncontrolled => field ??= new((KeyGesture?)null);
+    private State<bool> _recording => field ??= new(false);
+    private State<KeyModifiers> _liveModifiers => field ??= new(KeyModifiers.None);
+    private State<PendingConflict?> _pending => field ??= new((PendingConflict?)null);
+    private State<string?> _nudge => field ??= new((string?)null);
+    private State<bool> _settled => field ??= new(false);
+    private State<string> _announcement => field ??= new("");
 
-    private readonly Ref<Element> _frameRef = new();
-    private readonly Ref<Element> _recorderRef = new();
-    private readonly Ref<Element> _dotRef = new();
-    private readonly ShortcutRecorderAnimator _animator;
+    private Ref<Element> _frameRef => field ??= new();
+    private Ref<Element> _recorderRef => field ??= new();
+    private Ref<Element> _dotRef => field ??= new();
+    private ShortcutRecorderAnimator _animator => field ??= new(_frameRef, _dotRef);
 
     private IDisposable? _settleTimer;
     private bool _uncontrolledInitialized;
@@ -59,16 +59,12 @@ public sealed partial class ShortcutRecorder : Component
     // Plain snapshot fields updated in Build (read by event handlers & inspection APIs without State writes)
     private KeyGesture? _lastGesture;
     private ShortcutPlatform _lastPlatform = ShortcutFormatter.CurrentPlatform;
-    private ShortcutRecorderPalette _lastPalette = ShortcutRecorderTokens.ResolvePalette(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private static readonly ShortcutRecorderPalette s_defaultPalette = ShortcutRecorderTokens.ResolvePalette(ArcThemeState.Default.ResolveTokens());
+    private ShortcutRecorderPalette _lastPalette = s_defaultPalette;
     private ArcMotionLevel _lastMotion = ArcMotionLevel.Full;
     private IReadOnlyList<ShortcutKeyCap> _lastCaps = Array.Empty<ShortcutKeyCap>();
     private string? _lastMessageText;
     private string _lastAnnouncement = string.Empty;
-
-    public ShortcutRecorder()
-    {
-        _animator = new ShortcutRecorderAnimator(_frameRef, _dotRef);
-    }
 
     // ---- Backward-compatible string API --------------------------------------------------------
 

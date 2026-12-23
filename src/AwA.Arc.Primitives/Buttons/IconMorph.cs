@@ -19,9 +19,8 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class IconMorph : Component
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _surfaceRef = new();
+    private Ref<Element> _surfaceRef => field ??= new();
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
     private Action? _stepAction;
     private UIClock? _clock;
@@ -319,7 +318,7 @@ public sealed partial class IconMorph : Component
             return;
         }
         _stepAction ??= StepSpring;
-        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+        _frameTimer = _clock.ScheduleFrame(_stepAction);
     }
 
     private void StepSpring()

@@ -76,17 +76,17 @@ public sealed partial class LensRange : Component
     private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly Ref<Element> _startThumbRef = new();
-    private readonly Ref<Element> _endThumbRef = new();
-    private readonly List<Ref<Element>> _magneticPresetRefs = new();
-    private readonly LensRangeRenderer _renderer = new();
-    private readonly List<LensRangePreset> _magneticPresets = new();
-    private readonly List<LensRangePreset> _rangePresets = new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
+    private Ref<Element> _startThumbRef => field ??= new();
+    private Ref<Element> _endThumbRef => field ??= new();
+    private List<Ref<Element>> _magneticPresetRefs => field ??= new();
+    private LensRangeRenderer _renderer => field ??= new();
+    private List<LensRangePreset> _magneticPresets => field ??= new();
+    private List<LensRangePreset> _rangePresets => field ??= new();
 
     // Logical state (owned directly by the component so drag/spring frames cause ZERO DOM rebuilds)
-    private readonly double[] _values = [25.0, 75.0];
+    private double[] _values => field ??= [25.0, 75.0];
     private bool _initialized;
     private int _decimals;
     private string _format = "N0";
@@ -96,11 +96,11 @@ public sealed partial class LensRange : Component
     private double _surfaceWidth;
 
     // Coupled 240 Hz spring states (exact TKCode.Arc LensRange.Motion.cs architecture)
-    private readonly LensRangeMath.LensSpring[] _thumbPos = new LensRangeMath.LensSpring[2];
-    private readonly LensRangeMath.LensSpring[] _lensStrength = new LensRangeMath.LensSpring[2];
-    private readonly LensRangeMath.LensSpring[] _bubblePos = new LensRangeMath.LensSpring[2];
-    private readonly LensRangeMath.LensSpring[] _bubbleWidth = new LensRangeMath.LensSpring[2];
-    private readonly bool[] _thumbGliding = new bool[2];
+    private LensRangeMath.LensSpring[] _thumbPos => field ??= new LensRangeMath.LensSpring[2];
+    private LensRangeMath.LensSpring[] _lensStrength => field ??= new LensRangeMath.LensSpring[2];
+    private LensRangeMath.LensSpring[] _bubblePos => field ??= new LensRangeMath.LensSpring[2];
+    private LensRangeMath.LensSpring[] _bubbleWidth => field ??= new LensRangeMath.LensSpring[2];
+    private bool[] _thumbGliding => field ??= new bool[2];
     private LensRangeMath.LensSpring _fusedBubbleWidth;
     private LensRangeMath.LensSpring _fusion;
     private double[] _presetPulseProgress = [];
@@ -115,12 +115,13 @@ public sealed partial class LensRange : Component
     private double _dragGrab;
     private double _dragStartX;
     private int _hoveredThumb = -1;
-    private readonly bool[] _thumbFocused = new bool[2];
-    private readonly bool[] _thumbShowRing = new bool[2];
-    private readonly int[] _heldPreset = [-1, -1];
+    private bool[] _thumbFocused => field ??= new bool[2];
+    private bool[] _thumbShowRing => field ??= new bool[2];
+    private int[] _heldPreset => field ??= [-1, -1];
 
     // Animation loop state (UIClock-driven, zero State<T> mutations per frame)
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
@@ -1073,7 +1074,7 @@ public sealed partial class LensRange : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(s_frameInterval, OnMotionTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
     }
 
     private void StopLoop()
@@ -1128,7 +1129,7 @@ public sealed partial class LensRange : Component
 
         if (stillMoving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
         else
         {

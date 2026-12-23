@@ -31,12 +31,12 @@ public sealed partial class Combobox : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-4 text-[15px]",
         });
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<bool> _open = new(false);
-    private readonly State<string> _query = new("");
-    private readonly Ref<Element> _searchRef = new();
-    private readonly ArcListHighlight _highlight = new();
-    private readonly List<Ref<Element>> _itemRefs = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<bool> _open => field ??= new(false);
+    private State<string> _query => field ??= new("");
+    private Ref<Element> _searchRef => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
+    private List<Ref<Element>> _itemRefs => field ??= new();
     private int _activeIndex;
     private int _renderedItemCount;
     private int _buildCount;

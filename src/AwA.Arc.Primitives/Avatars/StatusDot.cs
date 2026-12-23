@@ -62,9 +62,8 @@ public sealed partial class StatusDot : Component
     private const double ReducedTransitionSeconds = 0.12;
     private const double MaxFrameDt = 0.05;
 
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _surfaceRef = new();
+    private Ref<Element> _surfaceRef => field ??= new();
 
     private bool _initialized;
     private int _paintVersion;
@@ -238,19 +237,12 @@ public sealed partial class StatusDot : Component
             }
             else
             {
-                var swap = new ArcBlurSwap
-                {
-                    ContentKey = resolved.Label,
-                    Mode = ArcSwapMode.BlurSwap,
-                    Class = "inline-flex items-center",
-                    Content = labelText,
-                };
                 labelNode = new ArcSpringWidth
                 {
                     ContentKey = resolved.Label,
                     Spring = ArcSpring.Morph,
                     Class = "inline-flex items-center",
-                    Children = [swap],
+                    SwapContent = labelText,
                 };
             }
 
@@ -499,7 +491,7 @@ public sealed partial class StatusDot : Component
                 _lastTickTime = clock.Now;
                 _hasLastTickTime = true;
                 _tickDelegate ??= OnAnimationTick;
-                _morphTimer = clock.Schedule(s_frameInterval, _tickDelegate);
+                _morphTimer = clock.ScheduleFrame(_tickDelegate);
             }
             return;
         }
@@ -584,7 +576,7 @@ public sealed partial class StatusDot : Component
         {
             _morphTimer?.Dispose();
             _tickDelegate ??= OnAnimationTick;
-            _morphTimer = clock.Schedule(s_frameInterval, _tickDelegate);
+            _morphTimer = clock.ScheduleFrame(_tickDelegate);
         }
         else if (wasMorphing)
         {

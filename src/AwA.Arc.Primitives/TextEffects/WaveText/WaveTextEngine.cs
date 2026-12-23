@@ -71,7 +71,6 @@ public struct WaveLetterBody
 /// </summary>
 internal sealed class WaveTextEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
 
     internal const double WaveStiffness = 230.0;
     internal const double WaveDamping = 13.0;

@@ -50,22 +50,22 @@ public sealed partial class ColorPicker : Component
     private static readonly UiColor s_darkContrastSurface = new(0.094f, 0.094f, 0.106f, 1f); // #18181B
     private static readonly string[] s_formatLabels = ["HEX", "RGB", "HSL", "OKLCH"];
 
-    private readonly ControllableState<UiColor> _color = new();
-    private readonly ControllableState<ColorPickerFormat> _format = new();
-    private readonly ControllableState<IReadOnlyList<ColorSwatch>> _savedSwatches = new();
-    private readonly State<string?> _draft = new((string?)null);
-    private readonly State<bool> _invalid = new(false);
-    private readonly State<bool> _copied = new(false);
-    private readonly State<bool> _contrastDarkToggle = new(false);
+    private ControllableState<UiColor> _color => field ??= new();
+    private ControllableState<ColorPickerFormat> _format => field ??= new();
+    private ControllableState<IReadOnlyList<ColorSwatch>> _savedSwatches => field ??= new();
+    private State<string?> _draft => field ??= new((string?)null);
+    private State<bool> _invalid => field ??= new(false);
+    private State<bool> _copied => field ??= new(false);
+    private State<bool> _contrastDarkToggle => field ??= new(false);
 
-    private readonly Ref<Element> _headerRef = new();
-    private readonly Ref<Element> _areaRef = new();
-    private readonly Ref<Element> _hueRef = new();
-    private readonly Ref<Element> _alphaRef = new();
-    private readonly Ref<Element> _contrastRef = new();
+    private Ref<Element> _headerRef => field ??= new();
+    private Ref<Element> _areaRef => field ??= new();
+    private Ref<Element> _hueRef => field ??= new();
+    private Ref<Element> _alphaRef => field ??= new();
+    private Ref<Element> _contrastRef => field ??= new();
 
-    private readonly ColorPickerRenderer _renderer = new();
-    private readonly ColorPickerMotionState _motion = new();
+    private ColorPickerRenderer _renderer => field ??= new();
+    private ColorPickerMotionState _motion => field ??= new();
 
     private ColorPickerHsva _hsva;
     private UiColor _lastSyncedColor;
@@ -83,6 +83,7 @@ public sealed partial class ColorPicker : Component
     private bool _alphaFocused;
 
     private IDisposable? _motionTimer;
+    private Action? _frameTick;
     private IDisposable? _copyTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -763,7 +764,7 @@ public sealed partial class ColorPicker : Component
             return;
         }
         _hasLastTickTime = false;
-        _motionTimer = clock.Schedule(TimeSpan.FromMilliseconds(16), OnMotionTick);
+        _motionTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
     }
 
     private void StopMotionLoop()
@@ -809,7 +810,7 @@ public sealed partial class ColorPicker : Component
         InvalidateSurfaces();
         if (stillMoving && Root?.Clock is { } nextClock && IsMounted)
         {
-            _motionTimer = nextClock.Schedule(TimeSpan.FromMilliseconds(16), OnMotionTick);
+            _motionTimer = nextClock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
         else
         {

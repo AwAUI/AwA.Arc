@@ -199,7 +199,6 @@ internal static class TextEffectMotionMath
 /// </summary>
 internal sealed class TextShimmerEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
 
     /// <summary>Default half-width of the highlight band in em (1:1 TKCode.Arc <c>BandEm = 2.2</c>).</summary>

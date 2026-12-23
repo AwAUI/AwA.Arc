@@ -150,12 +150,12 @@ public static partial class ScrubExpression
 /// </summary>
 public sealed partial class ScrubInput : Component
 {
-    private readonly ControllableState<double> _value = new();
-    private readonly ControllableState<string> _unit = new(StringComparer.OrdinalIgnoreCase);
-    private readonly State<string?> _draft = new((string?)null);
-    private readonly State<bool> _scrubbing = new(false);
-    private readonly State<string?> _modifierTag = new((string?)null);
-    private readonly State<bool> _invalidFlash = new(false);
+    private ControllableState<double> _value => field ??= new();
+    private ControllableState<string> _unit => field ??= new(StringComparer.OrdinalIgnoreCase);
+    private State<string?> _draft => field ??= new((string?)null);
+    private State<bool> _scrubbing => field ??= new(false);
+    private State<string?> _modifierTag => field ??= new((string?)null);
+    private State<bool> _invalidFlash => field ??= new(false);
     private DragSession? _drag;
     private IDisposable? _invalidTimer;
     private DateTimeOffset? _lastHandleClick;

@@ -10,10 +10,10 @@ namespace AwA.Arc;
 /// <summary>Inline click-to-edit text field: displays a subtle hover pill, commits on Enter/blur, cancels on Escape.</summary>
 public sealed partial class InlineEdit : Component
 {
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<bool> _editing = new(false);
-    private readonly State<string> _draft = new("");
-    private readonly Ref<Element> _inputRef = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<bool> _editing => field ??= new(false);
+    private State<string> _draft => field ??= new("");
+    private Ref<Element> _inputRef => field ??= new();
     private bool _cancelled;
 
     public string? Value { get; set; }

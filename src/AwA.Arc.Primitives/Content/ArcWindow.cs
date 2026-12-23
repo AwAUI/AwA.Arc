@@ -21,7 +21,7 @@ public enum ArcWindowState
 /// </summary>
 public sealed partial class ArcWindow : Component
 {
-    private readonly ControllableState<ArcWindowState> _windowState = new();
+    private ControllableState<ArcWindowState> _windowState => field ??= new();
 
     /// <summary>Window title displayed in the title bar.</summary>
     public string Title { get; set; } = "Arc Window";

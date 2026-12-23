@@ -63,7 +63,7 @@ internal sealed partial class ArcMenuSurface : Component
         "text-sm text-foreground shadow-floating outline-none origin-(--aw-popper-transform-origin) " +
         "data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out";
 
-    private readonly ArcListHighlight _highlight = new();
+    private ArcListHighlight _highlight => field ??= new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

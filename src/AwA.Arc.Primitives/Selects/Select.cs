@@ -43,10 +43,10 @@ public sealed partial class Select : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-4 text-[15px]",
         });
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<bool> _open = new(false);
-    private readonly ArcListHighlight _highlight = new();
-    private readonly List<Ref<Element>> _itemRefs = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<bool> _open => field ??= new(false);
+    private ArcListHighlight _highlight => field ??= new();
+    private List<Ref<Element>> _itemRefs => field ??= new();
     private int _activeIndex = -1;
     private int _renderedItemCount;
     private int _buildCount;

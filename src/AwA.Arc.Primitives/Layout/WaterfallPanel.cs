@@ -19,9 +19,9 @@ public sealed record WaterfallItem(string Id, Node Content, double EstimatedHeig
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "LayoutFlipAnimator is disposed in Component.OnUnmount.")]
 public sealed partial class WaterfallPanel : Component
 {
-    private readonly LayoutFlipAnimator _flip = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly State<int> _autoColumns = new(0);
+    private LayoutFlipAnimator _flip => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private State<int> _autoColumns => field ??= new(0);
     private int _lastLayoutSig;
     private bool _hasLastLayoutSig;
     private float _lastObservedWidth = float.NaN;

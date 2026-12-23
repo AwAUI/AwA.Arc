@@ -9,7 +9,6 @@ namespace AwA.Arc.Motion;
 /// </summary>
 public sealed class MotionValue : IDisposable
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
     private State<double>? _value;
     private Action? _stepAction;
     private double _current;
@@ -151,7 +150,7 @@ public sealed class MotionValue : IDisposable
     {
         if (!_running || _clock is null) return;
         _stepAction ??= Step;
-        _scheduled = _clock.Schedule(FrameStep, _stepAction);
+        _scheduled = _clock.ScheduleFrame(_stepAction);
     }
 
     private void Step()

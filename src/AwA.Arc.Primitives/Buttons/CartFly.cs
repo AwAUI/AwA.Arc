@@ -24,16 +24,15 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Flight bitmaps and frame timers are disposed in Component.OnUnmount.")]
 public sealed partial class CartFly : Component
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _uncontrolledCount = new(0);
-    private readonly State<int> _inFlightQty = new(0);
-    private readonly State<bool> _hasActiveFlights = new(false);
-    private readonly State<string> _announcement = new("");
-    private readonly Ref<Element> _overlaySurfaceRef = new();
+    private State<int> _uncontrolledCount => field ??= new(0);
+    private State<int> _inFlightQty => field ??= new(0);
+    private State<bool> _hasActiveFlights => field ??= new(false);
+    private State<string> _announcement => field ??= new("");
+    private Ref<Element> _overlaySurfaceRef => field ??= new();
 
-    private readonly List<CartFlyFlight> _flights = new();
-    private readonly List<CartFlySourceRecoil> _recoils = new();
+    private List<CartFlyFlight> _flights => field ??= new();
+    private List<CartFlySourceRecoil> _recoils => field ??= new();
 
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private Action? _tickDelegate;
@@ -334,7 +333,7 @@ public sealed partial class CartFly : Component
         _lastFrameTime = clock.Now;
         _hasLastFrameTime = true;
         _tickDelegate ??= StepFrame;
-        _frameTimer = clock.Schedule(s_frameStep, _tickDelegate);
+        _frameTimer = clock.ScheduleFrame(_tickDelegate);
     }
 
     private void StopLoop()
@@ -418,7 +417,7 @@ public sealed partial class CartFly : Component
         if (_flights.Count > 0 || _recoils.Count > 0)
         {
             _tickDelegate ??= StepFrame;
-            _frameTimer = _clock.Schedule(s_frameStep, _tickDelegate);
+            _frameTimer = _clock.ScheduleFrame(_tickDelegate);
         }
         else
         {
@@ -682,12 +681,13 @@ public sealed partial class CartFly : Component
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Animation timer is disposed in Component.OnUnmount.")]
 public sealed partial class CartFlyCart : Component
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _cartRef = new();
-    private readonly Ref<Element> _bagWrapRef = new();
-    private readonly Ref<Element> _badgeWrapRef = new();
-    private readonly CartFlyBagCatchState _catch = new();
+    private Ref<Element> _cartRef => field ??= new();
+    private Ref<Element> _bagWrapRef => field ??= new();
+    private Ref<Element> _badgeWrapRef => field ??= new();
+    private VisualBindCallback? _bagVisual;
+    private VisualBindCallback? _badgeVisual;
+    private CartFlyBagCatchState _catch => field ??= new();
 
     private Action? _tickDelegate;
     private IDisposable? _animTimer;
@@ -827,7 +827,7 @@ public sealed partial class CartFlyCart : Component
                 Key = "__arc-cart-fly-badge",
                 Ref = _badgeWrapRef,
                 Class = "pointer-events-none absolute -top-1.5 -right-2 inline-flex items-center justify-center",
-                Style = _catch.IsActive ? FormattableString.Invariant($"transform: {_catch.FormatBadgeTransform()};") : null,
+                BindVisual = _catch.IsActive ? _badgeVisual ??= _catch.ApplyBadge : null,
                 Children = [badgePill],
             };
             badgeWrap.Attributes["data-slot"] = "arc-cart-fly-badge";
@@ -835,15 +835,13 @@ public sealed partial class CartFlyCart : Component
             bagChildren.Add(badgeWrap);
         }
 
-        // Base-anchored transform-origin (50% 88%) so the bag squashes cleanly on its base
+        // The binding covers an element mounted mid-catch; the frame loop then writes the same props directly
         var bagWrap = new Span
         {
             Key = "__arc-cart-fly-bag",
             Ref = _bagWrapRef,
             Class = "relative inline-flex size-5 items-center justify-center shrink-0",
-            Style = _catch.IsActive
-                ? FormattableString.Invariant($"transform-origin: 50% 88%; transform: {_catch.FormatBagTransform()};")
-                : "transform-origin: 50% 88%;",
+            BindVisual = _catch.IsActive ? _bagVisual ??= _catch.ApplyBag : null,
             Children = bagChildren,
         };
         bagWrap.Attributes["data-slot"] = "arc-cart-fly-bag";
@@ -910,7 +908,7 @@ public sealed partial class CartFlyCart : Component
         _lastFrameTime = clock.Now;
         _hasLastFrameTime = true;
         _tickDelegate ??= StepCatchPhysics;
-        _animTimer = clock.Schedule(s_frameStep, _tickDelegate);
+        _animTimer = clock.ScheduleFrame(_tickDelegate);
     }
 
     private void StopAnimLoop()
@@ -941,7 +939,7 @@ public sealed partial class CartFlyCart : Component
         {
             ApplyTransforms();
             _tickDelegate ??= StepCatchPhysics;
-            _animTimer = _clock.Schedule(s_frameStep, _tickDelegate);
+            _animTimer = _clock.ScheduleFrame(_tickDelegate);
         }
         else
         {
@@ -952,14 +950,19 @@ public sealed partial class CartFlyCart : Component
 
     private void ApplyTransforms()
     {
-        _bagWrapRef.Current?.SetStyleOverride("transform", _catch.FormatBagTransform());
-        _badgeWrapRef.Current?.SetStyleOverride("transform", _catch.FormatBadgeTransform());
+        var bag = VisualProps.Identity;
+        _catch.ApplyBag(ref bag);
+        _bagWrapRef.Current?.SetVisualOverride(in bag);
+
+        var badge = VisualProps.Identity;
+        _catch.ApplyBadge(ref badge);
+        _badgeWrapRef.Current?.SetVisualOverride(in badge);
     }
 
     private void ClearTransforms()
     {
-        _bagWrapRef.Current?.SetStyleOverride("transform", null);
-        _badgeWrapRef.Current?.SetStyleOverride("transform", null);
+        _bagWrapRef.Current?.ClearVisualOverride();
+        _badgeWrapRef.Current?.ClearVisualOverride();
     }
 }
 
@@ -973,8 +976,8 @@ public sealed partial class CartFlyButton : Component
 {
     private const string CheckPathData = "M4 12l5 5L20 6";
 
-    private readonly State<int> _confirmGen = new(0);
-    private readonly Ref<Element> _btnRef = new();
+    private State<int> _confirmGen => field ??= new(0);
+    private Ref<Element> _btnRef => field ??= new();
     private IDisposable? _confirmTimer;
     private int _activeGen;
 

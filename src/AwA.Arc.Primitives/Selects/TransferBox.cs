@@ -29,11 +29,11 @@ public sealed record TransferBoxItem(
 /// </summary>
 public sealed partial class TransferBox : Component
 {
-    private readonly ControllableState<IReadOnlyList<string>> _targetKeys = new(KeyListComparer.Instance);
-    private readonly State<HashSet<string>> _sourceChecked = new(() => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<HashSet<string>> _targetChecked = new(() => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<string> _sourceQuery = new("");
-    private readonly State<string> _targetQuery = new("");
+    private ControllableState<IReadOnlyList<string>> _targetKeys => field ??= new(KeyListComparer.Instance);
+    private State<HashSet<string>> _sourceChecked => field ??= new(() => new HashSet<string>(StringComparer.Ordinal));
+    private State<HashSet<string>> _targetChecked => field ??= new(() => new HashSet<string>(StringComparer.Ordinal));
+    private State<string> _sourceQuery => field ??= new("");
+    private State<string> _targetQuery => field ??= new("");
 
     /// <summary>Complete universe of items.</summary>
     public IReadOnlyList<TransferBoxItem> Items { get; set; } = Array.Empty<TransferBoxItem>();

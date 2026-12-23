@@ -81,12 +81,12 @@ public sealed class WizardStep
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Active CancellationTokenSource is disposed in OnUnmount.")]
 public sealed partial class Wizard : Component
 {
-    private readonly ControllableState<int> _activeIndex = new();
-    private readonly State<WizardState> _state = new(WizardState.Idle);
-    private readonly State<string?> _errorMessage = new((string?)null);
-    private readonly State<Dictionary<string, StepStatus>> _statuses = new(() => new Dictionary<string, StepStatus>(StringComparer.Ordinal));
-    private readonly State<HashSet<string>> _visited = new(() => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<string> _announcement = new("");
+    private ControllableState<int> _activeIndex => field ??= new();
+    private State<WizardState> _state => field ??= new(WizardState.Idle);
+    private State<string?> _errorMessage => field ??= new((string?)null);
+    private State<Dictionary<string, StepStatus>> _statuses => field ??= new(() => new Dictionary<string, StepStatus>(StringComparer.Ordinal));
+    private State<HashSet<string>> _visited => field ??= new(() => new HashSet<string>(StringComparer.Ordinal));
+    private State<string> _announcement => field ??= new("");
     private CancellationTokenSource? _activeCts;
     private long _opVersion;
     private int _lastActiveIndex;

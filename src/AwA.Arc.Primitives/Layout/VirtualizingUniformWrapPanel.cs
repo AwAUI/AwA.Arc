@@ -69,12 +69,12 @@ public sealed class VirtualizingUniformWrapPanelController
 /// </summary>
 public sealed partial class VirtualizingUniformWrapPanel : Component
 {
-    private readonly Virtualizer _virtualizer = new(0);
-    private readonly VirtualizerRecyclingPool _recyclingPool = new();
-    private readonly ScrollController _ownedScroller = new();
-    private readonly Ref<Element> _scrollRef = new();
+    private Virtualizer _virtualizer => field ??= new(0);
+    private VirtualizerRecyclingPool _recyclingPool => field ??= new();
+    private ScrollController _ownedScroller => field ??= new();
+    private Ref<Element> _scrollRef => field ??= new();
 
-    private readonly State<int> _layoutVersion = new(0);
+    private State<int> _layoutVersion => field ??= new(0);
 
     private double _observedWidth = double.NaN;
     private double _observedHeight = double.NaN;

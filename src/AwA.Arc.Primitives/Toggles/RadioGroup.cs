@@ -11,7 +11,7 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class RadioGroup : Component
 {
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
 
     public string? Value { get; set; }
     public string DefaultValue { get; set; } = "";

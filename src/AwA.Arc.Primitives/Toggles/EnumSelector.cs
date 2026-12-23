@@ -38,7 +38,7 @@ public sealed partial class EnumSelector<TEnum> : Component where TEnum : struct
     private static readonly bool s_isFlags = Attribute.IsDefined(typeof(TEnum), typeof(FlagsAttribute));
     private static readonly TEnum[] s_values = Enum.GetValues<TEnum>();
 
-    private readonly ControllableState<TEnum> _selected = new(EqualityComparer<TEnum>.Default);
+    private ControllableState<TEnum> _selected => field ??= new(EqualityComparer<TEnum>.Default);
 
     /// <summary>Controlled selected enum value.</summary>
     public TEnum? Value { get; set; }
@@ -140,7 +140,7 @@ public sealed partial class EnumSelector<TEnum> : Component where TEnum : struct
 /// </summary>
 public sealed partial class EnumSelector : Component
 {
-    private readonly ControllableState<ulong> _bits = new();
+    private ControllableState<ulong> _bits => field ??= new();
 
     /// <summary>Options representing enum members.</summary>
     public IReadOnlyList<EnumSelectorOption> Options { get; set; } = Array.Empty<EnumSelectorOption>();

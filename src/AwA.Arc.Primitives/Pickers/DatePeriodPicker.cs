@@ -149,11 +149,11 @@ public sealed partial class DatePeriodPicker : Component
     private static readonly DatePeriodGranularity[] s_defaultGranularities =
         [DatePeriodGranularity.Month, DatePeriodGranularity.Quarter, DatePeriodGranularity.FiscalYear];
 
-    private readonly ControllableState<DatePeriod?> _selected = new();
-    private readonly ControllableState<DatePeriodGranularity> _granularity = new();
-    private readonly State<bool> _open = new(false);
+    private ControllableState<DatePeriod?> _selected => field ??= new();
+    private ControllableState<DatePeriodGranularity> _granularity => field ??= new();
+    private State<bool> _open => field ??= new(false);
     private readonly State<int> _viewYear;
-    private readonly State<int> _focusedIndex = new(0);
+    private State<int> _focusedIndex => field ??= new(0);
 
     public DatePeriodPicker()
     {

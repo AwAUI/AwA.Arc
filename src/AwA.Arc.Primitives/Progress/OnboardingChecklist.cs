@@ -41,22 +41,22 @@ public sealed record OnboardingStep(
 /// </summary>
 public sealed partial class OnboardingChecklist : Component
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+    private const double MaxFrameDt = 0.05;
 
     // ---- Model & structural revision ----
-    private readonly OnboardingChecklistModel _model = new();
-    private readonly State<int> _revision = new(0);
-    private readonly State<bool> _collapsed = new(false);
-    private readonly State<bool> _dismissed = new(false);
-    private readonly State<bool> _narrow = new(false);
+    private OnboardingChecklistModel _model => field ??= new();
+    private State<int> _revision => field ??= new(0);
+    private State<bool> _collapsed => field ??= new(false);
+    private State<bool> _dismissed => field ??= new(false);
+    private State<bool> _narrow => field ??= new(false);
 
     // ---- Retained DrawingSurface & imperative animation state (0 per-frame DOM rebuilds!) ----
-    private readonly OnboardingChecklistRingEngine _ringEngine = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _ringSurfaceRef = new();
-    private readonly Ref<Element> _countNumberRef = new();
-    private readonly Dictionary<string, Ref<Element>> _titleBtnRefs = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, float> _settleDeadlines = new(StringComparer.Ordinal);
+    private OnboardingChecklistRingEngine _ringEngine => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _ringSurfaceRef => field ??= new();
+    private Ref<Element> _countNumberRef => field ??= new();
+    private Dictionary<string, Ref<Element>> _titleBtnRefs => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, float> _settleDeadlines => field ??= new(StringComparer.Ordinal);
 
     private Action<DrawingSurfacePaintContext>? _ringPaintDelegate;
     private IDisposable? _frameSchedule;
@@ -67,6 +67,7 @@ public sealed partial class OnboardingChecklist : Component
     private bool _readyFired;
     private int _ringPaintVersion;
     private float _clockSeconds;
+    private TimeSpan _lastFrameTime;
     private int _lastCountShown = -1;
     private float _countRollOffset;
     private float _countRollVel;
@@ -910,7 +911,8 @@ public sealed partial class OnboardingChecklist : Component
         var clock = Root?.Clock;
         if (clock is null) return;
         _tickAction ??= OnFrameTick;
-        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+        _lastFrameTime = clock.Now;
+        _frameSchedule = clock.ScheduleFrame(_tickAction);
     }
 
     private void StopAnimationLoop()
@@ -925,7 +927,10 @@ public sealed partial class OnboardingChecklist : Component
         if (!IsMounted || _dismissed.Peek()) return;
 
         FrameTickCount++;
-        const float dt = 1f / 60f;
+        // 按真实流逝时间推进：ScheduleFrame 跟随屏幕刷新率，固定步长在 120 Hz 上会快一倍
+        var now = Root?.Clock?.Now ?? _lastFrameTime;
+        float dt = (float)Math.Clamp((now - _lastFrameTime).TotalSeconds, 0.0, MaxFrameDt);
+        _lastFrameTime = now;
         _clockSeconds += dt;
 
         bool keepRunning = false;
@@ -958,9 +963,10 @@ public sealed partial class OnboardingChecklist : Component
 
             if (_countNumberRef.Current is { } countEl)
             {
-                countEl.SetStyleOverride("transform", MathF.Abs(_countRollOffset) > 0.05f
-                    ? FormattableString.Invariant($"translateY({_countRollOffset:0.##}px)")
-                    : null);
+                if (MathF.Abs(_countRollOffset) > 0.05f)
+                    countEl.SetVisualOverride(new VisualProps { TranslateY = _countRollOffset });
+                else
+                    countEl.ClearVisualOverride();
             }
         }
 

@@ -39,11 +39,11 @@ public sealed partial class SegmentedControl : Component
     private static string FormatThumbTransform(float left) =>
         string.Concat("translateX(", left.ToString("0.##", CultureInfo.InvariantCulture), "px) translateY(0px)");
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly Ref<Element> _trackRef = new();
-    private readonly Ref<Element> _thumbRef = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private Ref<Element> _trackRef => field ??= new();
+    private Ref<Element> _thumbRef => field ??= new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
-    private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+    private State<(float Left, float Width, bool Ready)> _thumb => field ??= new((0f, 0f, false));
     private float _lastTrackWidth = float.NaN;
     private float _lastItemRelLeft = float.NaN;
     private float _lastItemWidth = float.NaN;

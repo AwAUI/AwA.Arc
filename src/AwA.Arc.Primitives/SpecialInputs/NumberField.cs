@@ -37,10 +37,10 @@ public sealed partial class NumberField : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-2 text-[15px]",
         });
 
-    private readonly ControllableState<double> _value = new();
-    private readonly State<string?> _draft = new((string?)null);
-    private readonly State<int> _shakeCount = new(0);
-    private readonly State<bool> _shaking = new(false);
+    private ControllableState<double> _value => field ??= new();
+    private State<string?> _draft => field ??= new((string?)null);
+    private State<int> _shakeCount => field ??= new(0);
+    private State<bool> _shaking => field ??= new(false);
     private IDisposable? _shakeTimer;
 
     public double? Value { get; set; }

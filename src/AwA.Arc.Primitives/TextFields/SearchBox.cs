@@ -18,10 +18,10 @@ public sealed partial class SearchBox : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly ControllableState<bool> _open = new();
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _frameRef = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private ControllableState<bool> _open => field ??= new();
+    private Ref<Element> _inputRef => field ??= new();
+    private Ref<Element> _frameRef => field ??= new();
 
     /// <summary>Controlled query text. Leave null for uncontrolled mode.</summary>
     public string? Value { get; set; }

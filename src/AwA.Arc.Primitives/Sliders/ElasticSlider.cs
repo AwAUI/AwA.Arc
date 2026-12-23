@@ -25,19 +25,19 @@ public sealed partial class ElasticSlider : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan s_lingerInterval = TimeSpan.FromMilliseconds(ElasticSliderPhysics.LingerMs);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _controlRef = new();
-    private readonly Ref<Element> _railRef = new();
-    private readonly Ref<Element> _readoutRef = new();
-    private readonly Ref<Element> _marksRef = new();
-    private readonly Ref<Element> _leadingRef = new();
-    private readonly Ref<Element> _trailingRef = new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _controlRef => field ??= new();
+    private Ref<Element> _railRef => field ??= new();
+    private Ref<Element> _readoutRef => field ??= new();
+    private Ref<Element> _marksRef => field ??= new();
+    private Ref<Element> _leadingRef => field ??= new();
+    private Ref<Element> _trailingRef => field ??= new();
 
-    private readonly ElasticSliderRailRenderer _railRenderer = new();
-    private readonly ElasticSliderReadoutRenderer _readoutRenderer = new();
-    private readonly ElasticSliderMarksRenderer _marksRenderer = new();
-    private readonly ElasticSliderPhysics.VelocityTracker _tracker = new();
-    private readonly ElasticSliderPhysics.VelocityTracker _overTracker = new();
+    private ElasticSliderRailRenderer _railRenderer => field ??= new();
+    private ElasticSliderReadoutRenderer _readoutRenderer => field ??= new();
+    private ElasticSliderMarksRenderer _marksRenderer => field ??= new();
+    private ElasticSliderPhysics.VelocityTracker _tracker => field ??= new();
+    private ElasticSliderPhysics.VelocityTracker _overTracker => field ??= new();
 
     // Motion channels (all value types -> zero heap allocation per frame)
     private ElasticSliderPhysics.SpringChannel _position = new(0.0, restDelta: 0.05, restSpeed: 0.5);
@@ -96,11 +96,10 @@ public sealed partial class ElasticSlider : Component
     private bool _isCoarsePointer;
     private int _hoverMark = -1;
     private int _pressedMark = -1;
-    private string? _lastLeadingTransform;
-    private string? _lastTrailingTransform;
 
     // Timers on UIClock
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private IDisposable? _lingerTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -638,30 +637,21 @@ public sealed partial class ElasticSlider : Component
     private void SyncIconTransforms()
     {
         double over = _over.Value;
-        string? leadingTf = null;
-        string? trailingTf = null;
+        SyncIconTransform(_leadingRef.Current, over < -0.01 ? over : 0.0);
+        SyncIconTransform(_trailingRef.Current, over > 0.01 ? over : 0.0);
+    }
 
-        if (over < -0.01)
+    private static void SyncIconTransform(Element? icon, double over)
+    {
+        if (icon is null) return;
+        if (over == 0.0)
         {
-            double scale = 1.0 + Math.Abs(over) / 220.0;
-            leadingTf = FormattableString.Invariant($"translateX({over:0.##}px) scale({scale:0.###})");
-        }
-        else if (over > 0.01)
-        {
-            double scale = 1.0 + Math.Abs(over) / 220.0;
-            trailingTf = FormattableString.Invariant($"translateX({over:0.##}px) scale({scale:0.###})");
+            icon.ClearVisualOverride();
+            return;
         }
 
-        if (!string.Equals(_lastLeadingTransform, leadingTf, StringComparison.Ordinal))
-        {
-            _lastLeadingTransform = leadingTf;
-            _leadingRef.Current?.SetStyleOverride("transform", leadingTf);
-        }
-        if (!string.Equals(_lastTrailingTransform, trailingTf, StringComparison.Ordinal))
-        {
-            _lastTrailingTransform = trailingTf;
-            _trailingRef.Current?.SetStyleOverride("transform", trailingTf);
-        }
+        float scale = (float)(1.0 + Math.Abs(over) / 220.0);
+        icon.SetVisualOverride(new VisualProps { TranslateX = (float)over, ScaleX = scale, ScaleY = scale });
     }
 
     private void SyncLiveAttributes()
@@ -880,7 +870,7 @@ public sealed partial class ElasticSlider : Component
         {
             _lastTickTime = clock.Now;
             _hasLastTickTime = true;
-            _loopTimer = clock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
     }
 
@@ -936,7 +926,7 @@ public sealed partial class ElasticSlider : Component
 
         if (AnyChannelRunning() && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
         else
         {

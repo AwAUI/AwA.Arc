@@ -271,7 +271,7 @@ internal sealed class CartFlySourceRecoil
         }
 
         double scale = Math.Clamp(1.0 + x, 0.94, 1.02);
-        Target.SetStyleOverride("transform", FormattableString.Invariant($"scale({scale:0.####})"));
+        Target.SetVisualOverride(new VisualProps { ScaleX = (float)scale, ScaleY = (float)scale });
         return true;
     }
 
@@ -279,7 +279,7 @@ internal sealed class CartFlySourceRecoil
     {
         if (Target.IsAttached)
         {
-            Target.SetStyleOverride("transform", null);
+            Target.ClearVisualOverride();
         }
     }
 }
@@ -358,19 +358,21 @@ internal sealed class CartFlyBagCatchState
         BadgePopVelocity = 0;
     }
 
-    public string FormatBagTransform()
+    /// <summary>Base-anchored (50% 88%) dip, rock and squash of the bag; identity while at rest.</summary>
+    public void ApplyBag(ref VisualProps props)
     {
-        double dy = Math.Clamp(DipY, -8.0, 12.0);
-        double sx = Math.Clamp(1.0 + Squash * 0.16, 0.82, 1.28);
-        double sy = Math.Clamp(1.0 - Squash * 0.18, 0.72, 1.22);
-        double deg = Math.Clamp(RockDeg, -14.0, 14.0);
-        return FormattableString.Invariant(
-            $"translateY({dy:0.##}px) rotate({deg:0.##}deg) scale({sx:0.###}, {sy:0.###})");
+        if (!IsActive) return;
+        props.TranslateY = (float)Math.Clamp(DipY, -8.0, 12.0);
+        props.ScaleX = (float)Math.Clamp(1.0 + Squash * 0.16, 0.82, 1.28);
+        props.ScaleY = (float)Math.Clamp(1.0 - Squash * 0.18, 0.72, 1.22);
+        props.RotationRad = (float)(Math.Clamp(RockDeg, -14.0, 14.0) * Math.PI / 180.0);
+        props.OriginY = 0.88f;
     }
 
-    public string FormatBadgeTransform()
+    /// <summary>Pop scale of the count badge; identity while at rest.</summary>
+    public void ApplyBadge(ref VisualProps props)
     {
-        double scale = Math.Clamp(1.0 + BadgePop * 0.15, 0.75, 1.45);
-        return FormattableString.Invariant($"scale({scale:0.###})");
+        if (!IsActive) return;
+        props.ScaleX = props.ScaleY = (float)Math.Clamp(1.0 + BadgePop * 0.15, 0.75, 1.45);
     }
 }

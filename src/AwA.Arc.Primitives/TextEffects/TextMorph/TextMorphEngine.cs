@@ -26,7 +26,6 @@ public enum TextMorphMatching
 /// </summary>
 internal sealed class TextMorphEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
 
     // Official TKCode.Arc TextMorph timing & TextMorphToken defaults

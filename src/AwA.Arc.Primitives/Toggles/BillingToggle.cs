@@ -30,12 +30,12 @@ public sealed partial class BillingToggle : Component
     private const string OptionFallbackActiveClass =
         "data-[state=active]:bg-surface data-[state=active]:shadow-thumb";
 
-    private readonly ControllableState<BillingPeriod> _period = new();
-    private readonly Ref<Element> _trackRef = new();
-    private readonly Ref<Element> _monthlyRef = new();
-    private readonly Ref<Element> _annualRef = new();
-    private readonly Ref<Element> _thumbRef = new();
-    private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+    private ControllableState<BillingPeriod> _period => field ??= new();
+    private Ref<Element> _trackRef => field ??= new();
+    private Ref<Element> _monthlyRef => field ??= new();
+    private Ref<Element> _annualRef => field ??= new();
+    private Ref<Element> _thumbRef => field ??= new();
+    private State<(float Left, float Width, bool Ready)> _thumb => field ??= new((0f, 0f, false));
     private float _appliedLeft;
     private float _appliedWidth;
     private float _lastTrackWidth = float.NaN;

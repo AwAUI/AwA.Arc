@@ -35,10 +35,10 @@ public sealed partial class Cascader : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<bool> _open = new(false);
-    private readonly State<IReadOnlyList<string>> _activeTrail = new(Array.Empty<string>());
-    private readonly List<ArcListHighlight> _columnHighlights = new(4);
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<bool> _open => field ??= new(false);
+    private State<IReadOnlyList<string>> _activeTrail => field ??= new(Array.Empty<string>());
+    private List<ArcListHighlight> _columnHighlights => field ??= new(4);
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

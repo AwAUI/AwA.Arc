@@ -33,7 +33,6 @@ internal sealed class InViewTitleEngine
     /// <summary>The visibility trigger threshold: 45% of the title visible (Arc <c>amount: .45</c>).</summary>
     internal const double Threshold = 0.45;
 
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
 
     internal enum EasingKind : byte

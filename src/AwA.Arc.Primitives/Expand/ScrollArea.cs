@@ -18,11 +18,11 @@ public enum ScrollOrientation
 /// </summary>
 public sealed partial class ScrollArea : Component
 {
-    private readonly ScrollController _controller = new();
-    private readonly Ref<Element> _topFadeRef = new();
-    private readonly Ref<Element> _bottomFadeRef = new();
-    private readonly Ref<Element> _leftFadeRef = new();
-    private readonly Ref<Element> _rightFadeRef = new();
+    private ScrollController _controller => field ??= new();
+    private Ref<Element> _topFadeRef => field ??= new();
+    private Ref<Element> _bottomFadeRef => field ??= new();
+    private Ref<Element> _leftFadeRef => field ??= new();
+    private Ref<Element> _rightFadeRef => field ??= new();
     private float _lastTopOp = -1f;
     private float _lastBottomOp = -1f;
     private float _lastLeftOp = -1f;

@@ -40,11 +40,11 @@ public sealed partial class MultiSelect : Component
             [ControlSize.Large] = "min-h-[var(--arc-control-lg)] px-3.5 py-1.5 text-[15px]",
         });
 
-    private readonly ControllableState<IReadOnlyList<string>> _values = new(StringListComparer.Instance);
-    private readonly State<bool> _open = new(false);
-    private readonly State<string> _query = new("");
-    private readonly Ref<Element> _searchRef = new();
-    private readonly ArcListHighlight _highlight = new();
+    private ControllableState<IReadOnlyList<string>> _values => field ??= new(StringListComparer.Instance);
+    private State<bool> _open => field ??= new(false);
+    private State<string> _query => field ??= new("");
+    private Ref<Element> _searchRef => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

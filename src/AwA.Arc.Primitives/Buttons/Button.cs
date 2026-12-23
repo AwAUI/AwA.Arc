@@ -56,9 +56,9 @@ public sealed partial class Button : SlottableComponent
             ((variant, _) => variant == ButtonVariant.Text, "min-h-0 px-0 py-0"),
         });
 
-    private readonly Ref<Element> _internalRef = new();
-    private readonly State<string?> _widthTier = new((string?)null);
-    private readonly State<bool> _spinnerExiting = new(false);
+    private Ref<Element> _internalRef => field ??= new();
+    private State<string?> _widthTier => field ??= new((string?)null);
+    private State<bool> _spinnerExiting => field ??= new(false);
     private bool _wasLoading;
     private IDisposable? _spinnerExitTimer;
     private ElementNode? _slot;
@@ -268,14 +268,6 @@ public sealed partial class Button : SlottableComponent
         Node labelSlot;
         if (isSimpleText)
         {
-            var swapped = new ArcBlurSwap
-            {
-                Key = "__arc-btn-swap",
-                ContentKey = simpleLabel,
-                Mode = ArcSwapMode.BlurSwap,
-                Content = new UIText(simpleLabel),
-            };
-
             labelSlot = new ArcSpringWidth
             {
                 Key = "__arc-btn-label",
@@ -284,7 +276,7 @@ public sealed partial class Button : SlottableComponent
                 Class = ArcParts.Cn(
                     "transition-opacity duration-[160ms]",
                     loading ? "opacity-0 select-none pointer-events-none" : "opacity-100"),
-                Children = [swapped],
+                SwapContent = new UIText(simpleLabel),
             };
         }
         else
@@ -392,8 +384,8 @@ public sealed partial class Button : SlottableComponent
         && Class == b.Class
         && ReferenceEquals(Ref, b.Ref)
         && OnClick == b.OnClick
-        && ReferenceEquals(Children, b.Children)
-        && ReferenceEquals(Rest, b.Rest);
+        && EqualityComparer<NodeList?>.Default.Equals(Children, b.Children)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, b.Rest);
 
     protected override void AdoptProps(Component other)
     {

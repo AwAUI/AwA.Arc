@@ -413,11 +413,11 @@ public sealed partial class OnScreenKeyboardHost : Component
 {
     private const double DefaultFallbackKeyboardHeight = 280.0;
 
-    private readonly ControllableState<bool> _open = new();
-    private readonly State<int> _revision = new(0);
-    private readonly State<double> _avoidanceShift = new(0.0);
-    private readonly Ref<Element> _hostRef = new();
-    private readonly Ref<Element> _overlayRef = new();
+    private ControllableState<bool> _open => field ??= new();
+    private State<int> _revision => field ??= new(0);
+    private State<double> _avoidanceShift => field ??= new(0.0);
+    private Ref<Element> _hostRef => field ??= new();
+    private Ref<Element> _overlayRef => field ??= new();
 
     private Element? _activeTarget;
     private OnScreenKeyboardTargetOptions _activeOptions = new();

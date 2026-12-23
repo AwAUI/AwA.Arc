@@ -16,7 +16,7 @@ public sealed record HoverCardProfileStat(string Label, string Value);
 /// </summary>
 public sealed partial class HoverCardProfile : Component
 {
-    private readonly ControllableState<bool> _following = new();
+    private ControllableState<bool> _following => field ??= new();
 
     /// <summary>Display name of the person or entity.</summary>
     public string Name { get; set; } = "";

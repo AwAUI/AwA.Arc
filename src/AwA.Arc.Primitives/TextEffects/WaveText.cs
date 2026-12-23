@@ -25,12 +25,13 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Clock handle is disposed in Component.OnUnmount.")]
 public sealed partial class WaveText : Component
 {
-    private readonly WaveTextEngine _engine = new();
-    private readonly WaveTextRenderer _renderer = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
+    private WaveTextEngine _engine => field ??= new();
+    private WaveTextRenderer _renderer => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
@@ -581,7 +582,7 @@ public sealed partial class WaveText : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(WaveTextEngine.FrameInterval, OnTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnTick);
         SyncRuntimeAttributes();
     }
 
@@ -622,7 +623,7 @@ public sealed partial class WaveText : Component
 
         if (busy && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(WaveTextEngine.FrameInterval, OnTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnTick);
         }
         else
         {

@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI.Controls.Primitives;
 using AwAUI.Svg;
 using AwAUI.Threading;
+using AwAUI;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -52,16 +53,17 @@ public enum ConfirmMorphTone
 public sealed partial class ConfirmMorph : Component
 {
     private const int ArmDelayMs = 280;
-    private const int HoldStepMs = 16;
     private const string CheckPathData = "M4 12l5 5L20 6";
 
-    private readonly ControllableState<ConfirmMorphState> _state = new();
-    private readonly MotionValue _holdProgress = new(0);
-    private readonly State<bool> _holding = new(false);
-    private readonly State<bool> _counting = new(false);
-    private readonly State<int> _secondsLeft = new(0);
-    private readonly State<bool> _isUndoing = new(false);
-    private readonly Ref<Element> _holdFillRef = new();
+    private ControllableState<ConfirmMorphState> _state => field ??= new();
+    private MotionValue _holdProgress => field ??= new(0);
+    private State<bool> _holding => field ??= new(false);
+    private State<bool> _counting => field ??= new(false);
+    private State<int> _secondsLeft => field ??= new(0);
+    private State<bool> _isUndoing => field ??= new(false);
+    private Ref<Element> _holdFillRef => field ??= new();
+    private VisualBindCallback? _fillVisual;
+    private Action? _holdTick;
 
     private IDisposable? _timeoutTimer;
     private IDisposable? _holdTimer;
@@ -115,12 +117,22 @@ public sealed partial class ConfirmMorph : Component
         _holdProgress.Dispose();
     }
 
-    private void ApplyHoldFillOverride(double value)
+    private void ApplyHoldFillOverride(double _)
     {
         if (_holdFillRef.Current is not { IsAttached: true } fill) return;
-        double p = Math.Clamp(value, 0d, 1d);
-        double rightInset = Math.Clamp((1d - p) * 100d, 0d, 100d);
-        fill.SetStyleOverride("clip-path", FormattableString.Invariant($"inset(0 {rightInset:0.##}% 0 0)"));
+        var props = VisualProps.Identity;
+        ApplyFillVisual(ref props);
+        fill.SetVisualOverride(in props);
+    }
+
+    /// <summary>Reveals the inverted face from the left. Composite-only, so a hold never restyles or repaints.</summary>
+    private void ApplyFillVisual(ref VisualProps props)
+    {
+        double p = Math.Clamp(_holdProgress.Peek(), 0d, 1d);
+        if (p >= 1d) return;
+        var box = _holdFillRef.Current?.BoundingRect ?? default;
+        props.Opacity = p > 0d ? 1f : 0f;
+        props.ClipRect = new Rect(0f, 0f, (float)(box.Width * p), box.Height);
     }
 
     protected override Node Build()
@@ -250,7 +262,6 @@ public sealed partial class ConfirmMorph : Component
         UIButton confirmBtn;
         if (ConfirmMode == ConfirmMorphMode.Hold)
         {
-            double rightInset = Math.Clamp((1d - holdRatio) * 100d, 0d, 100d);
             var baseLabel = new Span(ConfirmLabel) { Class = "relative z-10 pointer-events-none" };
             var fillOverlay = new Span(ConfirmLabel)
             {
@@ -258,7 +269,7 @@ public sealed partial class ConfirmMorph : Component
                 Class = ArcParts.Cn(
                     "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-pill",
                     isDanger ? "bg-danger text-white" : "bg-foreground text-background"),
-                Style = FormattableString.Invariant($"clip-path: inset(0 {rightInset:0.##}% 0 0);"),
+                BindVisual = _fillVisual ??= ApplyFillVisual,
             };
             fillOverlay.Attributes["aria-hidden"] = "true";
 
@@ -496,29 +507,28 @@ public sealed partial class ConfirmMorph : Component
         _holding.Value = true;
         _holdStartedAt = clock.Now - TimeSpan.FromMilliseconds(existing * durationMs);
         _holdProgress.Jump(existing);
-        ScheduleHoldStep(clock, durationMs);
+        ScheduleHoldStep(clock);
     }
 
-    private void ScheduleHoldStep(UIClock clock, int durationMs)
+    private void ScheduleHoldStep(UIClock clock) => _holdTimer = clock.ScheduleFrame(_holdTick ??= StepHold);
+
+    private void StepHold()
     {
-        _holdTimer = clock.Schedule(TimeSpan.FromMilliseconds(HoldStepMs), () =>
+        _holdTimer = null;
+        if (!_isHolding || _unmounted || Root?.Clock is not { } clock) return;
+        double ratio = Math.Clamp((clock.Now - _holdStartedAt).TotalMilliseconds / Math.Max(150, HoldDurationMs), 0d, 1d);
+        if (ratio >= 1d)
         {
-            _holdTimer = null;
-            if (!_isHolding || _unmounted) return;
-            double ratio = Math.Clamp((clock.Now - _holdStartedAt).TotalMilliseconds / durationMs, 0d, 1d);
-            if (ratio >= 1d)
-            {
-                _isHolding = false;
-                _holding.Value = false;
-                _holdProgress.Jump(1d);
-                ExecuteConfirm();
-            }
-            else
-            {
-                _holdProgress.Jump(ratio);
-                ScheduleHoldStep(clock, durationMs);
-            }
-        });
+            _isHolding = false;
+            _holding.Value = false;
+            _holdProgress.Jump(1d);
+            ExecuteConfirm();
+        }
+        else
+        {
+            _holdProgress.Jump(ratio);
+            ScheduleHoldStep(clock);
+        }
     }
 
     private void CancelHold()

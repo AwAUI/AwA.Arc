@@ -26,13 +26,14 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class TextReveal : Component
 {
-    private readonly TextRevealEngine _engine = new();
-    private readonly TextRevealRenderer _renderer = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
+    private TextRevealEngine _engine => field ??= new();
+    private TextRevealRenderer _renderer => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
 
     private State<bool>? _srHiddenState;
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
@@ -563,7 +564,7 @@ public sealed partial class TextReveal : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(TextRevealEngine.FrameInterval, OnTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnTick);
     }
 
     private void StopLoop()
@@ -603,7 +604,7 @@ public sealed partial class TextReveal : Component
 
         if (stillRevealing && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(TextRevealEngine.FrameInterval, OnTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnTick);
         }
         else
         {

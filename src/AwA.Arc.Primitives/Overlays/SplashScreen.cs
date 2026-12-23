@@ -17,7 +17,7 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timer is disposed in Component.OnUnmount.")]
 public sealed partial class SplashScreen : Component
 {
-    private readonly ControllableState<bool> _open = new();
+    private ControllableState<bool> _open => field ??= new();
     private IDisposable? _autoCloseTimer;
 
     /// <summary>Controlled visibility of the splash screen.</summary>

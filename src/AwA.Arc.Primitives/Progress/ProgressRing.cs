@@ -32,8 +32,8 @@ public sealed partial class ProgressRing : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly ProgressRingRenderer _renderer = new();
+    private Ref<Element> _surfaceRef => field ??= new();
+    private ProgressRingRenderer _renderer => field ??= new();
 
     // Backing fields for aliased / optional properties
     private double _min;
@@ -544,7 +544,7 @@ public sealed partial class ProgressRing : Component
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
         _tickDelegate ??= OnMotionTick;
-        _loopTimer = clock.Schedule(s_frameInterval, _tickDelegate);
+        _loopTimer = clock.ScheduleFrame(_tickDelegate);
     }
 
     private void StopLoop()
@@ -627,7 +627,7 @@ public sealed partial class ProgressRing : Component
         if (!fromCoalesced && Root?.Clock is { } nextClock)
         {
             _tickDelegate ??= OnMotionTick;
-            _loopTimer = nextClock.Schedule(s_frameInterval, _tickDelegate);
+            _loopTimer = nextClock.ScheduleFrame(_tickDelegate);
         }
     }
 

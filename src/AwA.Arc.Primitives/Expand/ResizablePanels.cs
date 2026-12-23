@@ -16,11 +16,11 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class ResizablePanels : Component
 {
-    private readonly ControllableState<double> _ratio = new();
-    private readonly MotionValue _resetMotion = new(0.5);
-    private readonly Ref<Element> _containerRef = new();
-    private readonly Ref<Element> _firstPaneRef = new();
-    private readonly Ref<Element> _handleRef = new();
+    private ControllableState<double> _ratio => field ??= new();
+    private MotionValue _resetMotion => field ??= new(0.5);
+    private Ref<Element> _containerRef => field ??= new();
+    private Ref<Element> _firstPaneRef => field ??= new();
+    private Ref<Element> _handleRef => field ??= new();
     private PointerDragSession<double> _drag;
     private double _liveRatio = 0.5;
     private bool _hasLiveRatio;

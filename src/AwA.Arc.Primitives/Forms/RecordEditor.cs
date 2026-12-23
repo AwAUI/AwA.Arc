@@ -24,14 +24,14 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Active save CancellationTokenSource is disposed in OnUnmount.")]
 public sealed partial class RecordEditor : Component
 {
-    private readonly ControllableState<RecordEditorMode> _mode = new();
-    private readonly State<int> _revision = new(0);
-    private readonly State<RecordSaveState> _saveState = new(RecordSaveState.Idle);
-    private readonly State<string?> _saveMessage = new((string?)null);
-    private readonly State<IReadOnlyList<RecordValidationError>> _errors = new(() => Array.Empty<RecordValidationError>());
-    private readonly State<bool> _unsavedPromptOpen = new(false);
+    private ControllableState<RecordEditorMode> _mode => field ??= new();
+    private State<int> _revision => field ??= new(0);
+    private State<RecordSaveState> _saveState => field ??= new(RecordSaveState.Idle);
+    private State<string?> _saveMessage => field ??= new((string?)null);
+    private State<IReadOnlyList<RecordValidationError>> _errors => field ??= new(() => Array.Empty<RecordValidationError>());
+    private State<bool> _unsavedPromptOpen => field ??= new(false);
 
-    private readonly Dictionary<string, Ref<Element>> _fieldRefs = new(StringComparer.Ordinal);
+    private Dictionary<string, Ref<Element>> _fieldRefs => field ??= new(StringComparer.Ordinal);
     private RecordDocument? _lastDocument;
     private RecordDocumentSnapshot? _baseline;
     private RecordEditorMode _lastMode = RecordEditorMode.Edit;

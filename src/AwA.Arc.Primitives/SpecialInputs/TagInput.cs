@@ -11,9 +11,9 @@ namespace AwA.Arc;
 /// <summary>Arc multi-tag input field with removable pill chips, Enter/comma creation, and Backspace deletion.</summary>
 public sealed partial class TagInput : Component
 {
-    private readonly ControllableState<IReadOnlyList<string>> _tags = new(TagListComparer.Instance);
-    private readonly State<string> _draft = new("");
-    private readonly Ref<Element> _inputRef = new();
+    private ControllableState<IReadOnlyList<string>> _tags => field ??= new(TagListComparer.Instance);
+    private State<string> _draft => field ??= new("");
+    private Ref<Element> _inputRef => field ??= new();
 
     public IReadOnlyList<string>? Tags { get; set; }
     public IReadOnlyList<string>? DefaultTags { get; set; }

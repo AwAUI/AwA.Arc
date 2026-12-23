@@ -6,7 +6,7 @@ namespace AwA.Arc;
 /// <summary>Arc password input with reveal/hide visibility toggle.</summary>
 public sealed partial class PasswordField : Component
 {
-    private readonly State<bool> _revealed = new(false);
+    private State<bool> _revealed => field ??= new(false);
 
     public string? Value { get; set; }
     public Action<string>? ValueChanged { get; set; }

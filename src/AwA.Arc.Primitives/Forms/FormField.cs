@@ -73,10 +73,10 @@ public sealed partial class FormField : Component
     private const string NativeInputSize = "h-[var(--arc-control-md)] px-3.5";
     private const string NativeTextAreaSize = "min-h-[88px] p-3 leading-5";
 
-    private readonly string _autoId = ArcParts.NextId("arc-field");
-    private readonly State<int> _observedCount = new(0);
-    private readonly State<string?> _discoveredId = new((string?)null);
-    private readonly Ref<Element> _controlSlotRef = new();
+    private string _autoId => field ??= ArcParts.NextId("arc-field");
+    private State<int> _observedCount => field ??= new(0);
+    private State<string?> _discoveredId => field ??= new((string?)null);
+    private Ref<Element> _controlSlotRef => field ??= new();
 
     /// <summary>Visible label text, tied to the control with <c>for</c>. Required (or <see cref="LabelNode"/>).</summary>
     public string? Label { get; set; }
@@ -560,16 +560,16 @@ public sealed partial class FormField : Component
 internal sealed partial class FormFieldMessageLine : Component
 {
     private static readonly TimeSpan s_exitDuration = TimeSpan.FromMilliseconds(120);
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _generation = new(0);
-    private readonly State<bool> _exiting = new(false);
-    private readonly State<bool> _heightAnimating = new(false);
-    private readonly Ref<Element> _outerRef = new();
-    private readonly Ref<Element> _innerRef = new();
-    private readonly Ref<Element> _exitRef = new();
-    private readonly MotionValue _height = new();
-    private readonly System.Collections.Generic.KeyValuePair<string, string>[] _exitStyles = new System.Collections.Generic.KeyValuePair<string, string>[2];
+    private State<int> _generation => field ??= new(0);
+    private State<bool> _exiting => field ??= new(false);
+    private State<bool> _heightAnimating => field ??= new(false);
+    private Ref<Element> _outerRef => field ??= new();
+    private Ref<Element> _innerRef => field ??= new();
+    private Ref<Element> _exitRef => field ??= new();
+    private MotionValue _height => field ??= new();
+    private Action? _exitTick;
+    private ArcMotionLevel _exitMotion;
 
     private string? _lastKey;
     private Node? _lastContent;
@@ -642,7 +642,8 @@ internal sealed partial class FormFieldMessageLine : Component
                 _exitGeneration = gen;
                 _exiting.Value = true;
                 _exitStart = clock.Now;
-                _exitTimer = clock.Schedule(s_frameStep, () => StepExit(motion));
+                _exitMotion = motion;
+                _exitTimer = clock.ScheduleFrame(_exitTick ??= StepExit);
             }
             else if (_exiting.Peek())
             {
@@ -725,7 +726,7 @@ internal sealed partial class FormFieldMessageLine : Component
         return outer;
     }
 
-    private void StepExit(ArcMotionLevel motion)
+    private void StepExit()
     {
         _exitTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
@@ -734,11 +735,11 @@ internal sealed partial class FormFieldMessageLine : Component
         double e = EaseStandard(t);
         if (_exitRef.Current is { } el)
         {
-            _exitStyles[0] = new("opacity", FormattableString.Invariant($"{1.0 - e:0.###}"));
-            _exitStyles[1] = new("transform", motion == ArcMotionLevel.Full
-                ? FormattableString.Invariant($"translateY({3.0 * e:0.##}px)")
-                : "translateY(0px)");
-            el.SetStyleOverrides(_exitStyles);
+            el.SetVisualOverride(new VisualProps
+            {
+                TranslateY = _exitMotion == ArcMotionLevel.Full ? (float)(3.0 * e) : 0f,
+                Opacity = (float)(1.0 - e),
+            });
         }
 
         if (t >= 1.0)
@@ -747,7 +748,7 @@ internal sealed partial class FormFieldMessageLine : Component
             _exiting.Value = false;
             return;
         }
-        _exitTimer = clock.Schedule(s_frameStep, () => StepExit(motion));
+        _exitTimer = clock.ScheduleFrame(_exitTick ??= StepExit);
     }
 
     private void StopHeight()

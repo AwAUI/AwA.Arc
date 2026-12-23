@@ -10,7 +10,7 @@ namespace AwA.Arc;
 /// <summary>Interactive Arc month calendar grid built on <see cref="DateOnly"/> and <see cref="CalendarMath"/>.</summary>
 public sealed partial class Calendar : Component
 {
-    private readonly ControllableState<DateOnly?> _selected = new();
+    private ControllableState<DateOnly?> _selected => field ??= new();
     private readonly State<DateOnly> _viewMonth;
     private bool _displayMonthSynced;
 

@@ -18,8 +18,8 @@ public enum StickyEdge
 /// </summary>
 public sealed partial class Sticky : Component
 {
-    private readonly Ref<Element> _wrapperRef = new();
-    private readonly State<bool> _autoStuck = new(false);
+    private Ref<Element> _wrapperRef => field ??= new();
+    private State<bool> _autoStuck => field ??= new(false);
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

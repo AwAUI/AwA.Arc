@@ -24,10 +24,10 @@ public sealed record MetricTickerItem(
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timer handle and LayoutFlipAnimator are disposed in Component.OnUnmount.")]
 public sealed partial class MetricTicker : Component
 {
-    private readonly State<int> _offset = new(0);
-    private readonly State<bool> _paused = new(false);
-    private readonly LayoutFlipAnimator _flip = new();
-    private readonly Ref<Element> _stripRef = new();
+    private State<int> _offset => field ??= new(0);
+    private State<bool> _paused => field ??= new(false);
+    private LayoutFlipAnimator _flip => field ??= new();
+    private Ref<Element> _stripRef => field ??= new();
     private IDisposable? _timer;
     private int _lastStartOffset;
     private bool _hasLastOffset;

@@ -37,7 +37,6 @@ public enum TextRevealUnit
 /// </summary>
 internal sealed class TextRevealEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
 
     // 1:1 TKCode.Arc constants

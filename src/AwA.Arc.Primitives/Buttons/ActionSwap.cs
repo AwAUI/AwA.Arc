@@ -59,9 +59,9 @@ public sealed partial class ActionSwap : Component
     private const int FailureHoldMs = 1800;
     private const string CheckPathData = "M4 12l5 5L20 6";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<ActionSwapPhase> _phase = new(ActionSwapPhase.Idle);
-    private readonly State<string?> _pendingTargetId = new((string?)null);
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<ActionSwapPhase> _phase => field ??= new(ActionSwapPhase.Idle);
+    private State<string?> _pendingTargetId => field ??= new((string?)null);
 
     private IDisposable? _holdTimer;
     private IDisposable? _phaseTimer;

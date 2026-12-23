@@ -17,11 +17,11 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class RadialMenuTriggerZone : Component
 {
-    private readonly Ref<Element> _boardRef = new();
-    private readonly Ref<Element> _trailSurfaceRef = new();
-    private readonly State<bool> _isOpen = new(false);
-    private readonly State<Point> _center = new(new Point(160f, 140f));
-    private readonly List<Point> _trailPoints = new();
+    private Ref<Element> _boardRef => field ??= new();
+    private Ref<Element> _trailSurfaceRef => field ??= new();
+    private State<bool> _isOpen => field ??= new(false);
+    private State<Point> _center => field ??= new(new Point(160f, 140f));
+    private List<Point> _trailPoints => field ??= new();
 
     private RadialMenu? _floatingMenu;
     private IDisposable? _holdTimer;

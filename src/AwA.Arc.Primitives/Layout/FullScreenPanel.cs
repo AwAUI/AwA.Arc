@@ -26,10 +26,10 @@ public enum FullScreenMode
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class FullScreenPanel : Component
 {
-    private readonly ControllableState<bool> _fullScreen = new();
-    private readonly MotionValue _morphProgress = new(1.0);
-    private readonly Ref<Element> _inlineRef = new();
-    private readonly Ref<Element> _portalSurfaceRef = new();
+    private ControllableState<bool> _fullScreen => field ??= new();
+    private MotionValue _morphProgress => field ??= new(1.0);
+    private Ref<Element> _inlineRef => field ??= new();
+    private Ref<Element> _portalSurfaceRef => field ??= new();
 
     private Rect _savedInlineRect;
     private float _savedInlineHeight;
@@ -130,21 +130,20 @@ public sealed partial class FullScreenPanel : Component
         double p = Math.Clamp(progress, 0.0, 1.0);
         if (p >= 0.998)
         {
-            el.SetStyleOverride("transform", null);
-            el.SetStyleOverride("opacity", null);
+            el.ClearVisualOverride();
             return;
         }
 
         double inv = 1.0 - p;
-        double tx = _flipDx * inv;
-        double ty = _flipDy * inv;
-        double s = _flipScale + (1.0 - _flipScale) * p;
-        double opacity = Math.Clamp(0.76 + 0.24 * p, 0.0, 1.0);
-
-        el.SetStyleOverride(
-            "transform",
-            FormattableString.Invariant($"translate3d({tx:0.##}px, {ty:0.##}px, 0) scale({s:0.####})"));
-        el.SetStyleOverride("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
+        float scale = (float)(_flipScale + (1.0 - _flipScale) * p);
+        el.SetVisualOverride(new VisualProps
+        {
+            TranslateX = (float)(_flipDx * inv),
+            TranslateY = (float)(_flipDy * inv),
+            ScaleX = scale,
+            ScaleY = scale,
+            Opacity = (float)Math.Clamp(0.76 + 0.24 * p, 0.0, 1.0),
+        });
     }
 
     protected override Node Build()

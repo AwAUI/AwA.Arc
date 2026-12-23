@@ -26,7 +26,7 @@ public sealed partial class Input : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] gap-2.5 px-4 text-[15px]",
         });
 
-    private readonly Ref<Element> _fallbackRef = new();
+    private Ref<Element> _fallbackRef => field ??= new();
 
     public string? Value { get; set; }
     public Action<string>? ValueChanged { get; set; }

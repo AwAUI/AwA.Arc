@@ -19,7 +19,6 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class RangeHistogramSlider : Component
 {
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
     private struct ThumbMotion
     {
@@ -50,20 +49,20 @@ public sealed partial class RangeHistogramSlider : Component
             || GuideScale.IsAnimating;
     }
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headerRef = new();
-    private readonly Ref<Element> _railRef = new();
-    private readonly Ref<Element> _lowerThumbRef = new();
-    private readonly Ref<Element> _upperThumbRef = new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _headerRef => field ??= new();
+    private Ref<Element> _railRef => field ??= new();
+    private Ref<Element> _lowerThumbRef => field ??= new();
+    private Ref<Element> _upperThumbRef => field ??= new();
 
-    private readonly RangeHistogramRailRenderer _railRenderer = new();
-    private readonly RangeHistogramHeaderRenderer _headerRenderer = new();
-    private readonly RangeHistogramMath.VelocityTracker _velocityTracker = new();
+    private RangeHistogramRailRenderer _railRenderer => field ??= new();
+    private RangeHistogramHeaderRenderer _headerRenderer => field ??= new();
+    private RangeHistogramMath.VelocityTracker _velocityTracker => field ??= new();
 
-    private readonly ThumbMotion[] _thumbs = [new ThumbMotion(), new ThumbMotion()];
-    private readonly double[] _values = new double[2];
-    private readonly bool[] _focused = new bool[2];
-    private readonly bool[] _showRing = new bool[2];
+    private ThumbMotion[] _thumbs => field ??= [new ThumbMotion(), new ThumbMotion()];
+    private double[] _values => field ??= new double[2];
+    private bool[] _focused => field ??= new bool[2];
+    private bool[] _showRing => field ??= new bool[2];
 
     // Cached histogram & domain state
     private int[] _counts = [];
@@ -777,7 +776,7 @@ public sealed partial class RangeHistogramSlider : Component
         if (Root?.Clock is { } clock)
         {
             _tickDelegate ??= OnMotionTick;
-            _loopTimer = clock.Schedule(s_frameInterval, _tickDelegate);
+            _loopTimer = clock.ScheduleFrame(_tickDelegate);
         }
     }
 

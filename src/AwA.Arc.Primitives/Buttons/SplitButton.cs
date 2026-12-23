@@ -34,8 +34,8 @@ public sealed partial class SplitButton : Component
         "flex w-full min-h-[36px] items-center gap-2.5 rounded-[20px] px-[11px] py-1.5 text-left text-sm font-medium transition-colors outline-none cursor-pointer " +
         "hover:bg-surface-muted focus-visible:bg-surface-muted disabled:pointer-events-none disabled:opacity-45";
 
-    private readonly State<bool> _open = new(false);
-    private readonly State<bool> _primaryPressed = new(false);
+    private State<bool> _open => field ??= new(false);
+    private State<bool> _primaryPressed => field ??= new(false);
 
     public string Label { get; set; } = "";
     public SvgDocument? Icon { get; set; }

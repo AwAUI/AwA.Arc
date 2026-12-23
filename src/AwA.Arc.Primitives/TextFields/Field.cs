@@ -23,7 +23,7 @@ public enum FieldLabelPlacement
 /// </summary>
 public sealed partial class Field : Component
 {
-    private readonly Ref<Element> _contentRef = new();
+    private Ref<Element> _contentRef => field ??= new();
 
     /// <summary>Visible label (and accessible name) for the field.</summary>
     public string? Label { get; set; }

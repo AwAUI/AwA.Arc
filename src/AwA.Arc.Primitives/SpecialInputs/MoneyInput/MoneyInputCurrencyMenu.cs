@@ -17,7 +17,6 @@ namespace AwA.Arc;
 /// </summary>
 internal sealed class MoneyInputHighlightDriver : IDisposable
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
     private const double RowPitchPx = MoneyInputTokens.OptionMinHeight + MoneyInputTokens.OptionSpacing; // 36 + 2 = 38px
 
     private readonly Ref<Element> _highlightRef = new();
@@ -89,7 +88,7 @@ internal sealed class MoneyInputHighlightDriver : IDisposable
         StopTimer();
         ApplyY(_currentY, visible: true);
         _tickCallback ??= Tick;
-        _timer = clock.Schedule(s_frameStep, _tickCallback);
+        _timer = clock.ScheduleFrame(_tickCallback);
     }
 
     public void Hide()
@@ -125,7 +124,7 @@ internal sealed class MoneyInputHighlightDriver : IDisposable
         }
 
         ApplyY(_currentY, visible: true);
-        _timer = clock.Schedule(s_frameStep, _tickCallback!);
+        _timer = clock.ScheduleFrame(_tickCallback!);
     }
 
     private void ApplyY(double y, bool visible)

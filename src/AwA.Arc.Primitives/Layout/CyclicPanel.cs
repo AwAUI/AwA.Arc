@@ -28,10 +28,10 @@ public sealed partial class CyclicPanel : Component
 {
     private const double FlickVelocityThreshold = 300.0;
 
-    private readonly ControllableState<int> _offset = new();
-    private readonly MotionValue _slideOffset = new(0.0);
-    private readonly Ref<Element> _viewportRef = new();
-    private readonly Ref<Element> _trackRef = new();
+    private ControllableState<int> _offset => field ??= new();
+    private MotionValue _slideOffset => field ??= new(0.0);
+    private Ref<Element> _viewportRef => field ??= new();
+    private Ref<Element> _trackRef => field ??= new();
 
     private int? _lastCommittedOffset;
     private int _pendingDirection;
@@ -115,14 +115,13 @@ public sealed partial class CyclicPanel : Component
 
         if (Math.Abs(offsetPx) > 0.05)
         {
-            string transform = _lastHorizontal
-                ? FormattableString.Invariant($"translate3d({offsetPx:0.##}px, 0, 0)")
-                : FormattableString.Invariant($"translate3d(0, {offsetPx:0.##}px, 0)");
-            trackEl.SetStyleOverride("transform", transform);
+            trackEl.SetVisualOverride(_lastHorizontal
+                ? new VisualProps { TranslateX = (float)offsetPx }
+                : new VisualProps { TranslateY = (float)offsetPx });
         }
         else
         {
-            trackEl.SetStyleOverride("transform", null);
+            trackEl.ClearVisualOverride();
         }
     }
 
@@ -258,17 +257,17 @@ public sealed partial class CyclicPanel : Component
             }
         }
 
-        string initialTransformClause = Math.Abs(startOffset) > 0.05
-            ? (horizontal
-                ? FormattableString.Invariant($" transform: translate3d({startOffset:0.##}px, 0, 0);")
-                : FormattableString.Invariant($" transform: translate3d(0, {startOffset:0.##}px, 0);"))
-            : "";
+        // The track outlives the step, so the starting offset goes straight onto it and lands in this same frame
+        if (Math.Abs(startOffset) > 0.05)
+        {
+            ApplyTrackTransform(startOffset);
+        }
 
         var track = new Div
         {
             Ref = _trackRef,
             Class = horizontal ? "relative flex w-full items-stretch" : "relative flex w-full flex-col items-stretch",
-            Style = FormattableString.Invariant($"gap: {gap:0.##}px;") + initialTransformClause,
+            Style = FormattableString.Invariant($"gap: {gap:0.##}px;"),
             Children = slotNodes,
         };
         track.Attributes["data-slot"] = "arc-cyclic-track";

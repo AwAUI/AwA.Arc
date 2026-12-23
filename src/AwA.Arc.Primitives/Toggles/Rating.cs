@@ -12,8 +12,8 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class Rating : Component
 {
-    private readonly ControllableState<int> _value = new();
-    private readonly List<Ref<Element>> _starRefs = new(5);
+    private ControllableState<int> _value => field ??= new();
+    private List<Ref<Element>> _starRefs => field ??= new(5);
     private int _hovered;
     private int _renderedMax;
     private int _currentValue;

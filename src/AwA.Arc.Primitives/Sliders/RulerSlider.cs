@@ -21,13 +21,13 @@ public sealed partial class RulerSlider : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan s_wheelSettleInterval = TimeSpan.FromMilliseconds(RulerSliderPhysics.WheelSettleMs);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _controlRef = new();
-    private readonly Ref<Element> _tapeRef = new();
-    private readonly Ref<Element> _readoutRef = new();
-    private readonly RulerTapeRenderer _tapeRenderer = new();
-    private readonly RulerReadoutRenderer _readoutRenderer = new();
-    private readonly RulerSliderPhysics.VelocityTracker _velocityTracker = new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _controlRef => field ??= new();
+    private Ref<Element> _tapeRef => field ??= new();
+    private Ref<Element> _readoutRef => field ??= new();
+    private RulerTapeRenderer _tapeRenderer => field ??= new();
+    private RulerReadoutRenderer _readoutRenderer => field ??= new();
+    private RulerSliderPhysics.VelocityTracker _velocityTracker => field ??= new();
 
     private RulerSliderPhysics.TapeFlight _flight;
     private bool _initialized;
@@ -66,6 +66,7 @@ public sealed partial class RulerSlider : Component
 
     // Animation & wheel settle timers on UIClock
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private IDisposable? _wheelTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -578,7 +579,7 @@ public sealed partial class RulerSlider : Component
         {
             _lastTickTime = clock.Now;
             _hasLastTickTime = true;
-            _loopTimer = clock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
     }
 
@@ -627,7 +628,7 @@ public sealed partial class RulerSlider : Component
         bool stillMoving = _flight.IsRunning || digitsMoving || _readoutRenderer.IsAnimating;
         if (stillMoving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
         else
         {

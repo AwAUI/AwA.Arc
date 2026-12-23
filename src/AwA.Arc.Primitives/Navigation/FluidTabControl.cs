@@ -33,10 +33,10 @@ public sealed record FluidTabItem(
 /// </summary>
 public sealed partial class FluidTabControl : Component
 {
-    private readonly ControllableState<string> _activeId = new(StringComparer.Ordinal);
-    private readonly Ref<Element> _listRef = new();
-    private readonly Ref<Element> _indicatorRef = new();
-    private readonly State<(float Left, float Width, bool Ready)> _indicator = new((0f, 0f, false));
+    private ControllableState<string> _activeId => field ??= new(StringComparer.Ordinal);
+    private Ref<Element> _listRef => field ??= new();
+    private Ref<Element> _indicatorRef => field ??= new();
+    private State<(float Left, float Width, bool Ready)> _indicator => field ??= new((0f, 0f, false));
     private Dictionary<string, Ref<Element>>? _tabRefs;
     private float _lastListWidth = float.NaN;
     private float _lastTabRelLeft = float.NaN;

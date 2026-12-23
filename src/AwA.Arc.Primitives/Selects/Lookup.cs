@@ -36,30 +36,30 @@ public sealed partial class Lookup : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly string _gridId = ArcParts.NextId("arc-lookup-grid");
-    private readonly ControllableState<string> _singleValue = new(StringComparer.Ordinal);
-    private readonly ControllableState<IReadOnlyList<string>> _multiValues = new(StringListComparer.Instance);
-    private readonly ControllableState<IReadOnlyList<string>> _recentKeys = new(StringListComparer.Instance);
-    private readonly ControllableState<IReadOnlyList<string>> _favoriteKeys = new(StringListComparer.Instance);
+    private string _gridId => field ??= ArcParts.NextId("arc-lookup-grid");
+    private ControllableState<string> _singleValue => field ??= new(StringComparer.Ordinal);
+    private ControllableState<IReadOnlyList<string>> _multiValues => field ??= new(StringListComparer.Instance);
+    private ControllableState<IReadOnlyList<string>> _recentKeys => field ??= new(StringListComparer.Instance);
+    private ControllableState<IReadOnlyList<string>> _favoriteKeys => field ??= new(StringListComparer.Instance);
 
-    private readonly State<bool> _open = new(false);
-    private readonly State<LookupMode> _activeSurface = new(LookupMode.Dropdown);
-    private readonly State<string> _query = new("");
-    private readonly State<int> _pageIndex = new(0);
-    private readonly State<int> _activeRowIndex = new(0);
-    private readonly State<LookupFilterTab> _filterTab = new(LookupFilterTab.All);
-    private readonly State<string> _modalDraftSingle = new("");
-    private readonly State<List<string>> _modalDraftMulti = new(() => new List<string>());
+    private State<bool> _open => field ??= new(false);
+    private State<LookupMode> _activeSurface => field ??= new(LookupMode.Dropdown);
+    private State<string> _query => field ??= new("");
+    private State<int> _pageIndex => field ??= new(0);
+    private State<int> _activeRowIndex => field ??= new(0);
+    private State<LookupFilterTab> _filterTab => field ??= new(LookupFilterTab.All);
+    private State<string> _modalDraftSingle => field ??= new("");
+    private State<List<string>> _modalDraftMulti => field ??= new(() => new List<string>());
 
-    private readonly State<IReadOnlyList<LookupItem>> _remoteItems = new(() => Array.Empty<LookupItem>());
-    private readonly State<int> _remoteTotal = new(0);
-    private readonly State<bool> _loading = new(false);
-    private readonly State<string?> _loadError = new((string?)null);
-    private readonly State<string> _announcement = new("");
+    private State<IReadOnlyList<LookupItem>> _remoteItems => field ??= new(() => Array.Empty<LookupItem>());
+    private State<int> _remoteTotal => field ??= new(0);
+    private State<bool> _loading => field ??= new(false);
+    private State<string?> _loadError => field ??= new((string?)null);
+    private State<string> _announcement => field ??= new("");
 
-    private readonly Ref<Element> _searchRef = new();
-    private readonly Ref<Element> _triggerRef = new();
-    private readonly Dictionary<string, LookupItem> _knownItems = new(StringComparer.Ordinal);
+    private Ref<Element> _searchRef => field ??= new();
+    private Ref<Element> _triggerRef => field ??= new();
+    private Dictionary<string, LookupItem> _knownItems => field ??= new(StringComparer.Ordinal);
 
     private IDisposable? _debounceTimer;
     private CancellationTokenSource? _loadCts;
