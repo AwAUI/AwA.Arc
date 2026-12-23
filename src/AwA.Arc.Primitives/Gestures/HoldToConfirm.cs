@@ -223,59 +223,26 @@ public sealed partial class HoldToConfirm : Component
 
     private void HandlePointerDown(PointerEvent e)
     {
-        if (Disabled || e.DefaultPrevented || _confirmed.Peek())
-        {
-            return;
-        }
-
-        _resetTimer?.Dispose();
-        _resetTimer = null;
-        _tickTimer?.Dispose();
-        _tickTimer = null;
-        _progress.Stop();
-
-        int durationMs = Math.Max(100, HoldDurationMs);
-
-        if (Root?.Clock is not { } clock)
-        {
-            CompleteHold();
-            return;
-        }
-
-        double existingProgress = Math.Clamp(_progress.Peek(), 0d, 0.99d);
-        _isHolding = true;
-        _startedAt = clock.Now - TimeSpan.FromMilliseconds(existingProgress * durationMs);
-        _holding.Value = true;
-        _progress.Jump(existingProgress);
-
-        ScheduleStep(clock, durationMs);
+        if (!e.DefaultPrevented) StartHold();
     }
 
     private void HandleKeyDown(KeyEvent e)
     {
-        if (Disabled || e.DefaultPrevented || _confirmed.Peek() || _isHolding) return;
-        if (e.Key is not (" " or "Enter")) return;
+        if (Disabled || e.DefaultPrevented || e.Key is not (" " or "Enter")) return;
         e.PreventDefault();
+        if (!e.IsRepeat) StartHold();
+    }
 
-        _resetTimer?.Dispose();
-        _resetTimer = null;
-        _tickTimer?.Dispose();
-        _tickTimer = null;
-        _progress.Stop();
+    private void StartHold()
+    {
+        if (Disabled || _confirmed.Peek() || _isHolding || Root?.Clock is not { } clock) return;
 
-        int durationMs = Math.Max(100, HoldDurationMs);
-        if (Root?.Clock is not { } clock)
-        {
-            CompleteHold();
-            return;
-        }
-
-        double existingProgress = Math.Clamp(_progress.Peek(), 0d, 0.99d);
+        // The release spring is visual only. A new press must earn its entire duration.
+        _startedAt = clock.Now;
         _isHolding = true;
-        _startedAt = clock.Now - TimeSpan.FromMilliseconds(existingProgress * durationMs);
         _holding.Value = true;
-        _progress.Jump(existingProgress);
-        ScheduleStep(clock, durationMs);
+        _progress.Jump(0d);
+        ScheduleStep(clock, Math.Max(100, HoldDurationMs));
     }
 
     private void HandleKeyUp(KeyEvent e)
@@ -291,8 +258,10 @@ public sealed partial class HoldToConfirm : Component
         _tickTimer = clock.Schedule(TimeSpan.FromMilliseconds(StepIntervalMs), () =>
         {
             _tickTimer = null;
-            if (!IsMounted || !_isHolding || Disabled)
+            if (!IsMounted || !_isHolding) return;
+            if (Disabled)
             {
+                CancelHold();
                 return;
             }
 
