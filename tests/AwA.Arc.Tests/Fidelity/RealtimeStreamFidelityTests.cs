@@ -29,7 +29,7 @@ namespace AwA.Arc.Tests.Fidelity;
 [Collection("ArcTheme")]
 public sealed partial class RealtimeStreamFidelityTests
 {
-    private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
+    private static readonly string ShotDir = Path.Combine(Path.GetTempPath(), "awa-arc-fidelity-shots");
     private static readonly DateTimeOffset s_anchor = new(2026, 11, 8, 14, 30, 0, TimeSpan.Zero);
 
     static RealtimeStreamFidelityTests()

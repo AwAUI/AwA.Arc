@@ -15,7 +15,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed class HoloCardFidelityTests
 {
-    private const string ShotsDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
+    private static readonly string ShotsDir = Path.Combine(Path.GetTempPath(), "awa-arc-fidelity-shots");
 
     private static readonly SvgDocument s_moonIcon = SvgDocument.Parse(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"48\" viewBox=\"0 0 24 24\" " +

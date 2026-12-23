@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - name: Checkout AwA.Arc
@@ -32,6 +32,10 @@ jobs:
 
       - name: Build solution
         run: dotnet build AwA.Arc.slnx --no-restore
+
+      - name: Verify Desktop Gallery build (Windows)
+        if: matrix.os == 'windows-latest'
+        run: dotnet build samples/AwA.Arc.Gallery.Desktop/AwA.Arc.Gallery.Desktop.csproj --no-restore --no-incremental
 
       - name: Verify Release AOT & Trim analyzers
         if: matrix.os == 'ubuntu-latest'
@@ -67,6 +71,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dotnet run --project tools/AwA.Arc.AgentDocs/AwA.Arc.AgentDocs.csproj
 
+      # Platform coverage notes:
+      # - All solution projects (including samples/AwA.Arc.Gallery.Desktop) and all headless test suites run on
+      #   ubuntu-latest, macos-latest, and windows-latest.
+      # - AwA.Arc.StreamMark.RaTeX.Native currently ships a bundled native binary for osx-arm64 only; native RaTeX
+      #   FFI layout is verified on macos-latest, while ubuntu-latest and windows-latest verify graceful fallback.
+      # - Release AOT/Trim analyzer verification, AgentDocs validation, and NetWasm build run on ubuntu-latest.
       - name: Test solution
         run: dotnet test AwA.Arc.slnx --no-build --verbosity normal
 

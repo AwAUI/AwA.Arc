@@ -24,7 +24,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed class MixtureOfExpertsFidelityTests
 {
-    private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
+    private static readonly string ShotDir = Path.Combine(Path.GetTempPath(), "awa-arc-fidelity-shots");
 
     [Fact]
     public void Planner_DefaultStory_MatchesOfficialRouteCountsDropsAndPassThrough()

@@ -22,7 +22,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed class DnsResolutionFidelityTests
 {
-    private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
+    private static readonly string ShotDir = Path.Combine(Path.GetTempPath(), "awa-arc-fidelity-shots");
 
     [Fact]
     public void Dns_Reads_The_Domain_And_Starts_Ready()

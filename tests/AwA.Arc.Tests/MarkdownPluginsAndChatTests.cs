@@ -185,15 +185,33 @@ public sealed class MarkdownPluginsAndChatTests
     {
         var renderer = new RaTeXMathRenderer();
         var display = renderer.Layout(@"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}", display: true, out var displayErr);
-        Assert.Null(displayErr);
-        Assert.NotNull(display);
-        Assert.True(display!.Width > 1);
-        Assert.True(display.Ascent > 0);
 
-        var inline = renderer.Layout(@"E = mc^2", display: false, out var inlineErr);
-        Assert.Null(inlineErr);
-        Assert.NotNull(inline);
-        Assert.Equal(2, renderer.CacheCount);
+        // AwA.Arc.StreamMark.RaTeX.Native currently ships a bundled native binary for osx-arm64 only.
+        // On platforms where ratex_ffi is present (macOS arm64), assert full native layout; on Linux/Windows
+        // without the native binary, assert graceful error reporting and non-crashing Markdown fallback.
+        bool hasNativeLibrary = OperatingSystem.IsMacOS() &&
+                                System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
+
+        if (hasNativeLibrary || displayErr is null)
+        {
+            Assert.Null(displayErr);
+            Assert.NotNull(display);
+            Assert.True(display!.Width > 1);
+            Assert.True(display.Ascent > 0);
+
+            var inline = renderer.Layout(@"E = mc^2", display: false, out var inlineErr);
+            Assert.Null(inlineErr);
+            Assert.NotNull(inline);
+            Assert.Equal(2, renderer.CacheCount);
+        }
+        else
+        {
+            Assert.Null(display);
+            Assert.False(string.IsNullOrWhiteSpace(displayErr));
+            var inline = renderer.Layout(@"E = mc^2", display: false, out var inlineErr);
+            Assert.Null(inline);
+            Assert.False(string.IsNullOrWhiteSpace(inlineErr));
+        }
 
         // Render full Markdown document containing both inline and display math through RaTeXPlugin
         var services = new MarkdownServices

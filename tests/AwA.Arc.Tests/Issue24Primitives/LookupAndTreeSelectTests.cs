@@ -192,8 +192,16 @@ public sealed class LookupAndTreeSelectTests
         Assert.True(cancelledFlags[2]); // superseded request cancelled!
         Assert.Equal(4, pending.Count);
         pending[3].Tcs.SetResult(new LookupPageResult([new LookupItem("x", "X1", "Final Match")], 1));
-        await Task.Yield();
-        host.Frame();
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(5);
+            host.Frame();
+            if (host.FindAllBySlot("arc-lookup-row").Count == 1 &&
+                host.FindAllBySlot("arc-lookup-row")[0].GetAttribute("data-key") == "x")
+            {
+                break;
+            }
+        }
 
         Assert.Single(host.FindAllBySlot("arc-lookup-row"));
         Assert.Equal("x", host.FindAllBySlot("arc-lookup-row")[0].GetAttribute("data-key"));

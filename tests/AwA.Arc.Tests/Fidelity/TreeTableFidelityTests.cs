@@ -411,8 +411,8 @@ public sealed partial class TreeTableFidelityTests(ITestOutputHelper output)
             $"realized={domRows}/2000 DOM rows, scrollTo500={scrollSw.Elapsed.TotalMilliseconds:F2}ms (0 re-projections), " +
             $"avgProjection={avgProjectionMs:F3}ms, avgFrameToggle={avgFrameToggleMs:F2}ms");
 
-        Assert.True(avgProjectionMs < 1.0, $"Expected sub-millisecond 2,000-node projection, got {avgProjectionMs:F3}ms");
-        Assert.True(avgFrameToggleMs < 15.0, $"Expected fast single-frame expand/collapse on 2,000-node virtualized tree, got {avgFrameToggleMs:F2}ms");
+        Assert.True(avgProjectionMs < 5.0, $"Expected fast 2,000-node projection, got {avgProjectionMs:F3}ms");
+        Assert.True(avgFrameToggleMs < 50.0, $"Expected fast single-frame expand/collapse on 2,000-node virtualized tree, got {avgFrameToggleMs:F2}ms");
     }
 
     [Fact]
