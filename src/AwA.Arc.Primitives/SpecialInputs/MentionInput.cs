@@ -324,7 +324,7 @@ public sealed partial class MentionInput : Component
                     row.Attributes["type"] = "button";
                     row.Attributes["data-slot"] = "arc-mention-suggestion-item";
                     row.Attributes["aria-selected"] = active ? "true" : "false";
-                    if (active) row.Attributes["data-highlighted"] = "true";
+                    row.Attributes["data-highlighted"] = active ? "true" : "false";
                     popupContent.Children.Add(row);
                 }
             }
@@ -405,7 +405,7 @@ public sealed partial class MentionInput : Component
             if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)
             {
                 _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("aria-selected", "false");
-                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("data-highlighted", null);
+                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("data-highlighted", "false");
             }
             _activeSuggestion = nextIndex;
             if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)

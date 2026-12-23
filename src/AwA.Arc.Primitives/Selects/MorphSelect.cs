@@ -326,7 +326,7 @@ public sealed partial class MorphSelect : Component
                         btn.Attributes["type"] = "button";
                         btn.Attributes["data-slot"] = "arc-morph-select-option";
                         btn.Attributes["aria-selected"] = isSelected ? "true" : "false";
-                        if (isHighlighted) btn.Attributes["data-highlighted"] = "true";
+                        btn.Attributes["data-highlighted"] = isHighlighted ? "true" : "false";
                         list.Children.Add(btn);
                     }
                 }
@@ -419,7 +419,7 @@ public sealed partial class MorphSelect : Component
         {
             if ((uint)_activeIndex < (uint)_renderedItemCount)
             {
-                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "false");
             }
             _activeIndex = nextIndex;
             if ((uint)_activeIndex < (uint)_renderedItemCount)

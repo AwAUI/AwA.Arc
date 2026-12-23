@@ -148,7 +148,7 @@ internal sealed partial class CommentThreadComposer : Component
                 rowBtn.Attributes["type"] = "button";
                 rowBtn.Attributes["role"] = "option";
                 rowBtn.Attributes["aria-selected"] = isActive ? "true" : "false";
-                if (isActive) rowBtn.Attributes["data-highlighted"] = "true";
+                rowBtn.Attributes["data-highlighted"] = isActive ? "true" : "false";
                 rowBtn.Attributes["data-slot"] = "arc-comment-mention-option";
                 rows.Add(rowBtn);
             }
@@ -245,7 +245,7 @@ internal sealed partial class CommentThreadComposer : Component
             if ((uint)_activeIndex < (uint)_renderedSuggestionCount)
             {
                 _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "false");
-                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "false");
             }
             _activeIndex = nextIndex;
             if ((uint)_activeIndex < (uint)_renderedSuggestionCount)

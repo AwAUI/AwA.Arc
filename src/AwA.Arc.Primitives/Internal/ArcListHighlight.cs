@@ -32,9 +32,11 @@ internal sealed class ArcListHighlight
         {
             Key = "__arc-list-highlight",
             Ref = _gliderRef,
-            Class = ArcParts.Cn("pointer-events-none absolute top-0 left-0 z-0", radiusClass),
-            Style = FormattableString.Invariant(
-                $"transform: translate({_left:0.##}px, {_top:0.##}px); width: {_width:0.##}px; height: {_height:0.##}px; opacity: {(_visible ? "1" : "0")};"),
+            Class = ArcParts.Cn("pointer-events-none absolute top-0 left-0 z-0 opacity-0", radiusClass),
+            Style = _visible
+                ? FormattableString.Invariant(
+                    $"transform: translate({_left:0.##}px, {_top:0.##}px); width: {_width:0.##}px; height: {_height:0.##}px; opacity: 1;")
+                : null,
         };
         glider.Attributes["aria-hidden"] = "true";
         glider.Attributes["data-slot"] = "arc-list-highlight";
@@ -43,7 +45,7 @@ internal sealed class ArcListHighlight
         return glider;
     }
 
-    public void MoveTo(Element? itemEl, bool danger = false, bool isScrollable = false)
+    public void MoveTo(Element? itemEl, bool danger = false, bool isScrollable = false, bool allowGlide = true)
     {
         if (_containerRef.Current is not { IsAttached: true } containerEl || itemEl is not { IsAttached: true })
         {
@@ -71,8 +73,10 @@ internal sealed class ArcListHighlight
         float height = itemRect.Height;
 
         bool wasVisible = _visible;
+        bool nextGlide = allowGlide && wasVisible;
         if (!wasVisible ||
             _danger != danger ||
+            _glide != nextGlide ||
             Math.Abs(_left - left) > 0.5f ||
             Math.Abs(_top - top) > 0.5f ||
             Math.Abs(_width - width) > 0.5f ||
@@ -83,7 +87,7 @@ internal sealed class ArcListHighlight
             _width = width;
             _height = height;
             _visible = true;
-            _glide = wasVisible;
+            _glide = nextGlide;
             _danger = danger;
             ApplyImperatively();
         }
@@ -100,16 +104,22 @@ internal sealed class ArcListHighlight
 
     public void Reset()
     {
+        _left = 0f;
+        _top = 0f;
+        _width = 0f;
+        _height = 0f;
         _visible = false;
         _glide = false;
         _danger = false;
-        _width = 0f;
-        _height = 0f;
         if (_gliderRef.Current is { IsAttached: true } el)
         {
             el.SetAttributeOverride("data-glide", null);
             el.SetAttributeOverride("data-danger", null);
-            el.SetStyleOverride("opacity", "0");
+            _styleBuf[0] = new("transform", "translate(0px, 0px)");
+            _styleBuf[1] = new("width", "0px");
+            _styleBuf[2] = new("height", "0px");
+            _styleBuf[3] = new("opacity", "0");
+            el.SetStyleOverrides(_styleBuf);
         }
     }
 

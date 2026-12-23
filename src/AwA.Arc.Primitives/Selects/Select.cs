@@ -87,7 +87,7 @@ public sealed partial class Select : Component
         {
             if (open)
             {
-                Root?.RequestAfterLayout(SyncHighlightToActive);
+                Root?.RequestAfterLayout(SyncHighlightOnOpen);
             }
             else
             {
@@ -195,7 +195,7 @@ public sealed partial class Select : Component
                 itemBtn.Attributes["type"] = "button";
                 itemBtn.Attributes["data-slot"] = "arc-select-item";
                 itemBtn.Attributes["aria-selected"] = isSelected ? "true" : "false";
-                if (isHighlighted) itemBtn.Attributes["data-highlighted"] = "true";
+                itemBtn.Attributes["data-highlighted"] = isHighlighted ? "true" : "false";
 
                 if (option.Icon is not null)
                 {
@@ -283,7 +283,7 @@ public sealed partial class Select : Component
         {
             if ((uint)_activeIndex < (uint)_renderedItemCount)
             {
-                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "false");
             }
             _activeIndex = nextIndex;
             if ((uint)_activeIndex < (uint)_renderedItemCount)
@@ -302,12 +302,22 @@ public sealed partial class Select : Component
         }
     }
 
-    private void SyncHighlightToActive()
+    private void SyncHighlightOnOpen()
+    {
+        SyncHighlightToActive(allowGlide: false);
+        // PopoverPrimitive.Content measures the trigger and writes --aw-popper-anchor-width in its own
+        // RequestAfterLayout pass; re-sync once that layout settles so width matches the widened list.
+        Root?.RequestAfterLayout(SyncHighlightAfterPopper);
+    }
+
+    private void SyncHighlightAfterPopper() => SyncHighlightToActive(allowGlide: false);
+
+    private void SyncHighlightToActive(bool allowGlide = false)
     {
         if (!IsMounted || !_open.Peek()) return;
         if ((uint)_activeIndex < (uint)_renderedItemCount)
         {
-            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true, allowGlide: allowGlide);
         }
     }
 

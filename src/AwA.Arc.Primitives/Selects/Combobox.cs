@@ -81,7 +81,7 @@ public sealed partial class Combobox : Component
             if (open)
             {
                 _searchRef.Current?.Focus();
-                Root?.RequestAfterLayout(SyncHighlightToActive);
+                Root?.RequestAfterLayout(SyncHighlightOnOpen);
             }
             else
             {
@@ -234,7 +234,7 @@ public sealed partial class Combobox : Component
                     itemBtn.Attributes["type"] = "button";
                     itemBtn.Attributes["data-slot"] = "arc-combobox-item";
                     itemBtn.Attributes["aria-selected"] = isSelected ? "true" : "false";
-                    if (isHighlighted) itemBtn.Attributes["data-highlighted"] = "true";
+                    itemBtn.Attributes["data-highlighted"] = isHighlighted ? "true" : "false";
 
                     if (option.Icon is not null)
                     {
@@ -320,7 +320,7 @@ public sealed partial class Combobox : Component
         {
             if ((uint)_activeIndex < (uint)_renderedItemCount)
             {
-                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "false");
             }
             _activeIndex = nextIndex;
             if ((uint)_activeIndex < (uint)_renderedItemCount)
@@ -339,12 +339,20 @@ public sealed partial class Combobox : Component
         }
     }
 
-    private void SyncHighlightToActive()
+    private void SyncHighlightOnOpen()
+    {
+        SyncHighlightToActive(allowGlide: false);
+        Root?.RequestAfterLayout(SyncHighlightAfterPopper);
+    }
+
+    private void SyncHighlightAfterPopper() => SyncHighlightToActive(allowGlide: false);
+
+    private void SyncHighlightToActive(bool allowGlide = false)
     {
         if (!IsMounted || !_open.Peek()) return;
         if ((uint)_activeIndex < (uint)_renderedItemCount)
         {
-            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true, allowGlide: allowGlide);
         }
         else
         {

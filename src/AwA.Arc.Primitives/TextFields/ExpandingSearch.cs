@@ -517,7 +517,7 @@ public sealed partial class ExpandingSearch : Component
         row.Attributes["type"] = "button";
         row.Attributes["data-slot"] = "arc-expanding-search-item";
         row.Attributes["aria-selected"] = active ? "true" : "false";
-        if (active) row.Attributes["data-highlighted"] = "true";
+        row.Attributes["data-highlighted"] = active ? "true" : "false";
 
         if (item.Icon is not null)
         {
@@ -533,7 +533,7 @@ public sealed partial class ExpandingSearch : Component
         {
             if ((uint)_activeIndex < (uint)_renderedRowCount)
             {
-                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "false");
                 _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "false");
             }
             _activeIndex = nextIndex;

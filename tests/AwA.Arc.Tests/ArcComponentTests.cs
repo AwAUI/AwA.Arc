@@ -692,6 +692,103 @@ public sealed class ArcComponentTests
     }
 
     [Fact]
+    public void Select_ReopenHighlight_MatchesSelectedWidthAndPosition_AndClearsStaleHighlightedAttr()
+    {
+        using var host = new ArcTestHost(width: 380f, height: 720f);
+        var state = new State<string>("3");
+        SelectOption[] opts =
+        [
+            new("1", "Alpine 3.20", "alpine:3.20"),
+            new("2", "Debian 11", "debian:11-slim"),
+            new("3", "Ubuntu 20.04", "ubuntu:20.04"),
+            new("4", "Ubuntu 22.04", "ubuntu:22.04"),
+            new("5", "Ubuntu 24.04", "ubuntu:24.04"),
+        ];
+
+        host.Mount(() => new Div
+        {
+            Class = "flex shrink-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto p-3",
+            Children =
+            [
+                new Select
+                {
+                    Options = opts,
+                    Value = state.Value,
+                    ValueChanged = v => state.Value = v,
+                    Size = ControlSize.Small,
+                },
+            ],
+        });
+
+        void AssertStableHighlightOnSelected(int expectedIndex)
+        {
+            var list = host.FindBySlot("arc-select-list")!;
+            var items = host.FindAllBySlot("arc-select-item");
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            Assert.Equal(5, items.Count);
+
+            var listRect = list.BoundingRect;
+            var itemRect = items[expectedIndex].BoundingRect;
+            var gliderRect = glider.BoundingRect;
+
+            // First-frame width must match the widened listbox row (not pre-Popper intrinsic width).
+            Assert.InRange(Math.Abs(gliderRect.Width - itemRect.Width), 0f, 1.5f);
+            Assert.InRange(Math.Abs(gliderRect.Height - itemRect.Height), 0f, 1.5f);
+            Assert.True(itemRect.Width > 300f, $"Expected widened item width > 300px, got {itemRect.Width}");
+
+            // InlineStyle must contain a single transform pointing directly to the selected item (no duplicate declarations, no glide jump).
+            float expectedTop = itemRect.Top - listRect.Top;
+            string inlineStyle = glider.InlineStyle ?? string.Empty;
+            int firstTransform = inlineStyle.IndexOf("transform:", StringComparison.Ordinal);
+            int lastTransform = inlineStyle.LastIndexOf("transform:", StringComparison.Ordinal);
+            Assert.True(firstTransform >= 0 && firstTransform == lastTransform,
+                $"Expected single transform declaration in glider.InlineStyle, got: {inlineStyle}");
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Null(glider.GetAttribute("data-glide"));
+            string expectedTranslate = FormattableString.Invariant($"translate(0px, {expectedTop:0.##}px)");
+            Assert.Equal(expectedTranslate, glider.GetStyleOverride("transform"));
+
+            // After arc-menu-in finishes, visual bounding rects of glider and selected item must align 1:1.
+            host.AdvanceClock(650);
+            host.Frame();
+            var settledItemRect = items[expectedIndex].GetBoundingClientRect();
+            var settledGliderRect = glider.GetBoundingClientRect();
+            Assert.InRange(Math.Abs(settledGliderRect.Left - settledItemRect.Left), 0f, 1.5f);
+            Assert.InRange(Math.Abs(settledGliderRect.Top - settledItemRect.Top), 0f, 1.5f);
+            Assert.InRange(Math.Abs(settledGliderRect.Width - settledItemRect.Width), 0f, 1.5f);
+            Assert.InRange(Math.Abs(settledGliderRect.Height - settledItemRect.Height), 0f, 1.5f);
+        }
+
+        // First open with Value="3" (index 2)
+        host.Click(host.FindBySlot("arc-select-trigger")!);
+        host.Frame();
+        AssertStableHighlightOnSelected(expectedIndex: 2);
+
+        // Hover item 0: only item 0 must have data-highlighted="true"; item 2 must be cleared to "false"
+        var itemsOpen1 = host.FindAllBySlot("arc-select-item");
+        host.MoveTo(itemsOpen1[0]);
+        host.Frame();
+        Assert.Equal("true", itemsOpen1[0].GetAttribute("data-highlighted"));
+        Assert.Equal("false", itemsOpen1[2].GetAttribute("data-highlighted"));
+        Assert.Equal(1, itemsOpen1.Count(el => el.GetAttribute("data-highlighted") == "true"));
+
+        // Close with Escape
+        host.KeyDown(host.FindBySlot("arc-select-list")!, PhysicalKey.Escape, "Escape");
+        host.AdvanceClock(200);
+        host.Frame();
+        Assert.Empty(host.FindAllBySlot("arc-select-item"));
+
+        // Reopen: highlight must snap directly to selected item 2 with full row width and no flicker/glide
+        host.Click(host.FindBySlot("arc-select-trigger")!);
+        host.Frame();
+        AssertStableHighlightOnSelected(expectedIndex: 2);
+        var itemsOpen2 = host.FindAllBySlot("arc-select-item");
+        Assert.Equal("true", itemsOpen2[2].GetAttribute("data-highlighted"));
+        Assert.Equal(1, itemsOpen2.Count(el => el.GetAttribute("data-highlighted") == "true"));
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Combobox_FiltersOptionsAndSelectsMatch()
     {
         using var host = new ArcTestHost();
