@@ -272,7 +272,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Class = "flex items-center gap-2 py-4 text-xs text-muted",
-                Children = [ArcDataGridParts.Glyph(ArcIcons.LoaderCircle, "size-4 animate-spin text-accent"), new UIText("Loading details...")],
+                Children = [new ArcSpinner { Class = "size-4 text-accent" }, new UIText("Loading details...")],
             };
         }
 
@@ -281,7 +281,7 @@ public sealed partial class DataGrid
             DataGridLoadState.Loading => new Div
             {
                 Class = "flex items-center gap-2 py-4 text-xs text-muted",
-                Children = [ArcDataGridParts.Glyph(ArcIcons.LoaderCircle, "size-4 animate-spin text-accent"), new UIText("Loading details...")],
+                Children = [new ArcSpinner { Class = "size-4 text-accent" }, new UIText("Loading details...")],
             },
             DataGridLoadState.Error => new Div
             {

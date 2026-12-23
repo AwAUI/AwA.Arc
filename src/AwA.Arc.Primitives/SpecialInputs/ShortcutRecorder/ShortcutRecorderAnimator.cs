@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.UI;
@@ -15,7 +14,7 @@ namespace AwA.Arc;
 /// <item>Refusal shake spring on invalid bare key or conflict</item>
 /// <item>Staggered 35ms keycap pop-in on commit (scale 0.72 → 1, y 4px → 0, opacity 0 → 1)</item>
 /// </list>
-/// All frame updates run via <see cref="Element.SetStyleOverride"/> — <b>ZERO per-frame <see cref="State{T}"/> DOM rebuilds</b>,
+/// All frame updates run via <see cref="Element.SetVisualOverride"/> — <b>ZERO per-frame <see cref="State{T}"/> DOM rebuilds</b>,
 /// and <b>ZERO idle timers</b> when not recording, settled, or unmounted.
 /// </summary>
 internal sealed class ShortcutRecorderAnimator : IDisposable
@@ -96,7 +95,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
     {
         _breathTimer?.Dispose();
         _breathTimer = null;
-        _dotRef.Current?.SetStyleOverride("opacity", null);
+        _dotRef.Current?.ClearVisualOverride();
     }
 
     /// <summary>Triggers a physical spring refusal shake on the field frame (Full motion only).</summary>
@@ -172,9 +171,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         double eased = t * t * (3.0 - 2.0 * t);
         double opacity = 1.0 - (1.0 - ShortcutRecorderTokens.BreathMinOpacity) * eased;
 
-        // Stays on CSS opacity: AwAUI 0.3.10's software renderer loses a visual-slot opacity when the slot holds one
-        // solid primitive wrapped in a Save (clip or translate), as this dot does. Fixed after 0.3.10.
-        _dotRef.Current?.SetStyleOverride("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
+        _dotRef.Current?.SetVisualOverride(new VisualProps { Opacity = (float)opacity });
         _imperativeFrames++;
         _breathTimer = clock.ScheduleFrame(_breathTick!);
     }

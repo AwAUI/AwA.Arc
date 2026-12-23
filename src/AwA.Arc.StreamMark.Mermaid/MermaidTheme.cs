@@ -13,8 +13,7 @@ public enum MermaidTheme
     MermaidJsNeutral,
 
     /// <summary>
-    /// Mermaider 原生风格：节点、连线、文字的颜色全部由宿主的前景 / 背景 / 强调色推导，
-    /// 子图按色板自动着色，描边偏淡。
+    /// 宿主自适应风格：节点、连线、文字的颜色全部由宿主的前景 / 背景 / 强调色推导。
     /// </summary>
     Native,
 }

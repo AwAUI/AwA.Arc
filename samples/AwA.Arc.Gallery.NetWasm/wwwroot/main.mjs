@@ -1,9 +1,12 @@
-const VALID_BUNDLES = new Set(['core', 'ai', 'blocks', 'studio']);
+const VALID_BUNDLES = new Set(['core', 'ai', 'blocks', 'editor', 'markdown', 'studio', 'office']);
 const BUNDLE_LABELS = {
     core: 'Core & Pro',
     ai: 'AI & Special',
     blocks: 'Blocks & Charts',
-    studio: 'Studio (Editor · 3D · Media)',
+    editor: 'Code Editor · Diff · Formula',
+    markdown: 'Markdown · Chat · RichText · A2UI',
+    studio: 'Studio (Workspace · 3D · Media)',
+    office: 'Office (Spreadsheet · Reports · Planning)',
 };
 
 let activeApp = null;

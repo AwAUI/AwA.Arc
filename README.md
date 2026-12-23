@@ -161,7 +161,7 @@ All 61 library packages under `src/` share one version and target `net10.0;net11
 | `AwAUI.Arc.Markdown` | Streaming `Markdown` component built on StreamMark with Arc typography tokens and pluggable code syntax highlighting. |
 | `AwAUI.Arc.Chat` | Conversational UI kit: `ChatThread`, `ChatComposer`, file attachments, drafts, participants, and message reactions. |
 | `AwAUI.Arc.StreamMark` | Standalone incremental streaming Markdown engine (`MarkdownView`, `MarkdownStream`, virtualized `TranscriptView`) with C# port of `remend` incomplete-token repair and zero Markdig dependency. |
-| `AwAUI.Arc.StreamMark.Mermaid` | Pure-managed Mermaid diagram plugin powered by `Mermaider` → CSS color resolution → native AwAUI `SvgDocument` vector rendering (zero Skia, zero browser). |
+| `AwAUI.Arc.StreamMark.Mermaid` | Zero-dependency pure-managed Mermaid diagram engine (24 diagram types + Sugiyama layout) → native AwAUI `SvgDocument` vector rendering (zero Skia, zero browser, NativeAOT & NetWasm safe). |
 | `AwAUI.Arc.StreamMark.RaTeX` | Managed LaTeX math plugin over `libratex_ffi` (RaTeX) with embedded KaTeX OpenType math fonts rendered directly via AwAUI glyph runs and vector paths. Pair with a platform native package. |
 | `AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64` | Native macOS arm64 RaTeX FFI binary (`libratex_ffi.dylib`) for `AwAUI.Arc.StreamMark.RaTeX`. |
 
@@ -295,4 +295,4 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 MIT License — see [LICENSE](LICENSE).
 
-For open-source attributions, font licenses, and third-party notices (Arc, TKCode.Arc, Lucide, `@ant-design/colors`, AwAUI, StreamMark, `remend`, RaTeX & KaTeX fonts, Mermaider, Visual Studio Code / Monaco / Monarch, Sweetie-16 palette, A2UI 1.0, three.js, earcut, meshoptimizer, Draco, Basis Universal, and Zstandard), see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+For open-source attributions, font licenses, and third-party notices (Arc, TKCode.Arc, Lucide, `@ant-design/colors`, AwAUI, StreamMark, `remend`, RaTeX & KaTeX fonts, Visual Studio Code / Monaco / Monarch, Sweetie-16 palette, A2UI 1.0, three.js, earcut, meshoptimizer, Draco, Basis Universal, and Zstandard), see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -6,7 +6,7 @@ using AwAUI;
 namespace StreamMark.Mermaid;
 
 /// <summary>
-/// 把 Mermaider 输出 SVG 中的 CSS 自定义属性（<c>var(--x, fallback)</c>）和 <c>color-mix(in srgb, A p%, B q%)</c>
+/// 把 SVG 中的 CSS 自定义属性（<c>var(--x, fallback)</c>）和 <c>color-mix(in srgb, A p%, B q%)</c>
 /// 展开为标准 SVG 颜色字面量（<c>#rrggbb</c> / <c>rgba(r,g,b,a)</c>）以及 <c>rem</c>/<c>em</c> 到 px。
 /// </summary>
 internal static partial class CssColorResolver

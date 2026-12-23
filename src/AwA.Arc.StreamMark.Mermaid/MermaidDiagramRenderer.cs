@@ -1,15 +1,12 @@
-using System.Globalization;
 using AwAUI;
 using AwAUI.Svg;
-using Mermaider;
 using StreamMark.AwAUI.Extensions;
-using RenderOptions = Mermaider.Models.RenderOptions;
 
 namespace StreamMark.Mermaid;
 
 /// <summary>
-/// Mermaid 图表渲染器：Mermaider（纯 C#）解析布局 → SVG → 展开 <c>var()</c>/<c>color-mix()</c> 为字面颜色 →
-/// <see cref="SvgDocument"/> 原生解析并矢量绘制。全程托管、NativeAOT 安全，零 Skia / 零浏览器依赖。
+/// 原生纯托管 Mermaid 图表渲染器：内置 24 种 Mermaid 图表解析、Sugiyama 分层布局与矢量 SVG 生成，
+/// 经由 <see cref="SvgDocument"/> 原生解析并绘制到 AwAUI，零第三方依赖、零 Skia、零浏览器，100% NativeAOT &amp; NetWasm 安全。
 /// </summary>
 public sealed class MermaidDiagramRenderer : IDiagramRenderer
 {
@@ -33,7 +30,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
 
     public MermaidTheme Theme { get; init; } = MermaidTheme.MermaidJs;
 
-    public Func<RenderOptions, DiagramRenderContext, RenderOptions>? ConfigureOptions { get; init; }
+    public Func<MermaidRenderOptions, DiagramRenderContext, MermaidRenderOptions>? ConfigureOptions { get; init; }
 
     public Action<string, Exception>? ErrorReported { get; init; }
 
@@ -73,10 +70,9 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
         }
 
         string svg;
-        var violations = new List<string>();
         try
         {
-            svg = BuildSvg(code, context, violations);
+            svg = BuildSvg(code, context);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -92,10 +88,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
 
         try
         {
-            var resolved = ResolveSvg(svg);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var doc = SvgDocument.Parse(resolved, SvgDiagramResult.SharedParseOptions);
+            var doc = SvgDocument.Parse(svg, SvgDiagramResult.SharedParseOptions);
             var size = doc.IntrinsicSize;
             if (size.Width <= 0 || size.Height <= 0)
             {
@@ -107,8 +100,9 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
                 return null;
             }
 
-            var warning = violations.Count > 0 ? "Sanitized: " + string.Join("; ", violations) : null;
-            var diagramResult = new SvgDiagramResult(doc, size, resolved, warning);
+            var diagramResult = new SvgDiagramResult(doc, size, svg, warning: null);
+            cancellationToken.ThrowIfCancellationRequested();
+            diagramResult.Prepare();
             if (canCache)
             {
                 lock (_cacheGate)
@@ -139,33 +133,19 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
         }
     }
 
-    internal string BuildSvg(string code, DiagramRenderContext context, List<string> violations)
+    internal string BuildSvg(string code, DiagramRenderContext context)
     {
-        var kind = MermaidThemer.Detect(code);
-        var options = CreateOptions(context, Theme, kind) with
-        {
-            OnSanitized = list =>
-            {
-                foreach (var v in list)
-                {
-                    violations.Add(v.ToString() ?? string.Empty);
-                }
-            },
-        };
+        var options = CreateOptions(context, Theme);
         if (ConfigureOptions is { } configure)
         {
             options = configure(options, context);
         }
-
-        var svg = MermaidRenderer.RenderSvg(code, options);
-        return MermaidPalette.For(Theme, context.IsDark) is { } palette
-            ? MermaidThemer.PaintSvg(svg, palette, OpaqueBackground(context), kind)
-            : svg;
+        return MermaidRenderer.RenderSvg(code, options);
     }
 
     public static string ResolveSvg(string svg) => CssColorResolver.Resolve(svg);
 
-    public static RenderOptions CreateOptions(DiagramRenderContext context)
+    public static MermaidRenderOptions CreateOptions(DiagramRenderContext context, MermaidTheme theme = MermaidTheme.MermaidJs)
     {
         ArgumentNullException.ThrowIfNull(context);
         var bg = OpaqueBackground(context);
@@ -175,39 +155,36 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
             fg = context.IsDark ? Color.FromRgb(0xD4, 0xD4, 0xD4) : Color.FromRgb(0x27, 0x27, 0x2A);
         }
 
-        var options = new RenderOptions
+        string? accentHex = context.Accent.A > 0.001f
+            ? CssColorResolver.Format(DiagramRenderContext.Flatten(context.Accent, bg))
+            : null;
+        string font = ToCssFontFamily(context.FontFamily) ?? "Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+        double fontSize = context.FontSize > 0 && double.IsFinite(context.FontSize) ? context.FontSize : 14.0;
+
+        if (theme == MermaidTheme.Native)
         {
+            return new MermaidRenderOptions
+            {
+                IsDark = context.IsDark,
+                Theme = theme,
+                Bg = CssColorResolver.Format(bg),
+                Fg = CssColorResolver.Format(fg),
+                Accent = accentHex,
+                Font = font,
+                FontSize = fontSize,
+                Transparent = true,
+            };
+        }
+
+        return new MermaidRenderOptions
+        {
+            IsDark = context.IsDark,
+            Theme = theme,
             Bg = CssColorResolver.Format(bg),
-            Fg = CssColorResolver.Format(fg),
+            Font = font,
+            FontSize = fontSize,
             Transparent = true,
-            Tint = context.IsDark ? 0.9 : null,
         };
-
-        if (context.Accent.A > 0.001f)
-        {
-            options = options with { Accent = CssColorResolver.Format(DiagramRenderContext.Flatten(context.Accent, bg)) };
-        }
-
-        if (context.FontSize > 0 && double.IsFinite(context.FontSize))
-        {
-            options = options with { FontSize = context.FontSize.ToString("0.##", CultureInfo.InvariantCulture) + "px" };
-        }
-
-        if (ToCssFontFamily(context.FontFamily) is { } font)
-        {
-            options = options with { Font = font };
-        }
-
-        return options;
-    }
-
-    public static RenderOptions CreateOptions(DiagramRenderContext context, MermaidTheme theme) =>
-        CreateOptions(context, theme, DiagramKind.Other);
-
-    private static RenderOptions CreateOptions(DiagramRenderContext context, MermaidTheme theme, DiagramKind kind)
-    {
-        var options = CreateOptions(context);
-        return MermaidPalette.For(theme, context.IsDark) is { } palette ? MermaidThemer.Apply(options, palette, kind) : options;
     }
 
     private static Color OpaqueBackground(DiagramRenderContext context)

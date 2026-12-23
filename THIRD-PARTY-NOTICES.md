@@ -164,12 +164,6 @@ Backslash math delimiter handling (`\(...\)` / `\[...\]`) in `src/AwA.Arc.Stream
   - Copyright (c) 2014-2018, Khan Academy (www.khanacademy.org), with Reserved Font Names `KaTeX_*`
   - Complete license text and notice ship in `src/AwA.Arc.StreamMark.RaTeX/Fonts/SIL-OFL-1.1.txt` and `src/AwA.Arc.StreamMark.RaTeX/Fonts/KaTeX-fonts-NOTICE.txt`.
 
-### Mermaider (`AwA.Arc.StreamMark.Mermaid`)
-
-`AwA.Arc.StreamMark.Mermaid` references the `Mermaider` NuGet package for pure-C# Mermaid diagram parsing and SVG layout.
-
-- **License:** MIT License
-
 ---
 
 ## 8. Visual Studio Code, Monaco Editor & Monarch (`AwA.Arc.Editor*`, `AwA.Arc.Monarch`, `AwA.Arc.Highlighting`)

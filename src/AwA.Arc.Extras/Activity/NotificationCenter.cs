@@ -388,7 +388,7 @@ public sealed partial class NotificationCenter : Component
                 Class = "flex flex-col items-center justify-center gap-2 px-4 py-10 text-center",
                 Children =
                 [
-                    ArcParts.Glyph(ArcIcons.LoaderCircle, "size-5 text-accent animate-spin pointer-events-none"),
+                    new ArcSpinner { Class = "size-5 text-accent pointer-events-none" },
                     new UIText("Loading notifications...") { Class = "text-xs text-muted" },
                 ],
             };

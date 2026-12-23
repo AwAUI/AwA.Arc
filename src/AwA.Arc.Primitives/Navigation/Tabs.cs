@@ -27,6 +27,8 @@ public sealed partial class Tabs : Component
     private List<string> _triggerOrder => field ??= new();
     private string? _previousValue;
     private int _direction = 1;
+    private Scope? _scope;
+    private Action<string>? _registerTrigger;
 
     public string? Value { get; set; }
     public string? DefaultValue { get; set; }
@@ -63,7 +65,15 @@ public sealed partial class Tabs : Component
             Rest);
         root.Attributes["data-variant"] = Variant == TabsVariant.Line ? "line" : "pill";
 
-        return Provide(new Scope(_id, activeValue, Variant, _value, _direction, RegisterTriggerOrder), root);
+        // Hand out the same scope while nothing in it changed: a new instance would rebuild every trigger and panel
+        if (_scope is not { } scope
+            || scope.Variant != Variant
+            || scope.Direction != _direction
+            || !string.Equals(scope.ActiveValue, activeValue, StringComparison.Ordinal))
+        {
+            _scope = scope = new Scope(_id, activeValue, Variant, _value, _direction, _registerTrigger ??= RegisterTriggerOrder);
+        }
+        return Provide(scope, root);
     }
 
     private void RegisterTriggerOrder(string value)
@@ -216,11 +226,11 @@ public sealed partial class TabsList : Component
 
             if (Root is { } root)
             {
-                Action<UIRoot> onLayout = _ => Measure();
-                root.LayoutCompleted += onLayout;
-                root.RequestAfterLayout(Measure);
+                Action measure = Measure;
+                var watch = ArcLayoutWatch.Subscribe(root, measure);
+                root.RequestAfterLayout(measure);
                 Measure();
-                return () => root.LayoutCompleted -= onLayout;
+                return watch.Dispose;
             }
 
             Measure();

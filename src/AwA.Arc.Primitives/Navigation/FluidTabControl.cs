@@ -268,11 +268,11 @@ public sealed partial class FluidTabControl : Component
 
             if (Root is { } root)
             {
-                Action<UIRoot> onLayout = _ => Measure();
-                root.LayoutCompleted += onLayout;
-                root.RequestAfterLayout(Measure);
+                Action measure = Measure;
+                var watch = ArcLayoutWatch.Subscribe(root, measure);
+                root.RequestAfterLayout(measure);
                 Measure();
-                return () => root.LayoutCompleted -= onLayout;
+                return watch.Dispose;
             }
 
             Measure();

@@ -1320,9 +1320,9 @@ public sealed partial class Table : Component
             Style = $"background-color: {Oklch.ToCssHex(Oklch.WithAlpha(palette.Surface, 0.72))};",
             Children =
             [
-                ArcParts.Glyph(
-                    ArcIcons.LoaderCircle,
-                    ArcParts.Cn("size-4 text-accent", motion == ArcMotionLevel.Off ? null : "animate-spin")),
+                motion == ArcMotionLevel.Off
+                    ? ArcParts.Glyph(ArcIcons.LoaderCircle, "size-4 text-accent")
+                    : new ArcSpinner { Class = "size-4 text-accent" },
                 new UIText(LoadingMessage ?? "Loading rows") { Class = "text-sm font-medium text-muted" },
             ],
         };

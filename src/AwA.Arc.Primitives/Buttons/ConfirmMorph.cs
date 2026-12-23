@@ -351,7 +351,7 @@ public sealed partial class ConfirmMorph : Component
             Class = "inline-flex items-center gap-2 text-sm font-medium text-secondary whitespace-nowrap animate-arc-blur-swap",
             Children =
             [
-                ArcParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 pointer-events-none animate-arc-spin"),
+                new ArcSpinner(),
                 new UIText(label),
             ],
         };

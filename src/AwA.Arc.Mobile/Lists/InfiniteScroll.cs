@@ -93,7 +93,7 @@ public sealed partial class InfiniteScroll : Component
                 Class = "flex min-h-[44px] items-center justify-center gap-2 px-4 py-3 text-xs font-medium text-secondary",
                 Children =
                 [
-                    MobileParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 text-accent animate-spin pointer-events-none"),
+                    new ArcSpinner { Class = "size-4 shrink-0 text-accent pointer-events-none" },
                     new UIText(LoadingText),
                 ],
             };

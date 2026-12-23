@@ -1273,7 +1273,7 @@ public sealed partial class RecordEditor : Component
         var right = new Div { Class = "flex items-center gap-1.5 text-xs" };
         if (saveState == RecordSaveState.Saving)
         {
-            right.Children.Add(ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 animate-spin text-accent pointer-events-none"));
+            right.Children.Add(new ArcSpinner { Class = "size-3.5 text-accent pointer-events-none" });
             right.Children.Add(new UIText(saveMessage ?? "Saving...") { Class = "text-accent" });
         }
         else if (saveState == RecordSaveState.Saved)
