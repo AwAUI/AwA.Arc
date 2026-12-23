@@ -8,12 +8,29 @@ namespace AwA.Arc.DataGrid;
 
 public sealed partial class DataGrid
 {
+    private readonly Ref<Element> _inlineInput = new();
+
+    private void OpenInlineEditor(bool selectAll)
+    {
+        BumpRevision();
+        Root?.RequestAfterLayout(() =>
+        {
+            if (!_editSession.IsEditing || _inlineInput.Current is not InputElement { IsAttached: true } input) return;
+            input.Focus();
+            int end = input.Value.Length;
+            input.SetSelectionRange(selectAll ? 0 : end, end);
+        });
+    }
+
     private void HandleCellPointerDown(PointerEvent e, DataGridStore store, DataGridView view, int rowIdx, int colIdx)
     {
         if (e.Button != PointerButtons.Left) return;
 
+        // Let the mounted editor handle caret placement without restarting its draft.
+        if (_editSession.IsEditing && _editSession.DisplayRowIndex == rowIdx && _editSession.VisibleColumnIndex == colIdx) return;
+
         // Commit any open edit in another cell first (block switching when invalid)
-        if (_editSession.IsEditing && (_editSession.DisplayRowIndex != rowIdx || _editSession.VisibleColumnIndex != colIdx))
+        if (_editSession.IsEditing)
         {
             if (!_editSession.Commit(store, EffectiveCulture).IsValid)
             {
@@ -33,7 +50,7 @@ public sealed partial class DataGrid
         {
             if (_editSession.Begin(store, view, rowIdx, colIdx, initialDraft: null, EffectiveCulture))
             {
-                BumpRevision();
+                OpenInlineEditor(selectAll: true);
             }
             return;
         }
@@ -491,7 +508,7 @@ public sealed partial class DataGrid
                     e.PreventDefault();
                     if (_editSession.Begin(store, view, active.Row, active.Column, initialDraft: null, EffectiveCulture))
                     {
-                        BumpRevision();
+                        OpenInlineEditor(selectAll: true);
                     }
                 }
                 return;
@@ -537,7 +554,7 @@ public sealed partial class DataGrid
             if (_editSession.Begin(store, view, typeTarget.Row, typeTarget.Column, initialDraft: e.Key, EffectiveCulture))
             {
                 e.PreventDefault();
-                BumpRevision();
+                OpenInlineEditor(selectAll: false);
             }
         }
     }
@@ -566,6 +583,7 @@ public sealed partial class DataGrid
             _selection.Navigate(DataGridNavigationKey.ShiftTab, view.DisplayRows.Count, view.VisibleColumns.Count);
         }
 
+        _viewportRef.Current?.Focus();
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }
