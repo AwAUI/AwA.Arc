@@ -247,11 +247,11 @@ public sealed partial class SegmentedControl : Component
 
             if (Root is { } root)
             {
-                Action<UIRoot> onLayout = _ => Measure();
-                root.LayoutCompleted += onLayout;
-                root.RequestAfterLayout(Measure);
+                Action measure = Measure;
+                var watch = ArcLayoutWatch.Subscribe(root, measure);
+                root.RequestAfterLayout(measure);
                 if (_thumb.Peek().Ready) Measure();
-                return () => root.LayoutCompleted -= onLayout;
+                return watch.Dispose;
             }
 
             Measure();

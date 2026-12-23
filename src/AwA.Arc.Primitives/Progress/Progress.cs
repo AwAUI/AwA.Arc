@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Tailwind;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
@@ -38,6 +39,8 @@ public sealed partial class Progress : Component
             [ProgressTone.Danger] = "bg-danger",
         });
 
+    private Ref<Element> _fillRef => field ??= new();
+
     /// <summary>Current progress value between 0 and <see cref="Max"/>.</summary>
     public double Value { get; set; }
 
@@ -72,12 +75,18 @@ public sealed partial class Progress : Component
         double clamped = double.IsNaN(Value) ? 0 : Math.Clamp(Value, 0, max);
         double percent = (clamped / max) * 100.0;
 
+        bool indeterminate = Indeterminate;
+        UseEffect(
+            () => indeterminate && ArcAmbientMotion.Attach(Root, _fillRef, ArcAmbientEffect.Breathe) is { } loop ? loop.Dispose : null,
+            indeterminate);
+
         var fill = new Div
         {
-            Class = Indeterminate
-                ? ArcParts.Cn(s_fillTone.Of(Tone), "w-2/5 animate-arc-shimmer")
+            Ref = indeterminate ? _fillRef : null,
+            Class = indeterminate
+                ? ArcParts.Cn(s_fillTone.Of(Tone), "w-2/5")
                 : s_fillTone.Of(Tone),
-            Style = Indeterminate
+            Style = indeterminate
                 ? (string?)null
                 : string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}%", percent),
         };

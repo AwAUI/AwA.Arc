@@ -1168,12 +1168,51 @@ public sealed partial class ArcSpringDisclosure : Component
 }
 
 /// <summary>
+/// Endlessly rotating loading glyph (<see cref="ArcIcons.LoaderCircle"/> unless <see cref="Icon"/> is set). The rotation
+/// runs on the compositor through <see cref="ArcAmbientMotion"/>, so a visible spinner costs no style, layout or repaint
+/// per frame, and every spinner in a window turns in phase. It keeps turning at every motion level.
+/// </summary>
+public sealed partial class ArcSpinner : Component
+{
+    private Ref<Element> _glyphRef => field ??= new();
+
+    /// <summary>Glyph to rotate; defaults to <see cref="ArcIcons.LoaderCircle"/>.</summary>
+    public AwAUI.Svg.SvgDocument? Icon { get; set; }
+
+    /// <summary>Classes for the glyph; defaults to <c>size-4 shrink-0 pointer-events-none</c>.</summary>
+    public string? Class { get; set; }
+
+    /// <summary>How the glyph appears when it mounts; played on the compositor together with the rotation.</summary>
+    public ArcAmbientEntrance Entrance { get; set; }
+
+    /// <summary>Additional attributes forwarded to the glyph element.</summary>
+    [CaptureUnmatchedAttributes]
+    public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        UseEffect(() => ArcAmbientMotion.Attach(Root, _glyphRef, ArcAmbientEffect.Spin, Entrance) is { } loop ? loop.Dispose : null);
+
+        var glyph = Class is null
+            ? ArcParts.Glyph(Icon ?? ArcIcons.LoaderCircle)
+            : ArcParts.Glyph(Icon ?? ArcIcons.LoaderCircle, Class);
+        glyph.Ref = _glyphRef;
+        glyph.Attributes["data-slot"] = "arc-spinner";
+        if (Rest is { Count: > 0 })
+        {
+            glyph.MergeAttributes(Rest);
+        }
+        return glyph;
+    }
+}
+
+/// <summary>
 /// P14 RollingDigits: splits a formatted number string via <see cref="ArcFormatting.ToParts"/> and renders
 /// each numeric digit inside a vertical 0..9 odometer reel transitioning on Arc's Smooth spring.
 /// </summary>
 public sealed partial class ArcRollingDigits : Component
 {
-    private static readonly string[] s_digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    private const string ReelText = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
     private static readonly string[] s_digitTransforms =
     [
         "transform: translateY(0%);",
@@ -1202,27 +1241,17 @@ public sealed partial class ArcRollingDigits : Component
             if (part.Kind == FormattedPartKind.Digit && part.Text.Length == 1 && part.Text[0] is >= '0' and <= '9')
             {
                 int digit = part.Text[0] - '0';
-                var reelItems = new NodeList(10);
-                for (int d = 0; d <= 9; d++)
-                {
-                    reelItems.Add(new Span
-                    {
-                        Class = "flex h-[1.15em] items-center justify-center leading-none",
-                        Children = [new UIText(s_digits[d])],
-                    });
-                }
-
                 nodes.Add(new Span
                 {
                     Key = $"d-{parts.Count - i}",
                     Class = "inline-block h-[1.15em] overflow-hidden align-bottom",
                     Children =
                     [
-                        new Span
+                        // The whole 0..9 reel is one text element, one digit per line
+                        new UIText(ReelText)
                         {
-                            Class = "arc-digit-reel flex flex-col items-center",
+                            Class = "arc-digit-reel block text-center whitespace-pre leading-[1.15]",
                             Style = s_digitTransforms[digit],
-                            Children = reelItems,
                         },
                     ],
                 });

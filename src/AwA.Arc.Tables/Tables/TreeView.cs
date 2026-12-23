@@ -732,7 +732,7 @@ public sealed partial class TreeView : Component
         }
         else
         {
-            content.Add(ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 shrink-0 text-muted animate-spin pointer-events-none"));
+            content.Add(new ArcSpinner { Class = "size-3.5 shrink-0 text-muted pointer-events-none" });
             content.Add(new UIText("Loading…") { Class = "text-xs text-muted" });
         }
 
@@ -815,7 +815,7 @@ public sealed partial class TreeView : Component
                 var spinner = new Div
                 {
                     Class = "relative z-[1] inline-flex w-[14px] h-4 shrink-0 items-center justify-center text-muted pointer-events-none",
-                    Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3 animate-spin pointer-events-none")],
+                    Children = [new ArcSpinner { Class = "size-3 pointer-events-none" }],
                 };
                 spinner.Attributes["data-slot"] = "arc-tree-spinner";
                 rowChildren.Add(spinner);
@@ -1047,10 +1047,10 @@ public sealed partial class TreeView : Component
         var children = new NodeList(2);
         if (icon is not null)
         {
-            string iconCls = status == FileNodeStatus.Syncing
-                ? "size-2.5 shrink-0 animate-spin pointer-events-none"
-                : "size-2.5 shrink-0 pointer-events-none";
-            children.Add(ArcParts.Glyph(icon, iconCls));
+            const string iconCls = "size-2.5 shrink-0 pointer-events-none";
+            children.Add(status == FileNodeStatus.Syncing
+                ? new ArcSpinner { Icon = icon, Class = iconCls }
+                : ArcParts.Glyph(icon, iconCls));
         }
         children.Add(new UIText(label));
 

@@ -161,7 +161,7 @@ internal static class TreeTableRowRenderer
                         {
                             Class = "inline-flex items-center justify-center shrink-0 text-muted",
                             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0}px; height: {0:0}px;", palette.ChevronExtent),
-                            Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 animate-spin pointer-events-none")],
+                            Children = [new ArcSpinner { Class = "size-3.5 pointer-events-none" }],
                         };
                         spinner.Attributes["data-slot"] = "arc-tree-table-spinner";
                         spinner.Attributes["aria-hidden"] = "true";
@@ -382,7 +382,7 @@ internal static class TreeTableRowRenderer
         }
         else
         {
-            content.Add(ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 shrink-0 text-muted animate-spin pointer-events-none"));
+            content.Add(new ArcSpinner { Class = "size-3.5 shrink-0 text-muted pointer-events-none" });
             content.Add(new UIText("Loading…")
             {
                 Class = "text-xs text-muted",

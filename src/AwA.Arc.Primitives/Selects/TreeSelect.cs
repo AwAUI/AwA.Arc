@@ -546,7 +546,7 @@ public sealed partial class TreeSelect : Component
                         SetNodeExpanded(capturedToggleNode, nextExp);
                     },
                     Children = isLoading
-                        ? [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 animate-spin text-accent pointer-events-none")]
+                        ? [new ArcSpinner { Class = "size-3.5 text-accent pointer-events-none" }]
                         : [ArcParts.Glyph(ArcIcons.ChevronRight, ArcParts.Cn("size-3.5 arc-chevron pointer-events-none", isExpanded ? "rotate-90" : null))],
                 };
                 chev.Attributes["type"] = "button";
@@ -653,7 +653,7 @@ public sealed partial class TreeSelect : Component
                         Role = Role.Status,
                         Class = "flex items-center gap-2 py-1.5 pr-2.5 text-xs text-muted",
                         Style = "padding-left: " + ((depth + 1) * 16 + 28).ToString(CultureInfo.InvariantCulture) + "px;",
-                        Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3 animate-spin text-accent pointer-events-none"), new UIText("Loading...")],
+                        Children = [new ArcSpinner { Class = "size-3 text-accent pointer-events-none" }, new UIText("Loading...")],
                     };
                     loadRow.Attributes["data-slot"] = "arc-tree-select-loading";
                     output.Add(loadRow);

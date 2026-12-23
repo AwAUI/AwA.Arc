@@ -129,7 +129,7 @@ public sealed partial class PullToRefresh : Component
         var indicatorChildren = new NodeList();
         if (refreshing)
         {
-            indicatorChildren.Add(MobileParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 text-accent animate-spin pointer-events-none"));
+            indicatorChildren.Add(new ArcSpinner { Class = "size-4 shrink-0 text-accent pointer-events-none" });
             indicatorChildren.Add(new UIText(RefreshingText) { Class = "text-xs font-medium text-secondary" });
         }
         else if (state != PullToRefreshState.Idle)

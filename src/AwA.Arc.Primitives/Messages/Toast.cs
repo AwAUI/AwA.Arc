@@ -214,7 +214,7 @@ public sealed partial class ToastStack : Component
             [ToastTone.Success] = "text-success",
             [ToastTone.Warning] = "text-warning",
             [ToastTone.Danger] = "text-danger",
-            [ToastTone.Loading] = "text-secondary animate-arc-spin",
+            [ToastTone.Loading] = "text-secondary",
         });
 
     private sealed class TimerRecord
@@ -573,7 +573,9 @@ public sealed partial class ToastStack : Component
         var glyph = ToneIcon(entry.Tone);
         if (glyph is not null)
         {
-            cardChildren.Add(ArcParts.Glyph(glyph, s_iconTone.Of(entry.Tone)));
+            cardChildren.Add(entry.Tone == ToastTone.Loading
+                ? new ArcSpinner { Icon = glyph, Class = s_iconTone.Of(entry.Tone) }
+                : ArcParts.Glyph(glyph, s_iconTone.Of(entry.Tone)));
         }
 
         cardChildren.Add(new Div { Class = "flex min-w-0 flex-1 flex-col gap-0.5", Children = bodyChildren });
@@ -787,7 +789,7 @@ public sealed partial class Toast : Component
             [ToastTone.Success] = "text-success",
             [ToastTone.Warning] = "text-warning",
             [ToastTone.Danger] = "text-danger",
-            [ToastTone.Loading] = "text-secondary animate-arc-spin",
+            [ToastTone.Loading] = "text-secondary",
         });
 
     private State<bool> _dismissed => field ??= new(false);
@@ -857,7 +859,9 @@ public sealed partial class Toast : Component
         var glyph = Icon ?? ResolveIcon(Tone);
         if (glyph is not null)
         {
-            cardChildren.Add(ArcParts.Glyph(glyph, s_iconTone.Of(Tone)));
+            cardChildren.Add(Tone == ToastTone.Loading
+                ? new ArcSpinner { Icon = glyph, Class = s_iconTone.Of(Tone) }
+                : ArcParts.Glyph(glyph, s_iconTone.Of(Tone)));
         }
         cardChildren.Add(new Div { Class = "flex min-w-0 flex-1 flex-col gap-0.5", Children = bodyChildren });
 

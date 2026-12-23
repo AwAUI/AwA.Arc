@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using AwA.Arc.Motion;
 using AwAUI.Tailwind;
 using AwAUI.UI;
 
@@ -32,6 +33,9 @@ public sealed partial class Skeleton : Component
             [SkeletonShape.Text] = "rounded-pill h-3.5 w-full",
         });
 
+    // One ref per sheen overlay; the shared ambient loop sweeps them on the compositor
+    private List<Ref<Element>>? _sheenRefs;
+
     /// <summary>Visual shape of the placeholder.</summary>
     public SkeletonShape Shape { get; set; } = SkeletonShape.Rectangle;
 
@@ -60,6 +64,26 @@ public sealed partial class Skeleton : Component
     protected override Node Build()
     {
         var theme = ArcThemeManager.Current;
+        bool animate = theme.MotionLevel != ArcMotionLevel.Off;
+        int sheenCount = !IsLoading || !animate ? 0 : Shape == SkeletonShape.Text && Lines > 1 ? Lines : 1;
+
+        UseEffect(() =>
+        {
+            if (sheenCount == 0 || _sheenRefs is not { } refs || Root is not { } root)
+            {
+                return null;
+            }
+
+            var loops = new IDisposable?[Math.Min(sheenCount, refs.Count)];
+            for (int i = 0; i < loops.Length; i++)
+            {
+                loops[i] = ArcAmbientMotion.Attach(root, refs[i], ArcAmbientEffect.SkeletonWave);
+            }
+            return () =>
+            {
+                foreach (var loop in loops) loop?.Dispose();
+            };
+        }, sheenCount);
 
         if (!IsLoading)
         {
@@ -72,7 +96,7 @@ public sealed partial class Skeleton : Component
                 return ArcParts.Style(
                     revealed,
                     "arc-skeleton",
-                    theme.MotionLevel != ArcMotionLevel.Off ? "animate-arc-blur-swap" : null,
+                    animate ? "animate-arc-blur-swap" : null,
                     Class,
                     Rest);
             }
@@ -81,7 +105,6 @@ public sealed partial class Skeleton : Component
         }
 
         string sheenStyle = theme.Appearance == ArcAppearance.Dark ? DarkSheenStyle : LightSheenStyle;
-        bool animate = theme.MotionLevel != ArcMotionLevel.Off;
 
         if (Shape == SkeletonShape.Text && Lines > 1)
         {
@@ -94,7 +117,7 @@ public sealed partial class Skeleton : Component
                 {
                     Class = ArcParts.Cn(s_shape.Of(SkeletonShape.Text), isLast ? "w-3/4" : null),
                     Style = BuildSizeStyle(isLast ? null : Width, Height),
-                    Children = animate ? new NodeList { BuildSheenOverlay(sheenStyle) } : new NodeList(),
+                    Children = animate ? new NodeList { BuildSheenOverlay(sheenStyle, i) } : new NodeList(),
                 };
                 line.Attributes["aria-hidden"] = "true";
                 rows.Add(line);
@@ -119,19 +142,24 @@ public sealed partial class Skeleton : Component
         var node = new Div
         {
             Style = BuildSizeStyle(resolvedWidth, resolvedHeight),
-            Children = animate ? new NodeList { BuildSheenOverlay(sheenStyle) } : new NodeList(),
+            Children = animate ? new NodeList { BuildSheenOverlay(sheenStyle, 0) } : new NodeList(),
         };
         node.Attributes["aria-hidden"] = "true";
         return ArcParts.Style(node, "arc-skeleton", s_shape.Of(Shape), Class, Rest);
     }
 
-    private static Span BuildSheenOverlay(string sheenStyle)
+    private Span BuildSheenOverlay(string sheenStyle, int index)
     {
+        var refs = _sheenRefs ??= new List<Ref<Element>>(1);
+        while (refs.Count <= index) refs.Add(new Ref<Element>());
+
         var sheen = new Span
         {
-            Class = "pointer-events-none absolute inset-0 animate-arc-skeleton-wave",
+            Ref = refs[index],
+            Class = "pointer-events-none absolute inset-0",
             Style = sheenStyle,
         };
+        sheen.Attributes["data-slot"] = "arc-skeleton-sheen";
         sheen.Attributes["aria-hidden"] = "true";
         return sheen;
     }

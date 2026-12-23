@@ -96,7 +96,7 @@ public sealed partial class ActionButton : Component
 
         Node? glyphContent = current switch
         {
-            ActionButtonState.Loading => ArcParts.Glyph(ArcIcons.LoaderCircle, glyphSizeClass + " animate-arc-spin"),
+            ActionButtonState.Loading => new ArcSpinner { Key = "action-spinner", Class = glyphSizeClass },
             ActionButtonState.Success => new ArcStrokeDraw
             {
                 Key = "action-check",

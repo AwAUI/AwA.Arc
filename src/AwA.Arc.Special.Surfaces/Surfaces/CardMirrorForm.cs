@@ -648,9 +648,9 @@ public sealed partial class CardMirrorForm : Component
 
         Node glyph = status switch
         {
-            SubmitStatus.Pending => ArcSpecialParts.Glyph(
-                ArcIcons.LoaderCircle,
-                motion == ArcMotionLevel.Full ? "size-4 shrink-0 animate-spin pointer-events-none" : "size-4 shrink-0 pointer-events-none"),
+            SubmitStatus.Pending => motion == ArcMotionLevel.Full
+                ? new ArcSpinner { Class = "size-4 shrink-0 pointer-events-none" }
+                : ArcSpecialParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 pointer-events-none"),
             SubmitStatus.Success => ArcSpecialParts.Glyph(ArcIcons.Check, "size-4 shrink-0 pointer-events-none"),
             _ => ArcSpecialParts.Glyph(ArcIcons.Lock, "size-3.5 shrink-0 opacity-80 pointer-events-none"),
         };

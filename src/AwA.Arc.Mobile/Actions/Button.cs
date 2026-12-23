@@ -66,7 +66,7 @@ public sealed partial class Button : Component
         var content = new NodeList();
         if (loading)
         {
-            content.Add(MobileParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 pointer-events-none animate-spin"));
+            content.Add(new ArcSpinner { Class = "size-4 shrink-0 pointer-events-none" });
         }
         else if (Icon is not null)
         {
