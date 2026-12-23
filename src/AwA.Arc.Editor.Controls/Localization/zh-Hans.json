@@ -7,6 +7,7 @@
   "arc.CodeEditor.LineColumn": "第 {0} 行，第 {1} 列",
   "arc.CodeEditor.NoResults": "无结果",
   "arc.CodeEditor.OpenLocation": "打开 {0}:{1}",
+  "arc.CodeEditor.QuickFix": "快速修复",
   "arc.CodeEditor.Rename": "重命名",
   "arc.CodeEditor.Replace": "替换",
   "arc.CodeEditor.SelectionOnly": "选区",

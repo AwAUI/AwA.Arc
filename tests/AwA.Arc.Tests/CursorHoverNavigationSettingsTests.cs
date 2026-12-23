@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using AwA.Arc.Editor;
@@ -462,9 +463,11 @@ public sealed class CursorHoverNavigationSettingsTests
         host.AdvanceClock(400);
         Assert.True(hover.IsOpen);
 
-        // Clicking "快速修复 (⌘.)" inside the hover card triggers CodeActionController
+        // Clicking the localized Quick Fix button inside the hover card triggers CodeActionController
         var quickFixBtn = host.FindBySlot("code-editor-hover-quickfix");
         Assert.NotNull(quickFixBtn);
+        string defaultBtnText = CollectText(quickFixBtn!);
+        Assert.Equal($"Quick Fix ({ArcPlatformShortcuts.FormatPrimaryShortcut(".")})", defaultBtnText);
         host.Click(quickFixBtn!);
         await Task.Delay(25);
         host.Frame();
@@ -777,5 +780,111 @@ public sealed class CursorHoverNavigationSettingsTests
         find.Close();
 
         Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public async Task HoverQuickFixButton_LocalizesByCulture_And_UsesPlatformShortcut()
+    {
+        const string source = "int broken = ;";
+        string expectedShortcut = ArcPlatformShortcuts.FormatPrimaryShortcut(".");
+
+        // 1. Default (no LocalizationProvider): English fallback, never hardcoded Chinese
+        using (var host = new ArcTestHost(width: 720f, height: 320f))
+        {
+            CodeEditor? editor = null;
+            host.Mount(new CodeEditor
+            {
+                Text = source,
+                LanguageId = "csharp",
+                OnReady = e => editor = e,
+            });
+            Assert.NotNull(editor);
+            editor!.MarkerService.ChangeOne("test", editor.Model.Uri,
+            [
+                new MarkerData
+                {
+                    Severity = MarkerSeverity.Error,
+                    Code = "PAR001",
+                    Source = "SQL",
+                    Message = "Unexpected token",
+                    StartLineNumber = 1,
+                    StartColumn = 5,
+                    EndLineNumber = 1,
+                    EndColumn = 11,
+                },
+            ]);
+            await editor.ShowHoverAsync(new EditorPosition(1, 7));
+            host.Frame();
+
+            var btn = host.FindBySlot("code-editor-hover-quickfix");
+            Assert.NotNull(btn);
+            Assert.Equal($"Quick Fix ({expectedShortcut})", CollectText(btn!));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. zh-Hans LocalizationProvider: localized Chinese label + platform shortcut
+        using (var host = new ArcTestHost(width: 720f, height: 320f))
+        {
+            var manager = ArcLocalization.CreateManager(
+                ArcLocalization.GetCulture("zh-Hans"),
+                ArcLocalization.GetCulture("en"),
+                typeof(CodeEditor).Assembly);
+
+            CodeEditor? editor = null;
+            host.Mount(new LocalizationProvider
+            {
+                Manager = manager,
+                Children =
+                [
+                    new CodeEditor
+                    {
+                        Text = source,
+                        LanguageId = "csharp",
+                        OnReady = e => editor = e,
+                    },
+                ],
+            });
+            Assert.NotNull(editor);
+            editor!.MarkerService.ChangeOne("test", editor.Model.Uri,
+            [
+                new MarkerData
+                {
+                    Severity = MarkerSeverity.Error,
+                    Code = "PAR001",
+                    Source = "SQL",
+                    Message = "Unexpected token",
+                    StartLineNumber = 1,
+                    StartColumn = 5,
+                    EndLineNumber = 1,
+                    EndColumn = 11,
+                },
+            ]);
+            await editor.ShowHoverAsync(new EditorPosition(1, 7));
+            host.Frame();
+
+            var btn = host.FindBySlot("code-editor-hover-quickfix");
+            Assert.NotNull(btn);
+            Assert.Equal($"快速修复 ({expectedShortcut})", CollectText(btn!));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    private static string CollectText(Element element)
+    {
+        var sb = new System.Text.StringBuilder();
+        Collect(element, sb);
+        return sb.ToString();
+
+        static void Collect(Element el, System.Text.StringBuilder acc)
+        {
+            if (el is TextElement t && !string.IsNullOrEmpty(t.Content))
+            {
+                acc.Append(t.Content);
+            }
+            for (int i = 0; i < el.Children.Count; i++)
+            {
+                Collect(el.Children[i], acc);
+            }
+        }
     }
 }

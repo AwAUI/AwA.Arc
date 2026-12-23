@@ -489,6 +489,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             var quickFixDivider = palette.IsDark ? "#3C3C3C" : "#D4D4D4";
             var footerBg = palette.IsDark ? "#2C2C2D" : "#EAEAEA";
             var linkHex = palette.IsDark ? "#3794FF" : "#0066BF";
+            var quickFixLabel = ArcLocalization.Text(_editor, "arc.CodeEditor.QuickFix", "Quick Fix");
             var quickFixBtn = new UIButton
             {
                 Style = $"background:transparent;border:none;padding:2px 0;margin:0;color:{linkHex};font-size:11.5px;cursor:pointer;text-align:left;",
@@ -499,7 +500,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
                     _editor.SetPosition(targetPos, "hover.quickFix");
                     _ = _editor.TriggerCodeActionAsync();
                 },
-                Children = [new UIText("快速修复 (" + ArcPlatformShortcuts.FormatPrimaryShortcut(".") + ")")],
+                Children = [new UIText($"{quickFixLabel} ({ArcPlatformShortcuts.FormatPrimaryShortcut(".")})")],
             };
             quickFixBtn.Attributes["data-slot"] = "code-editor-hover-quickfix";
             overlayChildren.Add(new Div
