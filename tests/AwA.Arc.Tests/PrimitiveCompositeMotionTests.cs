@@ -124,6 +124,37 @@ public sealed class PrimitiveCompositeMotionTests
     }
 
     [Fact]
+    public void ShortcutRecorder_RecordingDotBreathesOnTheCompositor_AndActuallyFades()
+    {
+        using var host = new ArcTestHost(400, 200);
+        host.Mount(new Div { Class = "p-6", Children = [new ShortcutRecorder { Label = "Palette" }] });
+        host.AdvanceClock(500);
+        host.Click(host.FindBySlot("arc-shortcut-button")!);
+        for (int i = 0; i < 30; i++) host.AdvanceClock(16);
+
+        var dot = host.FindBySlot("arc-shortcut-dot")!;
+        AssertCompositeFrames(host, 8);
+
+        // One full cycle: pair the strongest and the weakest opacity with what was painted at the dot's center
+        (float Opacity, int Green) high = (0f, 0), low = (1f, 0);
+        for (int i = 0; i < 100; i++)
+        {
+            host.AdvanceClock(16);
+            float opacity = dot.VisualOverride.Opacity;
+            if (opacity <= high.Opacity && opacity >= low.Opacity) continue;
+            using var bitmap = host.RenderBitmap(Color.White);
+            var center = dot.GetBoundingClientRect().Center;
+            int green = bitmap.GetRow((int)center.Y)[(int)center.X * 4 + 1];
+            if (opacity > high.Opacity) high = (opacity, green);
+            if (opacity < low.Opacity) low = (opacity, green);
+        }
+
+        Assert.InRange(high.Opacity, 0.98f, 1f);
+        Assert.InRange(low.Opacity, 0.3f, 0.4f);
+        Assert.True(low.Green > high.Green + 60, $"The dot did not fade: green {high.Green} at full opacity, {low.Green} at the minimum.");
+    }
+
+    [Fact]
     public void Skeleton_SheenSweepsOnTheCompositor_AndStopsWhenLoaded()
     {
         using var host = new ArcTestHost(400, 200);
