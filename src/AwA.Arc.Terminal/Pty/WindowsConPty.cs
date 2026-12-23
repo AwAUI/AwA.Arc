@@ -52,6 +52,7 @@ internal sealed class WindowsConPty : ITerminalPty
     private int _disposed;
     private int _handlesClosed;
     private int _activeThreads = 2;
+    private long _lastOutputTickMs;
 
     private readonly Thread _readerThread;
     private readonly Thread _monitorThread;
@@ -442,6 +443,7 @@ internal sealed class WindowsConPty : ITerminalPty
                     break;
 
                 var count = checked((int)bytesRead);
+                Volatile.Write(ref _lastOutputTickMs, Environment.TickCount64);
                 var chunk = new byte[count];
                 Buffer.BlockCopy(buffer, 0, chunk, 0, count);
 
@@ -492,6 +494,20 @@ internal sealed class WindowsConPty : ITerminalPty
         {
             Volatile.Write(ref _childExitedFlag, 1);
             _processExitedEvent.Set();
+            // On Windows ConPTY, conhost.exe renders VT output asynchronously; wait briefly for
+            // pending output to flush after a short-lived child exits before ClosePseudoConsole tears it down.
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                long exitTick = Environment.TickCount64;
+                long deadline = exitTick + 300;
+                while (Volatile.Read(ref _disposed) == 0 && Environment.TickCount64 < deadline)
+                {
+                    long lastOut = Volatile.Read(ref _lastOutputTickMs);
+                    if (lastOut > 0 && Environment.TickCount64 - lastOut >= 50)
+                        break;
+                    Thread.Sleep(15);
+                }
+            }
             // Closing ConPTY after process exit signals EOF on the output pipe so reader finishes cleanly.
             ClosePseudoConsoleOnce();
         }
