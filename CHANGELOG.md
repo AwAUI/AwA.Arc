@@ -2,6 +2,44 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.5] - 2026-12-23
+
+**AwA.Arc 0.3.5 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.13`**，以自研托管 Mermaid 引擎替换 `Mermaider`，降低基础组件的逐帧开销与内存占用，并修复 DataGrid、Terminal、StreamMark 等问题；同步更新 `agentdocs/` 至 `0.3.5`。
+
+### 破坏性变更
+
+- `MermaidDiagramRenderer.ConfigureOptions` 的参数与返回类型由 `Mermaider.Models.RenderOptions` 改为 `MermaidRenderOptions`，使用过该回调的代码需要相应修改。`AwA.Arc.StreamMark.Mermaid` 不再依赖 `Mermaider`。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.8` 升级至 **`0.3.13`**。
+- `NetWasm.Sdk` 升级至 `0.18.0-preview.1`，.NET SDK 升级至 `11.0.101`。
+
+### 新特性
+
+- **自研 Mermaid 引擎**：进程内将 24 种图表渲染为 SVG，支持 NativeAOT 与裁剪，并限制输入规模，超大或格式错误的源码不会抛异常或卡死。
+- **DataGrid**：新增公开的自定义单元格渲染 / 编辑钩子，以及富编辑器焦点与 IME 保护。
+- **Gallery**：`studio` Bundle 拆分为 `editor`、`markdown`、`studio`、`office`。
+
+### 性能
+
+- transform / opacity 动画改由合成器视觉覆盖驱动；加载类动画统一由每窗口一个帧回调推进（新增 `ArcSpinner`）。
+- 基础组件按需分配状态、减少渲染元素；`UsageMeter` 的元素数从 55 降至 15。
+- `GlassTabBar` 动画按显示帧推进；大型 Venn 图布局提速数倍。
+
+### 修复
+
+- DataGrid：内联文本编辑器聚焦与草稿保留、表头筛选复选框的点击冒泡与弹层裁剪。
+- Terminal：Windows ConPTY 在父进程重定向时的句柄设置与退出时的输出排空。
+- StreamMark：在超出视口的长文档内按下时不再跳回开头。
+- Primitives：`HoldToConfirm` 要求不间断按住、`ArcListHighlight` 高亮状态残留、`CartFly` 购物袋停在倾斜状态、`Button` 加载结束后仍挂载旋转图标。
+- Editor：悬停快速修复按钮文案本地化。
+
+### 测试与验证
+
+- 全解决方案 `AwA.Arc.slnx` Release 与 Debug 构建：**0 警告、0 错误**；`AwA.Arc.AgentDocs` 生成与校验通过（546 个文件、9,777 条 API）。
+- 11 组测试共 3,498 项：首轮 3,497 项通过，1 项按耗时判定的 Mermaid 用例在高负载下超时（5.2s / 5s），单独重跑该测试项目（242 项）全部通过。
+
 ## [0.3.4] - 2026-12-22
 
 **AwA.Arc 0.3.4 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.8`**，同步引入 `AwAUI 0.3.6`–`0.3.8` 的全链路底层引擎性能与常驻内存优化及稳定性修复（含 `0.3.8` 对 `Reconciler.MatchHashed` 单子节点内联扩展 NRE 的修复），并同步更新 `agentdocs/` 至 `0.3.4`。

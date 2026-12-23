@@ -1,6 +1,6 @@
 # AwA.Arc quickstart for agents
 
-Version: 0.3.4. Canonical index: https://awaui.com/arc/llms.txt
+Version: 0.3.5. Canonical index: https://awaui.com/arc/llms.txt
 
 ## Install
 
