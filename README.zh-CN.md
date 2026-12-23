@@ -161,7 +161,7 @@ i18n.SetArcCulture("en"); // 响应式：读取标签的组件自动重建
 | `AwAUI.Arc.Markdown` | 基于 StreamMark 的流式 `Markdown` 组件，集成 Arc 排版令牌与可插拔代码高亮。 |
 | `AwAUI.Arc.Chat` | 对话式界面套件：`ChatThread`、`ChatComposer`、文件附件、草稿、参与者与消息表态。 |
 | `AwAUI.Arc.StreamMark` | 独立增量流式 Markdown 引擎（`MarkdownView`、`MarkdownStream`、虚拟化 `TranscriptView`），内置 `remend` 残缺语法自动补全 C# 移植版，无 Markdig 依赖。 |
-| `AwAUI.Arc.StreamMark.Mermaid` | 纯托管 Mermaid 图表插件：通过 `Mermaider` 生成布局 SVG → 解析 CSS 颜色变量 → 原生 AwAUI `SvgDocument` 矢量绘制（零 Skia、零浏览器）。 |
+| `AwAUI.Arc.StreamMark.Mermaid` | 零第三方依赖的纯托管 Mermaid 图表引擎（内置 24 种图表解析与 Sugiyama 分层布局）→ 原生 AwAUI `SvgDocument` 矢量绘制（零 Skia、零浏览器，NativeAOT & NetWasm 安全）。 |
 | `AwAUI.Arc.StreamMark.RaTeX` | 托管层 LaTeX 公式渲染插件：基于 `libratex_ffi`（RaTeX）与内嵌 KaTeX OpenType 数学字体，需配合平台原生包使用。 |
 | `AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64` | macOS arm64 平台 RaTeX 原生动态库（`libratex_ffi.dylib`）。 |
 
@@ -295,4 +295,4 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 MIT License，详见 [LICENSE](LICENSE)。
 
-关于开源项目致谢、字体许可与第三方声明（Arc、TKCode.Arc、Lucide、`@ant-design/colors`、AwAUI、StreamMark、`remend`、RaTeX 与 KaTeX 字体、Mermaider、Visual Studio Code / Monaco / Monarch、Sweetie-16 调色板、A2UI 1.0、three.js、earcut、meshoptimizer、Draco、Basis Universal 与 Zstandard），请参阅 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+关于开源项目致谢、字体许可与第三方声明（Arc、TKCode.Arc、Lucide、`@ant-design/colors`、AwAUI、StreamMark、`remend`、RaTeX 与 KaTeX 字体、Visual Studio Code / Monaco / Monarch、Sweetie-16 调色板、A2UI 1.0、three.js、earcut、meshoptimizer、Draco、Basis Universal 与 Zstandard），请参阅 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the Mermaid engine tests on net10.0: the package ships net10.0 and net11.0, and the other suites only cover net11.0. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Machines without the .NET 10 runtime still run the suite instead of failing to start. -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../AwA.Arc.Tests/MermaidEngineTests.cs" Link="MermaidEngineTests.cs" />
+    <Compile Include="../AwA.Arc.Tests/MermaidLayoutTests.cs" Link="MermaidLayoutTests.cs" />
+    <Compile Include="../AwA.Arc.Tests/MermaidSyntaxTests.cs" Link="MermaidSyntaxTests.cs" />
+    <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
+  </ItemGroup>
+</Project>

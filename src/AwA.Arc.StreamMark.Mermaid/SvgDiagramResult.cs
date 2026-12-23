@@ -70,6 +70,18 @@ public sealed class SvgDiagramResult : DiagramResult
         context.Restore();
     }
 
+    /// <summary>
+    /// Records the display list ahead of the first <see cref="Draw"/>. Font loading and text shaping dominate that first
+    /// recording and the text engine is thread safe, so doing it on the render thread keeps the stall off the UI thread.
+    /// </summary>
+    internal void Prepare()
+    {
+        if (!_document.UsesCurrentColor) EnsureDisplayList(out _);
+    }
+
+    /// <summary>Whether <see cref="Draw"/> can replay a recorded display list without shaping text.</summary>
+    internal bool IsPrepared => Volatile.Read(ref _cachedDisplayList) is not null;
+
     private DisplayList? EnsureDisplayList(out Rect normalizedViewBox)
     {
         var existing = Volatile.Read(ref _cachedDisplayList);

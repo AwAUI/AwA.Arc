@@ -83,5 +83,6 @@
     <Project Path="tests/AwA.Arc.Spreadsheet.Tests/AwA.Arc.Spreadsheet.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Reporting.Tests/AwA.Arc.Reporting.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Planning.Tests/AwA.Arc.Planning.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.StreamMark.Mermaid.Tests/AwA.Arc.StreamMark.Mermaid.Tests.csproj" />
   </Folder>
 </Solution>
