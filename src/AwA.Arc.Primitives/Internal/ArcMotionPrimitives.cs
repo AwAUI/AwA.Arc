@@ -45,8 +45,8 @@ public sealed partial class ArcBlurSwap : Component
     private const int FullExitMs = 175;
     private const int ReducedExitMs = 135;
 
-    private readonly State<int> _generation = new(0);
-    private readonly State<bool> _hasExiting = new(false);
+    private State<int> _generation => field ??= new(0);
+    private State<bool> _hasExiting => field ??= new(false);
 
     private string? _lastKey;
     private Node? _lastNode;
@@ -67,6 +67,15 @@ public sealed partial class ArcBlurSwap : Component
     /// <summary>Current content node.</summary>
     public Node? Content { get; set; }
 
+    /// <summary>
+    /// Key of content that was already on screen before this component mounted. When it differs from <see cref="ContentKey"/>,
+    /// the first build animates from <see cref="SeedContent"/> as if it had been mounted here all along.
+    /// </summary>
+    public string? SeedKey { get; set; }
+
+    /// <summary>Content belonging to <see cref="SeedKey"/>.</summary>
+    public Node? SeedContent { get; set; }
+
     protected override void OnUnmount()
     {
         _exitTimer?.Dispose();
@@ -83,6 +92,12 @@ public sealed partial class ArcBlurSwap : Component
         string key = ContentKey ?? "";
         var mode = Mode;
         Node currentNode = Content ?? new Fragment();
+
+        if (_lastKey is null && SeedKey is not null)
+        {
+            _lastKey = SeedKey;
+            _lastNode = SeedContent;
+        }
 
         UseEffect(() =>
         {
@@ -164,6 +179,19 @@ public sealed partial class ArcBlurSwap : Component
             ? ExitClassFor(effectiveMode, motion == ArcMotionLevel.Full)
             : null;
 
+        if (gen == 0 && !hasExiting)
+        {
+            // Nothing has ever swapped: the wrapper alone lays the content out identically, so skip the keyed layer.
+            // The first swap remounts the content into "in-1" / "out-1" exactly like every later swap does.
+            var idle = new Span
+            {
+                Class = WrapperClass(),
+                Children = [currentNode],
+            };
+            idle.Attributes["data-slot"] = "arc-blur-swap";
+            return idle;
+        }
+
         var incoming = new Span
         {
             Key = gen == 0 ? "in-0" : FormattableString.Invariant($"in-{gen}-{key}"),
@@ -192,14 +220,14 @@ public sealed partial class ArcBlurSwap : Component
 
         var wrapper = new Span
         {
-            Class = string.IsNullOrEmpty(Class)
-                ? "relative inline-flex items-center justify-center whitespace-nowrap"
-                : ArcParts.Cn("relative inline-flex items-center justify-center whitespace-nowrap", Class),
+            Class = WrapperClass(),
             Children = children,
         };
         wrapper.Attributes["data-slot"] = "arc-blur-swap";
         return wrapper;
     }
+
+    private string WrapperClass() => ArcParts.Cn("relative inline-flex items-center justify-center whitespace-nowrap", Class);
 
     private static string EnterClassFor(ArcSwapMode mode, bool full)
     {
@@ -240,11 +268,10 @@ public sealed partial class ArcBlurSwap : Component
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcSpringWidth : Component
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _outerRef = new();
-    private readonly Ref<Element> _innerRef = new();
-    private readonly State<bool> _animating = new(false);
+    private Ref<Element> _outerRef => field ??= new();
+    private Ref<Element> _innerRef => field ??= new();
+    private State<bool> _animating => field ??= new(false);
 
     private Action? _stepAction;
     private UIClock? _clock;
@@ -262,6 +289,12 @@ public sealed partial class ArcSpringWidth : Component
     private string? _lastKey;
     private double _lastNaturalWidth;
 
+    // SwapContent mode: the blur-swap layers are mounted by the first key change, not up front
+    private bool _swapMounted;
+    private Node? _lastSwapContent;
+    private string? _swapSeedKey;
+    private Node? _swapSeedContent;
+
     /// <summary>Identity key that triggers a spring width transition whenever it changes after mount.</summary>
     public string ContentKey { get; set; } = "";
 
@@ -274,12 +307,23 @@ public sealed partial class ArcSpringWidth : Component
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
 
+    /// <summary>
+    /// Content that blur-swaps whenever <see cref="ContentKey"/> changes; used instead of <see cref="Children"/>.
+    /// Until the first change it renders directly inside the outer element, without the measuring and
+    /// <see cref="ArcBlurSwap"/> layers, so labels that never change stay two elements deep.
+    /// </summary>
+    public Node? SwapContent { get; set; }
+
     internal int BuildCount => _buildCount;
     internal bool IsAnimating => _frameTimer is not null;
 
     protected override void OnUnmount()
     {
         StopSpring();
+        _swapMounted = false;
+        _lastSwapContent = null;
+        _swapSeedKey = null;
+        _swapSeedContent = null;
         _stepAction = null;
         _lastKey = null;
     }
@@ -385,12 +429,31 @@ public sealed partial class ArcSpringWidth : Component
         bool lockWidth = animating || holdPrevWidth;
         double effectiveWidth = animating ? _currentWidth : _lastNaturalWidth;
 
-        var inner = new Span
+        Node content;
+        if (SwapContent is { } swapContent)
         {
-            Ref = _innerRef,
-            Class = "inline-flex items-center justify-center whitespace-nowrap shrink-0",
-            Children = Children ?? new NodeList(),
-        };
+            if (!_swapMounted && keyChanged && motion != ArcMotionLevel.Off)
+            {
+                _swapMounted = true;
+                _swapSeedKey = _lastKey;
+                _swapSeedContent = _lastSwapContent;
+            }
+            _lastSwapContent = swapContent;
+            content = _swapMounted
+                ? MeasuredLayer([new ArcBlurSwap
+                {
+                    ContentKey = key,
+                    Mode = ArcSwapMode.BlurSwap,
+                    Content = swapContent,
+                    SeedKey = _swapSeedKey,
+                    SeedContent = _swapSeedContent,
+                }])
+                : swapContent;
+        }
+        else
+        {
+            content = MeasuredLayer(Children ?? new NodeList());
+        }
 
         var outer = new Span
         {
@@ -399,7 +462,7 @@ public sealed partial class ArcSpringWidth : Component
             Style = lockWidth
                 ? FormattableString.Invariant($"width: {Math.Max(0.0, effectiveWidth):0.##}px;")
                 : null,
-            Children = [inner],
+            Children = [content],
         };
         outer.Attributes["data-slot"] = "arc-spring-width";
         if (lockWidth)
@@ -408,6 +471,13 @@ public sealed partial class ArcSpringWidth : Component
         }
         return outer;
     }
+
+    private Span MeasuredLayer(NodeList children) => new()
+    {
+        Ref = _innerRef,
+        Class = "inline-flex items-center justify-center whitespace-nowrap shrink-0",
+        Children = children,
+    };
 
     private void SampleRunningSpring()
     {
@@ -458,7 +528,7 @@ public sealed partial class ArcSpringWidth : Component
     {
         if (!IsMounted || _clock is null) return;
         _stepAction ??= StepSpring;
-        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+        _frameTimer = _clock.ScheduleFrame(_stepAction);
     }
 
     private void StepSpring()
@@ -509,7 +579,8 @@ public sealed partial class ArcSpringWidth : Component
 
     private double MeasureInnerWidth()
     {
-        if (_innerRef.Current is not { IsAttached: true } el) return 0;
+        // Without the measuring layer the outer element is never width-locked, so its own width is the natural width
+        if ((_innerRef.Current ?? _outerRef.Current) is not { IsAttached: true } el) return 0;
         var rect = el.BoundingRect;
         if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
         return rect.IsFinite ? rect.Width : 0;
@@ -524,9 +595,8 @@ public sealed partial class ArcSpringWidth : Component
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcStrokeDraw : Component
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _surfaceRef = new();
+    private Ref<Element> _surfaceRef => field ??= new();
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
     private Action? _stepAction;
     private UIClock? _clock;
@@ -672,7 +742,7 @@ public sealed partial class ArcStrokeDraw : Component
     {
         if (!IsMounted || _clock is null) return;
         _stepAction ??= StepSpring;
-        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+        _frameTimer = _clock.ScheduleFrame(_stepAction);
     }
 
     private void StepSpring()
@@ -774,13 +844,12 @@ public sealed partial class ArcStrokeDraw : Component
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcSpringDisclosure : Component
 {
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _outerRef = new();
-    private readonly Ref<Element> _innerRef = new();
-    private readonly State<bool> _mounted = new(false);
-    private readonly State<bool> _animating = new(false);
-    private readonly KeyValuePair<string, string>[] _styleBuf = new KeyValuePair<string, string>[2];
+    private Ref<Element> _outerRef => field ??= new();
+    private Ref<Element> _innerRef => field ??= new();
+    private State<bool> _mounted => field ??= new(false);
+    private State<bool> _animating => field ??= new(false);
+    private KeyValuePair<string, string>[] _styleBuf => field ??= new KeyValuePair<string, string>[2];
 
     private Action? _stepAction;
     private UIClock? _clock;
@@ -1040,7 +1109,7 @@ public sealed partial class ArcSpringDisclosure : Component
     {
         if (!IsMounted || _clock is null) return;
         _stepAction ??= StepSpring;
-        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+        _frameTimer = _clock.ScheduleFrame(_stepAction);
     }
 
     private void StepSpring()

@@ -10,7 +10,7 @@ namespace AwA.Arc;
 /// <summary>Hover- and focus-triggered floating card with configurable open and close delays.</summary>
 public sealed partial class HoverCard : Component
 {
-    private readonly Scope _scope = new();
+    private Scope _scope => field ??= new();
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }

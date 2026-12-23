@@ -104,11 +104,11 @@ public sealed partial class MentionInput : Component
         new('#', "Channel", TokenTriggerPosition.AfterWhitespaceOrLineStart, AllowSpacesInQuery: false),
     });
 
-    private readonly ControllableState<MentionValue> _value = new();
-    private readonly State<bool> _dismissed = new(false);
-    private readonly Ref<Element> _editorRef = new();
-    private readonly ArcListHighlight _highlight = new();
-    private readonly List<Ref<Element>> _rowRefs = new();
+    private ControllableState<MentionValue> _value => field ??= new();
+    private State<bool> _dismissed => field ??= new(false);
+    private Ref<Element> _editorRef => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
+    private List<Ref<Element>> _rowRefs => field ??= new();
     private int _activeSuggestion;
     private int _renderedSuggestionCount;
     private int _buildCount;

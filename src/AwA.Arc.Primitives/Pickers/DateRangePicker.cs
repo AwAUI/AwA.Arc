@@ -68,13 +68,13 @@ public enum DateRangePickerMonths
 /// </summary>
 public sealed partial class DateRangePicker : Component
 {
-    private readonly ControllableState<DateRange?> _selected = new();
-    private readonly State<bool> _open = new(false);
+    private ControllableState<DateRange?> _selected => field ??= new();
+    private State<bool> _open => field ??= new(false);
     private readonly State<DateOnly> _viewMonth;
-    private readonly State<DateOnly?> _draftStart = new((DateOnly?)null);
-    private readonly State<DateOnly?> _draftEnd = new((DateOnly?)null);
-    private readonly List<(DateOnly Day, Ref<Element> Ref)> _dayCells = new(84);
-    private readonly List<Ref<Element>> _dayRefPool = new(84);
+    private State<DateOnly?> _draftStart => field ??= new((DateOnly?)null);
+    private State<DateOnly?> _draftEnd => field ??= new((DateOnly?)null);
+    private List<(DateOnly Day, Ref<Element> Ref)> _dayCells => field ??= new(84);
+    private List<Ref<Element>> _dayRefPool => field ??= new(84);
     private DateOnly? _hoverDay;
     private int _buildCount;
 

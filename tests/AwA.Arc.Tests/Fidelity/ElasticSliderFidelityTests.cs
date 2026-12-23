@@ -122,15 +122,15 @@ public sealed class ElasticSliderFidelityTests
         host.PointerMove(new Point(box.Right + 110f, midY));
         Assert.Equal(100.0, slider.CurrentValue);
         Assert.True(slider.Over > 5.0 && slider.Over < ElasticSliderPhysics.Stretch, $"Expected positive stretch, got {slider.Over:F2}");
-        Assert.NotNull(trailing.GetStyleOverride("transform"));
-        Assert.Null(leading.GetStyleOverride("transform"));
+        Assert.True(trailing.HasVisualOverride);
+        Assert.False(leading.HasVisualOverride);
 
         // 3. Overscroll past 0% (left end) -> negative rubber-band stretch + leading icon pushed outward
         host.PointerMove(new Point(box.Left - 110f, midY));
         Assert.Equal(0.0, slider.CurrentValue);
         Assert.True(slider.Over < -5.0 && slider.Over > -ElasticSliderPhysics.Stretch, $"Expected negative stretch, got {slider.Over:F2}");
-        Assert.NotNull(leading.GetStyleOverride("transform"));
-        Assert.Null(trailing.GetStyleOverride("transform"));
+        Assert.True(leading.HasVisualOverride);
+        Assert.False(trailing.HasVisualOverride);
 
         // 4. Release -> SnapBackSpring returns stretch to 0, thumb returns to 1.0, ValueCommitted fires once
         int commitsBefore = committed.Count;
@@ -150,8 +150,8 @@ public sealed class ElasticSliderFidelityTests
         Assert.Equal(0.0, slider.Press, 2);
         Assert.False(slider.IsTagShown);
         Assert.Equal(1.0, slider.ReadoutOpacity, 2);
-        Assert.Null(leading.GetStyleOverride("transform"));
-        Assert.Null(trailing.GetStyleOverride("transform"));
+        Assert.False(leading.HasVisualOverride);
+        Assert.False(trailing.HasVisualOverride);
 
         // ZERO DOM rebuilds across the entire drag, stretch, sway, snap-back, and linger lifecycle!
         Assert.Equal(buildsAfterMount, slider.BuildCount);

@@ -18,18 +18,17 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class RadialMenu : Component
 {
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private const double SubStepDt = 1.0 / 240.0;
     private const double ColorFadeFastSec = 0.16;
     private const double ColorFadeInstantSec = 0.12;
     private const double CenterSwapSec = 0.14;
 
-    private readonly RadialMenuRenderer _renderer = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly Ref<Element> _hubRef = new();
-    private readonly List<RadialMenuItem> _visibleItems = new();
-    private readonly List<Point> _gestureTrail = new();
+    private RadialMenuRenderer _renderer => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
+    private Ref<Element> _hubRef => field ??= new();
+    private List<RadialMenuItem> _visibleItems => field ??= new();
+    private List<Point> _gestureTrail => field ??= new();
 
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
     private ArcDesignTokens? _lastTokens;
@@ -81,6 +80,7 @@ public sealed partial class RadialMenu : Component
 
     // Clock loop
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private int _buildCount;
@@ -1186,7 +1186,7 @@ public sealed partial class RadialMenu : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(s_frameInterval, OnMotionTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
     }
 
     private void StopLoop()
@@ -1214,7 +1214,7 @@ public sealed partial class RadialMenu : Component
 
         if (IsAnyAnimationActive())
         {
-            _loopTimer = clock.Schedule(s_frameInterval, OnMotionTick);
+            _loopTimer = clock.ScheduleFrame(_frameTick ??= OnMotionTick);
         }
     }
 

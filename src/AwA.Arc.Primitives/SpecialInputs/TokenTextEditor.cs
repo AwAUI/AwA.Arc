@@ -46,9 +46,9 @@ public sealed record TokenTriggerState(TokenTrigger Trigger, int Start, int End,
 /// </summary>
 public sealed partial class TokenTextEditor : Component
 {
-    private readonly ControllableState<string> _text = new(StringComparer.Ordinal);
-    private readonly ControllableState<IReadOnlyList<TokenSpan>> _tokens = new(TokenListComparer.Instance);
-    private readonly Ref<Element> _editorRef = new();
+    private ControllableState<string> _text => field ??= new(StringComparer.Ordinal);
+    private ControllableState<IReadOnlyList<TokenSpan>> _tokens => field ??= new(TokenListComparer.Instance);
+    private Ref<Element> _editorRef => field ??= new();
     private TokenTriggerState? _lastReportedTrigger;
 
     /// <summary>Controlled plain text (including token text).</summary>

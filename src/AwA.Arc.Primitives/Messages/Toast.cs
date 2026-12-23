@@ -790,7 +790,7 @@ public sealed partial class Toast : Component
             [ToastTone.Loading] = "text-secondary animate-arc-spin",
         });
 
-    private readonly State<bool> _dismissed = new(false);
+    private State<bool> _dismissed => field ??= new(false);
 
     /// <summary>Primary toast heading.</summary>
     public string? Title { get; set; }

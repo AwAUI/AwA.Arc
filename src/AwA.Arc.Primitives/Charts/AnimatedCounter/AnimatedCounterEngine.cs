@@ -35,7 +35,6 @@ public enum RollingDigitsFalloff
 /// </summary>
 internal sealed class AnimatedCounterEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
     internal const double LabelMarginBottom = 8.0; // AnimatedCounterToken.LabelMargin (0, 0, 0, 8)
     internal static readonly SpringSpec RevealSpring = SpringSpec.FromVisual(0.48, 0.0);

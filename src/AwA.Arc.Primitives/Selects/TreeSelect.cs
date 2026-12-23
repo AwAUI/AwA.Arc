@@ -64,24 +64,24 @@ public sealed partial class TreeSelect : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<string> _singleValue = new(StringComparer.Ordinal);
-    private readonly ControllableState<IReadOnlyList<string>> _multiValues = new(TreeValueListComparer.Instance);
-    private readonly State<bool> _open = new(false);
-    private readonly State<string> _query = new("");
-    private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
-    private readonly State<Dictionary<string, IReadOnlyList<TreeSelectNode>>> _loadedChildren = new(() => new Dictionary<string, IReadOnlyList<TreeSelectNode>>(StringComparer.Ordinal));
-    private readonly State<HashSet<string>> _loadingNodes = new(() => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<Dictionary<string, string>> _loadErrors = new(() => new Dictionary<string, string>(StringComparer.Ordinal));
-    private readonly State<string?> _focusedValue = new((string?)null);
-    private readonly State<int> _activeMatchIndex = new(0);
+    private ControllableState<string> _singleValue => field ??= new(StringComparer.Ordinal);
+    private ControllableState<IReadOnlyList<string>> _multiValues => field ??= new(TreeValueListComparer.Instance);
+    private State<bool> _open => field ??= new(false);
+    private State<string> _query => field ??= new("");
+    private State<Dictionary<string, bool>> _expandedOverrides => field ??= new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
+    private State<Dictionary<string, IReadOnlyList<TreeSelectNode>>> _loadedChildren => field ??= new(() => new Dictionary<string, IReadOnlyList<TreeSelectNode>>(StringComparer.Ordinal));
+    private State<HashSet<string>> _loadingNodes => field ??= new(() => new HashSet<string>(StringComparer.Ordinal));
+    private State<Dictionary<string, string>> _loadErrors => field ??= new(() => new Dictionary<string, string>(StringComparer.Ordinal));
+    private State<string?> _focusedValue => field ??= new((string?)null);
+    private State<int> _activeMatchIndex => field ??= new(0);
 
-    private readonly Ref<Element> _searchRef = new();
-    private readonly ScrollController _treeScrollController = new();
-    private readonly ArcListHighlight _highlight = new();
-    private readonly Dictionary<string, CancellationTokenSource> _loadCts = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Ref<Element>> _rowRefs = new(StringComparer.Ordinal);
-    private readonly List<FlatTreeRow> _visibleRows = new();
-    private readonly List<string> _matchingValues = new();
+    private Ref<Element> _searchRef => field ??= new();
+    private ScrollController _treeScrollController => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
+    private Dictionary<string, CancellationTokenSource> _loadCts => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, Ref<Element>> _rowRefs => field ??= new(StringComparer.Ordinal);
+    private List<FlatTreeRow> _visibleRows => field ??= new();
+    private List<string> _matchingValues => field ??= new();
     private string? _pendingScrollToValue;
     private int _buildCount;
 

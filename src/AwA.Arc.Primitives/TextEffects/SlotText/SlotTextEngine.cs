@@ -30,7 +30,6 @@ public enum SlotTextAlign
 /// </summary>
 internal sealed class SlotTextEngine
 {
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     internal const double MaxFrameDt = 0.05;
 
     private const string Digits = "0123456789";

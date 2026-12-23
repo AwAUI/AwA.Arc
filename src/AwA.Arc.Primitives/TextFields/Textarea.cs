@@ -16,7 +16,7 @@ public sealed partial class Textarea : Component
         "hover:border-foreground focus-visible:border-foreground " +
         "disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
 
     public string? Value { get; set; }
     public Action<string>? ValueChanged { get; set; }

@@ -21,7 +21,7 @@ internal sealed class ProgressRingRenderer
     private static readonly Stroke s_checkStroke = new(2.0f, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly PathBuilder _arcBuilder = new();
-    private readonly TextLayout?[] _percentLayouts = new TextLayout?[101];
+    private TextLayout?[]? _percentLayouts;
 
     // Cached text layout parameters
     private TextEngine? _lastTextEngine;
@@ -228,7 +228,7 @@ internal sealed class ProgressRingRenderer
             || !_lastFontSize.Equals(fontSize)
             || _lastForeground != foreground)
         {
-            Array.Clear(_percentLayouts);
+            if (_percentLayouts is not null) Array.Clear(_percentLayouts);
             _customLayout = null;
             _customText = null;
             _lastTextEngine = textEngine;
@@ -247,7 +247,7 @@ internal sealed class ProgressRingRenderer
         }
 
         int displayed = (int)Math.Round(Math.Clamp(shownPercent, 0.0, 100.0), MidpointRounding.AwayFromZero);
-        return _percentLayouts[displayed] ??= CreateTextLayout(
+        return (_percentLayouts ??= new TextLayout?[101])[displayed] ??= CreateTextLayout(
             textEngine,
             displayed.ToString(CultureInfo.InvariantCulture) + "%",
             fontSize,

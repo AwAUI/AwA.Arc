@@ -131,11 +131,11 @@ public sealed class LazyValueFieldController
 /// </summary>
 public sealed partial class LazyValueField : Component
 {
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly ControllableState<bool> _editing = new();
-    private readonly State<string> _draft = new("");
-    private readonly State<string?> _validationError = new((string?)null);
-    private readonly Ref<Element> _inputRef = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private ControllableState<bool> _editing => field ??= new();
+    private State<string> _draft => field ??= new("");
+    private State<string?> _validationError => field ??= new((string?)null);
+    private Ref<Element> _inputRef => field ??= new();
 
     private string _currentCommitted = "";
     private string _initialValue = "";

@@ -14,7 +14,7 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class CodeBlock : Component
 {
-    private readonly State<bool> _copied = new(false);
+    private State<bool> _copied => field ??= new(false);
     private IDisposable? _resetTimer;
     private ICodeSyntaxSession? _session;
     private string? _sessionLanguage;

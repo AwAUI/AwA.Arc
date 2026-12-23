@@ -18,7 +18,6 @@ namespace AwA.Arc.Motion;
 /// </summary>
 public sealed class RowAccordionAnimator<TRow>
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private sealed class AnimState
     {
@@ -275,7 +274,7 @@ public sealed class RowAccordionAnimator<TRow>
             return;
         }
         _tickAction ??= OnTick;
-        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+        _frameSchedule = clock.ScheduleFrame(_tickAction);
     }
 
     private void StopLoop()

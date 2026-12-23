@@ -30,10 +30,10 @@ public sealed record ExpandingButtonItem(
 /// </summary>
 public sealed partial class ExpandingButtonGroup : Component
 {
-    private readonly State<string?> _hoveredId = new((string?)null);
-    private readonly State<string?> _focusedId = new((string?)null);
-    private readonly State<string?> _doneId = new((string?)null);
-    private readonly State<string?> _busyId = new((string?)null);
+    private State<string?> _hoveredId => field ??= new((string?)null);
+    private State<string?> _focusedId => field ??= new((string?)null);
+    private State<string?> _doneId => field ??= new((string?)null);
+    private State<string?> _busyId => field ??= new((string?)null);
 
     private IDisposable? _confirmTimer;
     private int _generation;
@@ -226,10 +226,10 @@ internal sealed partial class ExpandingButtonSegment : Component
 {
     private const string CheckPathData = "M4 12l5 5L20 6";
 
-    private readonly MotionValue _labelWidth = new(0);
-    private readonly Ref<Element> _labelMeasureRef = new();
-    private readonly Ref<Element> _clipRef = new();
-    private readonly KeyValuePair<string, string>[] _clipStyleBuf = new KeyValuePair<string, string>[2];
+    private MotionValue _labelWidth => field ??= new(0);
+    private Ref<Element> _labelMeasureRef => field ??= new();
+    private Ref<Element> _clipRef => field ??= new();
+    private KeyValuePair<string, string>[] _clipStyleBuf => field ??= new KeyValuePair<string, string>[2];
     private bool _initialized;
     private bool _wasExpanded;
     private double _naturalLabelWidth = 56.0;

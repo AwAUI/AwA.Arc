@@ -10,10 +10,10 @@ namespace AwA.Arc;
 /// <summary>Page navigation control with previous/next buttons, smart ellipsis page numbers, and active accent pill.</summary>
 public sealed partial class Pagination : Component
 {
-    private readonly ControllableState<int> _page = new();
-    private readonly Ref<Element> _navRef = new();
-    private readonly Ref<Element> _indicatorRef = new();
-    private readonly State<bool> _pillReady = new(false);
+    private ControllableState<int> _page => field ??= new();
+    private Ref<Element> _navRef => field ??= new();
+    private Ref<Element> _indicatorRef => field ??= new();
+    private State<bool> _pillReady => field ??= new(false);
     private Dictionary<int, Ref<Element>>? _pageRefs;
     private float _pillLeft;
     private float _pillWidth;

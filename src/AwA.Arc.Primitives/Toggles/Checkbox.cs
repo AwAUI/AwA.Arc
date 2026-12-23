@@ -20,7 +20,7 @@ public sealed partial class Checkbox : Component
         "data-[state=checked]:border-control-on data-[state=checked]:bg-control-on data-[state=checked]:text-control-glyph " +
         "data-[state=indeterminate]:border-control-on data-[state=indeterminate]:bg-control-on data-[state=indeterminate]:text-control-glyph";
 
-    private readonly ControllableState<bool> _checked = new();
+    private ControllableState<bool> _checked => field ??= new();
     private bool _animateStroke;
 
     public bool? Checked { get; set; }

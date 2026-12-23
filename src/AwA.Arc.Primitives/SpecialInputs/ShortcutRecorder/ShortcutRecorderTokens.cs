@@ -100,6 +100,10 @@ public static class ShortcutRecorderTokens
     /// <summary>Refusal shake spring (<c>physical(0.42, 0.3)</c>).</summary>
     public static readonly SpringSpec ShakeSpring = SpringSpec.FromVisual(0.42, 0.3);
 
+    /// <summary>Settle times are found by stepping the spring at 240 Hz, so they are computed once instead of on every frame.</summary>
+    public static readonly double SnappySettleSec = SnappySpring.EstimateSettle().TotalSeconds;
+    public static readonly double ShakeSettleSec = ShakeSpring.EstimateSettle().TotalSeconds;
+
     /// <summary>Resolves the OKLCH palette for the given <see cref="ArcDesignTokens"/> (Light or Dark).</summary>
     public static ShortcutRecorderPalette ResolvePalette(ArcDesignTokens tokens)
     {

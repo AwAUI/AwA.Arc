@@ -46,13 +46,13 @@ public sealed partial class ExpandingSearch : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<bool> _expanded = new();
-    private readonly ControllableState<string> _query = new(StringComparer.Ordinal);
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _shellRef = new();
-    private readonly ArcListHighlight _highlight = new();
-    private readonly List<Ref<Element>> _rowRefs = new();
-    private readonly MotionValue _width = new(DefaultCollapsedWidth);
+    private ControllableState<bool> _expanded => field ??= new();
+    private ControllableState<string> _query => field ??= new(StringComparer.Ordinal);
+    private Ref<Element> _inputRef => field ??= new();
+    private Ref<Element> _shellRef => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
+    private List<Ref<Element>> _rowRefs => field ??= new();
+    private MotionValue _width => field ??= new(DefaultCollapsedWidth);
     private int _activeIndex;
     private int _renderedRowCount;
     private double _collapsedWidth = DefaultCollapsedWidth;

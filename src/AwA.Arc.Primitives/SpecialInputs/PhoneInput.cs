@@ -23,23 +23,23 @@ public sealed partial class PhoneInput : Component
     private const int PageStep = 8;
     private static readonly IReadOnlyList<string> s_defaultPreferred = Array.AsReadOnly(["US", "CA", "GB"]);
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly ControllableState<string> _country = new(StringComparer.OrdinalIgnoreCase);
-    private readonly State<bool> _pickerOpen = new(false);
-    private readonly State<string> _search = new("");
-    private readonly State<bool> _touched = new(false);
-    private readonly State<int> _windowTick = new(0);
-    private readonly State<int> _activeTick = new(0);
-    private readonly State<string> _announcement = new("");
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private ControllableState<string> _country => field ??= new(StringComparer.OrdinalIgnoreCase);
+    private State<bool> _pickerOpen => field ??= new(false);
+    private State<string> _search => field ??= new("");
+    private State<bool> _touched => field ??= new(false);
+    private State<int> _windowTick => field ??= new(0);
+    private State<int> _activeTick => field ??= new(0);
+    private State<string> _announcement => field ??= new("");
 
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _triggerRef = new();
-    private readonly Ref<Element> _searchRef = new();
-    private readonly Ref<Element> _listScrollRef = new();
-    private readonly ScrollController _scrollController = new();
+    private Ref<Element> _inputRef => field ??= new();
+    private Ref<Element> _triggerRef => field ??= new();
+    private Ref<Element> _searchRef => field ??= new();
+    private Ref<Element> _listScrollRef => field ??= new();
+    private ScrollController _scrollController => field ??= new();
 
-    private readonly PhoneCountryListLayout _layout = new();
-    private readonly PhoneRowHighlightSync _rowHighlightSync = new();
+    private PhoneCountryListLayout _layout => field ??= new();
+    private PhoneRowHighlightSync _rowHighlightSync => field ??= new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

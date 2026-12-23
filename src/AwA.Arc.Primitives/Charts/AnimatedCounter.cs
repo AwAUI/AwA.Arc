@@ -20,12 +20,13 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class AnimatedCounter : Component
 {
-    private readonly AnimatedCounterEngine _engine = new();
-    private readonly AnimatedCounterRenderer _renderer = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
+    private AnimatedCounterEngine _engine => field ??= new();
+    private AnimatedCounterRenderer _renderer => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
@@ -488,7 +489,7 @@ public sealed partial class AnimatedCounter : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(AnimatedCounterEngine.FrameInterval, OnTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnTick);
     }
 
     private void StopLoop()
@@ -539,7 +540,7 @@ public sealed partial class AnimatedCounter : Component
 
         if (moving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(AnimatedCounterEngine.FrameInterval, OnTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnTick);
         }
     }
 }

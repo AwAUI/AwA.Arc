@@ -43,8 +43,8 @@ public sealed record FloatingButtonItem(
 /// </summary>
 public sealed partial class FloatingButtonGroup : Component
 {
-    private readonly Ref<Element> _trayRef = new();
-    private readonly Ref<Element> _highlightRef = new();
+    private Ref<Element> _trayRef => field ??= new();
+    private Ref<Element> _highlightRef => field ??= new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
     private float _hlLeft;
     private float _hlTop;

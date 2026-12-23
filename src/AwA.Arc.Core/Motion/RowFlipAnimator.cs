@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using AwAUI;
 using AwAUI.UI;
 
@@ -12,20 +11,17 @@ namespace AwA.Arc.Motion;
 /// <para>
 /// Matches official Arc UI (<c>uiarc.dev</c>) motion physics: rows glide smoothly between sort/reorder
 /// positions via <see cref="ArcMotionPresets.Smooth"/> (<c>visualDuration: 0.40s, bounce: 0</c>, critically
-/// damped with velocity-preserving interruption) using imperative <see cref="Element.SetStyleOverride"/>
-/// updates (zero per-frame VDOM rebuilds, zero idle timers).
+/// damped with velocity-preserving interruption) using imperative <see cref="Element.SetVisualOverride"/>
+/// updates (composite-only frames: no rebuild, style, layout or repaint, and zero idle timers).
 /// </para>
 /// </summary>
 public sealed class RowFlipAnimator
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private sealed class RowMotionState
     {
         public double OffsetY;
         public double VelocityY;
-        public double BaseY;
-        public bool IsAbsolute;
         public bool HasFade;
         public double FadeElapsed;
         public double FadeDelay;
@@ -344,8 +340,6 @@ public sealed class RowFlipAnimator
                     {
                         OffsetY = deltaY,
                         VelocityY = prev.VelocityY,
-                        BaseY = _pendingAbsolute ? logicalY : 0.0,
-                        IsAbsolute = _pendingAbsolute,
                     };
                     anyMoving = true;
                 }
@@ -361,8 +355,6 @@ public sealed class RowFlipAnimator
                 {
                     OffsetY = -5.0,
                     VelocityY = 0.0,
-                    BaseY = _pendingAbsolute ? logicalY : 0.0,
-                    IsAbsolute = _pendingAbsolute,
                     HasFade = true,
                     FadeElapsed = 0.0,
                     FadeDelay = delay,
@@ -376,8 +368,6 @@ public sealed class RowFlipAnimator
                 {
                     OffsetY = 0.0,
                     VelocityY = 0.0,
-                    BaseY = _pendingAbsolute ? logicalY : 0.0,
-                    IsAbsolute = _pendingAbsolute,
                     HasFade = true,
                     FadeElapsed = 0.0,
                     FadeDelay = 0.0,
@@ -413,7 +403,7 @@ public sealed class RowFlipAnimator
             return;
         }
         _tickAction ??= OnTick;
-        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+        _frameSchedule = clock.ScheduleFrame(_tickAction);
     }
 
     private void StopLoop()
@@ -513,14 +503,12 @@ public sealed class RowFlipAnimator
                 continue;
             }
 
-            double y = state.IsAbsolute ? state.BaseY + state.OffsetY : state.OffsetY;
-            if (state.IsAbsolute || Math.Abs(state.OffsetY) > 0.05)
+            // Composite-only: layered on top of the row's own CSS transform, so an absolute row's
+            // translateY(base) stays in its inline style and only the FLIP offset is written here.
+            var props = VisualProps.Identity;
+            if (Math.Abs(state.OffsetY) > 0.05)
             {
-                el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({y:0.##}px)"));
-            }
-            else
-            {
-                el.SetStyleOverride("transform", null);
+                props.TranslateY = (float)state.OffsetY;
             }
 
             if (state.HasFade)
@@ -528,13 +516,10 @@ public sealed class RowFlipAnimator
                 double raw = (state.FadeElapsed - state.FadeDelay) / Math.Max(0.01, state.FadeDuration);
                 double t = Math.Clamp(raw, 0.0, 1.0);
                 // Arc ease-enter: cubic-bezier(0.16, 1, 0.3, 1) approximation (smooth ease-out)
-                double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
-                el.SetStyleOverride("opacity", eased.ToString("0.###", CultureInfo.InvariantCulture));
+                props.Opacity = (float)(1.0 - Math.Pow(1.0 - t, 3.0));
             }
-            else
-            {
-                el.SetStyleOverride("opacity", null);
-            }
+
+            el.SetVisualOverride(in props);
         }
     }
 
@@ -542,8 +527,7 @@ public sealed class RowFlipAnimator
     {
         if (_rowRefs.TryGetValue(id, out var rowRef) && rowRef.Current is { } el)
         {
-            el.SetStyleOverride("transform", null);
-            el.SetStyleOverride("opacity", null);
+            el.ClearVisualOverride();
         }
     }
 

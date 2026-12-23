@@ -42,7 +42,7 @@ public sealed partial class Alert : Component
             [AlertTone.Danger] = "text-danger",
         });
 
-    private readonly State<bool> _dismissed = new(false);
+    private State<bool> _dismissed => field ??= new(false);
 
     /// <summary>Semantic tone of the alert banner.</summary>
     public AlertTone Tone { get; set; } = AlertTone.Neutral;

@@ -7,8 +7,8 @@ namespace AwA.Arc;
 /// <summary>Arc search field with leading search icon, optional shortcut badge, and clear button.</summary>
 public sealed partial class SearchField : Component
 {
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly Ref<Element> _inputRef = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private Ref<Element> _inputRef => field ??= new();
 
     public string? Value { get; set; }
     public Action<string>? ValueChanged { get; set; }

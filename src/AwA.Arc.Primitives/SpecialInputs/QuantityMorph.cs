@@ -30,16 +30,15 @@ public sealed partial class QuantityMorph : Component
     private static readonly SpringSpec s_openWidthSpring = ArcMotionPresets.Morph;
     private static readonly SpringSpec s_closeWidthSpring = SpringSpec.FromVisual(0.28, 0.0); // critically damped close
     private static readonly SpringSpec s_refuseSpring = SpringSpec.FromPhysical(520.0, 26.0);
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private State<int>? _uncontrolled;
-    private readonly State<string?> _noteText = new((string?)null);
-    private readonly State<string> _announcement = new("");
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _pillRef = new();
-    private readonly Ref<Element> _valueWrapRef = new();
-    private readonly Ref<Element> _addBtnRef = new();
-    private readonly Ref<Element> _spinRef = new();
+    private State<string?> _noteText => field ??= new((string?)null);
+    private State<string> _announcement => field ??= new("");
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _pillRef => field ??= new();
+    private Ref<Element> _valueWrapRef => field ??= new();
+    private Ref<Element> _addBtnRef => field ??= new();
+    private Ref<Element> _spinRef => field ??= new();
 
     private bool _lastExpanded;
     private bool _hasLastExpanded;
@@ -57,6 +56,7 @@ public sealed partial class QuantityMorph : Component
     private bool _shakeAnimating;
 
     private IDisposable? _animTimer;
+    private Action? _frameTick;
     private IDisposable? _noteTimer;
     private TimeSpan _lastFrameClock;
     private bool _hasFrameClock;
@@ -532,7 +532,7 @@ public sealed partial class QuantityMorph : Component
         if (_animTimer is not null || Root?.Clock is not { } clock) return;
         _lastFrameClock = clock.Now;
         _hasFrameClock = true;
-        _animTimer = clock.Schedule(s_frameStep, OnAnimTick);
+        _animTimer = clock.ScheduleFrame(_frameTick ??= OnAnimTick);
     }
 
     private void StopAnimLoop()
@@ -588,17 +588,17 @@ public sealed partial class QuantityMorph : Component
                 _shakeX = 0;
                 _shakeVel = 0;
                 _shakeAnimating = false;
-                _valueWrapRef.Current?.SetStyleOverride("transform", null);
+                _valueWrapRef.Current?.ClearVisualOverride();
             }
             else
             {
-                _valueWrapRef.Current?.SetStyleOverride("transform", $"translateX({_shakeX.ToString("0.##", CultureInfo.InvariantCulture)}px)");
+                _valueWrapRef.Current?.SetVisualOverride(new VisualProps { TranslateX = (float)_shakeX });
             }
         }
 
         if (_widthAnimating || _shakeAnimating)
         {
-            _animTimer = clock.Schedule(s_frameStep, OnAnimTick);
+            _animTimer = clock.ScheduleFrame(_frameTick ??= OnAnimTick);
         }
         else
         {

@@ -10,8 +10,8 @@ namespace AwA.Arc;
 /// <summary>Arc date field trigger paired with a <see cref="PopoverPrimitive"/> hosting an interactive <see cref="Calendar"/>.</summary>
 public sealed partial class DatePicker : Component
 {
-    private readonly ControllableState<DateOnly?> _selected = new();
-    private readonly State<bool> _open = new(false);
+    private ControllableState<DateOnly?> _selected => field ??= new();
+    private State<bool> _open => field ??= new(false);
 
     /// <summary>Controlled selected date. Leave null for uncontrolled mode.</summary>
     public DateOnly? SelectedDate { get; set; }

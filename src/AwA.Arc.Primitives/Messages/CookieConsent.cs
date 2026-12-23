@@ -28,9 +28,9 @@ public sealed partial class CookieConsent : Component
         new("marketing", "Personalization", "Remembers preferences and tailors product announcements.", Required: false, DefaultEnabled: false),
     ];
 
-    private readonly ControllableState<bool> _open = new();
-    private readonly State<bool> _customizing = new(false);
-    private readonly State<Dictionary<string, bool>> _choices = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
+    private ControllableState<bool> _open => field ??= new();
+    private State<bool> _customizing => field ??= new(false);
+    private State<Dictionary<string, bool>> _choices => field ??= new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
 
     /// <summary>Banner title.</summary>
     public string Title { get; set; } = "We value your privacy";

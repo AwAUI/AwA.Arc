@@ -20,7 +20,6 @@ namespace AwA.Arc;
 /// </summary>
 internal sealed class ShortcutRecorderAnimator : IDisposable
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private readonly Ref<Element> _frameRef;
     private readonly Ref<Element> _dotRef;
@@ -85,7 +84,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
             {
                 _breathStart = clock.Now;
                 _breathTick ??= TickBreath;
-                _breathTimer = clock.Schedule(s_frameStep, _breathTick);
+                _breathTimer = clock.ScheduleFrame(_breathTick);
             }
             return;
         }
@@ -112,14 +111,14 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         _shakeStart = clock.Now;
         _shakeTick ??= TickShake;
         ApplyShake(0.0);
-        _shakeTimer = clock.Schedule(s_frameStep, _shakeTick);
+        _shakeTimer = clock.ScheduleFrame(_shakeTick);
     }
 
     public void StopShake()
     {
         _shakeTimer?.Dispose();
         _shakeTimer = null;
-        _frameRef.Current?.SetStyleOverride("transform", null);
+        _frameRef.Current?.ClearVisualOverride();
     }
 
     /// <summary>Triggers staggered 35ms pop-in on <paramref name="capCount"/> caps (Full: spring scale/y/opacity; Reduced: 100ms fade; Off: instant).</summary>
@@ -137,7 +136,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         _popStart = clock.Now;
         _popTick ??= TickPop;
         ApplyPop(0.0);
-        _popTimer = clock.Schedule(s_frameStep, _popTick);
+        _popTimer = clock.ScheduleFrame(_popTick);
     }
 
     public void StopCapPop()
@@ -146,12 +145,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         _popTimer = null;
         for (int i = 0; i < _capRefs.Count; i++)
         {
-            var el = _capRefs[i].Current;
-            if (el is not null)
-            {
-                el.SetStyleOverride("opacity", null);
-                el.SetStyleOverride("transform", null);
-            }
+            _capRefs[i].Current?.ClearVisualOverride();
         }
     }
 
@@ -178,9 +172,11 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         double eased = t * t * (3.0 - 2.0 * t);
         double opacity = 1.0 - (1.0 - ShortcutRecorderTokens.BreathMinOpacity) * eased;
 
+        // Stays on CSS opacity: AwAUI 0.3.10's software renderer loses a visual-slot opacity when the slot holds one
+        // solid primitive wrapped in a Save (clip or translate), as this dot does. Fixed after 0.3.10.
         _dotRef.Current?.SetStyleOverride("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
         _imperativeFrames++;
-        _breathTimer = clock.Schedule(s_frameStep, _breathTick!);
+        _breathTimer = clock.ScheduleFrame(_breathTick!);
     }
 
     private void TickShake()
@@ -192,7 +188,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         }
 
         double elapsed = Math.Max(0.0, (clock.Now - _shakeStart).TotalSeconds);
-        double settle = ShortcutRecorderTokens.ShakeSpring.EstimateSettle().TotalSeconds;
+        double settle = ShortcutRecorderTokens.ShakeSettleSec;
         if (elapsed >= settle)
         {
             StopShake();
@@ -200,7 +196,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         }
 
         ApplyShake(elapsed);
-        _shakeTimer = clock.Schedule(s_frameStep, _shakeTick!);
+        _shakeTimer = clock.ScheduleFrame(_shakeTick!);
     }
 
     private void ApplyShake(double elapsedSec)
@@ -212,7 +208,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
             elapsedSec);
 
         double x = sample.Displacement;
-        _frameRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translateX({x:0.##}px)"));
+        _frameRef.Current?.SetVisualOverride(new VisualProps { TranslateX = (float)x });
         _imperativeFrames++;
     }
 
@@ -227,7 +223,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         double elapsed = Math.Max(0.0, (clock.Now - _popStart).TotalSeconds);
         double perCapSettle = _popReduced
             ? ShortcutRecorderTokens.CapReducedFadeSec
-            : Math.Max(ShortcutRecorderTokens.SnappySpring.EstimateSettle().TotalSeconds, ShortcutRecorderTokens.CapOpacityDurationSec);
+            : Math.Max(ShortcutRecorderTokens.SnappySettleSec, ShortcutRecorderTokens.CapOpacityDurationSec);
         double totalDuration = perCapSettle + (_popStagger ? ShortcutRecorderTokens.CapStaggerStepSec * Math.Max(0, _popCount - 1) : 0.0);
 
         if (elapsed >= totalDuration)
@@ -237,7 +233,7 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
         }
 
         ApplyPop(elapsed);
-        _popTimer = clock.Schedule(s_frameStep, _popTick!);
+        _popTimer = clock.ScheduleFrame(_popTick!);
     }
 
     private void ApplyPop(double elapsedSec)
@@ -254,16 +250,20 @@ internal sealed class ShortcutRecorderAnimator : IDisposable
             if (_popReduced)
             {
                 double p = Math.Clamp(local / ShortcutRecorderTokens.CapReducedFadeSec, 0.0, 1.0);
-                el.SetStyleOverride("opacity", p.ToString("0.###", CultureInfo.InvariantCulture));
+                el.SetVisualOverride(new VisualProps { Opacity = (float)p });
             }
             else
             {
                 double op = Math.Clamp(local / ShortcutRecorderTokens.CapOpacityDurationSec, 0.0, 1.0);
                 double pop = 1.0 + SpringSolver.Evaluate(ShortcutRecorderTokens.SnappySpring, -1.0, 0.0, local).Displacement;
-                double scale = 0.72 + 0.28 * pop;
-                double ty = 4.0 * (1.0 - pop);
-                el.SetStyleOverride("opacity", op.ToString("0.###", CultureInfo.InvariantCulture));
-                el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({ty:0.##}px) scale({scale:0.###})"));
+                float scale = (float)(0.72 + 0.28 * pop);
+                el.SetVisualOverride(new VisualProps
+                {
+                    TranslateY = (float)(4.0 * (1.0 - pop)),
+                    ScaleX = scale,
+                    ScaleY = scale,
+                    Opacity = (float)op,
+                });
             }
         }
         _imperativeFrames++;

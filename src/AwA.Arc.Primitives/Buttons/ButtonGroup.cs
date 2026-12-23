@@ -30,8 +30,8 @@ public sealed partial class ButtonGroup : Component
             [Orientation.Vertical] = "flex-col items-stretch",
         });
 
-    private readonly Ref<Element> _groupRef = new();
-    private readonly Ref<Element> _gliderRef = new();
+    private Ref<Element> _groupRef => field ??= new();
+    private Ref<Element> _gliderRef => field ??= new();
     private float _lastLeft;
     private float _lastTop;
     private float _lastWidth;

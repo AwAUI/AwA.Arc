@@ -19,12 +19,12 @@ public sealed partial class ExpandableText : Component
     // text-sm (14px) * leading-relaxed (1.625) = 22.75px per line
     private const double LineHeightPx = 22.75;
 
-    private readonly ControllableState<bool> _expanded = new();
-    private readonly MotionValue _height = new(0);
-    private readonly State<bool> _animating = new(false);
-    private readonly State<double> _measuredFullHeight = new(0);
-    private readonly Ref<Element> _textRef = new();
-    private readonly Ref<Element> _viewportRef = new();
+    private ControllableState<bool> _expanded => field ??= new();
+    private MotionValue _height => field ??= new(0);
+    private State<bool> _animating => field ??= new(false);
+    private State<double> _measuredFullHeight => field ??= new(0);
+    private Ref<Element> _textRef => field ??= new();
+    private Ref<Element> _viewportRef => field ??= new();
 
     private bool? _lastOpen;
     private int _buildCount;

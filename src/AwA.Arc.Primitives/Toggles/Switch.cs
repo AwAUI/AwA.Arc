@@ -19,7 +19,7 @@ public sealed partial class Switch : Component
 
     private const string ThumbClass = "pointer-events-none block shrink-0";
 
-    private readonly ControllableState<bool> _checked = new();
+    private ControllableState<bool> _checked => field ??= new();
 
     public bool? Checked { get; set; }
     public bool DefaultChecked { get; set; }

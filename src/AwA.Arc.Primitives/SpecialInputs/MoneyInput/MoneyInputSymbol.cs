@@ -15,11 +15,12 @@ namespace AwA.Arc;
 /// </summary>
 internal sealed class MoneyInputSymbolController : IDisposable
 {
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
     private const double EnterOpacityDurationSec = 0.16;
     private const double ExitDurationSec = 0.11;
     private const double ReducedDurationSec = 0.11;
     private const double BaseEmPx = 22.0;
+
+    private static readonly double s_snappySettleSec = MoneyInputTokens.SnappySpring.EstimateSettle().TotalSeconds;
 
     private readonly Ref<Element> _inRef = new();
     private readonly Ref<Element> _outRef = new();
@@ -86,12 +87,12 @@ internal sealed class MoneyInputSymbolController : IDisposable
         _startTime = clock.Now;
         _settleDurationSec = _reduced
             ? ReducedDurationSec
-            : Math.Max(MoneyInputTokens.SnappySpring.EstimateSettle().TotalSeconds, EnterOpacityDurationSec);
+            : Math.Max(s_snappySettleSec, EnterOpacityDurationSec);
         _animating = true;
 
         ApplyFrame(0.0);
         _tickCallback ??= Tick;
-        _timer = clock.Schedule(s_frameStep, _tickCallback);
+        _timer = clock.ScheduleFrame(_tickCallback);
     }
 
     /// <summary>Builds the currency symbol slot node (prefix or suffix) with zero-rebuild imperative swap refs.</summary>
@@ -157,58 +158,43 @@ internal sealed class MoneyInputSymbolController : IDisposable
 
         ApplyFrame(elapsed);
         _imperativeFrames++;
-        _timer = clock.Schedule(s_frameStep, _tickCallback!);
+        _timer = clock.ScheduleFrame(_tickCallback!);
     }
 
     private void ApplyFrame(double elapsedSec)
     {
         if (_inRef.Current is { } inEl)
         {
+            var props = VisualProps.Identity;
             if (_reduced)
             {
-                double p = Math.Clamp(elapsedSec / ReducedDurationSec, 0.0, 1.0);
-                inEl.SetStyleOverride("opacity", p.ToString("0.###", CultureInfo.InvariantCulture));
-                inEl.SetStyleOverride("transform", null);
+                props.Opacity = (float)Math.Clamp(elapsedSec / ReducedDurationSec, 0.0, 1.0);
             }
             else
             {
                 var (disp, _) = SpringSolver.Evaluate(MoneyInputTokens.SnappySpring, MoneyInputTokens.SymbolEnterRiseEm, 0.0, elapsedSec);
-                double dyPx = disp * BaseEmPx;
-                double op = Math.Clamp(elapsedSec / EnterOpacityDurationSec, 0.0, 1.0);
-                inEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({dyPx:0.##}px)"));
-                inEl.SetStyleOverride("opacity", op.ToString("0.###", CultureInfo.InvariantCulture));
+                props.TranslateY = (float)(disp * BaseEmPx);
+                props.Opacity = (float)Math.Clamp(elapsedSec / EnterOpacityDurationSec, 0.0, 1.0);
             }
+            inEl.SetVisualOverride(in props);
         }
 
         if (_outRef.Current is { } outEl)
         {
             double exitP = Math.Clamp(elapsedSec / ExitDurationSec, 0.0, 1.0);
-            double outOp = 1.0 - exitP;
-            outEl.SetStyleOverride("opacity", outOp.ToString("0.###", CultureInfo.InvariantCulture));
-            if (!_reduced)
+            outEl.SetVisualOverride(new VisualProps
             {
-                double outDyPx = MoneyInputTokens.SymbolExitRiseEm * exitP * BaseEmPx;
-                outEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({outDyPx:0.##}px)"));
-            }
-            else
-            {
-                outEl.SetStyleOverride("transform", null);
-            }
+                TranslateY = _reduced ? 0f : (float)(MoneyInputTokens.SymbolExitRiseEm * exitP * BaseEmPx),
+                Opacity = (float)(1.0 - exitP),
+            });
         }
     }
 
     private void ClearOverrides()
     {
-        if (_inRef.Current is { } inEl)
-        {
-            inEl.SetStyleOverride("transform", null);
-            inEl.SetStyleOverride("opacity", null);
-        }
-        if (_outRef.Current is { } outEl)
-        {
-            outEl.SetStyleOverride("transform", null);
-            outEl.SetStyleOverride("opacity", "0");
-        }
+        _inRef.Current?.ClearVisualOverride();
+        // The leaving glyph stays mounted (but hidden) until the next rebuild drops it
+        _outRef.Current?.SetVisualOverride(new VisualProps { Opacity = 0f });
     }
 
     private void StopTimer()

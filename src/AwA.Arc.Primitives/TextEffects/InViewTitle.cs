@@ -22,12 +22,13 @@ public sealed partial class InViewTitle : Component
     /// <summary>Visibility trigger threshold matching official TKCode.Arc (<c>amount: 0.45</c>).</summary>
     public const double Threshold = InViewTitleEngine.Threshold;
 
-    private readonly InViewTitleEngine _engine = new();
-    private readonly InViewTitleRenderer _renderer = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
+    private InViewTitleEngine _engine => field ??= new();
+    private InViewTitleRenderer _renderer => field ??= new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
@@ -467,7 +468,7 @@ public sealed partial class InViewTitle : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(InViewTitleEngine.FrameInterval, OnTick);
+        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnTick);
     }
 
     private void StopLoop()
@@ -515,7 +516,7 @@ public sealed partial class InViewTitle : Component
 
         if (moving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(InViewTitleEngine.FrameInterval, OnTick);
+            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnTick);
         }
     }
 

@@ -12,8 +12,8 @@ namespace AwA.Arc;
 /// <summary>Vertically stacked disclosure sections supporting single or multiple open items.</summary>
 public sealed partial class Accordion : Component
 {
-    private readonly ControllableState<string> _single = new(StringComparer.Ordinal);
-    private readonly ControllableState<IReadOnlyList<string>> _multiple = new();
+    private ControllableState<string> _single => field ??= new(StringComparer.Ordinal);
+    private ControllableState<IReadOnlyList<string>> _multiple => field ??= new();
 
     public string? Value { get; set; }
     public string DefaultValue { get; set; } = "";
@@ -85,7 +85,7 @@ public sealed partial class Accordion : Component
 /// <summary>A collapsible section within an <see cref="Accordion"/> with rotating chevron and optional subtitle.</summary>
 public sealed partial class AccordionItem : Component
 {
-    private readonly string _id = ArcParts.NextId("arc-accordion-item");
+    private string _id => field ??= ArcParts.NextId("arc-accordion-item");
 
     public string Value { get; set; } = "";
     public string Title { get; set; } = "";

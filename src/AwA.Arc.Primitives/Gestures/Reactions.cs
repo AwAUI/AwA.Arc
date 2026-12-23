@@ -36,7 +36,7 @@ public sealed partial class Reactions : Component
     private const double ImpulseVelocity = 6.5;
     private const double ImpulseScaleFactor = 0.14;
 
-    private readonly State<int> _revision = new(0);
+    private State<int> _revision => field ??= new(0);
     private Dictionary<string, (bool Reacted, int Count)>? _overrides;
     private Dictionary<string, MotionValue>? _impulses;
     private Dictionary<string, Ref<Element>>? _chipRefs;
@@ -102,12 +102,12 @@ public sealed partial class Reactions : Component
 
         if (Math.Abs(impulseVal) > 0.0005)
         {
-            double scale = Math.Max(0.85, 1.0 + impulseVal * ImpulseScaleFactor);
-            el.SetStyleOverride("transform", FormattableString.Invariant($"scale({scale:0.####})"));
+            float scale = (float)Math.Max(0.85, 1.0 + impulseVal * ImpulseScaleFactor);
+            el.SetVisualOverride(new VisualProps { ScaleX = scale, ScaleY = scale });
         }
         else
         {
-            el.SetStyleOverride("transform", null);
+            el.ClearVisualOverride();
         }
     }
 
@@ -146,15 +146,6 @@ public sealed partial class Reactions : Component
                     count = local.Count;
                 }
 
-                // Read non-reactively (Peek): 60Hz velocity-impulse pop runs via OnUpdate -> SetStyleOverride (0 per-frame DOM rebuilds!)
-                double impulseVal = (_impulses is not null && _impulses.TryGetValue(id, out var mv))
-                    ? mv.Peek()
-                    : 0.0;
-                double scale = Math.Max(0.85, 1.0 + impulseVal * ImpulseScaleFactor);
-                string chipStyle = Math.Abs(impulseVal) > 0.0005
-                    ? "transform: scale(" + scale.ToString("0.####", CultureInfo.InvariantCulture) + ");"
-                    : "";
-
                 var chipChildren = new NodeList
                 {
                     new UIText(item.Emoji) { Class = "text-[13px] leading-none" },
@@ -176,7 +167,6 @@ public sealed partial class Reactions : Component
                     Ref = GetChipRef(id),
                     Disabled = Disabled,
                     Class = ChipBaseClass,
-                    Style = chipStyle,
                     OnClick = e =>
                     {
                         if (e.DefaultPrevented || Disabled)

@@ -191,8 +191,8 @@ public sealed record OnScreenKeyboardLayout(IReadOnlyList<OnScreenKeyboardPage> 
 /// </summary>
 public sealed partial class OnScreenKeyboard : Component
 {
-    private readonly ControllableState<string> _currentPage = new(StringComparer.Ordinal);
-    private readonly ControllableState<OnScreenKeyboardShiftState> _shift = new();
+    private ControllableState<string> _currentPage => field ??= new(StringComparer.Ordinal);
+    private ControllableState<OnScreenKeyboardShiftState> _shift => field ??= new();
     private DateTimeOffset? _lastShiftTap;
 
     /// <summary>Built-in preset used when <see cref="Layout"/> is null (default Qwerty).</summary>

@@ -13,7 +13,7 @@ public static partial class ArcIcons
     private static readonly ConcurrentDictionary<SvgDocument, string> s_paths = new();
 
     private static SvgDocument Get(string name, string pathData)
-        => s_cache.GetOrAdd(name, _ =>
+        => s_cache.TryGetValue(name, out var cached) ? cached : s_cache.GetOrAdd(name, static (_, pathData) =>
         {
             var doc = SvgDocument.Parse(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" " +
@@ -21,7 +21,7 @@ public static partial class ArcIcons
                 "<path d=\"" + pathData + "\"/></svg>");
             s_paths[doc] = pathData;
             return doc;
-        });
+        }, pathData);
 
     /// <summary>Lucide shopping-bag icon (24x24 viewBox, flat base suited for base-anchored catch squash physics).</summary>
     public static SvgDocument ShoppingBag => Get("shopping-bag", "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z M3 6h18 M16 10a4 4 0 0 1-8 0");

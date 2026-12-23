@@ -8,7 +8,7 @@ namespace AwA.Arc;
 /// <summary>Ergonomic hover/focus tooltip built on <see cref="PopoverPrimitive"/> with high-contrast Arc pill styling.</summary>
 public sealed partial class Tooltip : Component
 {
-    private readonly ArcHoverInteraction _interaction = new();
+    private ArcHoverInteraction _interaction => field ??= new();
 
     public string? Content { get; set; }
     public Side Side { get; set; } = Side.Top;

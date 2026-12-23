@@ -17,12 +17,12 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public partial class ExpandableClamp : Component
 {
-    private readonly ControllableState<bool> _expanded = new();
-    private readonly MotionValue _height = new(0);
-    private readonly State<bool> _animating = new(false);
-    private readonly State<double> _measuredHeight = new(0);
-    private readonly Ref<Element> _bodyRef = new();
-    private readonly Ref<Element> _viewportRef = new();
+    private ControllableState<bool> _expanded => field ??= new();
+    private MotionValue _height => field ??= new(0);
+    private State<bool> _animating => field ??= new(false);
+    private State<double> _measuredHeight => field ??= new(0);
+    private Ref<Element> _bodyRef => field ??= new();
+    private Ref<Element> _viewportRef => field ??= new();
     private bool? _lastOpen;
     private int _buildCount;
 

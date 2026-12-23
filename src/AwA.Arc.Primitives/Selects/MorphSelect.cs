@@ -47,12 +47,12 @@ public sealed partial class MorphSelect : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
-    private readonly State<bool> _open = new(false);
-    private readonly State<string> _query = new("");
-    private readonly Ref<Element> _searchRef = new();
-    private readonly ArcListHighlight _highlight = new();
-    private readonly List<Ref<Element>> _itemRefs = new();
+    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private State<bool> _open => field ??= new(false);
+    private State<string> _query => field ??= new("");
+    private Ref<Element> _searchRef => field ??= new();
+    private ArcListHighlight _highlight => field ??= new();
+    private List<Ref<Element>> _itemRefs => field ??= new();
     private int _activeIndex;
     private int _renderedItemCount;
     private int _buildCount;

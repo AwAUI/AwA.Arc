@@ -11,13 +11,13 @@ namespace AwA.Arc;
 /// <summary>Arc range slider with custom track, accent fill, elevated thumb, pointer drag, and keyboard control.</summary>
 public sealed partial class Slider : Component
 {
-    private readonly ControllableState<double> _value = new();
-    private readonly State<bool> _dragging = new(false);
-    private readonly State<string?> _liveValueLabel = new((string?)null);
-    private readonly Ref<Element> _trackRef = new();
-    private readonly Ref<Element> _fillRef = new();
-    private readonly Ref<Element> _thumbRef = new();
-    private readonly Ref<Element> _interactiveRef = new();
+    private ControllableState<double> _value => field ??= new();
+    private State<bool> _dragging => field ??= new(false);
+    private State<string?> _liveValueLabel => field ??= new((string?)null);
+    private Ref<Element> _trackRef => field ??= new();
+    private Ref<Element> _fillRef => field ??= new();
+    private Ref<Element> _thumbRef => field ??= new();
+    private Ref<Element> _interactiveRef => field ??= new();
     private DragState? _drag;
     private double _liveDragValue;
     private bool _hasLiveDragValue;

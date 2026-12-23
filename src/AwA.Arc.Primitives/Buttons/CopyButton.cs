@@ -11,7 +11,7 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class CopyButton : Component
 {
-    private readonly State<bool> _copied = new(false);
+    private State<bool> _copied => field ??= new(false);
     private IDisposable? _timer;
 
     public string Text { get; set; } = "";

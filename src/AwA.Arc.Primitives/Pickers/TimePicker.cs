@@ -53,10 +53,10 @@ public sealed partial class TimePicker : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
-    private readonly ControllableState<TimeOnly?> _selected = new();
-    private readonly State<bool> _open = new(false);
-    private readonly ArcListHighlight _listHighlight = new();
-    private readonly Dictionary<string, ArcListHighlight> _columnHighlights = new(StringComparer.Ordinal);
+    private ControllableState<TimeOnly?> _selected => field ??= new();
+    private State<bool> _open => field ??= new(false);
+    private ArcListHighlight _listHighlight => field ??= new();
+    private Dictionary<string, ArcListHighlight> _columnHighlights => field ??= new(StringComparer.Ordinal);
     private int _buildCount;
 
     internal int BuildCount => _buildCount;

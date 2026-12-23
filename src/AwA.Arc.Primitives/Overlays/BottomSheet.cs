@@ -100,10 +100,10 @@ internal sealed partial class ArcBottomSheetPanel : Component
         "relative flex w-full max-h-[92vh] flex-col " +
         "rounded-t-surface border-t border-x border-border bg-surface-raised px-6 pt-3 pb-6 text-foreground shadow-floating";
 
-    private readonly ControllableState<int> _detentIndex = new();
-    private readonly MotionValue _dragOffsetY = new(0);
-    private readonly State<bool> _dragging = new(false);
-    private readonly Ref<Element> _sheetRef = new();
+    private ControllableState<int> _detentIndex => field ??= new();
+    private MotionValue _dragOffsetY => field ??= new(0);
+    private State<bool> _dragging => field ??= new(false);
+    private Ref<Element> _sheetRef => field ??= new();
 
     private Element? _cachedBackdrop;
     private long? _activePointerId;

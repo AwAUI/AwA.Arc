@@ -39,10 +39,10 @@ public sealed partial class BackToTop : Component
             [BackToTopPlacement.TopLeft] = "top-4 left-4",
         });
 
-    private readonly State<bool> _scrollShown = new(false);
-    private readonly MotionValue _scrollMotion = new(0.0);
-    private readonly Ref<Element> _progressSurfaceRef = new();
-    private readonly PathBuilder _arcPath = new();
+    private State<bool> _scrollShown => field ??= new(false);
+    private MotionValue _scrollMotion => field ??= new(0.0);
+    private Ref<Element> _progressSurfaceRef => field ??= new();
+    private PathBuilder _arcPath => field ??= new();
     private Action<DrawingSurfacePaintContext>? _paintProgressDelegate;
     private ScrollController? _activeScroller;
     private double _progressFraction;

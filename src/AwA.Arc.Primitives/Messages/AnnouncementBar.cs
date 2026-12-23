@@ -8,7 +8,7 @@ namespace AwA.Arc;
 /// <summary>Sleek top announcement strip with an accent badge pill, optional call-to-action, and dismiss button.</summary>
 public sealed partial class AnnouncementBar : Component
 {
-    private readonly State<bool> _dismissed = new(false);
+    private State<bool> _dismissed => field ??= new(false);
 
     /// <summary>Optional accent pill badge rendered at the start of the strip.</summary>
     public string? Badge { get; set; }

@@ -22,8 +22,8 @@ public sealed record TileItem(
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "LayoutFlipAnimator is disposed in Component.OnUnmount.")]
 public sealed partial class TilePanel : Component
 {
-    private readonly LayoutFlipAnimator _flip = new();
-    private readonly Ref<Element> _gridRef = new();
+    private LayoutFlipAnimator _flip => field ??= new();
+    private Ref<Element> _gridRef => field ??= new();
     private int _lastLayoutSig;
     private bool _hasLastLayoutSig;
     private int _buildCount;

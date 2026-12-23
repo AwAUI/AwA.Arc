@@ -10,8 +10,8 @@ namespace AwA.Arc;
 /// <summary>Arc card surface whose body expands and collapses when its header is clicked.</summary>
 public sealed partial class ExpandableCard : Component
 {
-    private readonly ControllableState<bool> _expanded = new();
-    private readonly string _id = ArcParts.NextId("arc-expandable-card");
+    private ControllableState<bool> _expanded => field ??= new();
+    private string _id => field ??= ArcParts.NextId("arc-expandable-card");
 
     public string Title { get; set; } = "";
     public string? Description { get; set; }

@@ -87,20 +87,19 @@ public sealed partial class SwipeActionsRow : Component
     /// <summary>Default accessible label format for the More actions button; <c>{0}</c> is the row's <see cref="Label"/>.</summary>
     public const string DefaultMoreActionsFormat = "More actions for {0}";
 
-    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<bool> _menuOpen = new(false);
+    private State<bool> _menuOpen => field ??= new(false);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _hostRef = new();
-    private readonly Ref<Element> _actionsSurfaceRef = new();
-    private readonly Ref<Element> _trayOverlayRef = new();
-    private readonly Ref<Element> _leadingTrayRef = new();
-    private readonly Ref<Element> _trailingTrayRef = new();
-    private readonly Ref<Element> _moreBtnRef = new();
+    private Ref<Element> _rootRef => field ??= new();
+    private Ref<Element> _hostRef => field ??= new();
+    private Ref<Element> _actionsSurfaceRef => field ??= new();
+    private Ref<Element> _trayOverlayRef => field ??= new();
+    private Ref<Element> _leadingTrayRef => field ??= new();
+    private Ref<Element> _trailingTrayRef => field ??= new();
+    private Ref<Element> _moreBtnRef => field ??= new();
 
-    private readonly SwipeActionsRenderer _renderer = new();
-    private readonly SwipeActionsDragTracker _dragTracker = new(SwipeActionsMath.Slop);
+    private SwipeActionsRenderer _renderer => field ??= new();
+    private SwipeActionsDragTracker _dragTracker => field ??= new(SwipeActionsMath.Slop);
     private readonly Action<DrawingSurfacePaintContext> _drawDelegate;
 
     private SpringChannel _xSpring;
@@ -138,9 +137,8 @@ public sealed partial class SwipeActionsRow : Component
     private SwipeActions.ListScope? _scope;
 
     // Cached last imperative values to avoid redundant style/attribute writes
-    private string? _lastTransform;
+    private VisualBindCallback? _hostVisual;
     private string? _lastHeightOverride;
-    private string? _lastOpacityOverride;
     private int _buildCount;
 
     public SwipeActionsRow()
@@ -574,9 +572,7 @@ public sealed partial class SwipeActionsRow : Component
             Ref = _hostRef,
             TabIndex = 0,
             Class = "relative z-10 w-full select-none bg-surface outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring cursor-grab",
-            Style = Math.Abs(_offset) > 0.01
-                ? FormattableString.Invariant($"transform: translateX({_offset:0.##}px);")
-                : null,
+            BindVisual = Math.Abs(_offset) > 0.01 ? _hostVisual ??= ApplyHostVisual : null,
             OnPointerDown = OnHostPointerDown,
             OnPointerMove = OnHostPointerMove,
             OnPointerUp = OnHostPointerUp,
@@ -1242,7 +1238,7 @@ public sealed partial class SwipeActionsRow : Component
             return;
         }
         _frameTickAction ??= StepAnimations;
-        _frameTimer = Root.Clock.Schedule(FrameStep, _frameTickAction);
+        _frameTimer = Root.Clock.ScheduleFrame(_frameTickAction);
     }
 
     private void StepAnimations()
@@ -1332,14 +1328,10 @@ public sealed partial class SwipeActionsRow : Component
     {
         if (_hostRef.Current is { IsAttached: true } hostEl)
         {
-            string? tf = Math.Abs(_offset) > 0.01
-                ? FormattableString.Invariant($"translateX({_offset:0.##}px)")
-                : null;
-            if (!string.Equals(_lastTransform, tf, StringComparison.Ordinal))
-            {
-                _lastTransform = tf;
-                hostEl.SetStyleOverride("transform", tf);
-            }
+            if (Math.Abs(_offset) > 0.01)
+                hostEl.SetVisualOverride(new VisualProps { TranslateX = (float)_offset });
+            else
+                hostEl.ClearVisualOverride();
         }
 
         if (_rootRef.Current is { IsAttached: true } rootEl)
@@ -1353,14 +1345,10 @@ public sealed partial class SwipeActionsRow : Component
                 rootEl.SetStyleOverride("height", hOverride);
             }
 
-            string? opOverride = _fade < 0.999
-                ? _fade.ToString("0.###", CultureInfo.InvariantCulture)
-                : null;
-            if (!string.Equals(_lastOpacityOverride, opOverride, StringComparison.Ordinal))
-            {
-                _lastOpacityOverride = opOverride;
-                rootEl.SetStyleOverride("opacity", opOverride);
-            }
+            if (_fade < 0.999)
+                rootEl.SetVisualOverride(new VisualProps { Opacity = (float)_fade });
+            else
+                rootEl.ClearVisualOverride();
 
             rootEl.SetAttributeOverride("data-open-side", _currentOpenSide.ToString().ToLowerInvariant());
             rootEl.SetAttributeOverride("data-offset", _offset.ToString("0.##", CultureInfo.InvariantCulture));
@@ -1372,6 +1360,8 @@ public sealed partial class SwipeActionsRow : Component
         UpdateTrayInteractivity();
         (_actionsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
+
+    private void ApplyHostVisual(ref VisualProps props) => props.TranslateX = (float)_offset;
 
     private void UpdateTrayInteractivity()
     {
@@ -1678,10 +1668,10 @@ public sealed partial class SwipeActionsRow : Component
 /// </summary>
 public sealed partial class SwipeActions : Component
 {
-    private readonly SwipeActionsGroup _ownGroup = new();
-    private readonly Ref<Element> _listRef = new();
-    private readonly Ref<Element> _frameRef = new();
-    private readonly Ref<Element> _outlineRef = new();
+    private SwipeActionsGroup _ownGroup => field ??= new();
+    private Ref<Element> _listRef => field ??= new();
+    private Ref<Element> _frameRef => field ??= new();
+    private Ref<Element> _outlineRef => field ??= new();
     private SwipeActionsGroup? _subscribedGroup;
 
     internal sealed class ListScope

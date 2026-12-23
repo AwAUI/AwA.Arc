@@ -18,8 +18,8 @@ public sealed record ChipOption(
 /// <summary>Single or multi-select Arc pill filter chip group.</summary>
 public sealed partial class ChipGroup : Component
 {
-    private readonly ControllableState<string> _single = new(StringComparer.Ordinal);
-    private readonly ControllableState<IReadOnlyList<string>> _multi = new(StringListComparer.Instance);
+    private ControllableState<string> _single => field ??= new(StringComparer.Ordinal);
+    private ControllableState<IReadOnlyList<string>> _multi => field ??= new(StringListComparer.Instance);
 
     public IReadOnlyList<ChipOption> Options { get; set; } = Array.Empty<ChipOption>();
     public string? Value { get; set; }

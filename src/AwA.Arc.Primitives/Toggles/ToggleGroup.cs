@@ -35,11 +35,11 @@ public sealed record ToggleGroupOption(
 /// </summary>
 public sealed partial class ToggleGroup : Component
 {
-    private readonly ControllableState<IReadOnlyList<string>> _selected = new(ValueListComparer.Instance);
-    private readonly Ref<Element> _trackRef = new();
-    private readonly Ref<Element> _thumbRef = new();
+    private ControllableState<IReadOnlyList<string>> _selected => field ??= new(ValueListComparer.Instance);
+    private Ref<Element> _trackRef => field ??= new();
+    private Ref<Element> _thumbRef => field ??= new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
-    private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+    private State<(float Left, float Width, bool Ready)> _thumb => field ??= new((0f, 0f, false));
     private float _lastTrackWidth = float.NaN;
     private float _lastItemRelLeft = float.NaN;
     private float _lastItemWidth = float.NaN;

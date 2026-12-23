@@ -29,27 +29,26 @@ namespace AwA.Arc;
 public sealed partial class MoneyInput : Component
 {
     private static readonly IReadOnlyList<decimal> s_defaultQuickAdd = Array.AsReadOnly([10m, 50m, 100m]);
-    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly ControllableState<decimal?> _value = new();
-    private readonly ControllableState<string> _currency = new(StringComparer.OrdinalIgnoreCase);
-    private readonly State<string?> _draft = new((string?)null);
-    private readonly State<bool> _currencyMenuOpen = new(false);
-    private readonly State<string> _currencySearch = new("");
-    private readonly State<bool> _touched = new(false);
-    private readonly State<bool> _focused = new(false);
-    private readonly State<string> _announcement = new("");
-    private readonly Dictionary<string, Ref<Element>> _menuOptionRefs = new(32, StringComparer.OrdinalIgnoreCase);
+    private ControllableState<decimal?> _value => field ??= new();
+    private ControllableState<string> _currency => field ??= new(StringComparer.OrdinalIgnoreCase);
+    private State<string?> _draft => field ??= new((string?)null);
+    private State<bool> _currencyMenuOpen => field ??= new(false);
+    private State<string> _currencySearch => field ??= new("");
+    private State<bool> _touched => field ??= new(false);
+    private State<bool> _focused => field ??= new(false);
+    private State<string> _announcement => field ??= new("");
+    private Dictionary<string, Ref<Element>> _menuOptionRefs => field ??= new(32, StringComparer.OrdinalIgnoreCase);
     private string _activeMenuCode = "";
 
-    private readonly Ref<Element> _frameRef = new();
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _rangeRef = new();
-    private readonly Ref<Element> _searchRef = new();
-    private readonly Ref<Element> _triggerRef = new();
+    private Ref<Element> _frameRef => field ??= new();
+    private Ref<Element> _inputRef => field ??= new();
+    private Ref<Element> _rangeRef => field ??= new();
+    private Ref<Element> _searchRef => field ??= new();
+    private Ref<Element> _triggerRef => field ??= new();
 
-    private readonly MoneyInputSymbolController _symbolController = new();
-    private readonly MoneyInputHighlightDriver _highlightDriver = new();
+    private MoneyInputSymbolController _symbolController => field ??= new();
+    private MoneyInputHighlightDriver _highlightDriver => field ??= new();
 
     private IDisposable? _kickTimer;
     private TimeSpan _kickStartTime;
@@ -66,7 +65,8 @@ public sealed partial class MoneyInput : Component
     private decimal? _lastValue;
     private string _lastCurrencyCode = "USD";
     private MoneyInputCurrencyInfo _lastInfo = MoneyInputCurrencyInfo.Get("USD", MoneyCurrencies.DefaultCulture);
-    private MoneyInputPalette _lastPalette = MoneyInputTokens.ResolvePalette(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private static readonly MoneyInputPalette s_defaultPalette = MoneyInputTokens.ResolvePalette(ArcThemeState.Default.ResolveTokens());
+    private MoneyInputPalette _lastPalette = s_defaultPalette;
     private ArcMotionLevel _lastMotion = ArcMotionLevel.Full;
     private string _lastRangeText = string.Empty;
     private string? _lastShownError;
@@ -1158,7 +1158,7 @@ public sealed partial class MoneyInput : Component
         _kickDirection = toward >= 0 ? 1 : -1;
         _kickStartTime = clock.Now;
         _kickTick ??= TickKick;
-        _kickTimer = clock.Schedule(s_frameStep, _kickTick);
+        _kickTimer = clock.ScheduleFrame(_kickTick);
     }
 
     private void TickKick()
@@ -1185,13 +1185,13 @@ public sealed partial class MoneyInput : Component
             return;
         }
 
-        _frameRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translateX({disp:0.##}px)"));
-        _kickTimer = clock.Schedule(s_frameStep, _kickTick!);
+        _frameRef.Current?.SetVisualOverride(new VisualProps { TranslateX = (float)disp });
+        _kickTimer = clock.ScheduleFrame(_kickTick!);
     }
 
     private void ClearKickOverride()
     {
-        _frameRef.Current?.SetStyleOverride("transform", null);
+        _frameRef.Current?.ClearVisualOverride();
     }
 
     private void StopKickTimer()
