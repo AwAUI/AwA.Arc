@@ -121,15 +121,18 @@ internal static class VennDiagram
     private static void Place(List<SetItem> sets, List<Union> unions, double largest)
     {
         int n = sets.Count;
-        var wanted = new Dictionary<(int, int), double>();
+        // Indexed by the smaller set, then the larger; zero where no union asks for a distance. Read for every pair in every round
+        var wanted = new double[n * n];
         foreach (var union in unions)
         {
             for (int a = 0; a < union.Sets.Length; a++)
             {
                 for (int b = a + 1; b < union.Sets.Length; b++)
                 {
-                    var pair = (Math.Min(union.Sets[a], union.Sets[b]), Math.Max(union.Sets[a], union.Sets[b]));
-                    double r1 = sets[pair.Item1].R, r2 = sets[pair.Item2].R, small = Math.Min(r1, r2);
+                    int first = Math.Min(union.Sets[a], union.Sets[b]), second = Math.Max(union.Sets[a], union.Sets[b]);
+                    ref double known = ref wanted[first * n + second];
+                    if (union.Sets.Length > 2 && known > 0) continue;
+                    double r1 = sets[first].R, r2 = sets[second].R, small = Math.Min(r1, r2);
                     double distance = r1 + r2 - small * 0.75;
                     if (union.Sets.Length == 2 && union.Size is { } size && largest > 0)
                     {
@@ -137,7 +140,7 @@ internal static class VennDiagram
                         double area = size / largest * Math.PI * LargestRadius * LargestRadius;
                         distance = Math.Clamp(DistanceForOverlap(r1, r2, area), Math.Abs(r1 - r2) + small * 0.5, r1 + r2 - small * 0.6);
                     }
-                    wanted[pair] = union.Sets.Length == 2 || !wanted.TryGetValue(pair, out double known) ? distance : known;
+                    known = distance;
                 }
             }
         }
@@ -160,7 +163,7 @@ internal static class VennDiagram
                     var (p, q) = (sets[a], sets[b]);
                     double dx = q.X - p.X, dy = q.Y - p.Y, distance = Math.Max(0.01, Math.Sqrt(dx * dx + dy * dy));
                     double error;
-                    if (wanted.TryGetValue((a, b), out double target)) error = distance - target;
+                    if (wanted[a * n + b] is > 0 and var target) error = distance - target;
                     else if (distance < p.R + q.R + Gap) error = distance - p.R - q.R - Gap;
                     // Unrelated circles drift together slowly to keep the picture compact
                     else error = Math.Min(distance - p.R - q.R - Gap, 40) * 0.02;
@@ -200,6 +203,15 @@ internal static class VennDiagram
     {
         var first = sets[members[0]];
         foreach (int m in members) if (sets[m].R < first.R) first = sets[m];
+        // The room is at most the radius of the first circle, so circles farther away than that never limit it
+        List<(double X, double Y, double R, bool Inside)> near = [];
+        for (int s = 0; s < sets.Count; s++)
+        {
+            var set = sets[s];
+            bool inside = members.Contains(s);
+            double reach = first.R * 2 + set.R, dx = set.X - first.X, dy = set.Y - first.Y;
+            if (inside || dx * dx + dy * dy < reach * reach) near.Add((set.X, set.Y, set.R, inside));
+        }
         int steps = sets.Count > 24 ? 6 : 14;
         (double X, double Y, double Room) best = (first.X, first.Y, double.MinValue);
         for (int i = -steps; i <= steps; i++)
@@ -207,10 +219,11 @@ internal static class VennDiagram
             for (int j = -steps; j <= steps; j++)
             {
                 double x = first.X + first.R * j / steps, y = first.Y + first.R * i / steps, room = double.MaxValue;
-                for (int s = 0; s < sets.Count && room > best.Room; s++)
+                foreach (var circle in near)
                 {
-                    double distance = Math.Sqrt((x - sets[s].X) * (x - sets[s].X) + (y - sets[s].Y) * (y - sets[s].Y));
-                    room = Math.Min(room, members.Contains(s) ? sets[s].R - distance : distance - sets[s].R);
+                    double distance = Math.Sqrt((x - circle.X) * (x - circle.X) + (y - circle.Y) * (y - circle.Y));
+                    room = Math.Min(room, circle.Inside ? circle.R - distance : distance - circle.R);
+                    if (room <= best.Room) break;
                 }
                 // Prefer the middle among equally good points
                 if (room > best.Room + 0.5) best = (x, y, room);
