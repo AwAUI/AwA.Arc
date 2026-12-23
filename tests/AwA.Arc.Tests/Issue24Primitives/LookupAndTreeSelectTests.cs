@@ -199,11 +199,11 @@ public sealed class LookupAndTreeSelectTests
     }
 
     [Fact]
-    public async Task TreeSelect_LazyLoadsChildren_HandlesErrorRetry_HighlightsMatches_And_SetsAriaChecked()
+    public void TreeSelect_LazyLoadsChildren_HandlesErrorRetry_HighlightsMatches_And_SetsAriaChecked()
     {
         using var host = new ArcTestHost(width: 720f, height: 600f);
-        int loadAttempts = 0;
-        var tcs = new TaskCompletionSource<IReadOnlyList<TreeSelectNode>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Completing these runs the continuations on the test's UI thread, so UIRoot is never mutated concurrently.
+        var pending = new List<TaskCompletionSource<IReadOnlyList<TreeSelectNode>>>();
         IReadOnlyList<string> selected = Array.Empty<string>();
 
         var roots = new TreeSelectNode[]
@@ -219,15 +219,10 @@ public sealed class LookupAndTreeSelectTests
             CheckStrategy = TreeSelectCheckStrategy.Leaves,
             ExpandDepth = 0,
             ValuesChanged = v => selected = v,
-            LoadChildrenAsync = async (node, ct) =>
+            LoadChildrenAsync = (node, ct) =>
             {
-                loadAttempts++;
-                if (loadAttempts == 1)
-                {
-                    await Task.Yield();
-                    throw new InvalidOperationException("Network error");
-                }
-                return await tcs.Task;
+                pending.Add(new TaskCompletionSource<IReadOnlyList<TreeSelectNode>>());
+                return pending[^1].Task;
             },
         });
 
@@ -236,17 +231,20 @@ public sealed class LookupAndTreeSelectTests
         host.Click(host.FindBySlot("arc-tree-select-trigger")!);
         // First click on toggle triggers failing lazy load
         host.Click(host.FindAllBySlot("arc-tree-select-toggle")[0]);
-        for (int i = 0; i < 5; i++) { await Task.Yield(); host.Frame(); }
+        Assert.Single(pending);
+        pending[0].SetException(new InvalidOperationException("Network error"));
+        host.Frame();
         Assert.NotNull(host.FindBySlot("arc-tree-select-error"));
 
         // Retry enters loading state
         host.Click(host.FindBySlot("arc-tree-select-retry")!);
         host.Frame();
+        Assert.Equal(2, pending.Count);
         Assert.NotNull(host.FindBySlot("arc-tree-select-loading"));
 
         // Complete lazy load
-        tcs.SetResult([new TreeSelectNode("dept-fe", "Frontend Team"), new TreeSelectNode("dept-be", "Backend Team")]);
-        for (int i = 0; i < 5; i++) { await Task.Yield(); host.Frame(); }
+        pending[1].SetResult([new TreeSelectNode("dept-fe", "Frontend Team"), new TreeSelectNode("dept-be", "Backend Team")]);
+        host.Frame();
         Assert.Null(host.FindBySlot("arc-tree-select-loading"));
         Assert.Equal(4, host.FindAllBySlot("arc-tree-select-row").Count); // dept, dept-fe, dept-be, ops
 
