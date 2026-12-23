@@ -321,7 +321,7 @@ internal sealed partial class ExpandingButtonSegment : Component
         string iconBox = Small ? "size-3.5 shrink-0" : "size-4 shrink-0";
 
         Node iconContent = busy
-            ? ArcParts.Glyph(ArcIcons.LoaderCircle, iconBox + " pointer-events-none animate-arc-spin")
+            ? new ArcSpinner { Key = "exp-busy", Class = iconBox + " pointer-events-none" }
             : done
                 ? new ArcStrokeDraw
                 {

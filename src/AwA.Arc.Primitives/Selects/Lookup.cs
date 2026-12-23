@@ -23,6 +23,8 @@ namespace AwA.Arc;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Debounce timer and CancellationTokenSource are disposed in OnUnmount.")]
 public sealed partial class Lookup : Component
 {
+    private static readonly AttributeDictionary s_loadingAttributes = new() { ["data-slot"] = "arc-lookup-loading" };
+
     private static readonly LookupColumn[] s_defaultColumns =
     [
         new("code", "Code", Width: "110px"),
@@ -598,9 +600,11 @@ public sealed partial class Lookup : Component
         };
         if (_loading.Value)
         {
-            var spinner = ArcParts.Glyph(ArcIcons.LoaderCircle, "size-4 shrink-0 animate-spin text-accent pointer-events-none");
-            spinner.Attributes["data-slot"] = "arc-lookup-loading";
-            searchChildren.Add(spinner);
+            searchChildren.Add(new ArcSpinner
+            {
+                Class = "size-4 shrink-0 text-accent pointer-events-none",
+                Rest = s_loadingAttributes,
+            });
         }
         if (query.Length > 0)
         {

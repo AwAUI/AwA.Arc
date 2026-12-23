@@ -168,11 +168,11 @@ public sealed partial class WaterfallPanel : Component
 
             if (Root is { } root)
             {
-                Action<UIRoot> onLayout = _ => CheckWidth();
-                root.LayoutCompleted += onLayout;
-                root.RequestAfterLayout(CheckWidth);
+                Action checkWidth = CheckWidth;
+                var watch = ArcLayoutWatch.Subscribe(root, checkWidth);
+                root.RequestAfterLayout(checkWidth);
                 CheckWidth();
-                return () => root.LayoutCompleted -= onLayout;
+                return watch.Dispose;
             }
             return null;
         }, minColWidth, maxCols, gap);

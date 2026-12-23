@@ -185,7 +185,7 @@ public sealed partial class ActionSwap : Component
         if (isWorking)
         {
             glyphKey = "working";
-            glyphNode = ArcParts.Glyph(ArcIcons.LoaderCircle, glyphBox + " pointer-events-none animate-arc-spin");
+            glyphNode = new ArcSpinner { Class = glyphBox + " pointer-events-none" };
         }
         else if (isFailed)
         {

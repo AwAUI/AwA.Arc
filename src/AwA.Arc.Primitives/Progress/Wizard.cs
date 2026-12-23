@@ -462,7 +462,7 @@ public sealed partial class Wizard : Component
                     Class = "mt-4 inline-flex items-center gap-2 text-xs font-medium text-secondary",
                     Children =
                     [
-                        ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 animate-spin pointer-events-none"),
+                        new ArcSpinner { Class = "size-3.5 pointer-events-none" },
                         new UIText(statusText),
                     ],
                 };

@@ -214,7 +214,7 @@ public sealed partial class DataGrid
             Class = "flex h-48 w-full flex-col items-center justify-center gap-2 text-xs text-muted",
             Children =
             [
-                ArcDataGridParts.Glyph(ArcIcons.LoaderCircle, "size-5 animate-spin text-accent"),
+                new ArcSpinner { Class = "size-5 text-accent" },
                 new UIText("Loading data...") { Class = "text-xs font-medium text-secondary" },
             ],
         };

@@ -1,3 +1,4 @@
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.UI;
 using Xunit;
@@ -120,5 +121,96 @@ public sealed class PrimitiveCompositeMotionTests
         Assert.False(bag.HasVisualOverride);
         Assert.Equal(bag.BoundingRect.Top, bag.GetBoundingClientRect().Top, 2);
         Assert.Equal(bag.BoundingRect.Width, bag.GetBoundingClientRect().Width, 2);
+    }
+
+    [Fact]
+    public void Skeleton_SheenSweepsOnTheCompositor_AndStopsWhenLoaded()
+    {
+        using var host = new ArcTestHost(400, 200);
+        var loading = new State<bool>(true);
+        host.Mount(() => new Div
+        {
+            Class = "w-[300px] p-6",
+            Children = [new Skeleton { IsLoading = loading.Value, Children = [new Text("Loaded")] }],
+        });
+        host.AdvanceClock(100);
+
+        var sheen = host.FindBySlot("arc-skeleton-sheen")!;
+        AssertCompositeFrames(host, 8);
+
+        // One full sweep: from one width left of the box to two widths right of it, and the pixels follow
+        float width = sheen.BoundingRect.Width;
+        float min = float.MaxValue, max = float.MinValue;
+        using var before = host.RenderBitmap(Color.White);
+        for (int i = 0; i < 100; i++)
+        {
+            host.AdvanceClock(16);
+            float x = sheen.VisualOverride.TranslateX;
+            min = Math.Min(min, x);
+            max = Math.Max(max, x);
+        }
+        Assert.True(width > 100f, $"Expected a laid-out sheen, got width {width}.");
+        Assert.InRange(min, -width, -width * 0.9f);
+        Assert.InRange(max, width * 1.8f, width * 2f);
+
+        while (Math.Abs(sheen.VisualOverride.TranslateX) > width * 0.2f) host.AdvanceClock(16);
+        using var centered = host.RenderBitmap(Color.White);
+        Assert.True(ArcTestHost.CountDifferentPixels(before, centered) > 200, "The sheen did not move on screen.");
+
+        loading.Value = false;
+        host.Frame();
+        Assert.Equal(0, ArcAmbientMotion.GetActiveCount(host.Root));
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Button_LoadingSpinnerTurnsOnTheCompositor_AndStopsWithLoading()
+    {
+        using var host = new ArcTestHost(400, 200);
+        var loading = new State<bool>(true);
+        host.Mount(() => new Div { Class = "p-6", Children = [new Button { IsLoading = loading.Value, Children = [new Text("Save")] }] });
+        for (int i = 0; i < 40; i++) host.AdvanceClock(16);
+
+        var spinner = host.FindBySlot("arc-spinner")!;
+        AssertCompositeFrames(host, 8);
+
+        float first = spinner.VisualOverride.RotationRad;
+        host.AdvanceClock(160);
+        Assert.NotEqual(first, spinner.VisualOverride.RotationRad);
+
+        loading.Value = false;
+        host.Frame();
+        for (int i = 0; i < 40; i++) host.AdvanceClock(16);
+        Assert.Null(host.FindBySlot("arc-spinner"));
+        Assert.Equal(0, ArcAmbientMotion.GetActiveCount(host.Root));
+        Assert.Equal(0, host.Clock.PendingCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Progress_IndeterminateBreathesOnTheCompositor()
+    {
+        using var host = new ArcTestHost(400, 200);
+        var busy = new State<bool>(true);
+        host.Mount(() => new Div { Class = "w-[300px] p-6", Children = [new Progress { Indeterminate = busy.Value, Value = 40 }] });
+        host.AdvanceClock(100);
+
+        var fill = host.FindBySlot("arc-progress-fill")!;
+        AssertCompositeFrames(host, 8);
+
+        float min = 1f, max = 0f;
+        for (int i = 0; i < 120; i++)
+        {
+            host.AdvanceClock(16);
+            min = Math.Min(min, fill.VisualOverride.Opacity);
+            max = Math.Max(max, fill.VisualOverride.Opacity);
+        }
+        Assert.InRange(min, 0.52f, 0.54f);
+        Assert.InRange(max, 0.98f, 1f);
+
+        busy.Value = false;
+        host.Frame();
+        Assert.Equal(0, ArcAmbientMotion.GetActiveCount(host.Root));
+        Assert.False(host.FindBySlot("arc-progress-fill")!.HasVisualOverride);
     }
 }

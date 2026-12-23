@@ -60,6 +60,7 @@ public sealed partial class Button : SlottableComponent
     private State<string?> _widthTier => field ??= new((string?)null);
     private State<bool> _spinnerExiting => field ??= new(false);
     private bool _wasLoading;
+    private bool _spinnerUsed;
     private IDisposable? _spinnerExitTimer;
     private ElementNode? _slot;
 
@@ -138,7 +139,14 @@ public sealed partial class Button : SlottableComponent
         }, loading, motion);
 
         bool isStartingSpinnerExit = _wasLoading && !loading && motion != ArcMotionLevel.Off;
-        bool showSpinner = loading || isStartingSpinnerExit || _spinnerExiting.Value;
+        bool showSpinner = loading || isStartingSpinnerExit;
+        if (showSpinner || _spinnerUsed)
+        {
+            // Read the exit state in every build once a spinner has been shown: the exit timer's write has to
+            // rebuild this button, or the faded-out spinner stays mounted
+            _spinnerUsed = true;
+            showSpinner |= _spinnerExiting.Value;
+        }
 
         NodeList children = AsChild ? (Children ?? new NodeList()) : BuildChildren(loading, showSpinner, motion);
 
@@ -229,9 +237,9 @@ public sealed partial class Button : SlottableComponent
     {
         string spinnerSize = Size switch
         {
-            ControlSize.Small => "size-3.5 shrink-0 pointer-events-none animate-arc-spin",
-            ControlSize.Large => "size-5 shrink-0 pointer-events-none animate-arc-spin",
-            _ => "size-4 shrink-0 pointer-events-none animate-arc-spin",
+            ControlSize.Small => "size-3.5 shrink-0 pointer-events-none",
+            ControlSize.Large => "size-5 shrink-0 pointer-events-none",
+            _ => "size-4 shrink-0 pointer-events-none",
         };
 
         string contentGap = Size switch
@@ -241,11 +249,19 @@ public sealed partial class Button : SlottableComponent
             _ => "gap-2",
         };
 
-        string? spinnerAnim = motion switch
+        // The spinner enters on the compositor together with its rotation; only the exit is a CSS animation,
+        // and that one ends with the wrapper unmounting
+        string? spinnerAnim = loading ? null : motion switch
         {
             ArcMotionLevel.Off => null,
-            ArcMotionLevel.Reduced => loading ? "animate-arc-fade-in" : "animate-arc-fade-out",
-            _ => loading ? "animate-arc-spinner-in" : "animate-arc-spinner-out",
+            ArcMotionLevel.Reduced => "animate-arc-fade-out",
+            _ => "animate-arc-spinner-out",
+        };
+        var spinnerEntrance = motion switch
+        {
+            ArcMotionLevel.Off => ArcAmbientEntrance.None,
+            ArcMotionLevel.Reduced => ArcAmbientEntrance.Fade,
+            _ => ArcAmbientEntrance.Pop,
         };
 
         if (Children is null || Children.Count == 0)
@@ -255,7 +271,7 @@ public sealed partial class Button : SlottableComponent
             {
                 Key = "__arc-btn-spinner",
                 Class = ArcParts.Cn("inline-flex items-center justify-center pointer-events-none", spinnerAnim),
-                Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, spinnerSize)],
+                Children = [new ArcSpinner { Class = spinnerSize, Entrance = spinnerEntrance }],
             };
             popWrap.Attributes["aria-hidden"] = "true";
             return new NodeList { popWrap };
@@ -303,7 +319,7 @@ public sealed partial class Button : SlottableComponent
             Class = ArcParts.Cn(
                 "absolute inset-0 flex items-center justify-center pointer-events-none",
                 spinnerAnim),
-            Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, spinnerSize)],
+            Children = [new ArcSpinner { Class = spinnerSize, Entrance = spinnerEntrance }],
         };
         spinnerOverlay.Attributes["aria-hidden"] = "true";
 
