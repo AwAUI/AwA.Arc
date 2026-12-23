@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using AwA.Arc;
@@ -320,7 +319,7 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Table_5000Rows_Virtualization_MountsAndScrollsInSub2ms_WithoutMaterializingAllRows()
+    public void Table_5000Rows_Virtualization_BuildsOnlyTheVisibleRows_OnMountAndScroll()
     {
         const int RowCount = 5000;
         var cols = new TableColumn[]
@@ -345,10 +344,12 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
         using var host = new ArcTestHost(width: 720f, height: 520f);
         Table? table = null;
 
-        // Warm up JIT once with a small table so the benchmark measures steady-state performance
+        // Mount a small table first so one-time initialization is not counted below
         host.Mount(new Table { Columns = cols, Rows = bigRows.Take(5).ToArray() });
 
-        var mountSw = Stopwatch.StartNew();
+        // Work is checked by counts and allocations, not by elapsed time, which depends on how busy the machine is.
+        // A mount allocates about 1.4 MB and a jump about 0.8 MB; building all 5,000 rows takes about 130 MB.
+        long beforeMount = GC.GetAllocatedBytesForCurrentThread();
         host.Mount(new Div
         {
             Class = "w-[700px]",
@@ -366,7 +367,7 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
                 },
             ],
         });
-        mountSw.Stop();
+        long mountBytes = GC.GetAllocatedBytesForCurrentThread() - beforeMount;
 
         Assert.NotNull(table);
         Assert.True(table!.IsVirtualized);
@@ -376,7 +377,8 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
         var renderedRows = host.FindAllBySlot("arc-table-row");
         Assert.InRange(renderedRows.Count, 8, 40);
         Assert.Equal(renderedRows.Count, table.VisibleRowCount);
-        Assert.True(mountSw.Elapsed.TotalMilliseconds < 150, $"Expected fast 5,000-row virtualized mount, got {mountSw.Elapsed.TotalMilliseconds:F2}ms");
+        Assert.Equal(1, table.BuildCount);
+        Assert.True(mountBytes < 4_000_000, $"Expected the mount to build only the visible rows, but it allocated {mountBytes:N0} bytes");
 
         // Sub-row scroll that stays within the same visible window triggers ZERO rebuilds
         int buildsBeforeSubScroll = table.BuildCount;
@@ -384,12 +386,13 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
         host.Frame();
         Assert.Equal(buildsBeforeSubScroll, table.BuildCount);
 
-        // Large scroll jump to row ~2,500 updates visible window quickly and materializes only the new slice
-        var scrollSw = Stopwatch.StartNew();
+        // Large scroll jump to row ~2,500 rebuilds once and materializes only the new slice
+        long beforeJump = GC.GetAllocatedBytesForCurrentThread();
         table.SetScrollOffset(2500 * TableTokens.CompactRowHeight);
         host.Frame();
-        scrollSw.Stop();
+        long jumpBytes = GC.GetAllocatedBytesForCurrentThread() - beforeJump;
 
+        Assert.Equal(buildsBeforeSubScroll + 1, table.BuildCount);
         Assert.True(table.VisibleStartIndex >= 2490 && table.VisibleStartIndex <= 2500,
             $"Expected visible window near 2500, got [{table.VisibleStartIndex}, {table.VisibleEndIndex})");
         var midRows = host.FindAllBySlot("arc-table-row");
@@ -397,9 +400,9 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
         Assert.Contains(midRows, r => r.TextContent.Contains("Record #2501", StringComparison.Ordinal));
         Assert.NotNull(host.FindBySlot("arc-table-spacer-top"));
         Assert.NotNull(host.FindBySlot("arc-table-spacer-bottom"));
-        Assert.True(scrollSw.Elapsed.TotalMilliseconds < 50, $"Expected fast virtualized scroll, got {scrollSw.Elapsed.TotalMilliseconds:F2}ms");
+        Assert.True(jumpBytes < 1_600_000, $"Expected the jump to build only the visible rows, but it allocated {jumpBytes:N0} bytes");
         Assert.False(table.HasActiveAnimationTimer);
-        output.WriteLine($"[Table 5,000-row Virtualization] mount={mountSw.Elapsed.TotalMilliseconds:F2}ms, materialized={renderedRows.Count}/{RowCount} DOM rows, subScrollRebuilds={table.BuildCount - buildsBeforeSubScroll - 1}, jumpTo2500={scrollSw.Elapsed.TotalMilliseconds:F2}ms");
+        output.WriteLine($"[Table 5,000-row Virtualization] mount={mountBytes:N0} bytes, materialized={renderedRows.Count}/{RowCount} DOM rows, jumpTo2500={jumpBytes:N0} bytes");
     }
 
     [Fact]
