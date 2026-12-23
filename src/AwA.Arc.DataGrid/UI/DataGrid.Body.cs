@@ -1364,11 +1364,44 @@ public sealed partial class DataGrid
             }
             else if (isEditing)
             {
-                cellContent = BuildRichCellEditor(store, view, col, val);
+                cellContent = BuildRichCellEditor(store, view, row, col, displayRowIndex, colIdx, val);
             }
             else
             {
-                Node core = BuildTypedCellContent(store, row, col, val, formatted, c == 0, wrap, cond, searchQuery, findQuery);
+                Node? customContent = null;
+                if (col.CellTemplate is { } cellTemplate)
+                {
+                    var renderCtx = new DataGridCellRenderContext
+                    {
+                        Row = row,
+                        Column = col,
+                        Store = store,
+                        DisplayRowIndex = displayRowIndex,
+                        VisibleColumnIndex = colIdx,
+                        Value = val,
+                        FormattedValue = formatted,
+                        IsSelected = isSelected,
+                        IsActive = isActive,
+                        IsEditing = false,
+                        HasError = hasError,
+                        ErrorMessage = cellErr,
+                        Culture = EffectiveCulture,
+                        BeginEdit = () => BeginCellEdit(store, view, displayRowIndex, colIdx, initialDraft: null, selectAll: true),
+                        SetValue = nextValue =>
+                        {
+                            DataGridValidationResult res = store.SetCellValue(row.Id, col.Key, nextValue, DataGridChangeReason.Edit);
+                            if (res.IsValid)
+                            {
+                                RefreshValidationStateIfNeeded(store);
+                            }
+                            BumpRevision();
+                            return res;
+                        },
+                    };
+                    customContent = cellTemplate(renderCtx);
+                }
+
+                Node core = customContent ?? BuildTypedCellContent(store, row, col, val, formatted, c == 0, wrap, cond, searchQuery, findQuery);
                 cellContent = hasError
                     ? new Div
                     {

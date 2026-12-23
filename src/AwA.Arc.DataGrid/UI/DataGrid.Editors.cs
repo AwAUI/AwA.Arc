@@ -13,9 +13,56 @@ namespace AwA.Arc.DataGrid;
 
 public sealed partial class DataGrid
 {
-    private Node BuildRichCellEditor(DataGridStore store, DataGridView view, DataGridColumn col, object? currentVal)
+    private Node BuildRichCellEditor(
+        DataGridStore store,
+        DataGridView view,
+        DataGridRow row,
+        DataGridColumn col,
+        int displayRowIndex,
+        int visibleColumnIndex,
+        object? currentVal)
     {
         bool invalid = !_editSession.Validation.IsValid;
+
+        // 0. Public custom cell editor hook (shares DataGridEditSession, validation, undo/redo, and focus lifecycle)
+        if (col.CellEditorTemplate is { } customEditorTemplate)
+        {
+            var editorCtx = new DataGridCellEditorContext
+            {
+                Row = row,
+                Column = col,
+                Store = store,
+                DisplayRowIndex = displayRowIndex,
+                VisibleColumnIndex = visibleColumnIndex,
+                OriginalValue = _editSession.OriginalValue,
+                DraftValue = _editSession.HasDraftValue ? _editSession.DraftValue : _editSession.OriginalValue,
+                HasDraftValue = _editSession.HasDraftValue,
+                DraftText = _editSession.DraftText,
+                InitialTypedText = _editSession.InitialTypedText,
+                Validation = _editSession.Validation,
+                Culture = EffectiveCulture,
+                EditorRef = _inlineInput,
+                UpdateDraft = text =>
+                {
+                    _editSession.UpdateDraft(text);
+                    BumpRevision();
+                },
+                UpdateDraftValue = value =>
+                {
+                    _editSession.UpdateDraftValue(value);
+                    BumpRevision();
+                },
+                Commit = move => CommitActiveEdit(store, view, move),
+                CommitValue = (value, move) => CommitActiveEditValue(store, view, value, move),
+                Cancel = CancelActiveEdit,
+                HandleKeyDown = HandleInlineEditorKeyDown(store, view),
+            };
+
+            if (customEditorTemplate(editorCtx) is { } customEditor)
+            {
+                return WrapValidationTooltip(customEditor, invalid);
+            }
+        }
 
         // 1. Select dropdown
         if (col.ColumnType == DataGridColumnType.Select && col.SelectOptions is { Count: > 0 } opts)
@@ -34,12 +81,7 @@ public sealed partial class DataGrid
                             ? "bg-accent-subtle text-accent font-medium"
                             : "bg-transparent text-foreground hover:bg-surface-muted"),
                     OnPointerDown = e => e.StopPropagation(),
-                    OnClick = _ =>
-                    {
-                        _editSession.CommitValue(store, opt);
-                        RefreshValidationStateIfNeeded(store);
-                        BumpRevision();
-                    },
+                    OnClick = _ => CommitActiveEditValue(store, view, opt, move: null),
                 };
                 btn.Attributes["type"] = "button";
                 optNodes.Add(btn);
@@ -71,6 +113,7 @@ public sealed partial class DataGrid
 
             var input = new UIInput
             {
+                Ref = _inlineInput,
                 Value = draft,
                 Placeholder = "Search lookup...",
                 Class = ArcDataGridParts.Cn(
@@ -78,17 +121,31 @@ public sealed partial class DataGrid
                     invalid ? "border-danger arc-dg-shake" : "border-accent"),
                 OnInput = e =>
                 {
+                    if (IsInlineImeComposing()) return;
                     _editSession.UpdateDraft(e.Value);
                     BumpRevision();
                 },
-                OnSubmit = _ => CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false),
+                OnSubmit = _ =>
+                {
+                    if (!IsInlineImeComposing()) CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false);
+                },
                 OnKeyDown = e =>
                 {
+                    if (IsInlineImeComposing())
+                    {
+                        if (e.Key is "Escape" or "Tab" or "Enter" || ArcPlatformShortcuts.HasPrimaryModifier(e)) e.PreventDefault();
+                        return;
+                    }
                     if (e.Key == "Escape")
                     {
                         e.PreventDefault();
-                        _editSession.Cancel();
-                        BumpRevision();
+                        CancelActiveEdit();
+                    }
+                    else if (e.Key == "Tab")
+                    {
+                        e.PreventDefault();
+                        bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
+                        CommitActiveEditAndMove(store, view, moveDown: false, moveRight: !shift, moveLeft: shift);
                     }
                 },
             };
@@ -102,12 +159,7 @@ public sealed partial class DataGrid
                     Key = "lkp-" + opt,
                     Class = "flex w-full items-center justify-start rounded-[4px] border-0 bg-transparent px-2 py-1 text-left text-xs text-foreground hover:bg-accent-subtle hover:text-accent cursor-pointer",
                     OnPointerDown = e => e.StopPropagation(),
-                    OnClick = _ =>
-                    {
-                        _editSession.CommitValue(store, opt);
-                        RefreshValidationStateIfNeeded(store);
-                        BumpRevision();
-                    },
+                    OnClick = _ => CommitActiveEditValue(store, view, opt, move: null),
                 };
                 btn.Attributes["type"] = "button";
                 optNodes.Add(btn);
@@ -134,22 +186,28 @@ public sealed partial class DataGrid
         {
             var area = new UITextArea
             {
+                Ref = _inlineInput,
                 Value = _editSession.DraftText,
                 Class = ArcDataGridParts.Cn(
                     "absolute left-0 top-0 z-50 min-h-[76px] w-full min-w-[200px] rounded-[4px] border bg-surface p-1.5 text-xs text-foreground shadow-floating outline-none",
                     invalid ? "border-danger" : "border-accent"),
                 OnInput = e =>
                 {
+                    if (IsInlineImeComposing()) return;
                     _editSession.UpdateDraft(e.Value);
                     BumpRevision();
                 },
                 OnKeyDown = e =>
                 {
+                    if (IsInlineImeComposing())
+                    {
+                        if (e.Key is "Escape" or "Tab" or "Enter" || ArcPlatformShortcuts.HasPrimaryModifier(e)) e.PreventDefault();
+                        return;
+                    }
                     if (e.Key == "Escape")
                     {
                         e.PreventDefault();
-                        _editSession.Cancel();
-                        BumpRevision();
+                        CancelActiveEdit();
                     }
                     else if (e.Key == "Enter" && ArcPlatformShortcuts.HasPrimaryModifier(e))
                     {
@@ -202,16 +260,21 @@ public sealed partial class DataGrid
 
             var numInput = new UIInput
             {
+                Ref = _inlineInput,
                 Value = _editSession.DraftText,
                 Class = ArcDataGridParts.Cn(
                     "h-6 flex-1 min-w-0 border bg-surface px-1 text-right text-xs tabular-nums text-foreground outline-none",
                     invalid ? "border-danger" : "border-accent"),
                 OnInput = e =>
                 {
+                    if (IsInlineImeComposing()) return;
                     _editSession.UpdateDraft(e.Value);
                     BumpRevision();
                 },
-                OnSubmit = _ => CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false),
+                OnSubmit = _ =>
+                {
+                    if (!IsInlineImeComposing()) CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false);
+                },
                 OnKeyDown = HandleInlineEditorKeyDown(store, view),
             };
 
@@ -223,6 +286,7 @@ public sealed partial class DataGrid
         {
             var imgInput = new UIInput
             {
+                Ref = _inlineInput,
                 Value = _editSession.DraftText,
                 Placeholder = "Image URL or path...",
                 Class = ArcDataGridParts.Cn(
@@ -230,10 +294,14 @@ public sealed partial class DataGrid
                     invalid ? "border-danger" : "border-accent"),
                 OnInput = e =>
                 {
+                    if (IsInlineImeComposing()) return;
                     _editSession.UpdateDraft(e.Value);
                     BumpRevision();
                 },
-                OnSubmit = _ => CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false),
+                OnSubmit = _ =>
+                {
+                    if (!IsInlineImeComposing()) CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false);
+                },
                 OnKeyDown = HandleInlineEditorKeyDown(store, view),
             };
             var kids = new NodeList();
@@ -273,21 +341,33 @@ public sealed partial class DataGrid
                 col.EffectiveAlign == DataGridAlign.Right ? "text-right tabular-nums" : null),
             OnInput = e =>
             {
+                if (IsInlineImeComposing()) return;
                 string nextVal = col.ColumnType == DataGridColumnType.Masked && !string.IsNullOrEmpty(col.InputMask)
                     ? DataGridInputMask.Apply(col.InputMask, e.Value)
                     : e.Value;
                 _editSession.UpdateDraft(nextVal);
                 BumpRevision();
             },
-            OnSubmit = _ => CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false),
+            OnSubmit = _ =>
+            {
+                if (!IsInlineImeComposing()) CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false);
+            },
             OnKeyDown = HandleInlineEditorKeyDown(store, view),
         };
         standardInput.Attributes["aria-label"] = "Edit " + col.Header;
         return WrapValidationTooltip(standardInput, invalid);
     }
 
+    private bool IsInlineImeComposing()
+        => Root?.Input.TextInputMethod?.Client?.Composition is not null;
+
     private Action<KeyEvent> HandleInlineEditorKeyDown(DataGridStore store, DataGridView view) => e =>
     {
+        if (IsInlineImeComposing())
+        {
+            if (e.Key is "Escape" or "Tab" or "Enter" || ArcPlatformShortcuts.HasPrimaryModifier(e)) e.PreventDefault();
+            return;
+        }
         if (e.Key == "Escape")
         {
             e.PreventDefault();

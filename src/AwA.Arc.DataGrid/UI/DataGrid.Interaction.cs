@@ -10,16 +10,52 @@ public sealed partial class DataGrid
 {
     private readonly Ref<Element> _inlineInput = new();
 
+    private void BeginCellEdit(
+        DataGridStore store,
+        DataGridView view,
+        int rowIdx,
+        int colIdx,
+        string? initialDraft,
+        bool selectAll)
+    {
+        if (_editSession.IsEditing && (_editSession.DisplayRowIndex != rowIdx || _editSession.VisibleColumnIndex != colIdx))
+        {
+            if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+            {
+                BumpRevision();
+                return;
+            }
+            RefreshValidationStateIfNeeded(store);
+        }
+
+        _selection.SelectCell(rowIdx, colIdx);
+        if (_editSession.Begin(store, view, rowIdx, colIdx, initialDraft, EffectiveCulture))
+        {
+            OpenInlineEditor(selectAll);
+        }
+    }
+
     private void OpenInlineEditor(bool selectAll)
     {
         BumpRevision();
         Root?.RequestAfterLayout(() =>
         {
-            if (!_editSession.IsEditing || _inlineInput.Current is not InputElement { IsAttached: true } input) return;
-            input.Focus();
-            int end = input.Value.Length;
-            input.SetSelectionRange(selectAll ? 0 : end, end);
+            if (!_editSession.IsEditing || _inlineInput.Current is not { IsAttached: true } el) return;
+            el.Focus();
+            if (el is InputElement input)
+            {
+                int end = input.Value.Length;
+                input.SetSelectionRange(selectAll ? 0 : end, end);
+            }
         });
+    }
+
+    private void CancelActiveEdit()
+    {
+        if (!_editSession.IsEditing) return;
+        _editSession.Cancel();
+        _viewportRef.Current?.Focus();
+        BumpRevision();
     }
 
     private void HandleCellPointerDown(PointerEvent e, DataGridStore store, DataGridView view, int rowIdx, int colIdx)
@@ -34,7 +70,12 @@ public sealed partial class DataGrid
         {
             if (!_editSession.Commit(store, EffectiveCulture).IsValid)
             {
+                e.PreventDefault();
                 BumpRevision();
+                Root?.RequestAfterLayout(() =>
+                {
+                    if (_editSession.IsEditing && _inlineInput.Current is { IsAttached: true } el) el.Focus();
+                });
                 return;
             }
             RefreshValidationStateIfNeeded(store);
@@ -559,33 +600,60 @@ public sealed partial class DataGrid
         }
     }
 
-    private void CommitActiveEditAndMove(DataGridStore store, DataGridView view, bool moveDown, bool moveRight, bool moveLeft = false)
+    private DataGridValidationResult CommitActiveEdit(DataGridStore store, DataGridView view, DataGridNavigationKey? move)
     {
         DataGridValidationResult result = _editSession.Commit(store, EffectiveCulture);
         if (!result.IsValid)
         {
             BumpRevision();
-            return;
+            return result;
         }
 
+        FinishCommittedEdit(store, view, move);
+        return result;
+    }
+
+    private DataGridValidationResult CommitActiveEditValue(
+        DataGridStore store,
+        DataGridView view,
+        object? value,
+        DataGridNavigationKey? move)
+    {
+        DataGridValidationResult result = _editSession.CommitValue(store, value);
+        if (!result.IsValid)
+        {
+            BumpRevision();
+            return result;
+        }
+
+        FinishCommittedEdit(store, view, move);
+        return result;
+    }
+
+    private void FinishCommittedEdit(DataGridStore store, DataGridView view, DataGridNavigationKey? move)
+    {
         RefreshValidationStateIfNeeded(store);
 
-        if (moveDown)
+        if (move is { } navKey)
         {
-            _selection.Navigate(DataGridNavigationKey.Enter, view.DisplayRows.Count, view.VisibleColumns.Count);
-        }
-        else if (moveRight)
-        {
-            _selection.Navigate(DataGridNavigationKey.Tab, view.DisplayRows.Count, view.VisibleColumns.Count);
-        }
-        else if (moveLeft)
-        {
-            _selection.Navigate(DataGridNavigationKey.ShiftTab, view.DisplayRows.Count, view.VisibleColumns.Count);
+            _selection.Navigate(navKey, view.DisplayRows.Count, view.VisibleColumns.Count);
         }
 
         _viewportRef.Current?.Focus();
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
+    }
+
+    private void CommitActiveEditAndMove(DataGridStore store, DataGridView view, bool moveDown, bool moveRight, bool moveLeft = false)
+    {
+        DataGridNavigationKey? move = moveDown
+            ? DataGridNavigationKey.Enter
+            : moveRight
+                ? DataGridNavigationKey.Tab
+                : moveLeft
+                    ? DataGridNavigationKey.ShiftTab
+                    : null;
+        CommitActiveEdit(store, view, move);
     }
 
     private void CopySelectionToClipboard(DataGridStore store, DataGridView view, bool cut)

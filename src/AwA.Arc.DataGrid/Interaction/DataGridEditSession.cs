@@ -20,7 +20,13 @@ public sealed class DataGridEditSession
 
     public object? OriginalValue { get; private set; }
 
+    public object? DraftValue { get; private set; }
+
+    public bool HasDraftValue { get; private set; }
+
     public string DraftText { get; private set; } = string.Empty;
+
+    public string? InitialTypedText { get; private set; }
 
     public DataGridValidationResult Validation { get; private set; } = DataGridValidationResult.Ok;
 
@@ -54,7 +60,10 @@ public sealed class DataGridEditSession
         DisplayRowIndex = displayRowIndex;
         VisibleColumnIndex = visibleColumnIndex;
         OriginalValue = raw;
+        DraftValue = raw;
+        HasDraftValue = false;
         DraftText = initialDraft ?? FormatForEditing(raw, col, culture);
+        InitialTypedText = initialDraft;
         Validation = DataGridValidationResult.Ok;
         return true;
     }
@@ -62,6 +71,15 @@ public sealed class DataGridEditSession
     public void UpdateDraft(string text)
     {
         DraftText = text ?? string.Empty;
+        HasDraftValue = false;
+        Validation = DataGridValidationResult.Ok;
+    }
+
+    /// <summary>Updates the active session with a structured/typed value without text-parsing roundtrips.</summary>
+    public void UpdateDraftValue(object? value)
+    {
+        DraftValue = value;
+        HasDraftValue = true;
         Validation = DataGridValidationResult.Ok;
     }
 
@@ -71,6 +89,11 @@ public sealed class DataGridEditSession
         if (!IsEditing || RowId is null || ColumnKey is null)
         {
             return DataGridValidationResult.Ok;
+        }
+
+        if (HasDraftValue)
+        {
+            return CommitValue(store, DraftValue);
         }
 
         DataGridColumn? col = store.GetColumn(ColumnKey);
@@ -124,7 +147,10 @@ public sealed class DataGridEditSession
         DisplayRowIndex = -1;
         VisibleColumnIndex = -1;
         OriginalValue = null;
+        DraftValue = null;
+        HasDraftValue = false;
         DraftText = string.Empty;
+        InitialTypedText = null;
         Validation = DataGridValidationResult.Ok;
     }
 

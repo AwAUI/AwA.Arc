@@ -221,6 +221,8 @@ public static partial class ComponentDemoRegistry
                 new("ShowToolbar", "bool", "true", "Shows search, filter, grouping, density and export toolbar."),
                 new("ShowTotals", "bool", "true", "Displays bottom aggregation footer (Sum/Avg/Min/Max/Count)."),
                 new("SetLayoutState", "void", "—", "Programmatically applies grouping, filtering, sorting, column order and density."),
+                new("DataGridColumn.CellTemplate", "Func<DataGridCellRenderContext, Node?>?", "null", "Custom non-editing cell renderer hook; returning null falls back to built-in typed rendering."),
+                new("DataGridColumn.CellEditorTemplate", "Func<DataGridCellEditorContext, Node?>?", "null", "Custom inline cell editor factory reusing DataGridEditSession, validation, undo/redo, and focus restoration."),
                 new("DataGridExporter", "static", "—", "AOT-safe CSV, TSV, JSON and OOXML .xlsx exporters."),
             ]);
 

@@ -48234,6 +48234,8 @@ Column definition for DataGrid and DataGridStore.
 | `SparklineMode` | `DataGridSparklineMode` | `` | Sparkline rendering mode for Sparkline columns. |
 | `SparklineColor` | `string?` | `` | Optional stroke/fill CSS color for sparklines. |
 | `ImageSize` | `double` | `` | Thumbnail pixel size for Image cells. |
+| `CellTemplate` | `Func<DataGridCellRenderContext, Node>?` | `` | Optional custom cell content renderer for non-editing cells. When set and returning a non-null Node, replaces the built-in typed display renderer; returning falls back to the built-in renderer for that cell. |
+| `CellEditorTemplate` | `Func<DataGridCellEditorContext, Node>?` | `` | Optional custom inline cell editor factory. When set and returning a non-null Node, replaces the built-in inline editor while reusing DataGridEditSession, DataGridStore validation, undo/redo, change events, and focus restoration. Returning falls back to the built-in editor for that cell. |
 | `IsNumeric` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `EffectiveAlign` | `DataGridAlign` | `` | Structured data supplied by the consuming application. |
 | `CellFormat` | `DataGridCellFormat` | `` | Resolved format descriptor combining ColumnType, Decimals, CurrencySymbol, and Format. |

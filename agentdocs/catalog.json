@@ -1,7 +1,7 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-22T15:29:36.7779740Z",
+  "generatedAt": "2026-12-23T05:46:38.3654270Z",
   "version": "0.3.4",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
@@ -76374,6 +76374,16 @@
               "name": "ImageSize",
               "type": "double",
               "description": "Thumbnail pixel size for Image cells."
+            },
+            {
+              "name": "CellTemplate",
+              "type": "Func\u003CDataGridCellRenderContext, Node\u003E?",
+              "description": "Optional custom cell content renderer for non-editing cells. When set and returning a non-null Node, replaces the built-in typed display renderer; returning falls back to the built-in renderer for that cell."
+            },
+            {
+              "name": "CellEditorTemplate",
+              "type": "Func\u003CDataGridCellEditorContext, Node\u003E?",
+              "description": "Optional custom inline cell editor factory. When set and returning a non-null Node, replaces the built-in inline editor while reusing DataGridEditSession, DataGridStore validation, undo/redo, change events, and focus restoration. Returning falls back to the built-in editor for that cell."
             },
             {
               "name": "IsNumeric",

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.UI;
 
 namespace AwA.Arc.DataGrid;
 
@@ -156,6 +157,21 @@ public sealed class DataGridColumn
 
     /// <summary>Thumbnail pixel size for <see cref="DataGridColumnType.Image"/> cells.</summary>
     public double ImageSize { get; set; } = 28.0;
+
+    /// <summary>
+    /// Optional custom cell content renderer for non-editing cells. When set and returning a non-null
+    /// <see cref="Node"/>, replaces the built-in typed display renderer; returning <see langword="null"/>
+    /// falls back to the built-in renderer for that cell.
+    /// </summary>
+    public Func<DataGridCellRenderContext, Node?>? CellTemplate { get; set; }
+
+    /// <summary>
+    /// Optional custom inline cell editor factory. When set and returning a non-null <see cref="Node"/>,
+    /// replaces the built-in inline editor while reusing <see cref="DataGridEditSession"/>,
+    /// <see cref="DataGridStore"/> validation, undo/redo, change events, and focus restoration.
+    /// Returning <see langword="null"/> falls back to the built-in editor for that cell.
+    /// </summary>
+    public Func<DataGridCellEditorContext, Node?>? CellEditorTemplate { get; set; }
 
     /// <summary>True when <see cref="ColumnType"/> is Number, Currency, or Percent.</summary>
     public bool IsNumeric => ColumnType is DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent;
