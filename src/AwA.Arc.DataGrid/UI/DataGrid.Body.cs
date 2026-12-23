@@ -167,12 +167,16 @@ public sealed partial class DataGrid
                 leftPinCount, rightPinStart, visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth));
         }
 
+        string viewportStyle = _openFilterColKey.Peek() is not null
+            ? FormattableString.Invariant($"min-height: {Math.Min(viewHeight, 380.0):0}px; max-height: {viewHeight:0}px;")
+            : FormattableString.Invariant($"max-height: {viewHeight:0}px;");
+
         var viewport = new Div
         {
             Ref = _viewportRef,
             TabIndex = 0,
             Class = "relative w-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
-            Style = FormattableString.Invariant($"max-height: {viewHeight:0}px;"),
+            Style = viewportStyle,
             OnScroll = e =>
             {
                 SyncMeasuredViewportWidth();

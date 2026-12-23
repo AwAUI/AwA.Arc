@@ -156,16 +156,25 @@ public sealed partial class DataGrid
                             Class = "flex min-w-0 items-center gap-2",
                             Children =
                             [
-                                new Checkbox
+                                new Div
                                 {
-                                    Checked = isChecked,
-                                    CheckedChanged = chk =>
-                                    {
-                                        var next = new HashSet<string>(_headerFilterDraftValues.Peek(), StringComparer.OrdinalIgnoreCase);
-                                        if (chk) next.Add(key);
-                                        else next.Remove(key);
-                                        _headerFilterDraftValues.Value = next;
-                                    },
+                                    Class = "inline-flex items-center justify-center shrink-0",
+                                    OnPointerDown = e => e.StopPropagation(),
+                                    OnClick = e => e.StopPropagation(),
+                                    Children =
+                                    [
+                                        new Checkbox
+                                        {
+                                            Checked = isChecked,
+                                            CheckedChanged = chk =>
+                                            {
+                                                var next = new HashSet<string>(_headerFilterDraftValues.Peek(), StringComparer.OrdinalIgnoreCase);
+                                                if (chk) next.Add(key);
+                                                else next.Remove(key);
+                                                _headerFilterDraftValues.Value = next;
+                                            },
+                                        },
+                                    ],
                                 },
                                 new UIText(disp) { Class = "truncate text-xs text-foreground" },
                             ],

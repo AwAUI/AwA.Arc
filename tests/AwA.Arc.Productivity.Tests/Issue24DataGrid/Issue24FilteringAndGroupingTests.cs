@@ -227,4 +227,76 @@ public sealed class Issue24FilteringAndGroupingTests
         Assert.NotEmpty(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-condition-editor"));
         Assert.Empty(diagnostics);
     }
+
+    [Fact]
+    public void HeaderFilterPopup_CheckboxAndLabelClick_ToggleDraftSelectionExactlyOnce()
+    {
+        using var host = new ProductivityHost(1100, 620);
+        var store = new DataGridStore(
+        [
+            new DataGridColumn("status", "Status", DataGridColumnType.Text) { Width = 200 },
+        ],
+        [
+            new DataGridRow("r1", new Dictionary<string, object?> { ["status"] = "Active" }),
+            new DataGridRow("r2", new Dictionary<string, object?> { ["status"] = "Closed" }),
+            new DataGridRow("r3", new Dictionary<string, object?> { ["status"] = "Failed" }),
+            new DataGridRow("r4", new Dictionary<string, object?> { ["status"] = "Pending" }),
+        ]);
+
+        var grid = new AwA.Arc.DataGrid.DataGrid { Store = store, Height = 520f };
+        host.Mount(grid);
+
+        // Open header filter popup for "status"
+        var filterBtn = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-header-filter-btn"));
+        host.Click(filterBtn);
+        host.Frame();
+
+        var popup = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-filter-popup"));
+        List<Element> GetPopupCheckboxes()
+        {
+            var found = new List<Element>();
+            void Walk(Element el)
+            {
+                if (el.GetAttribute("role") == "checkbox") found.Add(el);
+                for (int i = 0; i < el.Children.Count; i++) Walk(el.Children[i]);
+            }
+            Walk(popup);
+            return found;
+        }
+
+        // Initially all 4 value checkboxes are unchecked
+        var checkboxes = GetPopupCheckboxes();
+        Assert.Equal(4, checkboxes.Count);
+        Assert.All(checkboxes, cb => Assert.Equal("false", cb.GetAttribute("aria-checked")));
+
+        // 1. Click directly on the first checkbox square ("Active") -> must toggle ONCE to checked
+        var activeCbRect = checkboxes[0].GetBoundingClientRect();
+        host.ClickPoint(new Point(activeCbRect.Left + activeCbRect.Width * 0.5f, activeCbRect.Top + activeCbRect.Height * 0.5f));
+        popup = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-filter-popup"));
+        checkboxes = GetPopupCheckboxes();
+        Assert.Equal("true", checkboxes[0].GetAttribute("aria-checked"));
+        Assert.Equal("false", checkboxes[1].GetAttribute("aria-checked"));
+
+        // 2. Click directly on the "Active" checkbox square again -> must toggle ONCE back to unchecked
+        activeCbRect = checkboxes[0].GetBoundingClientRect();
+        host.ClickPoint(new Point(activeCbRect.Left + activeCbRect.Width * 0.5f, activeCbRect.Top + activeCbRect.Height * 0.5f));
+        popup = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-filter-popup"));
+        checkboxes = GetPopupCheckboxes();
+        Assert.Equal("false", checkboxes[0].GetAttribute("aria-checked"));
+
+        // 3. Re-check "Active" via checkbox square and check "Closed" via clicking its row right edge (outside checkbox)
+        activeCbRect = checkboxes[0].GetBoundingClientRect();
+        host.ClickPoint(new Point(activeCbRect.Left + activeCbRect.Width * 0.5f, activeCbRect.Top + activeCbRect.Height * 0.5f));
+        popup = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-filter-popup"));
+        checkboxes = GetPopupCheckboxes();
+        var closedCbRect = checkboxes[1].GetBoundingClientRect();
+        host.ClickPoint(new Point(closedCbRect.Right + 16f, closedCbRect.Top + closedCbRect.Height * 0.5f));
+
+        popup = Assert.Single(host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-filter-popup"));
+        checkboxes = GetPopupCheckboxes();
+        Assert.Equal("true", checkboxes[0].GetAttribute("aria-checked"));
+        Assert.Equal("true", checkboxes[1].GetAttribute("aria-checked"));
+        Assert.Equal("false", checkboxes[2].GetAttribute("aria-checked"));
+        Assert.Equal("false", checkboxes[3].GetAttribute("aria-checked"));
+    }
 }
