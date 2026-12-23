@@ -378,22 +378,30 @@ public sealed class TerminalProtocolTests
         // Wait briefly for any trailing output bytes to drain into the backend
         var deadline = DateTime.UtcNow.AddSeconds(2);
         bool found = false;
+        string lastSnapshot = string.Empty;
         while (DateTime.UtcNow < deadline)
         {
             var frame = session.Backend.CaptureFrame();
+            var sb = new StringBuilder();
             for (int r = 0; r < frame.Rows.Length; r++)
             {
-                if (frame.Rows[r].GetPlainText().Contains("PTY_ROUNDTRIP_OK", StringComparison.Ordinal))
+                var line = frame.Rows[r].GetPlainText();
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    sb.AppendLine(line);
+                }
+                if (line.Contains("PTY_ROUNDTRIP_OK", StringComparison.Ordinal))
                 {
                     found = true;
                     break;
                 }
             }
+            lastSnapshot = sb.ToString();
             if (found) break;
             Thread.Sleep(25);
         }
 
-        Assert.True(found, "Expected PTY output 'PTY_ROUNDTRIP_OK' in ManagedVtBackend frame.");
+        Assert.True(found, $"Expected PTY output 'PTY_ROUNDTRIP_OK' in ManagedVtBackend frame. Actual frame text: '{lastSnapshot}'");
     }
 
     private static byte[] CreateSolidPng(int width, int height, Color color)

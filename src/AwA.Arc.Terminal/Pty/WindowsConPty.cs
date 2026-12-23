@@ -24,6 +24,7 @@ internal sealed class WindowsConPty : ITerminalPty
 
     private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const int StartfUseStdHandles = 0x00000100;
     private const uint InfiniteWait = 0xFFFFFFFF;
     private static readonly IntPtr ProcThreadAttributePseudoConsole = new(0x00020016);
     private static readonly Lazy<bool> ConPtySupported = new(DetectConPtySupport);
@@ -163,11 +164,18 @@ internal sealed class WindowsConPty : ITerminalPty
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "UpdateProcThreadAttribute (PSEUDOCONSOLE) failed.");
             }
 
+            // Explicitly specify STARTF_USESTDHANDLES with null handles so CreateProcessW binds
+            // the child's stdin/stdout/stderr to the attached ConPTY instead of inheriting redirected
+            // pipes from a non-console parent (e.g. GUI hosts or headless CI test runners).
             var startupInfo = new STARTUPINFOEXW
             {
                 StartupInfo = new STARTUPINFOW
                 {
                     cb = Unsafe.SizeOf<STARTUPINFOEXW>(),
+                    dwFlags = StartfUseStdHandles,
+                    hStdInput = IntPtr.Zero,
+                    hStdOutput = IntPtr.Zero,
+                    hStdError = IntPtr.Zero,
                 },
                 lpAttributeList = attrList,
             };
