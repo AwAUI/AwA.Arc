@@ -29,7 +29,7 @@ public sealed class ArcGalleryApp : Application
     {
         ArcBundleControls.Register();
         ArcControls.Register();
-#if !ARC_BUNDLE_CORE && !ARC_BUNDLE_AI && !ARC_BUNDLE_BLOCKS
+#if !ARC_BUNDLE_CORE && !ARC_BUNDLE_AI && !ARC_BUNDLE_BLOCKS && !ARC_BUNDLE_STUDIO && !ARC_BUNDLE_OFFICE
         ArcHighlighting.Enable();
 #endif
         ArcTheme.Register();

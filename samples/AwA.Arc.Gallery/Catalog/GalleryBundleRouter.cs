@@ -3,7 +3,7 @@ using System;
 namespace AwA.Arc.Gallery.Catalog;
 
 /// <summary>
-/// Maps each <see cref="GalleryEntry"/> to its split NetWasm bundle (<c>core</c>, <c>ai</c>, <c>blocks</c>, <c>studio</c>)
+/// Maps each <see cref="GalleryEntry"/> to its split NetWasm bundle (<c>core</c>, <c>ai</c>, <c>blocks</c>, <c>editor</c>, <c>studio</c>, <c>office</c>)
 /// so multi-bundle WebAssembly hosts only download the active feature domain on demand.
 /// Desktop and full builds compile with <see cref="CurrentBundle"/> == <c>"all"</c>.
 /// </summary>
@@ -16,8 +16,14 @@ public static class GalleryBundleRouter
         "ai";
 #elif ARC_BUNDLE_BLOCKS
         "blocks";
+#elif ARC_BUNDLE_EDITOR
+        "editor";
+#elif ARC_BUNDLE_MARKDOWN
+        "markdown";
 #elif ARC_BUNDLE_STUDIO
         "studio";
+#elif ARC_BUNDLE_OFFICE
+        "office";
 #else
         "all";
 #endif
@@ -68,13 +74,28 @@ public static class GalleryBundleRouter
 
         if (pkg.StartsWith("AwA.Arc.Editor", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Monarch", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Highlighting", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Markdown", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Highlighting", StringComparison.OrdinalIgnoreCase))
+        {
+            return "editor";
+        }
+
+        if (string.Equals(pkg, "AwA.Arc.Markdown", StringComparison.OrdinalIgnoreCase)
             || pkg.StartsWith("AwA.Arc.StreamMark", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Chat", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.A2UI", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.RichTextEditor", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Graphics3D", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.RichTextEditor", StringComparison.OrdinalIgnoreCase))
+        {
+            return "markdown";
+        }
+
+        if (string.Equals(pkg, "AwA.Arc.Spreadsheet", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Reporting", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Planning", StringComparison.OrdinalIgnoreCase))
+        {
+            return "office";
+        }
+
+        if (string.Equals(pkg, "AwA.Arc.Graphics3D", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Video", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Audio", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Pdf", StringComparison.OrdinalIgnoreCase)
@@ -82,9 +103,7 @@ public static class GalleryBundleRouter
             || string.Equals(pkg, "AwA.Arc.Dock", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Ribbon", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Workflow", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Spreadsheet", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Reporting", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Planning", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(pkg, "AwA.Arc.DataGrid", StringComparison.OrdinalIgnoreCase))
         {
             return "studio";
         }
