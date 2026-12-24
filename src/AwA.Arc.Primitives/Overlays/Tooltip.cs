@@ -58,6 +58,8 @@ internal sealed partial class ArcTooltipInner : Component
     public AttributeDictionary? Rest { get; set; }
     public NodeList? TriggerChildren { get; set; }
 
+    private bool _opened;
+
     protected override Node Build()
     {
         var context = Use<PopoverPrimitive.Context>();
@@ -103,6 +105,10 @@ internal sealed partial class ArcTooltipInner : Component
             AsChild = true,
             Children = [trigger],
         };
+
+        // Content that has never been shown would be built only for the gate to throw it away, for every closed tooltip on screen.
+        if (!open && !_opened) return new Fragment([anchor, new PresenceGate()]);
+        _opened = true;
 
         var attrs = ArcParts.AttributesFor("arc-tooltip-content", PillClass, Class, Rest);
         attrs["data-state"] = open ? "open" : "closed";
