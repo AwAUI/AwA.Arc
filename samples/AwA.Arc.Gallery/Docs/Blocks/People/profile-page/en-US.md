@@ -1,0 +1,70 @@
+---
+title: "Profile page"
+summary: "A person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once."
+---
+
+<Demo name="Profile page" />
+
+## When to use
+
+`ProfilePage` — A person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once.
+
+- Use when you need a person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once.
+- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
+- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+
+## When not to use
+
+- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Usage
+
+Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+
+```bash
+dotnet add package AwAUI.Arc.Blocks.App
+```
+
+```csharp
+ArcTheme.Register();
+AwA.Arc.Blocks.ArcBlocksAppControls.Register();
+// On your UIRoot mount:
+ArcTheme.Attach(root);
+```
+
+## Anatomy and states
+
+### Composition and shell properties
+
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+
+### Design tokens
+
+Tokens referenced by this component and its package stylesheet:
+
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+
+## Accessibility and keyboard
+
+- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
+- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+
+## API reference
+
+Public properties and callbacks on `ProfilePage`:
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+## Related
+
+- [Team members](/arc/team-members): The members page of a workspace: invite by typing or pasting addresses that fly into pending invites as the seat count rolls, change roles, search, and remove people with an inline confirm.
+- [Invite people](/arc/invite-people): Invite people by name or email into a workspace, with a role for each, a seat meter against the plan, and avatars that fly from the suggestions into chips and on into a pending list.
+- [Roles and permissions](/arc/roles-permissions): A matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once.
+
+## Source
+
+- `src/AwA.Arc.Blocks.App/Blocks/People/ProfilePage.cs`
+- NuGet package: `AwAUI.Arc.Blocks.App`
