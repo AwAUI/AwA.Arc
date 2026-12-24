@@ -1641,7 +1641,8 @@ public sealed partial class SourceCards : Component
         }
         else
         {
-            clipEl.SetStyleOverride("height", null);
+            // "auto", not null: a rebuild during the height animation bakes an intermediate height into the node.
+            clipEl.SetStyleOverride("height", "auto");
             clipEl.SetStyleOverride("overflow", "visible");
         }
     }

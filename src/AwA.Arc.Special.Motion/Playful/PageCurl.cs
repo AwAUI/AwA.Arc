@@ -1385,7 +1385,8 @@ public sealed partial class PageCurl : Component
         else if (_visibleHidden)
         {
             _visibleHidden = false;
-            _visiblePagesRef.Current?.SetStyleOverride("opacity", null);
+            // "1", not null: a rebuild during the turn bakes opacity 0 into the node.
+            _visiblePagesRef.Current?.SetStyleOverride("opacity", "1");
         }
 
         bool isDark = ArcThemeManager.PeekTokens().IsDark;

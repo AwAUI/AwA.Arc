@@ -1078,7 +1078,8 @@ public sealed partial class UndoToast : Component
 
         if (reopenEl is not null)
         {
-            reopenEl.SetStyleOverride("display", hidden ? null : "none");
+            // Explicit display: the node is built with "display:none" while the toast is open.
+            reopenEl.SetStyleOverride("display", hidden ? "inline-flex" : "none");
         }
 
         if (surfaceEl is not null)

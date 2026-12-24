@@ -970,9 +970,6 @@ public sealed partial class NowPlaying : Component
         string widthCss = Width.HasValue
             ? FormattableString.Invariant($"width:{NowPlayingLayout.ShellWidthFor(Width.Value):0.##}px;max-width:100%;")
             : FormattableString.Invariant($"width:{NowPlayingLayout.MaxShellWidth:0.##}px;max-width:100%;");
-        string pullCss = Math.Abs(_pullOffset) > 0.01
-            ? FormattableString.Invariant($"transform:translateY({_pullOffset:0.##}px);")
-            : string.Empty;
 
         var root = new Div
         {
@@ -980,8 +977,9 @@ public sealed partial class NowPlaying : Component
             Role = Role.Region,
             AriaLabel = Label,
             OnKeyDown = OnRootKeyDown,
+            // The pull offset is applied by ApplyPullStyle only: releasing a pull rebuilds, and an offset baked here would outlive it.
             Style = FormattableString.Invariant(
-                $"position:relative;{widthCss}height:{_heightValue:0.##}px;border-radius:{shellRadius:0.##}px;box-shadow:{tokens.ShadowFloating};{pullCss}"),
+                $"position:relative;{widthCss}height:{_heightValue:0.##}px;border-radius:{shellRadius:0.##}px;box-shadow:{tokens.ShadowFloating};"),
             Children = [clipHost],
         };
         root.Attributes["data-expanded"] = _targetExpanded ? "true" : "false";
@@ -1836,7 +1834,7 @@ public sealed partial class NowPlaying : Component
         ApplyCollapseButtonStyle();
 
         ApplyRect(_infoRef.Current, _layout.Info);
-        ApplyPresence(_infoRef.Current, in _infoPresence);
+        ApplyPresence(_infoRef.Current, in _infoPresence, interactive: false);
 
         var waveAreaRect = new Rect(_layout.Wave.X, _layout.Wave.Y, _layout.Wave.Width, _layout.Times.Bottom - _layout.Wave.Y);
         ApplyRect(_waveAreaRef.Current, waveAreaRect);
@@ -1850,6 +1848,8 @@ public sealed partial class NowPlaying : Component
 
         ApplyRect(_nextRef.Current, SharedNextRect);
         ApplyPresence(_nextRef.Current, in _nextPresence);
+        // Leaving the compact layout shows this button without a rebuild, so its tab stop has to follow here.
+        _nextRef.Current?.SetAttributeOverride("tabindex", _nextPresence.Present ? "6" : "-1");
 
         ApplyTextFaceStyles();
     }
@@ -1903,18 +1903,20 @@ public sealed partial class NowPlaying : Component
         if (el is null) return;
         double o = Math.Clamp(ch.Value, 0.0, 1.0);
         el.SetStyleOverride("opacity", o.ToString("0.###", CultureInfo.InvariantCulture));
-        el.SetStyleOverride("visibility", o <= 0.001 ? "hidden" : null);
+        // Rest values, not null: a rebuild during the swap bakes the start frame (hidden, shifted, blurred) into the node.
+        // "inherit" rather than "visible", so a face never shows inside a hidden container.
+        el.SetStyleOverride("visibility", o <= 0.001 ? "hidden" : "inherit");
         if (ch.Travel && ch.Animating)
         {
             double dy = ch.Entering ? 6.0 * (1.0 - o) : -6.0 * (1.0 - o);
             el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({dy:0.##}px)"));
             double blur = ch.Entering && o < 0.999 ? 2.0 * (1.0 - o) : 0.0;
-            el.SetStyleOverride("filter", blur > 0.05 ? FormattableString.Invariant($"blur({blur:0.##}px)") : null);
+            el.SetStyleOverride("filter", blur > 0.05 ? FormattableString.Invariant($"blur({blur:0.##}px)") : "none");
         }
         else
         {
-            el.SetStyleOverride("transform", null);
-            el.SetStyleOverride("filter", null);
+            el.SetStyleOverride("transform", "none");
+            el.SetStyleOverride("filter", "none");
         }
     }
 
@@ -1927,14 +1929,14 @@ public sealed partial class NowPlaying : Component
         el.SetStyleOverride("height", FormattableString.Invariant($"{r.Height:0.##}px"));
     }
 
-    private static void ApplyPresence(Element? el, in PresenceChannel ch)
+    private static void ApplyPresence(Element? el, in PresenceChannel ch, bool interactive = true)
     {
         if (el is null) return;
         double o = Math.Clamp(ch.Value, 0.0, 1.0);
         el.SetStyleOverride("opacity", o.ToString("0.###", CultureInfo.InvariantCulture));
         bool hidden = !ch.Present && o <= 0.001;
-        el.SetStyleOverride("visibility", hidden ? "hidden" : null);
-        el.SetStyleOverride("pointer-events", ch.Present ? null : "none");
+        el.SetStyleOverride("visibility", hidden ? "hidden" : "inherit");
+        el.SetStyleOverride("pointer-events", ch.Present && interactive ? "auto" : "none");
 
         bool moving = ch.Animating && ch.Travel;
         if (moving && ch.Entering && ch.Offset != 0.0)
