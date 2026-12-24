@@ -57224,7 +57224,8 @@ var byName = BlockRegistry.Create("AiComposer");
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
 | `MaxCharacters` | `int` | `4000` | `set` | `configuration` | Controls the max characters setting. |
-| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the send event occurs; inspect the delegate signature for its event payload. |
+| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked with the prompt exactly as the person wrote it. |
+| `OnSendWithTools` | `Action<string, IReadOnlyList<string>>?` | `null` | `set` | `callback` | Invoked with the prompt and the enabled tools (`Web`, `Code`, `Files`). |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -62757,6 +62758,7 @@ var byName = BlockRegistry.Create("TwoFactorSetup");
 | `Issuer` | `string` | `"ArcCloud"` | `set` | `configuration` | Text value controlling the component's issuer content. |
 | `TotpSecret` | `string` | `"JBSW Y3DP EHPK 3PXP"` | `set` | `configuration` | Text value controlling the component's totp secret content. |
 | `RecoveryCodes` | `IReadOnlyList<string>` | `8 items` | `set` | `data` | Collection or structured recovery codes data consumed by the component. |
+| `OnDone` | `Action?` | `null` | `set` | `callback` | Invoked from Done, once the recovery codes are confirmed as saved. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -63668,6 +63670,7 @@ var byName = BlockRegistry.Create("SignIn");
 | `Subtitle` | `string` | `"Enter your workspace credentials to continue."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
 | `Title` | `string` | `"Sign in to your account"` | `set` | `configuration` | Primary title displayed by the component. |
 | `OnSignedIn` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the signed in event occurs; inspect the delegate signature for its event payload. |
+| `OnSignedOut` | `Action?` | `null` | `set` | `callback` | Invoked when the signed out event occurs; inspect the delegate signature for its event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -67798,10 +67801,39 @@ var byName = BlockRegistry.Create("SeatMap");
 | `MaxSelection` | `int` | `6` | `set` | `configuration` | Controls the max selection setting. |
 | `ServiceFeePerSeat` | `double` | `12.5` | `set` | `configuration` | Controls the service fee per seat setting. |
 | `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | `set` | `configuration` | Text value controlling the component's venue title content. |
+| `Seats` | `IReadOnlyList<SeatItem>?` | `null` | `set` | `data` | Collection or structured seats data consumed by the component. |
+| `Tiers` | `IReadOnlyList<SeatTier>?` | `null` | `set` | `data` | Collection or structured tiers data consumed by the component. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
+
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `SeatItem` (record)
+
+A single seat in SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Row` | `string` | `` | Text data supplied by the consuming application. |
+| `Number` | `int` | `` | Numeric value supplied by the consuming application. |
+| `TierId` | `string` | `` | Text data supplied by the consuming application. |
+| `Taken` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `SeatTier` (record)
+
+Price tier definition for SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Price` | `double` | `` | Numeric value supplied by the consuming application. |
+| `SwatchClass` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 

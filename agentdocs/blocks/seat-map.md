@@ -57,10 +57,39 @@ var byName = BlockRegistry.Create("SeatMap");
 | `MaxSelection` | `int` | `6` | `set` | `configuration` | Controls the max selection setting. |
 | `ServiceFeePerSeat` | `double` | `12.5` | `set` | `configuration` | Controls the service fee per seat setting. |
 | `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | `set` | `configuration` | Text value controlling the component's venue title content. |
+| `Seats` | `IReadOnlyList<SeatItem>?` | `null` | `set` | `data` | Collection or structured seats data consumed by the component. |
+| `Tiers` | `IReadOnlyList<SeatTier>?` | `null` | `set` | `data` | Collection or structured tiers data consumed by the component. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
+
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `SeatItem` (record)
+
+A single seat in SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Row` | `string` | `` | Text data supplied by the consuming application. |
+| `Number` | `int` | `` | Numeric value supplied by the consuming application. |
+| `TierId` | `string` | `` | Text data supplied by the consuming application. |
+| `Taken` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `SeatTier` (record)
+
+Price tier definition for SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Price` | `double` | `` | Numeric value supplied by the consuming application. |
+| `SwatchClass` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 

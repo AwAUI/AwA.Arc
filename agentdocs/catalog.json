@@ -1,7 +1,7 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-24T09:05:35.0694430Z",
+  "generatedAt": "2026-12-24T09:43:53.2183150Z",
   "version": "0.3.6",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
@@ -93340,7 +93340,15 @@
           "defaultValue": "null",
           "access": "set",
           "kind": "callback",
-          "description": "Invoked when the send event occurs; inspect the delegate signature for its event payload."
+          "description": "Invoked with the prompt exactly as the person wrote it."
+        },
+        {
+          "name": "OnSendWithTools",
+          "type": "Action\u003Cstring, IReadOnlyList\u003Cstring\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked with the prompt and the enabled tools (\u0060Web\u0060, \u0060Code\u0060, \u0060Files\u0060)."
         },
         {
           "name": "Class",
@@ -98272,6 +98280,14 @@
           "description": "Collection or structured recovery codes data consumed by the component."
         },
         {
+          "name": "OnDone",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked from Done, once the recovery codes are confirmed as saved."
+        },
+        {
           "name": "Class",
           "type": "string?",
           "defaultValue": "null",
@@ -99170,6 +99186,14 @@
           "access": "set",
           "kind": "callback",
           "description": "Invoked when the signed in event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnSignedOut",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the signed out event occurs; inspect the delegate signature for its event payload."
         },
         {
           "name": "Class",
@@ -102685,6 +102709,22 @@
           "description": "Text value controlling the component\u0027s venue title content."
         },
         {
+          "name": "Seats",
+          "type": "IReadOnlyList\u003CSeatItem\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured seats data consumed by the component."
+        },
+        {
+          "name": "Tiers",
+          "type": "IReadOnlyList\u003CSeatTier\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured tiers data consumed by the component."
+        },
+        {
           "name": "Class",
           "type": "string?",
           "defaultValue": "null",
@@ -102702,7 +102742,67 @@
         }
       ],
       "supportingComponents": [],
-      "models": [],
+      "models": [
+        {
+          "name": "SeatItem",
+          "kind": "record",
+          "description": "A single seat in SeatMap.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Row",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Number",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "TierId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Taken",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "SeatTier",
+          "kind": "record",
+          "description": "Price tier definition for SeatMap.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "Price",
+              "type": "double",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "SwatchClass",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        }
+      ],
       "examples": [
         {
           "title": "Seat map",
