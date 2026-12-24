@@ -262,7 +262,15 @@ SOFTWARE.
 
 ---
 
-## 12. Development & Test Dependencies (Not Distributed in Library Packages)
+## 12. Gallery Sample Font (Not Distributed in Library Packages)
+
+- **Noto Sans SC** ([notofonts/noto-cjk](https://github.com/notofonts/noto-cjk)) — a subset (`NotoSansSC-Subset.otf`) ships with `samples/AwA.Arc.Gallery` and is loaded by the NetWasm gallery for Chinese documentation. It is **NOT** licensed under the MIT License; it is licensed under the **SIL Open Font License, Version 1.1**:
+  - © 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+  - Complete license text ships in `samples/AwA.Arc.Gallery/Assets/Fonts/OFL-NotoSansSC.txt`.
+
+---
+
+## 13. Development & Test Dependencies (Not Distributed in Library Packages)
 
 - **xUnit.net** (`xunit`, `xunit.runner.visualstudio`) — Apache License, Version 2.0
 - **Microsoft.NET.Test.Sdk** — MIT License
