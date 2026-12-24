@@ -7,19 +7,23 @@ summary: "A notification routing matrix of events by channel with column ripple 
 
 ## When to use
 
-`NotificationPreferences` — A notification routing matrix of events by channel with column ripple toggles, per-row mute, autosave ticks with undo, a project overrides drawer, and a live preview of every enabled channel.
+`NotificationPreferences` renders a full notification routing matrix paired with a live multi-channel preview and a per-project overrides drawer. Events are grouped by category (`Activity`, `Releases`, `Security` by default), channels form columns of compact checkboxes (`Email`, `Push`, `Slack`, `InApp`), and every edit debounces into an autosave pipeline with per-cell saved ticks, an undo toast (`Ctrl+Z` / `Cmd+Z`), and keyboard grid navigation.
 
-- Use when you need a notification routing matrix of events by channel with column ripple toggles, per-row mute, autosave ticks with undo, a project overrides drawer, and a live preview of every enabled channel.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Workspace or user notification settings**: let people decide event-by-event which notifications reach Email, Push, Slack, or In-app, while seeing the exact formatted preview for each enabled channel update in real time.
+- **Compliance-locked security alerts**: pin mandatory channels with `LockedChannels` and `LockReason` (such as forcing `Email` on `"New sign-in"`), and prevent muting critical rows with `UnmutableReason`.
+- **Per-project routing exceptions**: let team leads override workspace defaults for specific projects (`Projects` and `Overrides`) inside a responsive `Drawer` (opens from the right on wide containers and from the bottom under `560px`) with per-row and per-project reset controls.
+- **Optimistic autosave with rollback**: connect `OnChange` to your API so changes debounce (~`380ms`), display `"Saving…"` -> `"Saved"` (or `"Couldn't save"` with `"Retry"`), tick saved cells, and support multi-step undo.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Inbox viewing and triaging of delivered notifications**: use [Notification center](/arc/activity-notification-center) (or the app-shell [Notification center](/arc/notification-center) block) for reading, marking read, and acting on incoming notifications.
+- **A broad multi-section account settings shell**: embed `NotificationPreferences` inside a section of [Settings page](/arc/settings-page), or use [Settings page](/arc/settings-page) for general profile/appearance/billing forms.
+- **Quick keyboard search across flat toggles and choices**: use [Settings command](/arc/settings-command) when users want to filter settings by keyword and flip switches without a channel matrix.
+- **Role-based permission matrices across workspace roles**: use [Roles and permissions](/arc/roles-permissions) for RBAC capability grids rather than notification delivery channels.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,131 +36,197 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` example
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<NotificationPreferences Title="Workspace notifications"
+                         Description="Choose how each event reaches you. Changes autosave."
+                         DefaultEvent="mentions"
+                         OnChange="@SavePreferencesAsync" />
+```
+
+### C# example
+
+```csharp
+using AwA.Arc.Blocks;
+
+var prefs = new NotificationPreferences
+{
+    Title = "Workspace notifications",
+    Recipient = new NotificationRecipient("Nadia Sato", "nadia@northwind.dev", "Northwind"),
+    Categories =
+    [
+        new("activity", "Activity",
+        [
+            new("mentions", "Mentions & replies",
+                new(
+                    EmailSubject: "Noah mentioned you in Launch Checklist",
+                    EmailPreheader: "\"@nadia can you verify the migration notes?\"",
+                    PushTitle: "Noah Lin mentioned you",
+                    PushBody: "Can you verify the migration notes?",
+                    SlackLead: "Noah Lin mentioned you in #product-launch",
+                    SlackDetail: "\"@nadia can you verify the migration notes?\"",
+                    InAppText: "Noah Lin mentioned you in Launch Checklist",
+                    InAppContext: "Just now · Core Platform"),
+                ActorName: "Noah Lin",
+                ActorInitials: "NL"),
+        ]),
+    ],
+    Muted = ["status"],
+    OnChange = async state =>
+    {
+        await api.SaveNotificationStateAsync(state);
+    },
+};
+```
+
+### Anatomy and interactive flow
+
+1. **Header bar (`BlockParts.HeaderBar`)**: renders `ArcIcons.Bell`, `Title`, optional `Description`, a fixed-width `SaveState` indicator (`"Autosave on"`, `"Saving…"`, `"Saved"`, `"Couldn't save"` via `ArcBlurSwap`), and the `"Project overrides"` trigger button with a live count pill (`overrideCount`).
+2. **Routing matrix (`role="grid"`, `aria-label="Notification routing"`)**:
+   - **Tri-state column headers**: clicking a channel header toggles all unlocked events in that column on or off, using `aria-checked="mixed"` when partially enabled and triggering a staggered ripple ring in `Full` motion.
+   - **Category row groups & gliding selection bar**: groups events under uppercase category headers; selecting an event glides the accent-subtle highlight bar (`__selected-bar`) behind the active row and crossfades the live preview.
+   - **Channel checkboxes & row mute**: each unlocked cell toggles routing, queues a `380ms` debounced save, and flashes a green check tick (`arc-notif-saved-tick`) on completion; the trailing mute button toggles row muting (unless `UnmutableReason` is set).
+3. **Live preview (`role="region"`)**: stacks `ArcSpringDisclosure` cards for every enabled channel (`Email`, `Push`, `Slack`, `InApp`) styled natively per channel and addressed to `Recipient` (showing `ActorName` / `ActorPhoto` in-app or the workspace mark). Muted rows or rows with all channels off display dedicated empty-state cards.
+4. **Project overrides drawer (`Drawer`)**: lets users pick a `NotificationProjectDef` via `Select`, spot overridden cells marked with a warning dot and tinted background, toggle overrides, reset single rows or the entire project, and undo any edit.
+5. **Toast & undo stack**: displays the latest action with an `"Undo"` button (`Ctrl+Z` / `Cmd+Z`) or a `"Retry"` button if `OnChange` faults.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Honors `ArcThemeManager.MotionLevel`:
+  - **Full**: glides the selected-event highlight bar on `--ease-arc-morph` (`733ms`), plays staggered (`45ms`) spring ripple rings on column-header toggles, scales/pops checkmarks and saved ticks (`467ms` snappy ease), slides toast notifications (`467ms`), crossfades previews (`180ms`–`240ms`), and opens/closes preview channel cards via `ArcSpringDisclosure` (`ArcSpring.Smooth`).
+  - **Reduced**: replaces spatial slides, ripples, and scale springs with short opacity crossfades (`120ms`).
+  - **Off**: updates row highlights, checkmarks, previews, and toasts immediately without animation.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `checkbox`, `columnheader`, `grid`, `gridcell`, `none`, `region`, `row`, `rowgroup`, `rowheader`, `status`.
-- **ARIA attributes**: `aria-checked`, `aria-current`, `aria-disabled`, `aria-expanded`, `aria-haspopup`, `aria-hidden`, `aria-keyshortcuts`, `aria-label`, `aria-live`, `aria-pressed`, `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic grid roles**: the matrix uses `role="grid"`, `role="rowgroup"`, `role="row"`, `role="columnheader"`, `role="rowheader"`, and `role="gridcell"`, with tri-state `role="checkbox"` (`aria-checked="true" | "mixed" | "false"`) headers, locked cells exposing `aria-disabled="true"` plus `LockReason`, and mute buttons exposing `aria-pressed`.
+- **Roving tabindex & live announcements**: maintains a single roving `TabIndex = 0` cell across the grid while `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) and the toast (`role="status"`) announce toggles, lock/mute reasons, undo actions, and save failures.
+- **Responsive drawer focus management**: closing the project overrides `Drawer` restores keyboard focus to the `"Project overrides"` trigger button via `OnCloseAutoFocus`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `ArrowLeft` / `ArrowRight` | Move focus across columns within the current row (or between channel column headers on row 0). |
+| `ArrowUp` / `ArrowDown` | Move focus up or down across event rows and into the column header row. |
+| `Home` / `End` | Jump to the first or last cell in the current row (`Ctrl+Home` / `Cmd+Home` and `Ctrl+End` / `Cmd+End` jump to the first/last cell in the grid). |
+| `Enter` / `Space` | Select the focused event for preview, toggle the focused channel/column checkbox, or toggle mute. |
+| `Ctrl+Z` / `Cmd+Z` | Undo the most recent routing, mute, or project-override edit from anywhere in the block or overrides drawer. |
 
 ## API reference
 
-Public properties and callbacks on `NotificationPreferences`:
+Public properties and callbacks on `NotificationPreferences` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultEvent` | `string?` | `null` | Event shown in the preview on first render. Defaults to the first event. |
-| `Description` | `string` | `"Choose where each event reaches you. Changes save as you go."` | Line under the heading. Pass an empty string to hide it. |
-| `Recipient` | `NotificationRecipient` | `NotificationRecipient` | Who the preview is addressed to (default Emma Collins at Northwind). |
-| `Title` | `string` | `"Notifications"` | Block heading. Default `"Notifications"`. |
-| `Categories` | `IReadOnlyList<NotificationCategoryDef>?` | `null` | Event groups in display order. Defaults to the built-in sample categories. |
-| `Channels` | `IReadOnlyList<NotificationChannelDef>?` | `null` | Channel columns (email, push, slack, in-app by default). |
-| `Muted` | `IReadOnlyList<string>?` | `null` | Event ids that start muted (default `["status"]`). A muted event keeps its channel choices but sends nothing. |
-| `Overrides` | `IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>>?` | `null` | Initial per-project cells, keyed by project then event. Only cells that differ from the default count as overrides. |
-| `Projects` | `IReadOnlyList<NotificationProjectDef>?` | `null` | Projects that can override the default, each with an id, name and lead. |
-| `Routing` | `IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>?` | `null` | Initial workspace default: which channels each event goes to. |
-| `OnChange` | `Func<NotificationPreferencesState, Task>?` | `null` | Called once changes settle (debounced about 380 ms) with the full routing, muted list and overrides. Return a task: while it runs the status reads Saving, when it completes the changed cells show a saved tick, and a fault shows Couldn't save with a retry. Returning `null` counts as an immediate success. Without it, saving is simulated. |
-| `Class` | `string?` | `null` | Class on the root section. |
+| `Title` | `string` | `"Notifications"` | Block heading shown in the header bar. |
+| `Description` | `string` | `"Choose where each event reaches you. Changes save as you go."` | Subtitle under the heading; pass an empty string to hide it. |
+| `Categories` | `IReadOnlyList<NotificationCategoryDef>?` | `null` | Event groups in display order. Defaults to built-in `Activity`, `Releases`, and `Security` categories when `null` or empty. |
+| `Channels` | `IReadOnlyList<NotificationChannelDef>?` | `null` | Delivery channel columns (`Email`, `Push`, `Slack`, `In-app` by default). |
+| `Routing` | `IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>?` | `null` | Initial workspace default routing map keyed by event ID and channel ID. |
+| `Muted` | `IReadOnlyList<string>?` | `null` | Event IDs that start muted (defaults to `["status"]`). Muted events preserve channel selections while suppressing delivery. |
+| `Projects` | `IReadOnlyList<NotificationProjectDef>?` | `null` | Projects selectable in the overrides drawer, each with an ID, name, and lead. |
+| `Overrides` | `IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>>?` | `null` | Initial per-project overrides keyed by project ID, then event ID, then channel ID. Only cells differing from the workspace default count as overrides. |
+| `Recipient` | `NotificationRecipient` | `new("Emma Collins", "emma@northwind.co", "Northwind")` | Recipient name, email address, and workspace sender name rendered in channel previews. |
+| `DefaultEvent` | `string?` | `null` | Event ID shown in the live preview on initial render; defaults to the first event. |
+| `OnChange` | `Func<NotificationPreferencesState, Task?>?` | `null` | Invoked ~`380ms` after edits settle with the full `NotificationPreferencesState`. Return a `Task` to drive `"Saving…"`, `"Saved"`, or `"Couldn't save"` states (returning `null` counts as immediate success; omitting it simulates a `520ms` save). |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
-
-### `NotificationCategoryDef` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Block heading. Default `"Notifications"`. |
-| `Events` | `IReadOnlyList<NotificationEventDef>` | `—` | Collection data supplied by the consuming application. |
-
-### `NotificationChannelDef` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Id` | `NotificationChannelId` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `ShortLabel` | `string` | `—` | Text data supplied by the consuming application. |
 
 ### `NotificationChannelId` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Email` | `0` |  |
-| `Push` | `1` |  |
-| `Slack` | `2` |  |
-| `InApp` | `3` |  |
+| `Email` | `0` | Email delivery channel rendered with From/To headers, subject, and preheader preview. |
+| `Push` | `1` | Mobile/desktop push notification channel rendered as a compact OS-style alert card. |
+| `Slack` | `2` | Slack workspace integration channel rendered with app badge, lead line, and quoted detail bar. |
+| `InApp` | `3` | In-app notification feed channel rendered with actor `Avatar` (or workspace mark) and unread dot. |
+
+### `NotificationChannelDef` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `NotificationChannelId` | `—` | Channel enum identifier used as the routing dictionary key. |
+| `Label` | `string` | `—` | Full channel name displayed in wide layouts, previews, and accessible labels. |
+| `ShortLabel` | `string` | `—` | Abbreviated label displayed in narrow (`<= 560px`) column headers and the overrides drawer. |
+
+### `NotificationPreviewCopy` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `EmailSubject` | `string` | `—` | Subject line shown in the Email channel preview card. |
+| `EmailPreheader` | `string` | `—` | Preheader summary text shown below the email subject. |
+| `PushTitle` | `string` | `—` | Title shown in the Push notification preview card. |
+| `PushBody` | `string` | `—` | Body copy shown below the Push title. |
+| `SlackLead` | `string` | `—` | Bold lead message line shown in the Slack preview card. |
+| `SlackDetail` | `string` | `—` | Quoted detail text rendered beside a vertical accent bar in the Slack preview. |
+| `InAppText` | `string` | `—` | Primary activity text shown in the In-app preview row. |
+| `InAppContext` | `string` | `—` | Timestamp and project context subtitle shown beneath `InAppText`. |
 
 ### `NotificationEventDef` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Preview` | `NotificationPreviewCopy` | `—` | Structured data supplied by the consuming application. |
-| `ActorName` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ActorInitials` | `string?` | `—` | Text data supplied by the consuming application. |
-| `LockedChannels` | `IReadOnlySet<NotificationChannelId>?` | `—` | Collection data supplied by the consuming application. |
-| `LockReason` | `string?` | `—` | Text data supplied by the consuming application. |
-| `UnmutableReason` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ActorPhoto` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique event identifier used in `Routing`, `Muted`, `Overrides`, and `DefaultEvent`. |
+| `Label` | `string` | `—` | Human-readable event title rendered in the row header and preview header. |
+| `Preview` | `NotificationPreviewCopy` | `—` | Per-channel sample copy rendered in the live preview panel when this event is selected. |
+| `ActorName` | `string?` | `null` | Optional actor name shown in the In-app preview avatar (`null` falls back to the workspace mark). |
+| `ActorInitials` | `string?` | `null` | Optional fallback initials passed to `Avatar` when `ActorPhoto` is absent. |
+| `LockedChannels` | `IReadOnlySet<NotificationChannelId>?` | `null` | Channels forced permanently on for this event (rendered with a lock glyph and `aria-disabled="true"`). |
+| `LockReason` | `string?` | `null` | Explanation announced when a user clicks a locked channel cell. |
+| `UnmutableReason` | `string?` | `null` | Non-null text disables the row's mute button and announces why muting is disallowed. |
+| `ActorPhoto` | `string?` | `null` | Optional avatar image URL passed to `Avatar.Src` in the In-app preview. |
 
-### `NotificationPreferencesState` (record)
+### `NotificationCategoryDef` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Routing` | `IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>` | `—` | Initial workspace default: which channels each event goes to. |
-| `Muted` | `IReadOnlyList<string>` | `—` | Event ids that start muted (default `["status"]`). A muted event keeps its channel choices but sends nothing. |
-| `Overrides` | `IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>>` | `—` | Initial per-project cells, keyed by project then event. Only cells that differ from the default count as overrides. |
+| `Id` | `string` | `—` | Stable category identifier used for row-group keys. |
+| `Title` | `string` | `—` | Uppercase section title rendered above the category's event rows. |
+| `Events` | `IReadOnlyList<NotificationEventDef>` | `—` | Ordered list of routable events belonging to this category. |
 
 ### `NotificationProjectDef` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Lead` | `string` | `—` | Text data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable project identifier used as the outer key in `Overrides`. |
+| `Name` | `string` | `—` | Project display name shown in the overrides drawer `Select` and summary line. |
+| `Lead` | `string` | `—` | Project lead name displayed in the `Select` description and avatar. |
 
 ### `NotificationRecipient` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Email` | `string` | `—` | Text data supplied by the consuming application. |
-| `Workspace` | `string` | `—` | Text data supplied by the consuming application. |
+| `Name` | `string` | `—` | Recipient display name rendered in the Email preview `To` header. |
+| `Email` | `string` | `—` | Recipient email address rendered in the Email preview `To` header. |
+| `Workspace` | `string` | `—` | Workspace sender name and initial letter used across Email, Push, Slack, and system In-app previews. |
+
+### `NotificationPreferencesState` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Routing` | `IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>` | `—` | Current workspace default routing matrix keyed by event ID and channel ID. |
+| `Muted` | `IReadOnlyList<string>` | `—` | Event IDs currently muted by the user. |
+| `Overrides` | `IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<NotificationChannelId, bool>>>` | `—` | Current per-project override map containing only cells that differ from `Routing`. |
 
 ## Related
 
-- [Settings page](/arc/settings-page): A full settings page: section navigation with an account card, the chosen section beside it, and a save bar for unsaved changes.
-- [Settings command](/arc/settings-command): Find any setting from one search field and change it in place: toggles flip, choices cycle and links open, all from the keyboard.
-- [Security settings](/arc/security-settings): A security checkup, password change, two-step verification and signed-in sessions, each handled in place.
-- [Billing overview](/arc/billing-overview): The current plan, next charge, payment method and invoice history on one page, with the actions next to each.
-- [Usage billing](/arc/usage-billing): A metered billing period: spend so far, a projected total, daily spend, overage per meter and a spending limit.
+- [Settings page](/arc/settings-page): Multi-section settings shell where notification preferences often live as a dedicated section.
+- [Settings command](/arc/settings-command): Searchable settings command list for quick keyboard toggling outside a routing matrix.
+- [Security settings](/arc/security-settings): Account security checkup, password change, 2FA toggle, and signed-in sessions.
+- [Notification center](/arc/activity-notification-center): Interactive notification inbox panel and bell popover for delivered alerts.
+- [Drawer](/arc/drawer): Slide-over panel primitive used to host the per-project overrides matrix.
 
 ## Source
 

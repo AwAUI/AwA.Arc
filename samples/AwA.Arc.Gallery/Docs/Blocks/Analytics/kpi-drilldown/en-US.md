@@ -1,25 +1,27 @@
 ---
 title: "KPI drilldown"
-summary: "KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension."
+summary: "Selectable KPI cards with inline sparklines and period delta badges that expand a live detail panel with a trend LineChart, toggleable prior-period overlay, steppable cursor readout, and dimension breakdown bars."
 ---
 
 <Demo name="KPI drilldown" />
 
 ## When to use
 
-`KpiDrilldown` — KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
+`KpiDrilldown` pairs a scannable row of executive KPI cards with an immediately synchronized drilldown workspace below. Each card displays a formatted headline value, a signed period delta badge, and an inline `Sparkline`; clicking any card switches the detail panel to that metric's 12-period `LineChart`, optional prior-period overlay, cursor scrubber, and dimension share breakdown.
 
-- Use when you need KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Finance and growth executive overviews**: Keep `Net MRR`, `Weekly Active Teams`, `Trial → Paid`, and `Gross Churn` visible on top while inspecting one metric's trend and segment contribution in detail.
+- **Period-over-period comparisons**: Toggle the `Prior period` `Switch` to overlay `PriorSeries` against `CurrentSeries`, and step the `Cursor` `Slider` or `←` / `→` buttons to read exact point-in-time deltas (`{Period}: {Value} ({Delta} vs prior)`).
+- **Dimension attribution**: Review how `Enterprise`, `Mid-Market`, `Self-Serve Pro`, or geographic regions contribute to the selected KPI with proportional `ProgressBar` rows and YoY deltas.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Time-window camera switching across 7D / 30D / 90D / 1Y presets**: Use [Metric explorer](/arc/metric-explorer) when users need to change the date range window and scrub daily series across metrics.
+- **Static KPI summary tiles without drilldown**: Use [Metric card](/arc/metric-card) or [Metrics dashboard](/arc/metrics-dashboard) when no interactive chart or breakdown panel is needed.
+- **Ad-hoc multi-axis pivoting across dimensions**: Use [Pivot builder](/arc/pivot-builder) when users need to drag or reassign Rows, Columns, and aggregation functions dynamically.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,69 +34,124 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<KpiDrilldown Title="Executive KPIs"
+              Subtitle="Select a headline metric to inspect its 6-month trend and segment breakdown."
+              Metrics="@_customMetrics" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var drilldown = new KpiDrilldown
+{
+    Title = "Executive KPIs",
+    Subtitle = "Select a headline metric to inspect its 6-month trend and segment breakdown.",
+    Metrics =
+    [
+        new KpiDrilldownMetric(
+            Id: "nrr",
+            Label: "Net Dollar Retention",
+            FormattedValue: "118.4%",
+            DeltaPct: 4.2,
+            UnitPrefix: "",
+            UnitSuffix: "%",
+            PeriodLabels: ["Feb", "Mar", "Apr", "May", "Jun", "Jul"],
+            CurrentSeries: [113.8, 114.6, 115.9, 116.8, 117.6, 118.4],
+            PriorSeries: [110.2, 110.8, 111.5, 112.1, 113.0, 113.6],
+            Breakdown:
+            [
+                new KpiDimensionItem("Enterprise", 124.2, 0.56, 5.4),
+                new KpiDimensionItem("Mid-Market", 114.8, 0.31, 3.1),
+                new KpiDimensionItem("Self-Serve", 104.5, 0.13, 1.2),
+            ]),
+    ],
+};
+```
+
 ## Anatomy and states
+
+### KPI card strip and detail panel
+
+1. **KPI card grid**: Renders up to 4 columns (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) of clickable card buttons. Each card shows `Label`, a `Success` (`DeltaPct >= 0`) or `Danger` (`DeltaPct < 0`) `Badge`, `FormattedValue`, and a `92f × 30f` `Sparkline` with area fill and end dot. Clicking a card selects it (`border-accent bg-accent-subtle/35 shadow-resting`) and resets the cursor to the latest period.
+2. **Trend chart pane**: Displays `{Label} trend`, the active cursor readout (`{Period}: {UnitPrefix}{Value}{UnitSuffix} ({Diff} vs prior)`), a `Prior period` `Switch` controlling whether `PriorSeries` is plotted in `--arc-text-muted`, an AwA.Arc `LineChart` (`480f × 200f`), and a `Cursor` `Slider` paired with `←` / `→` pill buttons.
+3. **Dimension breakdown pane**: Lists every `KpiDimensionItem` with its label, formatted value (`UnitPrefix + Compact(Value) + UnitSuffix`), signed delta, and a proportional `ProgressBar` driven by `ShareFraction`.
+
+### Empty metrics fallback
+
+If `Metrics` is empty, `KpiDrilldown` renders the header bar safely inside `BlockParts.Shell` without throwing or leaving broken chart regions.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`KpiDrilldown` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-series-1`, `--arc-series-2`, `--arc-shadow-resting`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
+
+## Motion
+
+- KPI card buttons use `.arc-analytics-surface` transitions for border, background, and elevation feedback when hovered or selected, while `LineChart` and `Sparkline` smoothly render updated series.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays card surface and chart transitions; **Reduced** limits CSS transitions to `120ms` opacity fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- **ARIA attributes**: `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each KPI card renders as a native `<button type="button">` with `aria-pressed="true"` or `"false"` and `focus-visible:ring-2 focus-visible:ring-focus-ring`.
+- The `Prior period` `Switch`, `Cursor` `Slider`, and `←` / `→` step buttons are all keyboard-operable so cursor inspection never requires pointer precision.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces when a new KPI card is expanded (`"Expanded {Label} drilldown."`).
 
 ## API reference
 
-Public properties and callbacks on `KpiDrilldown`:
+Public properties on `KpiDrilldown`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Select any headline KPI to inspect its trend, prior-period overlay, and dimension breakdown."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"KPI drilldown"` | Primary title displayed by the component. |
-| `Metrics` | `IReadOnlyList<KpiDrilldownMetric>` | `4 items` | Collection or structured metrics data consumed by the component. |
+| `Title` | `string` | `"KPI drilldown"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"Select any headline KPI to inspect its trend, prior-period overlay, and dimension breakdown."` | Secondary descriptive text displayed beneath the title. |
+| `Metrics` | `IReadOnlyList<KpiDrilldownMetric>` | `4 items` | Collection of KPI card definitions with current/prior time series and dimension breakdown items. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
 
-### `KpiDimensionItem` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `ShareFraction` | `double` | `—` | Fraction of the total represented by this item, normally in the range 0 to 1. |
-| `DeltaPct` | `double` | `—` | Percentage change relative to the comparison period, expressed as a signed percent value. |
-
 ### `KpiDrilldownMetric` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `FormattedValue` | `string` | `—` | Display-ready formatted value shown in the UI. |
-| `DeltaPct` | `double` | `—` | Percentage change relative to the comparison period, expressed as a signed percent value. |
-| `UnitPrefix` | `string` | `—` | Text rendered before formatted numeric values. |
-| `UnitSuffix` | `string` | `—` | Text rendered after formatted numeric values. |
-| `PeriodLabels` | `IReadOnlyList<string>` | `—` | Labels corresponding to positions in the time-series data. |
-| `CurrentSeries` | `IReadOnlyList<double>` | `—` | Values for the current period or primary series. |
-| `PriorSeries` | `IReadOnlyList<double>` | `—` | Values for the comparison or prior-period series. |
-| `Breakdown` | `IReadOnlyList<KpiDimensionItem>` | `—` | Dimension breakdown values associated with the parent model. |
+| `Id` | `string` | `—` | Stable unique identifier used to track the selected KPI card. |
+| `Label` | `string` | `—` | Metric title displayed on the KPI card and detail panel heading. |
+| `FormattedValue` | `string` | `—` | Pre-formatted headline figure shown on the KPI card (for example, `"$418.2K"`). |
+| `DeltaPct` | `double` | `—` | Signed headline period-over-period change percentage shown in the card badge. |
+| `UnitPrefix` | `string` | `—` | Currency or unit prefix prepended to cursor and breakdown values (for example, `"$"`). |
+| `UnitSuffix` | `string` | `—` | Unit suffix appended to cursor and breakdown values (for example, `"K"` or `"%"`). |
+| `PeriodLabels` | `IReadOnlyList<string>` | `—` | X-axis labels corresponding to each point in `CurrentSeries` and `PriorSeries`. |
+| `CurrentSeries` | `IReadOnlyList<double>` | `—` | Current-period series values plotted in the sparkline and primary trend line. |
+| `PriorSeries` | `IReadOnlyList<double>` | `—` | Optional comparison-period series overlaid when `Prior period` is enabled. |
+| `Breakdown` | `IReadOnlyList<KpiDimensionItem>` | `—` | Dimension share rows rendered in the right-hand breakdown panel. |
+
+### `KpiDimensionItem` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Label` | `string` | `—` | Dimension segment name (for example, `"Enterprise"` or `"North America"`). |
+| `Value` | `double` | `—` | Segment metric value formatted with the parent metric's `UnitPrefix` and `UnitSuffix`. |
+| `ShareFraction` | `double` | `—` | Normalized share (`0–1`) driving the proportional `ProgressBar` width. |
+| `DeltaPct` | `double` | `—` | Signed period-over-period change percentage for this segment. |
 
 ## Related
 
-- [Metric explorer](/arc/metric-explorer): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
-- [Usage forecast](/arc/usage-forecast): A billing cycle against a budget: measured usage and a dashed forecast with its likely range, a budget line you drag or step with the keys while the headline, tiles, red overage and alert chips react, and a metric switch that morphs every path.
+- [Metric explorer](/arc/metric-explorer): Selectable KPI cards paired with 7D/30D/90D/1Y range switching and day scrubbing.
+- [Metrics dashboard](/arc/metrics-dashboard): Multi-panel executive dashboard layout for broader metric overviews.
+- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue broken into stacked New, Expansion, and Churn layers.
+- [Account health](/arc/account-health): Single-account health card with radial gauge, risk flags, and recovery actions.
 
 ## Source
 

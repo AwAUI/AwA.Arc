@@ -7,19 +7,21 @@ summary: "A footer with a giant wordmark marquee that accelerates and leans with
 
 ## When to use
 
-`FooterMarquee` — A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
+`FooterMarquee` closes a marketing or studio site with structured multi-column navigation above a full-bleed kinetic wordmark band. The oversized wordmark drifts continuously across a zero-allocation `DrawingSurface`, accelerates and skews smoothly when you pass vertical scroll deltas, slows to a crawl on pointer hover, and supports 1:1 horizontal drag scrubbing with momentum fling. A utility bar sits above the strip with copyright, legal links, a Pause/Resume toggle, and a Back to top button.
 
-- Use when you need a footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **A flagship landing page or design studio site** that wants an unmistakable typographic sign-off.
+- **A product website** pairing four-column navigation, badge highlights (`New`, `Hiring`), and a live headquarters time-zone clock (`Zurich · HH:mm`) with a kinetic brand strip.
+- **Pages inside a scroll container** where `ApplyScrollDelta(deltaY)` or wheel events over the strip energize the wordmark speed and lean angle.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **A footer with an inline newsletter form or minimal two-row layout**: Use [Site footer](/arc/site-footer), which provides `Columns`, `Minimal`, and fading `Logo` arch variants.
+- **A closing conversion band above the footer**: Place [CTA section](/arc/cta-section) directly above the footer and keep the footer dedicated to navigation and brand identity.
+- **A customer or partner logo strip**: Use [Logo marquee](/arc/logo-marquee) when you want a scrolling band of marks rather than a full site footer.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,33 +34,90 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<FooterMarquee Wordmark="Northwind"
+               Tagline="Operations software for teams that move physical things."
+               Company="Northwind Labs"
+               Location="@(new FooterMarqueeLocation("Zurich", "Europe/Zurich"))"
+               BaseSpeed="68"
+               HoverSpeedFactor="0.18"
+               OnNavigate="@HandleFooterNavigate"
+               OnBackToTop="@ScrollPageToTop" />
+```
+
+### Imperative C# usage
+
+```csharp
+var footer = new FooterMarquee
+{
+    Wordmark = "SOLSTICE",
+    Tagline = "Design systems and runtime tools for calm desktop applications.",
+    Company = "Solstice Systems",
+    Location = new FooterMarqueeLocation("Tokyo", "Asia/Tokyo"),
+    SeparatorText = " · ",
+    BaseSpeed = 54,
+    MaxSkewDegrees = 10,
+    Columns =
+    [
+        new FooterMarqueeColumn("Platform",
+        [
+            new FooterMarqueeLink("Components", "/components"),
+            new FooterMarqueeLink("Tokens", "/tokens", Badge: "New"),
+        ]),
+        new FooterMarqueeColumn("Studio",
+        [
+            new FooterMarqueeLink("Careers", "/careers", Badge: "Hiring"),
+            new FooterMarqueeLink("Status", "https://status.solstice.example", IsExternal: true),
+        ]),
+    ],
+    OnNavigate = e => Navigate(e.Link.Href, e.Section),
+    OnBackToTop = () => ScrollToTop(),
+};
+```
+
 ## Examples
 
 ### Custom brand · Solstice (Tokyo)
 
-Customize wordmark, tagline, live Tokyo clock, custom dot separator, cruise speed, and event logging.
+Customize `Wordmark`, `Tagline`, `Company`, live `Location` clock (`Asia/Tokyo`), custom `SeparatorText`, `BaseSpeed`, and hide the Back to top control with `IsBackToTopVisible = false`.
 
 <Demo name="Custom brand · Solstice (Tokyo)" />
 
 ### Reduced motion
 
-Under Reduced motion the strip settles into a single centered upright wordmark with zero idle timers and hides the Pause button.
+When `MotionLevel` (or `ArcThemeManager.MotionLevel`) is `Reduced` or `Off`, the marquee settles into a single centered upright wordmark with zero idle animation timers and hides the `Pause` button.
 
 <Demo name="Reduced motion" />
 
 ### Narrow container
 
-Stacks brand intro above a two-column link grid with a compact marquee strip.
+With `CompactLayout = true`, the brand intro stacks cleanly above a two-column link grid, the legal and utility row stacks vertically, and the marquee strip narrows from `172 px` to `108 px`.
 
 <Demo name="Narrow container" />
 
 ## Anatomy and states
 
-`FooterMarquee` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Anatomy
+
+1. **Brand intro**: Concave 4-point editorial star glyph, `Wordmark`, optional `Tagline`, and live headquarters time (`City · HH:mm` via `TimeZoneInfo`) paired with a green status dot when `Location` is non-null.
+2. **Navigation grid**: Renders `Columns` (`DefaultColumns` provides 4 columns—Product, Solutions, Resources, Company—with optional `Badge` pills and outward external arrows).
+3. **Legal and utility bar**: Renders `© {Year} {Company}`, `LegalLinks` (`DefaultLegalLinks` provides Privacy, Terms, Security, Cookies), the `Pause` / `Resume` button (when `Animates` is true), and the `Back to top` button (when `IsBackToTopVisible` is true).
+4. **Kinetic wordmark strip**: Full-bleed `DrawingSurface` with cached `TextLayout` instances (`0 B/frame` during 60–120 Hz paint), rotating concave 4-point star separators (`0.008 rad/px`) or custom typographic `SeparatorText`, pointer drag/fling, wheel scroll coupling, and velocity-coupled horizontal skew.
+
+### Kinetic motion and programmatic control
+
+- `BaseSpeed` (`68.0` px/s by default) controls resting cruise velocity; `HoverSpeedFactor` (`0.18` by default) slows the strip smoothly when hovered.
+- `ScrollBoost` (`1.8` by default) scales wheel scroll and `ApplyScrollDelta(deltaY)` impulses into spring-tracked velocity and horizontal skew clamped to `±MaxSkewDegrees` (`12°` by default).
+- `IsDraggable` (`true` by default) enables 1:1 horizontal pointer scrubbing and momentum fling (up to `3600 px/s`, decaying with `τ = 0.55 s`).
+- `TogglePause()` switches `IsPaused` between `false` (`Pause`) and `true` (`Resume`).
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root (`data-slot="arc-block-footer-marquee"`), and `Rest` forwards unmatched attributes to the rendered root element.
 
 ### Design tokens
 
@@ -68,49 +127,53 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Continuous wordmark strip**: Cruises on the `Root.Clock` frame schedule with spring-coupled scroll velocity (`k = 180, c = 26`), dynamic horizontal skew (`k = 220, c = 26`), smooth hover slowdown (`τ = 0.16s` enter / `0.22s` exit), and rotating star separators (`0.008 rad/px`).
+- **Reduced / Off motion**: Stops the animation loop (`IsAnimationLoopActive == false`), hides the Pause toggle, and draws a single centered upright wordmark fitted to the container width.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic controls**: All column links, legal links, the Pause/Resume toggle, and the Back to top action render as native `<button type="button">` elements with clear text labels and focus states.
+- **High-contrast tokens**: Uses `--arc-foreground`, `--arc-secondary`, and `--arc-muted` OKLCH tokens across Light and Dark appearances; `tabular-nums` prevents layout jitter in the live headquarters clock.
+- **Custom attribute forwarding**: Use `Rest` to attach `aria-label` or `role="contentinfo"` landmark metadata at the root container if needed.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
-- **Responsive**: Faithful editorial marketing footer with kinetic wordmark marquee matching official `FooterMarquee`: brand intro with concave 4-point star, tagline, and live headquarters local clock (`Zurich · HH:mm`), 4 responsive link columns with badges and external arrows, legal & utility bar (Pause/Play + Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (`0.008 rad/px`), fine-pointer hover slowdown (`0.18×`), 1:1 horizontal pointer drag & momentum fling (`τ=0.55s`, up to `3600 px/s`), wheel scroll boost (`k=180, c=26`), and velocity-coupled dynamic horizontal skew (`k=220, c=26`, ±12°).
-- **Performance**: Faithful editorial marketing footer with kinetic wordmark marquee matching official `FooterMarquee`: brand intro with concave 4-point star, tagline, and live headquarters local clock (`Zurich · HH:mm`), 4 responsive link columns with badges and external arrows, legal & utility bar (Pause/Play + Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (`0.008 rad/px`), fine-pointer hover slowdown (`0.18×`), 1:1 horizontal pointer drag & momentum fling (`τ=0.55s`, up to `3600 px/s`), wheel scroll boost (`k=180, c=26`), and velocity-coupled dynamic horizontal skew (`k=220, c=26`, ±12°).
-- **Performance**: Below Full, renders one centered upright wordmark with zero idle timers.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus sequentially through column links, legal links, the Pause/Resume toggle, and the Back to top button. |
+| `Enter` / `Space` | Activates the focused navigation link, toggles marquee playback, or triggers `OnBackToTop`. |
 
 ## API reference
 
-Public properties and callbacks on `FooterMarquee`:
+Public properties, methods, and callbacks on `FooterMarquee`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BaseSpeed` | `double` | `68` | Controls the base speed setting. |
-| `CompactLayout` | `bool` | `false` | Controls the compact layout behavior or state. |
-| `Company` | `string` | `"Northwind Labs"` | Text value controlling the component's company content. |
-| `HoverSpeedFactor` | `double` | `0.18` | Controls the hover speed factor setting. |
-| `IsBackToTopVisible` | `bool` | `true` | Controls whether the component is in the back to top visible state. |
-| `IsDraggable` | `bool` | `true` | Enables 1:1 horizontal drag scrub and momentum fling. |
-| `Location` | `FooterMarqueeLocation?` | `Zurich (Europe/Zurich)` | Headquarters city and live local time zone clock. |
-| `MaxSkewDegrees` | `double` | `12` | Controls the max skew degrees setting. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `ScrollBoost` | `double` | `1.8` | Controls the scroll boost setting. |
-| `SeparatorText` | `string?` | `"✦"` | Text value controlling the component's separator text content. |
-| `ShowTopBorder` | `bool` | `true` | Controls whether the top border is visible. |
-| `Tagline` | `string?` | `"Operations software for teams that move physical things."` | Text value controlling the component's tagline content. |
-| `Wordmark` | `string` | `"Northwind"` | Oversized kinetic wordmark repeated across the full-bleed strip. |
-| `Year` | `int?` | `null` | Controls the year setting. |
-| `Columns` | `IReadOnlyList<FooterMarqueeColumn>?` | `DefaultColumns (4)` | Product, Solutions, Resources, and Company columns with badges. |
-| `LegalLinks` | `IReadOnlyList<FooterMarqueeLink>?` | `null` | Collection or structured legal links data consumed by the component. |
-| `OnBackToTop` | `Action?` | `null` | Invoked when the back to top event occurs; inspect the delegate signature for its event payload. |
-| `OnNavigate` | `Action<FooterMarqueeNavigateEventArgs>?` | `null` | Invoked when the navigate event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<FooterMarquee>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `Wordmark` | `string` | `"Northwind"` | Oversized wordmark displayed in the brand intro and repeated across the kinetic marquee strip. |
+| `Tagline` | `string?` | `"Operations software for teams that move physical things."` | Short description shown beneath the brand mark in the intro column. |
+| `Company` | `string` | `"Northwind Labs"` | Legal entity name rendered in the copyright line (`© {Year} {Company}`). |
+| `Year` | `int?` | `null` | Optional copyright year override; defaults to `DateTime.Now.Year` when `null`. |
+| `Location` | `FooterMarqueeLocation?` | `DefaultLocation` (`Zurich`, `Europe/Zurich`) | Headquarters city and IANA/system time zone ID used for the live clock; set `null` to hide. |
+| `Columns` | `IReadOnlyList<FooterMarqueeColumn>?` | `null` | Navigation link columns; falls back to `DefaultColumns` (4 columns) when `null` or empty. |
+| `LegalLinks` | `IReadOnlyList<FooterMarqueeLink>?` | `null` | Legal links beside the copyright line; falls back to `DefaultLegalLinks` when `null` or empty. |
+| `SeparatorText` | `string?` | `"✦"` | Separator between repeated wordmarks; `"✦"` renders a rotating 4-point star vector path. |
+| `BaseSpeed` | `double` | `68.0` | Resting marquee cruise speed in pixels per second. |
+| `HoverSpeedFactor` | `double` | `0.18` | Speed multiplier smoothly applied while a pointer hovers over the marquee strip. |
+| `MaxSkewDegrees` | `double` | `12.0` | Maximum velocity-coupled horizontal skew angle in degrees. |
+| `ScrollBoost` | `double` | `1.8` | Gain applied to wheel and `ApplyScrollDelta(deltaY)` scroll impulses (`0` disables scroll coupling). |
+| `IsDraggable` | `bool` | `true` | Enables 1:1 horizontal pointer drag scrubbing and momentum fling on the strip. |
+| `IsBackToTopVisible` | `bool` | `true` | Controls visibility of the `Back to top` utility button. |
+| `ShowTopBorder` | `bool` | `true` | Renders a top border along the footer root container. |
+| `CompactLayout` | `bool` | `false` | Stacks the brand intro above a 2-column link grid and reduces marquee height from `172 px` to `108 px`. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-component override for `ArcThemeManager.MotionLevel`. |
+| `OnNavigate` | `Action<FooterMarqueeNavigateEventArgs>?` | `null` | Invoked when any column or legal link is clicked. |
+| `OnBackToTop` | `Action?` | `null` | Invoked when the `Back to top` button is clicked. |
+| `OnReady` | `Action<FooterMarquee>?` | `null` | Invoked once after mount when the footer is ready. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `IsPaused` | `bool` | `not extracted` | Read-only is paused state exposed by the component. |
+| `IsPaused` | `bool` | `false` | Read-only property indicating whether marquee cruise motion is paused. |
+
+Methods on `FooterMarquee`: `TogglePause()`, `ApplyScrollDelta(double deltaY)`.
 
 ## Supporting types
 
@@ -118,39 +181,39 @@ Public properties and callbacks on `FooterMarquee`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Enables continuous marquee drift, scroll boost, skew springs, hover slowdown, and drag fling. |
+| `Reduced` | `1` | Renders a single static centered wordmark with zero animation timers and hides the Pause button. |
+| `Off` | `2` | Same static centered rendering with all motion timers disabled. |
 
 ### `FooterMarqueeColumn` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Links` | `IReadOnlyList<FooterMarqueeLink>` | `—` | Collection data supplied by the consuming application. |
+| `Title` | `string` | `—` | Column heading displayed above its vertical stack of links. |
+| `Links` | `IReadOnlyList<FooterMarqueeLink>` | `—` | Ordered list of navigation links rendered in the column. |
 
 ### `FooterMarqueeLink` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Href` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Badge` | `string?` | `—` | Text data supplied by the consuming application. |
-| `IsExternal` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Label` | `string` | `—` | Visible text label for the link button. |
+| `Href` | `string?` | `null` | Optional destination URI carried in `FooterMarqueeNavigateEventArgs`. |
+| `Badge` | `string?` | `null` | Optional inline pill badge (such as `"New"` or `"Hiring"`) displayed beside the label. |
+| `IsExternal` | `bool` | `false` | Appends an outward diagonal arrow icon when `true`. |
 
 ### `FooterMarqueeLocation` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `City` | `string` | `—` | Text data supplied by the consuming application. |
-| `TimeZoneId` | `string` | `—` | Text data supplied by the consuming application. |
+| `City` | `string` | `—` | Headquarters city name displayed before the live clock (e.g. `"Zurich"`). |
+| `TimeZoneId` | `string` | `—` | System or IANA time zone ID passed to `TimeZoneInfo.FindSystemTimeZoneById`. |
 
 ### `FooterMarqueeNavigateEventArgs` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Link` | `FooterMarqueeLink` | `—` | Structured data supplied by the consuming application. |
-| `Section` | `string` | `—` | Text data supplied by the consuming application. |
+| `Link` | `FooterMarqueeLink` | `—` | The `FooterMarqueeLink` record that was clicked. |
+| `Section` | `string` | `—` | Column title for column links, or `"Legal"` for legal bar links. |
 
 ## Related
 

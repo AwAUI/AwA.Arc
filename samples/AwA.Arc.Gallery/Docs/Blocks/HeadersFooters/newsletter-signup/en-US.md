@@ -7,19 +7,21 @@ summary: "An email signup framed by a stack of past issues; subscribing drops th
 
 ## When to use
 
-`NewsletterSignup` — An email signup framed by a stack of past issues; subscribing drops the next issue, addressed to you, onto the front.
+Use `NewsletterSignup` when the publication itself is the strongest reason to subscribe. Alongside the capsule email form, it renders a 3-card stacked deck of recent issues with procedural story artwork; once an email is accepted, the upcoming issue drops onto the front of the stack addressed directly to that subscriber (`To {email}`) and the reader counter increments by one.
 
-- Use when you need an email signup framed by a stack of past issues; subscribing drops the next issue, addressed to you, onto the front.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **A landing page section for a newsletter or changelog**: `NewsletterVariant.Inline` places the editorial headline and signup capsule beside the `"Margins"` issue stack and reader avatars.
+- **A self-contained signup card**: `NewsletterVariant.Card` frames the issue stack inside a `460 px` card with a cropped top preview tray.
+- **A focused waitlist band**: Disable `IsPublicationVisible` and `IsReadersVisible` to collapse the section into a centered single-column signup form.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Account sign-up or authentication**: Use [Sign in](/arc/sign-in) or [Signup form](/arc/signup-form) when passwords, OAuth providers, or multi-field onboarding are needed.
+- **A secondary email field inside a page footer**: Use [Site footer](/arc/site-footer), which embeds a compact single-line newsletter input beneath the brand tagline.
+- **A landing hero with a waitlist field**: Use [Hero signup](/arc/hero-signup) when the email capture sits at the very top of the page over a dot-grid backdrop.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,33 +34,77 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<NewsletterSignup Variant="NewsletterVariant.Inline"
+                  Title="Five minutes on interface craft, every Friday"
+                  Placeholder="you@company.com"
+                  ReaderCount="12480"
+                  SubscribeAsync="@SubscribeToMarginsAsync"
+                  OnSubscribed="@HandleSubscribed" />
+```
+
+### Imperative C# usage
+
+```csharp
+var signup = new NewsletterSignup
+{
+    Variant = NewsletterVariant.Card,
+    Publication = NewsletterSignup.DefaultPublication,
+    SubscribeAsync = async (email, ct) =>
+    {
+        await apiClient.SubscribeAsync(email, ct); // throw to trigger 360ms shake and "Try again"
+    },
+    OnSubscribed = email => analytics.Track("newsletter_subscribed", email),
+};
+```
+
 ## Examples
 
 ### Card variant
 
-Self-contained 460px card with a cropped Margins issue-stack tray at the top and reader count below.
+`NewsletterVariant.Card` renders a self-contained `460 px` card with a cropped `248 px` preview tray at the top holding the stacked issue cards, followed by the heading, capsule form, and reader proof row.
 
 <Demo name="Card variant" />
 
 ### Form only
 
-Hide both the publication stack and reader row for a focused single-column signup band.
+Set `IsPublicationVisible = false` and `IsReadersVisible = false` to hide the issue stack and reader row, turning the block into a centered `720 px` single-column signup band.
 
 <Demo name="Form only" />
 
 ### Narrow container
 
-Stacks the email input and submit pill vertically at full width below 520px.
+With `CompactLayout = true`, the `Inline` two-column grid collapses into a vertical stack, the capsule form splits into a full-width `52 px` input above a `48 px` submit button, and story reading times hide on the issue cards.
 
 <Demo name="Narrow container" />
 
 ## Anatomy and states
 
-`NewsletterSignup` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Subscription phases (`NewsletterPhase`)
+
+| Phase | Form behavior |
+| --- | --- |
+| `Idle` | Editable email `Input`, `"Subscribe"` pill button (switches to `"Try again"` after a failed `SubscribeAsync` attempt), and `PrivacyNote` + optional privacy link. |
+| `Sending` | Input becomes `Disabled`, button displays `"Subscribing…"`, and duplicate submissions are ignored. |
+| `Done` | Pill button turns green (`"Subscribed"` with checkmark), message line swaps to `"Check your inbox to confirm."` with `"Use a different email"` (`Reset()`), the upcoming issue drops onto depth `0` addressed `To {email}`, and `ReaderCount` increments (`"12,481 readers, including you"`). |
+
+### Validation and async submission
+
+- Submitting an empty string shows `"Enter your email address"`; an invalid format shows `"Enter an email like name@company.com"`.
+- Before the first submission attempt, typing clears any shown error. Once submitted, validation updates on every edit.
+- Leave `SubscribeAsync` `null` to run a simulated `1100 ms` subscription flow. Provide `SubscribeAsync` to call your backend; throwing any non-cancellation exception preserves the user's email, displays `"That didn't go through. Your email is kept, so try again."`, plays the `360 ms` horizontal shake, and switches the button label to `"Try again"`.
+
+### Publication stack (`Publication`)
+
+`Publication` holds the publication `Name`, `Upcoming` `NewsletterIssueData` (revealed on `Done`), and `Recent` issues (up to 3 stacked cards). Each `NewsletterStory` renders a procedural artwork tile via `SiteArtwork.PaintStoryTile` keyed by `TileKey`, title, and reading minutes.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root (`data-slot="arc-block-newsletter-signup"`), and `Rest` forwards unmatched attributes to the rendered root element.
 
 ### Design tokens
 
@@ -68,47 +114,54 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Issue deck springs**: Cards sit at `Y = 0, -12, -24 px` and `scale = 1, 0.955, 0.91`. On successful subscription, the upcoming issue enters from `Y = +56 px` and `opacity = 0` on `SiteMotion.Smooth` / `SiteMotion.Snappy` springs while existing cards step back by one depth slot. Calling `Reset()` smoothly glides the original deck back to rest.
+- **Validation & error shake**: Invalid input or failed `SubscribeAsync` triggers `SiteMotion.EvalShakePx` (`360 ms` damped horizontal oscillation) on the form capsule.
+- **Reduced / Off motion**: Under `Reduced` or `Off` (`MotionLevel ?? ArcThemeManager.Peek().MotionLevel`), card positions snap immediately and capsule shake is skipped.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Disabled state during submit**: The `Input` sets `Disabled = true` while `Phase` is `Sending` or `Done` to prevent accidental edits during async network requests.
+- **Native form controls**: Uses Arc's `Input` (`InputType = "email"`) and native `<button type="button">` elements for submit, `"Use a different email"` reset, and the privacy link.
+- **Clear error & confirmation feedback**: Validation errors render in `--arc-danger` directly beneath the capsule; confirmation renders alongside an inline reset button.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus between the email input, submit button, and privacy or reset button. |
+| `Enter` / `Space` | Activates the focused submit, privacy, or `"Use a different email"` button. |
 
 ## API reference
 
-Public properties and callbacks on `NewsletterSignup`:
+Public properties, methods, and callbacks on `NewsletterSignup`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ButtonLabel` | `string` | `"Subscribe"` | Text used for the button label. |
-| `CompactLayout` | `bool` | `false` | Controls the compact layout behavior or state. |
-| `Description` | `string?` | `null` | Descriptive text explaining the content, state, or purpose of the component. |
-| `Heading` | `string?` | `null` | Primary heading displayed by the component. |
-| `IsPrivacyLinkVisible` | `bool` | `true` | Controls whether the component is in the privacy link visible state. |
-| `IsPublicationVisible` | `bool` | `true` | Controls whether the component is in the publication visible state. |
-| `IsReadersVisible` | `bool` | `true` | Controls whether the component is in the readers visible state. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `Placeholder` | `string` | `"you@company.com"` | Placeholder text displayed while the input value is empty. |
-| `PrivacyLinkLabel` | `string` | `"Privacy policy"` | Text used for the privacy link label. |
-| `PrivacyNote` | `string` | `"No tracking pixels. Unsubscribe with one click."` | Text value controlling the component's privacy note content. |
-| `Publication` | `NewsletterPublication?` | `DefaultPublication (Margins)` | Margins issues 146–149 with procedural story thumbnails. |
-| `ReaderCount` | `int` | `12480` | Displayed reader count; increments to +1 with ', including you' on signup. |
-| `Subheading` | `string?` | `null` | Secondary heading displayed beneath the primary heading. |
-| `Title` | `string?` | `null` | Primary title displayed by the component. |
-| `Variant` | `NewsletterVariant` | `Inline` | Inline (two-column with issue stack) or Card (460px card with top tray). |
-| `OnReady` | `Action<NewsletterSignup>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnSubscribed` | `Action<string>?` | `null` | Invoked when the subscribed event occurs; inspect the delegate signature for its event payload. |
-| `SubscribeAsync` | `Func<string, CancellationToken, Task>?` | `null` | Optional async handler; throwing triggers 360ms shake and 'Try again'. |
+| `Variant` | `NewsletterVariant` | `Inline` | Layout mode: `Inline` (two-column editorial band) or `Card` (`460 px` card with top issue tray). |
+| `Title` | `string?` | `null` | Primary heading; falls back to variant-specific default copy when `null`. |
+| `Description` | `string?` | `null` | Supporting text under the title; falls back to variant-specific default copy when `null`. |
+| `Placeholder` | `string` | `"you@company.com"` | Placeholder displayed inside the email `Input`. |
+| `ButtonLabel` | `string` | `"Subscribe"` | Submit button label in the initial `Idle` phase. |
+| `PrivacyNote` | `string` | `"No tracking pixels. Unsubscribe with one click."` | Helper note displayed beneath the email capsule prior to confirmation. |
+| `PrivacyLinkLabel` | `string` | `"Privacy policy"` | Text of the optional link beside `PrivacyNote`. |
+| `IsPrivacyLinkVisible` | `bool` | `true` | Controls visibility of the privacy link button. |
+| `ReaderCount` | `int` | `12480` | Base reader count shown with faces; increments by `1` with `", including you"` when subscribed. |
+| `IsReadersVisible` | `bool` | `true` | Controls visibility of the reader avatars and counter row. |
+| `IsPublicationVisible` | `bool` | `true` | Controls visibility of the 3-card `Publication` issue stack. |
+| `Publication` | `NewsletterPublication?` | `null` | Custom publication metadata and issues; uses `DefaultPublication` (`"Margins"`) when `null`. |
+| `SubscribeAsync` | `Func<string, CancellationToken, Task>?` | `null` | Optional async handler; throwing triggers `360 ms` shake and `"Try again"`. |
+| `CompactLayout` | `bool` | `false` | Enables narrow stacking for the layout, vertical input/button capsule, and compact card header. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-component override for `ArcThemeManager.MotionLevel`. |
+| `Heading` | `string?` | `null` | Legacy alias for `Title` used when `Title` is `null`. |
+| `Subheading` | `string?` | `null` | Legacy alias for `Description` used when `Description` is `null`. |
+| `OnSubscribed` | `Action<string>?` | `null` | Invoked with the trimmed email address once subscription completes. |
+| `OnReady` | `Action<NewsletterSignup>?` | `null` | Invoked once after mount when the component is ready. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Phase` | `NewsletterPhase` | `not extracted` | Read-only phase state exposed by the component. |
-| `SubscribedEmail` | `string?` | `not extracted` | Read-only subscribed email state exposed by the component. |
+| `Phase` | `NewsletterPhase` | `Idle` | Read-only current lifecycle phase (`Idle`, `Sending`, or `Done`). |
+| `SubscribedEmail` | `string?` | `null` | Read-only email address accepted during the current `Done` state. |
+
+Methods on `NewsletterSignup`: `Submit()`, `Submit(string email)`, `Reset()`.
 
 ## Supporting types
 
@@ -116,42 +169,42 @@ Public properties and callbacks on `NewsletterSignup`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Plays capsule shake oscillation and spring drop-in animations on the issue deck. |
+| `Reduced` | `1` | Skips capsule shake and snaps issue card stack transitions directly. |
+| `Off` | `2` | Disables all motion timers and applies state changes immediately. |
 
 ### `NewsletterIssueData` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Number` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Date` | `string` | `—` | Text data supplied by the consuming application. |
-| `Subject` | `string` | `—` | Text data supplied by the consuming application. |
-| `Stories` | `IReadOnlyList<NewsletterStory>` | `—` | Collection data supplied by the consuming application. |
+| `Number` | `int` | `—` | Sequential issue number displayed in the masthead (e.g. `Issue 149`). |
+| `Date` | `string` | `—` | Formatted publication date string rendered beneath the masthead. |
+| `Subject` | `string` | `—` | Main issue headline displayed above the story list. |
+| `Stories` | `IReadOnlyList<NewsletterStory>` | `—` | Up to 3 featured stories rendered inside the issue card. |
 
 ### `NewsletterPhase` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` |  |
-| `Sending` | `1` |  |
-| `Done` | `2` |  |
+| `Idle` | `0` | Waiting for input or ready to retry after a validation or server failure. |
+| `Sending` | `1` | Submission in progress; input is disabled and the button shows `"Subscribing…"`. |
+| `Done` | `2` | Subscription confirmed; upcoming issue is placed in front and reader count increments. |
 
 ### `NewsletterPublication` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Upcoming` | `NewsletterIssueData` | `—` | Structured data supplied by the consuming application. |
-| `Recent` | `IReadOnlyList<NewsletterIssueData>` | `—` | Collection data supplied by the consuming application. |
+| `Name` | `string` | `—` | Publication masthead name displayed on each stacked issue card. |
+| `Upcoming` | `NewsletterIssueData` | `—` | Next issue dropped onto the front of the stack and addressed to the subscriber on `Done`. |
+| `Recent` | `IReadOnlyList<NewsletterIssueData>` | `—` | Recent published issues (newest first) forming the initial resting stack. |
 
 ### `NewsletterStory` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Minutes` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `TileKey` | `string` | `—` | Text data supplied by the consuming application. |
+| `Title` | `string` | `—` | Story headline shown beside the procedural thumbnail tile. |
+| `Minutes` | `int` | `—` | Estimated reading time in minutes (hidden when `CompactLayout` is `true`). |
+| `TileKey` | `string` | `"table-lamp"` | Artwork key passed to `SiteArtwork.PaintStoryTile` for the `44 × 44` thumbnail. |
 
 ### `NewsletterVariant` (enum)
 

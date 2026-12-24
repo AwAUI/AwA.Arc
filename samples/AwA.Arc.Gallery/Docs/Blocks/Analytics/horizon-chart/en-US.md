@@ -1,25 +1,27 @@
 ---
 title: "Horizon chart"
-summary: "Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard."
+summary: "Compare daily baseline deviations across multiple services folded into compact 36px stacked band rows: toggle 1–4 folding bands, sort rows by Peak, Latest, or Name, and scrub one synchronized vertical crosshair across every service."
 ---
 
 <Demo name="Horizon chart" />
 
 ## When to use
 
-`HorizonChart` — Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
+`HorizonChart` packs dense multi-service daily deviation series into stacked `36px`-tall horizon strips so teams can scan dozens of days across many services at once. Positive deviations above baseline layer bottom-up in `--arc-series-1`, negative deviations layer top-down in `--arc-danger`, and a synchronized day crosshair reads every service's signed value simultaneously.
 
-- Use when you need many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Service fleet anomaly detection**: Compare deviations across `Checkout API`, `Auth Edge`, `Search Index`, `Webhook Queue`, `Billing Worker`, and `Realtime Sync` on one compact vertical stack to spot which service spiked or degraded and on which day.
+- **Density tuning with band folding**: Fold each row into `1`, `2`, `3`, or `4` bands—more bands amplify subtle baseline swings into saturated darker layers without increasing row height.
+- **Correlating shared incidents**: Drag the bottom day `Slider` or step with `←` / `→` to align a single crosshair across all sorted rows and inspect each service's signed badge on the same day.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Only two or three series requiring exact Y-axis gridlines**: Use [Line chart](/arc/line-chart) or [Brush chart](/arc/brush-chart) when vertical chart height is plentiful and absolute values matter more than relative baseline deviations.
+- **High-frequency live streaming telemetry**: Use [Realtime stream](/arc/realtime-stream) for sub-second rolling buffers rather than static day-indexed deviation arrays.
+- **Per-service SLA history with incident timelines**: Use [Uptime status](/arc/uptime-status) when you need 90-day availability bars, p50/p95 latency charts, and incident logs.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,42 +34,75 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<HorizonChart Title="Service latency & throughput deviation"
+              Subtitle="Daily percentage deviation from 30-day rolling baseline, folded into compact horizon strips."
+              Series="@_serviceSeries" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var horizon = new HorizonChart
+{
+    Title = "Service latency & throughput deviation",
+    Subtitle = "Daily percentage deviation from 30-day rolling baseline, folded into compact horizon strips.",
+    Series =
+    [
+        new HorizonSeries("Checkout API", "%", [-4, -2, 3, 8, 12, 19, 24, 15, 7, 2]),
+        new HorizonSeries("Auth Edge", "%", [2, 5, 4, 1, -3, -8, -14, -19, -12, -5]),
+    ],
+};
+```
+
 ## Anatomy and states
 
-`HorizonChart` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Band folding, sorting, and crosshair synchronization
+
+1. **Header controls**: Two `SegmentedControl` switches let users pick the folding factor (`1 band`, `2 bands`, `3 bands`, `4 bands`, default `3`) and row sort order (`Peak`, `Latest`, `Name`, default `Peak`).
+2. **Horizon row layout**: Each row renders in a responsive 3-column grid (`grid-cols-1 md:grid-cols-[150px_1fr_92px]`) containing:
+   - **Service label**: `Name` plus `Peak ±{peakVal}{Unit}` subtitle.
+   - **Folded `DrawingSurface` strip** (`420f × 36f`, `style="width: 100%; height: 36px;"`): Computes `bandSize = maxAbs / bands` across all series, draws `bands` overlapping positive polygons from `bounds.Bottom` upward (`--arc-series-1`) and `bands` negative polygons from `bounds.Top` downward (`--arc-danger`) with stepped opacity (`0.22f + 0.22f * b`), and overlays the active day crosshair (`--arc-foreground`, `1.5f`).
+   - **Current day `Badge`**: Displays the signed deviation at `_dayIndex`, styled `Secondary` for positive, `Danger` when `< -10`, and `Default` otherwise.
+3. **Synchronized day scrubber**: Shows `"Day {dayIdx + 1} of {dayCount}"`, a full-range `Slider`, and `←` / `→` step buttons.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`HorizonChart` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-border`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-series-1`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
 
 ## Motion
 
-- Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
+- Band folding, sort reordering, and crosshair scrubbing repaint each `DrawingSurface` cleanly (`PaintVersion = dayIdx * 17 + bands`), while row containers and pill buttons use `.arc-block-pill` transitions.
+- Honors `ArcThemeManager.MotionLevel`: **Full** animates control transitions; **Reduced** simplifies transitions to `120ms` fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
+- Both header `SegmentedControl` switches support arrow-key selection across band counts (`1–4`) and sort modes (`Peak`, `Latest`, `Name`).
+- The bottom scrubber exposes a keyboard-accessible `Slider` (`Min = 0`, `Max = dayCount - 1`, `Step = 1`) paired with focusable `←` / `→` step buttons.
+- Every row pairs color-encoded bands with signed numeric `Badge` values (`+18%`, `-14%`) and peak deviation text so direction never relies on color alone.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces band count changes and row sort changes.
 
 ## API reference
 
-Public properties and callbacks on `HorizonChart`:
+Public properties on `HorizonChart`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Daily deviation from baseline across services folded into compact stacked bands."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Horizon telemetry bands"` | Primary title displayed by the component. |
-| `Series` | `IReadOnlyList<HorizonSeries>` | `6 items` | Collection or structured series data consumed by the component. |
+| `Title` | `string` | `"Horizon telemetry bands"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"Daily deviation from baseline across services folded into compact stacked bands."` | Secondary descriptive text displayed beneath the title. |
+| `Series` | `IReadOnlyList<HorizonSeries>` | `6 items` | Collection of baseline-deviation series rendered as stacked horizon strips. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -77,17 +112,16 @@ Public properties and callbacks on `HorizonChart`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Unit` | `string` | `—` | Text data supplied by the consuming application. |
-| `Deviations` | `IReadOnlyList<double>` | `—` | Collection data supplied by the consuming application. |
+| `Name` | `string` | `—` | Service or series label displayed on the left side of the row. |
+| `Unit` | `string` | `—` | Unit suffix appended to peak and crosshair badge values (for example, `"%"` or `" ms"`). |
+| `Deviations` | `IReadOnlyList<double>` | `—` | Signed daily values relative to baseline; positive values fold upward and negative values fold downward. |
 
 ## Related
 
-- [KPI drilldown](/arc/kpi-drilldown): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- [Metric explorer](/arc/metric-explorer): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+- [Metric explorer](/arc/metric-explorer): Multi-metric KPI strip with range windows and prior-period line overlays.
+- [Revenue explorer](/arc/revenue-explorer): Stacked MRR area layers with range presets and a synchronized crosshair scrubber.
+- [Uptime status](/arc/uptime-status): 90-day service availability strips paired with p50/p95 latency charts and incident history.
+- [Cohort retention](/arc/cohort-retention): Dense multi-cohort matrix comparing values across time periods.
 
 ## Source
 

@@ -1,25 +1,29 @@
 ---
 title: "AI answer"
-summary: "A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box."
+summary: "A page that answers one question like an article: collapsible reasoning, interactive source cards, structured claims with numbered citations that highlight supporting sources, code snippets, helpfulness actions, related questions, and a follow-up box."
 ---
 
 <Demo name="AI answer" />
 
 ## When to use
 
-`AiAnswer` — A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
+`AiAnswer` presents a single-question response as a structured, verifiable article rather than a chat bubble. It opens with the question title and a collapsible reasoning summary, displays numbered source cards, renders sectioned claims with inline citation pills that cross-highlight the corresponding source card, includes a copyable `CodeBlock`, and closes with helpfulness feedback, clickable related questions, and a follow-up input bar.
 
-- Use when you need a page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Research and documentation search**: turn a complex technical question into a grounded summary with numbered source cards users can inspect side by side.
+- **Knowledge base and help center Q&A**: give each question a clear heading, structured findings, and code examples that read like a reference page.
+- **Verifiable engineering answers**: click any inline citation pill `[1]` or source card to highlight both the card and the claim it supports.
+- **Guided exploration**: let readers pivot immediately via clickable related-question chips or submit a custom follow-up question in place.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Back-and-forth multi-turn dialogue**: use [AI chat](/arc/ai-chat) when users need thread history, branch switching, and message-by-message replies.
+- **Prompt input only**: use [AI composer](/arc/ai-composer) when you only need a rich prompt box.
+- **Static Markdown rendering without citations or feedback**: use [Markdown](/arc/markdown) or [Rich text viewer](/arc/rich-text-viewer).
+- **Search box above classic link results**: use [AI search bar](/arc/ai-search-bar) when an overview sits above traditional search hits.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,22 +36,67 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<div class="mx-auto max-w-4xl">
+    <AiAnswer Class="shadow-raised" />
+</div>
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var answer = new AiAnswer
+{
+    Class = "max-w-4xl",
+};
+
+// Or instantiate AOT-safely via BlockRegistry:
+var fromRegistry = BlockRegistry.Create("AiAnswer");
+```
+
 ## Anatomy and states
+
+### Built-in workflow and interactive state
+
+- **Header bar**: shows the book glyph, `"AI answer"` title, subtitle, and a `"3 citations"` badge.
+- **Question and reasoning toggle**: renders the active question as a prominent headline above a full-width toggle button (`"Reasoned for 2.4s across 3 verified sources"`) that expands or collapses the numbered reasoning steps.
+- **Source cards grid**: displays numbered source cards (title, domain, and excerpt) in a responsive 1-to-3 column grid (`grid-cols-1 md:grid-cols-3`); clicking a card toggles its active citation highlight.
+- **Claims and citation pills**: renders structured headings and sentences paired with `AiBlockParts.CitationPill` buttons (`[1]`, `[2]`, `[3]`); activating a pill highlights both the supporting claim container and its matching source card.
+- **Code block and action bar**: embeds a `CodeBlock` (`AwAUIJsonContext.cs`), a `CopyButton` (`"Copy answer"`), **Helpful** / thumbs-down feedback buttons with exclusive toggle state, and model attribution (`"Sonnet 4.5 · Grounded in 3 sources"`).
+- **Related questions and follow-up bar**: lists clickable follow-up chips that update the active question and reset citation focus, plus a bottom `Input` (`OnSubmit`) paired with an **Ask** button.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AiAnswer` wraps `BlockParts.Shell("arc-block-ai-answer", Class, Rest, ...)`: `Class` merges Tailwind/Arc utility classes onto the card root, and `Rest` forwards unmatched attributes.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-danger`, `--arc-foreground`, `--arc-shadow-resting`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
+
+## Motion
+
+- Source cards use `.arc-ai-card` (`160ms` border, background, and shadow transitions) and citation pills use `.arc-ai-cite` (`140ms` background, text, and border transitions).
+- Claim rows smoothly transition border and background highlights (`transition-colors`) when a citation is toggled.
+- Honors `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, **Off**), snapping or reducing transitions when reduced motion is requested.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live status announcements**: uses `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce feedback selection (`"Marked answer helpful."`, `"Marked answer needs work."`) and question updates (`"Loaded follow-up question."`, `"Updated answer for follow-up question."`).
+- **Pressed state**: citation pills expose `type="button"` and `aria-pressed="true|false"` so screen readers know which source is currently highlighted.
+- **Keyboard flow**: `Tab` moves through the reasoning toggle, source cards, citation pills, copy/feedback buttons, related-question chips, and the follow-up `Input` / **Ask** button; `Enter` submits the follow-up input.
+
+## Responsive behavior
+
+- Source cards adapt from a single-column stack on narrow screens to a 3-column grid at medium widths (`grid-cols-1 md:grid-cols-3`).
+- The action bar uses `flex-wrap` so copy/feedback controls and model attribution stack cleanly on compact viewports without clipping.
 
 ## API reference
 
@@ -60,11 +109,11 @@ Public properties and callbacks on `AiAnswer`:
 
 ## Related
 
-- [AI chat](/arc/ai-chat): A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
-- [AI composer](/arc/ai-composer): The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
-- [Model picker](/arc/model-picker): Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
-- [Model arena](/arc/model-arena): A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
-- [Prompt studio](/arc/prompt-studio): A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+- [AI chat](/arc/ai-chat): Full multi-turn conversation block with thread switcher, model picker, tool chips, and message actions.
+- [AI search bar](/arc/ai-search-bar): Search input that places a cited plain-language overview above classic search results.
+- [AI composer](/arc/ai-composer): Prompt box with slash commands, mentions, attachments, and send/stop toggle.
+- [Research run](/arc/research-run): Multi-stage deep-research progress view from plan and sources to final cited report.
+- [Markdown](/arc/markdown): Plain Markdown renderer when you do not need source cards or citation highlighting.
 
 ## Source
 

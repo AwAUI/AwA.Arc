@@ -1,25 +1,27 @@
 ---
 title: "Uptime status"
-summary: "A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week."
+summary: "Multi-service status and SLA page: retained 90-day daily availability strips with hover highlight and click-to-inspect days, a p50/p95 response latency LineChart against target SLA, and an incident Timeline with week-by-week paging."
 ---
 
 <Demo name="Uptime status" />
 
 ## When to use
 
-`UptimeStatus` — A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
+`UptimeStatus` brings a live service health overview, 90-day availability strips, response latency percentiles, and an incident timeline together on one block. Clicking a service card or any of its 90 daily bars selects both the service and the inspected day, plotting that service's `p50` and `p95` latency against its `TargetSlaMs` threshold alongside a week-paged `Timeline` of incidents.
 
-- Use when you need a status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Customer-facing and internal status pages**: Summarize overall fleet state in the header badge (`All systems operational` vs `Degraded performance`) derived from the latest day status of every service in `Services`.
+- **90-day availability audits**: Render 90 daily status bars per service on retained `DrawingSurface` strips (`560f × 32f`) so scrolling and hover stay smooth without creating hundreds of DOM buttons.
+- **Latency SLA & incident correlation**: Select `Core GraphQL & REST API`, `Telemetry Ingest Pipeline`, or `SSO & Identity Gateway` to compare `p95 (ms)` and `p50 (ms)` curves against `TargetSlaMs` while paging through `This week`, `Last week`, and `2 weeks ago` in the incident `Timeline`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Sub-second live telemetry streaming**: Use [Realtime stream](/arc/realtime-stream) when plotting high-frequency rolling buffers of latency or queue depth.
+- **Deviation-from-baseline across dozens of microservices**: Use [Horizon chart](/arc/horizon-chart) when comparing relative daily swings across many rows simultaneously.
+- **Release checklists and deployment readiness gates**: Use [Release readiness](/arc/release-readiness) for pre-ship verification workflows.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,39 +34,87 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<UptimeStatus Title="Production API & edge status"
+              Subtitle="90-day availability strips, latency percentiles vs SLA target, and weekly incident history."
+              Services="@_services" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var status = new UptimeStatus
+{
+    Title = "Production API & edge status",
+    Subtitle = "90-day availability strips, latency percentiles vs SLA target, and weekly incident history.",
+    Services =
+    [
+        new UptimeServiceModel(
+            Id: "edge",
+            Name: "Edge Routing API",
+            Region: "Global Anycast",
+            UptimePct: 99.97,
+            TargetSlaMs: 140,
+            DayStatus90: new int[90],
+            P50LatencyMs: [32, 30, 31, 34, 38, 41, 44, 42, 39, 36, 34, 33],
+            P95LatencyMs: [78, 74, 76, 84, 96, 108, 114, 105, 94, 88, 82, 79]),
+    ],
+};
+```
+
 ## Anatomy and states
 
-`UptimeStatus` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Service strips, latency chart, and incident timeline
+
+1. **Header bar**: Displays `Title`, `Subtitle`, and an overall status `Badge` (`Success` `"All systems operational"` when every service's latest day code is `0`, otherwise `Warning` `"Degraded performance"`).
+2. **90-day service cards**: Each `UptimeServiceModel` renders a clickable header button (service dot, `Name`, `Region`, and `{UptimePct:0.00}% uptime`), a retained `DrawingSurface` bar strip (`560f × 32f`, `data-slot="arc-uptime-strip"`, `aria-label="{Name} 90-day uptime history"`), and a footer showing `"90 days ago"`, selected day status (`"Selected: {89 - day}d ago · {StatusLabel}"`), and `"Today"`.
+   - Day status codes map to semantic colors: `0` = Operational (`--arc-success`), `1` = Partial degradation (`--arc-warning`), `2` = Major outage (`--arc-danger`).
+   - Hovering over a strip invalidates only that strip's `DrawingSurface` (`InvalidatePaint()`) to highlight the hovered bar without rebuilding the full component tree; clicking any bar selects both the service and the clicked day (`0–89`).
+3. **Bottom analytics grid (`2xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]`)**:
+   - **Response latency card**: Shows average `p50`, average `p95`, `SLA target < {TargetSlaMs} ms`, a region `Badge`, and an AwA.Arc `LineChart` (`480f × 200f`) across 12 two-hour buckets (`00:00`–`22:00`).
+   - **Incident timeline card**: Renders AwA.Arc's `Timeline` component with `←` / `→` pill buttons paging across `This week`, `Last week`, and `2 weeks ago`.
+
+### Empty services fallback
+
+If `Services` is empty, `UptimeStatus` safely renders only the header bar inside `BlockParts.Shell`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`UptimeStatus` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-series-1`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`, `--arc-warning`
+
+## Motion
+
+- Service surface cards use `.arc-analytics-surface` transitions, while hover highlights on the 90-day strips repaint directly inside `DrawingSurface` via `InvalidatePaint()` for 120fps scrolling performance.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays card and `Timeline` transitions; **Reduced** limits CSS transitions to `120ms` fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
+- Each 90-day `DrawingSurface` strip carries `aria-label="{Name} 90-day uptime history"` and `data-slot="arc-uptime-strip"`.
+- Every service row includes a keyboard-clickable service button to switch the latency chart, and the incident timeline header provides focusable `←` / `→` week-paging buttons.
+- Status badges, selected day text (`Operational (100%)`, `Partial degradation`, `Major outage`), and `Timeline` entries express health state in clear text alongside semantic colors.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces service selections and clicked uptime days.
 
 ## API reference
 
-Public properties and callbacks on `UptimeStatus`:
+Public properties on `UptimeStatus`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"90-day daily availability across core services, response latency percentiles, and incident history."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"System uptime & SLA status"` | Primary title displayed by the component. |
-| `Services` | `IReadOnlyList<UptimeServiceModel>` | `3 items` | Collection or structured services data consumed by the component. |
+| `Title` | `string` | `"System uptime & SLA status"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"90-day daily availability across core services, response latency percentiles, and incident history."` | Secondary descriptive text displayed beneath the title. |
+| `Services` | `IReadOnlyList<UptimeServiceModel>` | `3 items` | Service models rendered as 90-day uptime strips and latency percentile charts. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -74,22 +124,21 @@ Public properties and callbacks on `UptimeStatus`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Region` | `string` | `—` | Text data supplied by the consuming application. |
-| `UptimePct` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `TargetSlaMs` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `DayStatus90` | `IReadOnlyList<int>` | `—` | Collection data supplied by the consuming application. |
-| `P50LatencyMs` | `IReadOnlyList<double>` | `—` | Collection data supplied by the consuming application. |
-| `P95LatencyMs` | `IReadOnlyList<double>` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique identifier used to track the active service selection. |
+| `Name` | `string` | `—` | Human-readable service name displayed in the card header and latency panel. |
+| `Region` | `string` | `—` | Deployment region or cluster label (for example, `"Global Edge"` or `"Multi-region"`). |
+| `UptimePct` | `double` | `—` | 90-day availability percentage formatted to two decimal places (for example, `99.98`). |
+| `TargetSlaMs` | `double` | `—` | Target p95 latency SLA threshold in milliseconds plotted as a reference line. |
+| `DayStatus90` | `IReadOnlyList<int>` | `—` | 90 daily status codes (`0` = Operational, `1` = Partial degradation, `2` = Major outage). |
+| `P50LatencyMs` | `IReadOnlyList<double>` | `—` | Median (`p50`) response latency samples in milliseconds across the 12 chart intervals. |
+| `P95LatencyMs` | `IReadOnlyList<double>` | `—` | 95th-percentile (`p95`) response latency samples in milliseconds across the 12 chart intervals. |
 
 ## Related
 
-- [KPI drilldown](/arc/kpi-drilldown): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- [Metric explorer](/arc/metric-explorer): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+- [Timeline](/arc/timeline): Vertical event stream primitive powering the weekly incident history panel.
+- [Horizon chart](/arc/horizon-chart): Compact multi-service daily deviation bands with a synchronized crosshair.
+- [Realtime stream](/arc/realtime-stream): Live streaming telemetry chart for sub-second latency and queue depth monitoring.
+- [Metric explorer](/arc/metric-explorer): Selectable KPI strip with range presets and prior-period overlays.
 
 ## Source
 

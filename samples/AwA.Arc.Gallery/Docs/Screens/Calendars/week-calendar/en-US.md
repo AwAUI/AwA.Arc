@@ -7,19 +7,21 @@ summary: "A week planner where you drag to add, move and resize events and undo 
 
 ## When to use
 
-`WeekCalendar` — A week planner where you drag to add, move and resize events and undo the last change, with a month and calendar toggles beside the grid, an all-day row, and three-day or agenda views when narrow.
+`WeekCalendar` is a full-page hourly scheduling screen combining a toolbar stepper, a mini-month and layered calendar sidebar, a collapsible multi-day all-day strip, and a single retained 60fps `DrawingSurface` time grid. Overlapping events pack into side-by-side columns automatically, teammate read-only layers render as hatched busy blocks, and users can drag directly on the canvas to create, move across days, or resize events down to 15-minute increments with single-step Undo.
 
-- Use when you need a week planner where you drag to add, move and resize events and undo the last change, with a month and calendar toggles beside the grid, an all-day row, and three-day or agenda views when narrow.
-- **Complete workspace templates**: assemble full-page CRM, calendar, inbox, commerce, or project views wired to Arc tokens.
-- **Interactive product prototypes**: demonstrate realistic multi-panel workflows with keyboard navigation and live state.
+- **Hourly scheduling and time-blocking apps**: inspect meetings, focus blocks, and multi-day trips on one vertical clock with a live `now` indicator and time zone label (`TimeZoneLabel`).
+- **Team and resource availability overlays**: toggle personal or company calendars alongside read-only teammate calendars (`ReadOnly = true`) rendered with hatched busy patterns so schedules can be compared without clutter.
+- **Direct canvas manipulation with instant persistence callbacks**: capture created, updated, and deleted events via `OnEventCreate`, `OnEventUpdate`, and `OnEventDelete` while keeping root `BuildCount` at 1.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full-month planning and multi-week trip lanes**: use [Month calendar](/arc/month-calendar), which organizes an entire month with a docked 24-hour day summary panel.
+- **Picking a single date in a form**: use [Calendar](/arc/calendar) or [Date picker](/arc/date-picker).
+- **A flat chronological feed without hourly grid lines**: use [Timeline](/arc/timeline) when most hours of the day are empty.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Screens` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Screens` and register Arc theme tokens and support screen styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Screens
@@ -32,45 +34,81 @@ AwA.Arc.Blocks.ArcBlocksScreensSupportControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`WeekCalendar` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Blocks
 
-### Composition and shell properties
+<WeekCalendar Title="Team Week"
+              DefaultView="week"
+              StartHour="8"
+              EndHour="20"
+              TimeZoneLabel="PST"
+              DefaultDate="@(new DateOnly(2026, 11, 12))" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using System;
+using AwA.Arc.Blocks;
+
+var planner = new WeekCalendar
+{
+    Title = "Engineering Schedule",
+    DefaultView = "workweek",
+    StartHour = 8,
+    EndHour = 19,
+    TimeZoneLabel = "UTC",
+    Calendars =
+    [
+        new WeekCalendarSource("eng", "Engineering", "sky", "eng@acme.dev"),
+        new WeekCalendarSource("team", "Alex Rivera", "teal", "alex@acme.dev", ReadOnly: true),
+    ],
+    InitialEvents =
+    [
+        new WeekCalendarEvent("e1", "Architecture review", "eng", new DateOnly(2026, 11, 12), 600, 660,
+            Location: "Room 4B", Rsvp: "yes"),
+    ],
+    OnEventUpdate = ev => Console.WriteLine($"Updated {ev.Title} ({ev.Date})"),
+};
+```
+
+### Anatomy and states
+
+1. **Top toolbar**: Houses `Today`, Previous/Next navigation buttons, the formatted date range title and week number, a 5-mode `SegmentedControl` (`Week`, `Work week`, `3 days`, `Day`, `Agenda`), a compact `Calendars` popover trigger below `900 px`, and `+ New event`.
+2. **Sidebar and compact popover**: Shows an interactive mini-month navigator (`ShiftMiniMonth` / `JumpToDate`), grouped `My Calendars` toggles, and `Teammates` overlay toggles.
+3. **All-day strip and hourly `DrawingSurface`**: Renders sticky day headers, a collapsible multi-day all-day lane strip (collapsing above two lanes unless expanded via `ToggleAllDayExpanded`), hourly rules from `StartHour` to `EndHour`, the current-time `now` marker (`NowMinutes`), and overlapping column-packed timed cards.
+4. **Direct drag interactions**: Dragging empty grid slots creates an event snapped to 15-minute boundaries; dragging an event card reschedules its day and time; dragging the bottom `10 px` resize handle adjusts duration; clicking opens the floating Event Inspector popover with inline title editing, calendar switching, RSVP controls (`yes` / `maybe` / `no`), conference link copy, and delete.
+5. **Agenda view and Undo toast**: Switching to `agenda` renders chronological day cards on the same surface; edits, moves, resizes, and deletes push a snapshot onto the Undo toast (`UndoLastChange` or `Ctrl+Z`).
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this screen and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Navigating across weeks or jumping to a date animates a horizontal critically damped spring slide (`_paneSlideX`) on the surface, while hover fills and slot highlights fade smoothly via `_hoverSlotAlpha` and `_eventHoverAlpha` with zero idle timers once settled.
+- `ArcThemeManager.MotionLevel` (or the local `MotionLevel` override) scales all motion: **Full** plays the spring range slides and hover fades, **Reduced** suppresses spatial slides in favor of immediate swaps/fades, and **Off** snaps every transition immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `checkbox`, `dialog`, `status`.
-- **ARIA attributes**: `aria-atomic`, `aria-checked`, `aria-keyshortcuts`, `aria-label`, `aria-live`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Roles and live announcements**: The grid surface carries `Role.Region` with an accessible label, calendar toggles expose `checkbox` semantics with `aria-checked`, the floating inspector uses `dialog`, and navigation, view switches, toggles, and event edits announce updates via a `status` live region (`aria-live="polite"`, `aria-atomic="true"`).
+- **Non-color cues**: Calendar swatches are paired with explicit names, pending invitations draw with dashed borders, declined events render with strikethrough titles, and read-only teammate overlays use diagonal hatching.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `Backspace` | Deletes the preceding character, token, or chip. |
-| `Delete` | Removes the selected item or deletes the following character. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: A week planner where you drag to add, move and resize events and undo the last change, with a month and calendar toggles beside the grid, an all-day row, and three-day or agenda views when narrow.
-- **Responsive**: Full-page Week Calendar screen (1:1 port of official `uiarc.dev/components/screens/week-calendar`): Features a responsive top toolbar (Today / Prev / Next stepper, live date range title, 5 view modes `Week` / `Work week` / `3 days` / `Day` / `Agenda`, `+ New event`), responsive left sidebar with interactive mini-month navigator, grouped My Calendars toggles, and Teammates read-only overlay toggles (hatched busy blocks), plus a single retained 60fps DrawingSurface rendering the sticky day header, collapsible multi-day all-day strip, hourly grid with current-time `now` indicator, automatic overlap column packing, direct pointer drag-to-create / drag-to-move / drag-to-resize with zero VDOM rebuilds, floating Event Popover with inline RSVP & conference copy, Agenda view, and Undo toast.
-- **Performance**: Full-page Week Calendar screen (1:1 port of official `uiarc.dev/components/screens/week-calendar`): Features a responsive top toolbar (Today / Prev / Next stepper, live date range title, 5 view modes `Week` / `Work week` / `3 days` / `Day` / `Agenda`, `+ New event`), responsive left sidebar with interactive mini-month navigator, grouped My Calendars toggles, and Teammates read-only overlay toggles (hatched busy blocks), plus a single retained 60fps DrawingSurface rendering the sticky day header, collapsible multi-day all-day strip, hourly grid with current-time `now` indicator, automatic overlap column packing, direct pointer drag-to-create / drag-to-move / drag-to-resize with zero VDOM rebuilds, floating Event Popover with inline RSVP & conference copy, Agenda view, and Undo toast.
+| `ArrowLeft` / `ArrowRight` | Steps backward or forward by one visible span (1, 3, or 7 days). |
+| `T` | Jumps to `TodayDate` and centers the active week. |
+| `N` | Creates a quick event at the next free slot and opens the inspector. |
+| `W` / `D` | Switches directly to `Week` or `Day` view. |
+| `Delete` / `Backspace` | Deletes the currently selected event (with Undo toast). |
+| `Ctrl+Z` / `Cmd+Z` | Undoes the last create, move, resize, or delete action. |
+| `Escape` | Cancels an active pointer drag, closes the compact calendars popover or event inspector, or clears event selection. |
 
 ## API reference
 
@@ -78,35 +116,35 @@ Public properties and callbacks on `WeekCalendar`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultDate` | `DateOnly?` | `null` | Controls the default date setting. |
-| `DefaultView` | `string` | `"week"` | Text value controlling the component's default view content. |
-| `EndHour` | `int` | `21` | Controls the end hour setting. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `NowMinutes` | `int` | `735` | Controls the now minutes setting. |
-| `StartHour` | `int` | `8` | Controls the start hour setting. |
-| `TimeZoneLabel` | `string` | `"PST"` | Text used for the time zone label. |
-| `Title` | `string` | `"Week calendar"` | Primary title displayed by the component. |
-| `TodayDate` | `DateOnly?` | `null` | Controls the today date setting. |
-| `Calendars` | `IReadOnlyList<WeekCalendarSource>?` | `null` | Collection or structured calendars data consumed by the component. |
-| `InitialEvents` | `IReadOnlyList<WeekCalendarEvent>?` | `null` | Collection or structured initial events data consumed by the component. |
-| `OnEventCreate` | `Action<WeekCalendarEvent>?` | `null` | Invoked when the event create event occurs; inspect the delegate signature for its event payload. |
-| `OnEventDelete` | `Action<WeekCalendarEvent>?` | `null` | Invoked when the event delete event occurs; inspect the delegate signature for its event payload. |
-| `OnEventUpdate` | `Action<WeekCalendarEvent>?` | `null` | Invoked when the event update event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<WeekCalendar>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnViewChange` | `Action<string>?` | `null` | Invoked after view changes; inspect the delegate signature for the updated value or event payload. |
+| `Title` | `string` | `"Week calendar"` | Accessible label and screen title applied to the grid region. |
+| `DefaultView` | `string` | `"week"` | Initial view mode (`"week"`, `"workweek"`, `"3day"`, `"day"`, or `"agenda"`). |
+| `DefaultDate` | `DateOnly?` | `null` | Initial anchor date shown when mounted (defaults to `TodayDate`). |
+| `TodayDate` | `DateOnly?` | `null` | Optional override for today's date (defaults to `2026-11-12`). |
+| `NowMinutes` | `int` | `735` | Minutes from midnight for the current-time indicator line (`735` = 12:15 PM). |
+| `StartHour` | `int` | `8` | First visible hour in the vertical time grid (clamped to `0..22`). |
+| `EndHour` | `int` | `21` | Last visible hour in the vertical time grid (clamped to `StartHour + 2..24`). |
+| `TimeZoneLabel` | `string` | `"PST"` | Short time-zone label rendered in the gutter header corner. |
+| `Calendars` | `IReadOnlyList<WeekCalendarSource>?` | `null` | Optional list of calendar and teammate sources; loads default datasets when `null`. |
+| `InitialEvents` | `IReadOnlyList<WeekCalendarEvent>?` | `null` | Optional initial event list; loads default sample events when `null`. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional motion intensity override for testing or local control. |
+| `OnReady` | `Action<WeekCalendar>?` | `null` | Invoked once when mounted for programmatic control or test inspection. |
+| `OnViewChange` | `Action<string>?` | `null` | Invoked whenever the active view mode changes. |
+| `OnEventCreate` | `Action<WeekCalendarEvent>?` | `null` | Invoked when a new event is created via drag or `+ New event`. |
+| `OnEventUpdate` | `Action<WeekCalendarEvent>?` | `null` | Invoked when an event is moved, resized, renamed, RSVP'd, or reassigned. |
+| `OnEventDelete` | `Action<WeekCalendarEvent>?` | `null` | Invoked when an event is deleted. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveDragLabel` | `string?` | `not extracted` | Read-only active drag label state exposed by the component. |
-| `ActiveView` | `string` | `not extracted` | Read-only active view state exposed by the component. |
-| `AnchorDate` | `DateOnly` | `not extracted` | Read-only anchor date state exposed by the component. |
-| `Events` | `IReadOnlyList<WeekCalendarEvent>` | `not extracted` | Read-only events state exposed by the component. |
-| `HasUndoToast` | `bool` | `not extracted` | Read-only has undo toast state exposed by the component. |
-| `HiddenCalendarIds` | `IReadOnlyCollection<string>` | `not extracted` | Read-only hidden calendar ids state exposed by the component. |
-| `IsDragActive` | `bool` | `not extracted` | Read-only is drag active state exposed by the component. |
-| `IsInspectorOpen` | `bool` | `not extracted` | Read-only is inspector open state exposed by the component. |
-| `MiniMonth` | `DateOnly` | `not extracted` | Read-only mini month state exposed by the component. |
-| `SelectedEventId` | `string?` | `not extracted` | Read-only selected event id state exposed by the component. |
-| `VisibleDays` | `IReadOnlyList<DateOnly>` | `not extracted` | Read-only visible days state exposed by the component. |
+| `ActiveDragLabel` | `string?` | `not extracted` | Read-only live time/date label of the active drag preview, or `null`. |
+| `ActiveView` | `string` | `not extracted` | Read-only active view mode (`"week"`, `"workweek"`, `"3day"`, `"day"`, or `"agenda"`). |
+| `AnchorDate` | `DateOnly` | `not extracted` | Read-only anchor date determining the visible range. |
+| `Events` | `IReadOnlyList<WeekCalendarEvent>` | `not extracted` | Read-only current list of events in the planner. |
+| `HasUndoToast` | `bool` | `not extracted` | Read-only flag indicating whether an Undo toast is currently visible. |
+| `HiddenCalendarIds` | `IReadOnlyCollection<string>` | `not extracted` | Read-only collection of currently hidden calendar source IDs. |
+| `IsDragActive` | `bool` | `not extracted` | Read-only flag indicating whether a drag-create, move, or resize is in progress. |
+| `IsInspectorOpen` | `bool` | `not extracted` | Read-only flag indicating whether the floating Event Inspector popover is open. |
+| `MiniMonth` | `DateOnly` | `not extracted` | Read-only first day of the month shown in the sidebar mini-month navigator. |
+| `SelectedEventId` | `string?` | `not extracted` | Read-only ID of the currently selected event, or `null`. |
+| `VisibleDays` | `IReadOnlyList<DateOnly>` | `not extracted` | Read-only ordered list of dates currently visible in the grid. |
 
 ## Supporting types
 
@@ -116,56 +154,59 @@ Public properties and callbacks on `WeekCalendar`:
 | --- | --- | --- |
 | `Full` | `0` | Full spring physics and transitions. |
 | `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Off` | `2` | Disables motion and applies all visual updates immediately. |
 
 ### `WeekCalendarAttendee` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Email` | `string` | `—` | Text data supplied by the consuming application. |
-| `Status` | `string` | `—` | Text data supplied by the consuming application. |
-| `IsOrganizer` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Name` | `string` | `—` | Attendee display name shown in the event inspector. |
+| `Email` | `string` | `—` | Attendee email address. |
+| `Status` | `string` | `"yes"` | RSVP status string (`"yes"`, `"maybe"`, `"no"`, or `"pending"`). |
+| `IsOrganizer` | `bool` | `false` | Whether this attendee is the event organizer. |
 
 ### `WeekCalendarConference` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Provider` | `string` | `—` | Text data supplied by the consuming application. |
-| `Url` | `string` | `—` | Text data supplied by the consuming application. |
+| `Provider` | `string` | `—` | Video conferencing provider name. |
+| `Url` | `string` | `—` | Meeting URL surfaced with a copy button inside the inspector. |
 
 ### `WeekCalendarEvent` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `CalendarId` | `string` | `—` | Text data supplied by the consuming application. |
-| `Date` | `DateOnly` | `—` | Structured data supplied by the consuming application. |
-| `StartMinute` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `EndMinute` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `IsAllDay` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `SpanDays` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Location` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `Rsvp` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Conference` | `WeekCalendarConference?` | `—` | Structured data supplied by the consuming application. |
-| `Attendees` | `IReadOnlyList<WeekCalendarAttendee>?` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable unique identifier for the event. |
+| `Title` | `string` | `—` | Event title drawn on the block and editable in the inspector. |
+| `CalendarId` | `string` | `—` | Identifier of the owning `WeekCalendarSource`. |
+| `Date` | `DateOnly` | `—` | Starting calendar date of the event. |
+| `StartMinute` | `int` | `—` | Start time in minutes from midnight. |
+| `EndMinute` | `int` | `—` | End time in minutes from midnight. |
+| `IsAllDay` | `bool` | `false` | Places the event in the sticky all-day strip when `true`. |
+| `SpanDays` | `int` | `1` | Number of consecutive days spanned by an all-day bar. |
+| `Location` | `string?` | `null` | Optional room or location subtitle. |
+| `Description` | `string?` | `null` | Optional event description shown in the inspector. |
+| `Rsvp` | `string?` | `null` | Signed-in user's RSVP state (`"yes"`, `"maybe"`, `"no"`, or `"pending"`). |
+| `Conference` | `WeekCalendarConference?` | `null` | Optional attached video conference link. |
+| `Attendees` | `IReadOnlyList<WeekCalendarAttendee>?` | `null` | Optional list of attendees and organizer info. |
 
 ### `WeekCalendarSource` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `ColorTone` | `string` | `—` | Text data supplied by the consuming application. |
-| `Account` | `string` | `—` | Text data supplied by the consuming application. |
-| `DefaultHidden` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `ReadOnly` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable identifier referenced by `WeekCalendarEvent.CalendarId`. |
+| `Name` | `string` | `—` | Display label shown in the sidebar and event inspector. |
+| `ColorTone` | `string` | `—` | Semantic color tone (`"sky"`, `"violet"`, `"teal"`, `"rose"`, `"green"`, `"amber"`, `"orchid"`). |
+| `Account` | `string` | `—` | Account or group header used to organize sources in the sidebar. |
+| `DefaultHidden` | `bool` | `false` | Whether the calendar starts unchecked on mount. |
+| `ReadOnly` | `bool` | `false` | Marks teammate overlays as read-only and renders their events with hatched busy fills. |
 
 ## Related
 
-- [Month calendar](/arc/month-calendar): A calendar app around a month, with event chips and bars packed into lanes and N more, a docked day panel with busy time, free gaps to block and event details, dragging to reschedule or plan across days, and upcoming, invitation and teammate views.
+- [Month calendar](/arc/month-calendar): Monthly planning workspace with multi-day bars and a docked day overview panel.
+- [Calendar](/arc/calendar): Compact month grid primitive for single or range date selection.
+- [Date picker](/arc/date-picker): Form input popover for picking a single date.
+- [Timeline](/arc/timeline): Vertical chronological activity stream without hourly time slots.
 
 ## Source
 

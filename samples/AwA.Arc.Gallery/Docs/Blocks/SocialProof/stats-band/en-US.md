@@ -7,19 +7,21 @@ summary: "Headline numbers that count up in view, each with a tiny visual that p
 
 ## When to use
 
-`StatsBand` — Headline numbers that count up in view, each with a tiny visual that proves it and a context line on hover, plain or in a hairline grid.
+`StatsBand` presents three or four headline proof metrics side by side, pairing each `AnimatedCounter` figure with a `Badge` delta, a mini `Sparkline` trajectory (`ShowArea = true`, `ShowEndDot = true`), and an interactive methodology bar below. Visitors can switch between a `Hairline Grid` layout (ruled with subtle dividers) and a `Plain` card layout, and click or hover any stat tile to inspect its `ContextLine` verification note.
 
-- Use when you need headline numbers that count up in view, each with a tiny visual that proves it and a context line on hover, plain or in a hairline grid.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Marketing proof sections**: back up reliability, performance, or adoption claims (`99.99%` uptime, `38 ms` cold start, `18,400+` workspaces) directly beneath a hero banner.
+- **Investor and about pages**: combine headline KPIs with concise methodology notes explaining how each figure was measured.
+- **Product benchmark strips**: visualize directional improvement (`Trend`) alongside signed delta badges.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Live telemetry dashboards with filtering and drilldowns**: use [Metrics dashboard](/arc/metrics-dashboard) or [Metric card](/arc/metric-card) for operational product telemetry.
+- **Many metrics beyond four tiles**: split across separate sections or use [Data grid](/arc/data-grid) / [Table](/arc/table) when presenting a full scorecard.
+- **Single standalone counter**: use [Animated counter](/arc/animated-counter) directly when only one number needs to count up.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,41 +34,73 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<StatsBand Heading="Proven at production scale"
+           Subheading="Click any stat to inspect its methodology and sparkline trajectory." />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var statsBand = new StatsBand
+{
+    Heading = "Verified platform benchmarks",
+    Subheading = "Click or hover any metric to read how the numbers were measured.",
+    Stats =
+    [
+        new("s1", "Median response", 38, "N0", null, " ms", "-52% YoY", "Measured at the edge across 34 regions.", [82, 74, 65, 58, 49, 43, 38]),
+        new("s2", "Production uptime", 99.99, "N2", null, "%", "0 Sev-1 incidents", "Audited trailing 12-month SLA.", [99.95, 99.97, 99.98, 99.98, 99.99, 99.99, 99.99]),
+        new("s3", "Active teams", 18400, "N0", null, "+", "+24% YoY", "Verified across 42 countries with SSO enabled.", [112, 125, 138, 149, 162, 171, 184]),
+    ],
+};
+```
+
+### Anatomy and states
+
+1. **Header bar**: Renders `ArcIcons.ChartBar`, `Heading`, `Subheading`, and a right-aligned layout switcher (`Hairline Grid` vs `Plain` pill buttons).
+2. **Metric grid (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`)**:
+   - **Hairline Grid mode (`_hairlineGrid = true`)**: Tiles share subtle `divide-y sm:divide-y-0 sm:divide-x divide-border-subtle` dividers; the active tile highlights with `bg-accent-subtle/25`.
+   - **Plain mode (`_hairlineGrid = false`)**: Tiles render with `gap-4` whitespace; the active tile highlights with `rounded-panel border border-accent bg-accent-subtle/20`.
+3. **Stat tile**: Contains the metric `Label`, `BadgeVariant.Success` delta pill, `AnimatedCounter` (`tabular-nums`), and `Sparkline` (`140 × 30` with filled area and end dot).
+4. **Methodology context bar**: Docked beneath the grid (`bg-surface-muted/35`), displaying `ArcIcons.Info` and `"{Label}: {ContextLine}"` for the active stat.
 
 ### Design tokens
 
 Tokens referenced by this component and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`
 
 ## Motion
 
-- Headline metrics strip with AnimatedCounter values, mini sparkline visuals per stat, a context line revealed on click/focus, and Plain vs Hairline Grid layout toggle.
+- Each headline value uses `AnimatedCounter` (`tabular-nums`) so digits roll smoothly into place without horizontal layout shift.
+- Tile hover/selection highlights transition background and border colors smoothly (`transition-colors`), honoring `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**).
 
 ## Accessibility and keyboard
 
-- Headline metrics strip with AnimatedCounter values, mini sparkline visuals per stat, a context line revealed on click/focus, and Plain vs Hairline Grid layout toggle.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Every metric pairs its `AnimatedCounter` value (`Prefix` + formatted `Value` + `Suffix`) with an explicit `Label`, `Delta` badge, and full `ContextLine` description in the bottom bar so information is never conveyed by color or sparkline shape alone.
+- The `Hairline Grid` and `Plain` toggle pills are standard focusable buttons reachable via `Tab` and activated with `Enter` or `Space`.
+- Provide an `aria-label` via `Rest` when placing `StatsBand` inside a standalone page landmark.
 
-## Responsive and performance notes
+## Responsive behavior
 
-- **Responsive**: Headline numbers that count up in view, each with a tiny visual that proves it and a context line on hover, plain or in a hairline grid.
-- **Responsive**: Headline metrics strip with AnimatedCounter values, mini sparkline visuals per stat, a context line revealed on click/focus, and Plain vs Hairline Grid layout toggle.
+- Adapts cleanly across breakpoints: 1 column on narrow phones (`grid-cols-1`), 2 columns on `sm` screens (`sm:grid-cols-2`), and 4 columns on `lg` viewports (`lg:grid-cols-4`).
+- In `Hairline Grid` mode, horizontal dividers (`divide-y`) switch automatically to vertical dividers (`sm:divide-x`) above the `sm` breakpoint.
 
 ## API reference
 
-Public properties and callbacks on `StatsBand`:
+Public properties on `StatsBand` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Heading` | `string` | `"Proven at production scale"` | Primary heading displayed by the component. |
-| `Subheading` | `string` | `"Click any stat to inspect its methodology and sparkline trajectory."` | Secondary heading displayed beneath the primary heading. |
-| `Stats` | `IReadOnlyList<StatBandItem>?` | `null` | Collection or structured stats data consumed by the component. |
+| `Heading` | `string` | `"Proven at production scale"` | Primary heading displayed in the block header bar. |
+| `Subheading` | `string` | `"Click any stat to inspect its methodology and sparkline trajectory."` | Descriptive subheading displayed beneath `Heading`. |
+| `Stats` | `IReadOnlyList<StatBandItem>?` | `null` | Stat tiles rendered in the band; defaults to 4 built-in production benchmark tiles when `null` or empty. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -76,21 +110,24 @@ Public properties and callbacks on `StatsBand`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `Format` | `string` | `—` | Text data supplied by the consuming application. |
-| `Prefix` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Suffix` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Delta` | `string` | `—` | Text data supplied by the consuming application. |
-| `ContextLine` | `string` | `—` | Text data supplied by the consuming application. |
-| `Trend` | `double[]` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique identifier tracking which stat tile is currently active in the methodology context bar. |
+| `Label` | `string` | `—` | Metric title shown at the top-left of the tile and prefixed in the context bar. |
+| `Value` | `double` | `—` | Numeric target animated by `AnimatedCounter`. |
+| `Format` | `string` | `—` | Standard .NET numeric format string passed to `AnimatedCounter` (for example `"N0"`, `"N1"`, `"N2"`). |
+| `Prefix` | `string?` | `—` | Optional prefix rendered before `Value` (for example `"$"`). |
+| `Suffix` | `string?` | `—` | Optional suffix rendered after `Value` (for example `"+"`, `"%"`, `" ms"`, `"M"`). |
+| `Delta` | `string` | `—` | Short comparison string rendered inside the `BadgeVariant.Success` pill (for example `"+24% YoY"`). |
+| `ContextLine` | `string` | `—` | Verification or methodology sentence shown in the bottom bar when the stat is focused or hovered. |
+| `Trend` | `double[]` | `—` | Ordered series of numeric samples rendered inside the tile's `Sparkline`. |
 
 ## Related
 
-- [Logo marquee](/arc/logo-marquee): A quiet, continuously moving row of marks with a pause control.
-- [Studio perspectives](/arc/studio-perspectives): A testimonial stage that shows one large quote at a time with the person and their company, moving on by itself with a blur-and-rise change, progress bars, arrows and a pause button.
-- [Logo field](/arc/logo-field): A customer logo wall in brand colors that parts around the pointer, springs back into place, and opens a case study card from any logo.
+- [Logo marquee](/arc/logo-marquee): Continuously scrolling horizontal row of customer wordmarks.
+- [Logo field](/arc/logo-field): Interactive customer logo grid opening case study cards.
+- [Studio perspectives](/arc/studio-perspectives): Rotating editorial testimonial stage with star ratings.
+- [Metric card](/arc/metric-card): Single operational KPI card for dashboards.
+- [Animated counter](/arc/animated-counter): Standalone rolling numeric counter primitive.
+- [Metrics dashboard](/arc/metrics-dashboard): Multi-chart analytics workspace for live telemetry.
 
 ## Source
 

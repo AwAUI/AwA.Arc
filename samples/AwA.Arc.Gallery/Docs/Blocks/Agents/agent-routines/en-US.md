@@ -7,19 +7,22 @@ summary: "Scheduled agent routines: cron schedules in plain words with the next 
 
 ## When to use
 
-`AgentRoutines` — Scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
+`AgentRoutines` manages recurring autonomous workflows that run on a schedule—such as morning incident digests, stale PR nudges, or weekly churn scans. Each routine row surfaces its plain-English cadence alongside the next scheduled run time, an `Active` / `Paused` status badge, an 8-run outcome dot strip, an on-demand `Run now` button, and a pause/resume `Switch`. Expanding any row reveals the routine's instructions, its underlying cron expression, and a recent run history list with pass/fail indicators, summaries, and durations.
 
-- Use when you need scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Scheduled agent operations**: Monitor daily briefings, recurring triage jobs, and periodic health scans in one list.
+- **Immediate manual trigger & verification**: Click `Run now` to execute a routine on demand, append a fresh pass dot to the outcome strip, prepend the new entry to run history, and auto-expand the row.
+- **Quick pause and resume**: Toggle a routine's `Switch` without deleting its instructions or losing past telemetry.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Ad-hoc or one-off delegated tasks**: Use [Agent tasks](/arc/agent-tasks) for a Kanban-style board of non-recurring agent work.
+- **Live step-by-step trace of one run**: Use [Agent run](/arc/agent-run) when inspecting thinking steps, tool I/O, and file diffs for a single execution.
+- **Approving sensitive one-time actions**: Use [Agent approvals](/arc/agent-approvals) when human confirmation is required before an agent acts.
+- **Calendar scheduling for human events**: Use [Scheduler](/arc/scheduler) or [Calendar](/arc/calendar) for user appointments rather than automated agent cron routines.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,39 +35,73 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<AgentRoutines Class="max-w-4xl" />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+new AgentRoutines
+{
+    Class = "max-w-4xl",
+}
+```
+
+### Anatomy and states
+
+- **Header bar**: Displays the calendar-check icon, `"Agent routines"` title, subtitle, and a summary badge (`N of M active`) that updates live as switches are toggled.
+- **Routine card header**:
+  - **Expand trigger**: Chevron icon (`ChevronDown` / `ChevronRight`), routine name, `Active` / `Paused` status badge, and schedule text (`"{ScheduleWords} · Next: {NextRun}"` or `"Paused"` when disabled).
+  - **Telemetry & controls**: An 8-dot outcome pill strip (`bg-success` / `bg-danger` dots for the latest 8 runs), a `Run now` button, and a `Switch` toggle.
+- **Expanded detail section**: Shows the `Instructions` block paired with its cron expression (`30 8 * * 1-5`, `0 10 * * 2,4`, `0 18 * * 0`) and `Recent run history` showing up to 4 recorded runs with status dot, timestamp, summary, and duration.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and `AwAUI.Arc.Blocks.Ai`:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`
+
+## Motion
+
+- Routine cards use `.arc-ai-card` transitions (`160ms var(--ease-arc-standard)`) for border and background feedback, while each pause/resume `Switch` uses Arc's native toggle spring.
+- Expanding a routine swaps the chevron glyph and reveals instructions and run history cleanly in place.
+- Honors `ArcThemeManager.MotionLevel`: **Reduced** collapses card transitions to `120ms` opacity fades, and **Off** snaps all updates immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each routine's expand header, `Run now` button, and `Switch` are independently focusable in logical row order.
+- Status never relies on color alone: active/paused state uses both a dot and text badge (`Active` / `Paused`), and run history entries pair outcome dots with descriptive summary text.
+- A `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces manual triggers (`"Triggered ... manually."`) and pause/resume toggles.
+- Decorative glyphs (`CalendarCheck`, `Play`, `ChevronDown`, `ChevronRight`) carry `aria-hidden="true"`.
+
+| Keys | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves through each routine's expand header, `Run now` button, and pause/resume `Switch`. |
+| `Enter` or `Space` | Expands or collapses the focused routine row, or triggers `Run now`. |
+| `Space` on `Switch` | Pauses or resumes the routine's schedule. |
 
 ## API reference
 
-Public properties and callbacks on `AgentRoutines`:
+Public properties on `AgentRoutines` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root shell. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [Agent run](/arc/agent-run): One AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
-- [Agent tasks](/arc/agent-tasks): A board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
-- [Agent approvals](/arc/agent-approvals): A queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
-- [Agent orchestrator](/arc/agent-orchestrator): A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
-- [MCP servers](/arc/mcp-servers): Manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+- [Agent tasks](/arc/agent-tasks): Four-column board of one-off delegated agent tasks.
+- [Agent run](/arc/agent-run): Live step-by-step execution trace for a single agent run.
+- [Agent approvals](/arc/agent-approvals): Human-in-the-loop review queue for sensitive agent actions.
+- [Switch](/arc/switch): Toggle primitive used to pause and resume each routine.
 
 ## Source
 

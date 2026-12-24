@@ -1,25 +1,27 @@
 ---
 title: "Login"
-summary: "Sign in and sign up pages, from a compact code card to full screen split and immersive layouts."
+summary: "Interactive authentication showcase switching between Compact, Centered, Split, and Immersive compositions in Sign in or Sign up mode."
 ---
 
 <Demo name="Login" />
 
 ## When to use
 
-`Login` — Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
+`Login` is a composite authentication showcase block that pairs a header bar and two `SegmentedControl` switches with a live preview stage. Users and designers can flip between four layout compositions (`Compact`, `Centered`, `Split`, and `Immersive`) and toggle between `Sign in` and `Sign up` flows without leaving the surface.
 
-- Use when you need sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Design system and gallery previews**: demonstrate all four AwA.Arc authentication page compositions side by side in a single interactive shell.
+- **Internal portals and template pickers**: allow workspace admins to preview which sign-in layout fits their organization branding before selecting an individual block.
+- **Side-by-side sign-in vs. sign-up evaluation**: inspect how [Sign in](/arc/sign-in) and [Sign up form](/arc/signup-form) behave in both compact and centered stages.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Production application login route**: pick the specific block your route needs—[Sign in](/arc/sign-in), [Login centered](/arc/login-centered), [Login split](/arc/login-split), [Login immersive](/arc/login-immersive), or [Glass split sign in](/arc/glass-split-signin)—so users do not see a layout switcher chrome around your auth screen.
+- **Account registration only**: embed [Sign up form](/arc/signup-form) directly when you only want new-user onboarding.
+- **Passwordless inbox links or OTP codes**: use [Magic link sign-in](/arc/magic-link-sign-in) or [OTP input](/arc/otp-input).
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,11 +34,40 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` example
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<Login Class="max-w-5xl mx-auto" />
+```
+
+### C# example
+
+```csharp
+using AwA.Arc.Blocks;
+
+var showcase = new Login
+{
+    Class = "w-full max-w-5xl mx-auto",
+};
+```
+
+### Anatomy and layout mapping
+
+`Login` renders a `BlockParts.Shell` container (`arc-block-login`) composed of:
+
+1. **Header bar**: displays the lock icon, `"Authentication layouts"` title, subtitle, and two small `SegmentedControl` switches for layout (`Compact`, `Centered`, `Split`, `Immersive`) and mode (`Sign in`, `Sign up`).
+2. **Stage container (`p-5 bg-surface-muted/20`)**: renders the active block based on the `(layout, mode)` pair:
+
+| Layout | Mode | Rendered component |
+| --- | --- | --- |
+| `compact` | `signin` | Centered `SignIn` card |
+| `compact` | `signup` | Centered `SignupForm` card |
+| `centered` | `signin` | `LoginCentered` |
+| `centered` | `signup` | `SignupForm` inside a muted centered stage |
+| `split` | `signin` / `signup` | `LoginSplit` |
+| `immersive` | `signin` / `signup` | `LoginImmersive` |
 
 ### Design tokens
 
@@ -44,19 +75,18 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- Layout and mode switching triggers a reactive `Component` rebuild; the `SegmentedControl` indicators and child auth blocks inherit `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**).
+
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
-- **Responsive**: Complete auth showcase with layout switcher (Compact, Centered, Split, Immersive) and Sign in / Sign up mode toggle.
+- **Controls**: both header switches use `SegmentedControl` with keyboard arrow navigation and `Tab` focus rings.
+- **Delegated semantics**: each active stage (`SignIn`, `SignupForm`, `LoginCentered`, `LoginSplit`, `LoginImmersive`) provides its own `BlockAnnouncer` live region, field labels, and validation alerts.
 
 ## API reference
 
-Public properties and callbacks on `Login`:
+Public properties on `Login`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -65,11 +95,11 @@ Public properties and callbacks on `Login`:
 
 ## Related
 
-- [Onboarding illustration](/arc/onboarding-illustration): A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.
-- [OTP input](/arc/otp-input): A six digit verification flow with paste support and keyboard navigation.
-- [Multi-step form](/arc/multi-step-form): A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
-- [Two-factor setup](/arc/two-factor-setup): Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
-- [Magic link sign-in](/arc/magic-link-sign-in): Passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
+- [Login centered](/arc/login-centered): Centered sign-in card with SSO providers, email/password fields, and magic-link toggle.
+- [Login split](/arc/login-split): Two-column split sign-in layout with product highlights and testimonial.
+- [Login immersive](/arc/login-immersive): Full-bleed atmospheric sign-in layout with translucent glass card.
+- [Sign in](/arc/sign-in): Standalone email and password sign-in form with forgot-password view.
+- [Sign up form](/arc/signup-form): Account creation form with password strength meter and terms checkbox.
 
 ## Source
 

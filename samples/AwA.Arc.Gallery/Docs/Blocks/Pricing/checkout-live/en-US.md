@@ -1,25 +1,27 @@
 ---
 title: "Live checkout"
-summary: "A subscription checkout whose summary recalculates with every change to plan, billing period, add-ons and details, then moves to the centre and unfolds into a receipt."
+summary: "Subscription checkout block with selectable plan cards, Monthly/Annual BillingToggle, optional add-on checkboxes, customer inputs, a live-recalculating summary with AnimatedCounter, and a receipt view."
 ---
 
 <Demo name="Live checkout" />
 
 ## When to use
 
-`LiveCheckout` — A subscription checkout whose summary recalculates with every change to plan, billing period, add-ons and details, then moves to the centre and unfolds into a receipt.
+`LiveCheckout` combines subscription configuration and live order calculation in a two-column checkout layout (`lg:grid-cols-12`): the left column lets buyers pick between `Starter`, `Pro Studio`, and `Scale`, toggle `BillingPeriod` (`Monthly` or `Annual` with a 20% discount), check optional add-ons (`Enterprise SAML SSO`, `Priority Slack Support`), and fill in company and billing email inputs; the right column recalculates every line item and updates the `AnimatedCounter` total live, then transitions the whole block into a formatted receipt card when `"Complete purchase"` is pressed.
 
-- Use when you need a subscription checkout whose summary recalculates with every change to plan, billing period, add-ons and details, then moves to the centre and unfolds into a receipt.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Self-serve SaaS sign-up or plan upgrade**: let teams select a plan tier, compare monthly vs. annual billing in place, and see the exact amount due today before completing checkout.
+- **Optional add-on bundling**: toggling SAML SSO (`+$25/mo`) or Priority Slack Support (`+$40/mo`) immediately adds or removes the corresponding row in the summary and updates the billed total (`perMonth * 12` for annual billing, `perMonth` for monthly).
+- **End-to-end receipt preview**: clicking `"Complete purchase"` switches into a centered receipt card (`Receipt #ARC-9042`) displaying company name, billing email, itemized breakdown, total paid, and a `"Modify subscription"` button to return to editing.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Physical products or variable item quantities**: use [Cart drawer](/arc/cart-drawer) for multi-item carts and free-shipping thresholds.
+- **Standalone order summary next to a custom payment form**: use [Checkout summary](/arc/checkout-summary) when plan selection happens earlier and you only need promo codes, tax calculation, and a Pay button.
+- **Side-by-side feature matrix before checkout**: use [Plan comparison](/arc/plan-comparison) or [Pricing calculator](/arc/pricing-calculator) to help visitors choose a tier first.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,30 +34,61 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc.Blocks
+
+<LiveCheckout Class="max-w-5xl mx-auto" />
+```
+
+### C# composition
+
+```csharp
+using AwA.Arc.Blocks;
+
+var checkout = new LiveCheckout
+{
+    Class = "max-w-5xl mx-auto",
+};
+checkout.Rest = new()
+{
+    ["aria-label"] = "Subscription checkout",
+};
+```
+
+### Anatomy
+
+- **Header bar**: credit card icon (switching to a check badge in receipt mode), `"Live subscription checkout"` title, and subtitle.
+- **Step 1 — Plan & billing (`lg:col-span-7`)**: `"1. Choose plan"` heading beside a `BillingToggle` (`SavingsBadge = "Save 20%"`), followed by clickable `.arc-mkt-card` cards for `Starter` ($29/mo), `Pro Studio` ($79/mo), and `Scale` ($199/mo), showing discounted per-month prices under `BillingPeriod.Annual`.
+- **Step 2 — Add-ons & billing details**: checkboxes for `Enterprise SAML SSO (+$25/mo)` and `Priority Slack Support (+$40/mo)`, plus a 2-column grid of `Input` fields for `Company name` and `Billing email`.
+- **Live summary (`lg:col-span-5`)**: shows the active `BillingPeriod` badge, plan monthly line, any checked add-on lines, the `"Billed annually today"` / `"Billed monthly today"` `AnimatedCounter` (`Format = "N2"`), and the primary `"Complete purchase"` button.
+- **Receipt view**: centered `max-w-md` card with `BadgeVariant.Success` (`ShowDot = true`), welcome heading, `"Billed to {company} ({email})"`, itemized summary lines, `"Total paid"`, and `"Modify subscription"` button.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`LiveCheckout` renders inside the shared `arc-block-card` shell. Use `Class` to constrain max width or alignment, and `Rest` to forward `id`, `data-*`, or `aria-*` attributes to the root container.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Interactive subscription checkout with plan picker, BillingToggle, add-on checkboxes, customer details, live recalculating summary, and a Complete purchase transition into a formatted receipt.
+- **Live summary recalculation and card states**: `BillingToggle` glides its active pill on Arc's smooth spring, `AnimatedCounter` rolls the total due whenever the plan, billing period, or add-ons change, and `.arc-mkt-card` transitions border and background colors over 180 ms.
+- **Reduced and off modes**: governed by `ArcThemeManager.MotionLevel`. `ArcMotionLevel.Reduced` swaps card transforms and slides for brief opacity fades; `ArcMotionLevel.Off` updates totals, card highlights, and receipt transitions immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live purchase announcements**: completing checkout pushes the formatted amount to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
+- **Keyboard navigation**: `Tab` moves through the `BillingToggle`, add-on `Checkbox` controls (`Space` toggles), `Company name` and `Billing email` `Input` fields, and `"Complete purchase"` (or `"Modify subscription"` on the receipt).
+- **Semantic contrast and decorative icons**: lock and checkmark glyphs inside headers and buttons use `aria-hidden="true"`, and all text uses OKLCH foreground/secondary tokens across Light and Dark themes.
 
 ## API reference
 
-Public properties and callbacks on `LiveCheckout`:
+Public properties on `LiveCheckout`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -64,11 +97,12 @@ Public properties and callbacks on `LiveCheckout`:
 
 ## Related
 
-- [Plan comparison](/arc/plan-comparison): Plan cards with a monthly or yearly switch that rolls every price to the new period, a highlighted plan, and a feature matrix that shows what each tier adds.
-- [Pricing calculator](/arc/pricing-calculator): Plan cards priced by a seat slider and a billing switch: prices roll digit by digit as you drag, and the recommended badge glides to the plan that fits the team.
-- [Usage pricing](/arc/usage-pricing): A pricing calculator that picks the plan for you: drag seats and monthly traffic and the plan name morphs, the estimate counts to the new total and the call to action follows.
-- [Cart drawer](/arc/cart-drawer): A product grid whose items fly into the cart button, a count that rolls, and a side drawer with quantity steppers, a free-shipping progress bar, a rolling subtotal and checkout.
-- [Checkout summary](/arc/checkout-summary): An order summary where an accepted promo code turns into a removable chip, discount and tax lines slide in, totals roll to the new amount and the pay button walks through processing to paid.
+- [Plan comparison](/arc/plan-comparison): Compare tiers and capabilities side by side before entering checkout.
+- [Pricing calculator](/arc/pricing-calculator): Estimate team cost by seat count and billing period.
+- [Usage pricing](/arc/usage-pricing): Calculate monthly pricing from seat count and request volume.
+- [Cart drawer](/arc/cart-drawer): Storefront product grid with rolling cart drawer and shipping meter.
+- [Checkout summary](/arc/checkout-summary): Focused order summary card with promo code chip, tax line, and pay progression.
+- [Billing toggle](/arc/billing-toggle): Monthly/Annual pill toggle primitive embedded in the plan selector.
 
 ## Source
 

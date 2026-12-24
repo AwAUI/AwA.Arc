@@ -7,19 +7,22 @@ summary: "A budget with spending alerts: what was spent against the budget and t
 
 ## When to use
 
-`SpendAlert` — A budget with spending alerts: what was spent against the budget and the period's pace, a meter with a tick for every alert, an editor for the budget and the alerts, and a banner when spending crosses one.
+`SpendAlert` turns monthly budget monitoring into an interactive control panel inside a `BlockParts.Shell` card (`arc-block-spend-alert`). It pairs three live KPI tiles (**Current spend**, **Monthly budget**, **Projected cycle**) with a threshold-marked progress bar, a live budget `Slider` (`$500`–`$3,000`), an automatic warning `Alert` banner whenever current spend crosses an enabled rule, and an inline threshold editor to toggle, add, or remove `AlertRule` rows.
 
-- Use when you need a budget with spending alerts: what was spent against the budget and the period's pace, a meter with a tick for every alert, an editor for the budget and the alerts, and a banner when spending crosses one.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Cloud or API monthly budget guardrails**: let workspace owners adjust the monthly budget slider and watch threshold dollar equivalents, meter fill tone (`bg-accent`, `bg-warning`, `bg-danger`), and projected pace indicator (`"+18% pace"`) update live.
+- **Multi-tier notification routing**: maintain distinct percentage thresholds (`50%` Email, `80%` Email + Slack, `100%` Email + Slack + Webhook) with individual enable/disable switches and `"Triggered"` warning badges.
+- **Custom threshold creation**: let finance or ops admins type a custom percentage (`5%`–`200%`) and click `"Add threshold"` to insert new alert ticks directly onto the meter.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full metered usage breakdown with daily bar chart and per-meter overage**: use [Usage billing](/arc/usage-billing) when showing individual API/storage/bandwidth meters alongside daily spend.
+- **Comparing budgets across multiple departments or cost centers**: use [Budget variance](/arc/budget-variance) instead of a single-budget alert card.
+- **Time-series usage forecast curve across a billing cycle**: use [Usage forecast](/arc/usage-forecast).
+- **One-off static status messages or transient notifications**: use [Alert](/arc/alert) or [Toast](/arc/toast) directly.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,39 +35,81 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` example
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<SpendAlert Class="max-w-3xl mx-auto" />
+```
+
+### C# example
+
+```csharp
+using AwA.Arc.Blocks;
+
+var spendAlert = new SpendAlert
+{
+    Class = "max-w-3xl",
+};
+```
+
+### Anatomy and interactive states
+
+1. **Header bar (`BlockParts.HeaderBar`)**: renders `ArcIcons.Bell`, `"Monthly spend alert"`, subtitle `"Track metered usage against your monthly budget and trigger alerts"`, and a percentage `Badge` (`"{spendPct}% of budget"`, `BadgeVariant.Warning` when an enabled threshold is crossed, otherwise `BadgeVariant.Success`).
+2. **KPI summary row (`grid-cols-1 sm:grid-cols-3`)**:
+   - **Current spend**: formatted spend (`$820` default).
+   - **Monthly budget**: current budget controlled by the slider (`$1,000` default).
+   - **Projected cycle**: `spend * 1.18` with `"+18% pace"` delta colored `text-success` while within budget and `text-danger` when projected spend exceeds `budget`.
+3. **Threshold meter & budget slider**:
+   - `h-3` rounded pill track showing the fill bar (`bg-danger` at `>= 95%`, `bg-warning` when any enabled rule is crossed, otherwise `bg-accent`) plus vertical tick markers positioned at `Math.Clamp(r.Percent, 2, 98)%` for every enabled `AlertRule`.
+   - `Slider` (`Min = 500`, `Max = 3000`, `Step = 100`, `ShowValue = true`) updates the monthly budget in real time.
+4. **Crossed-threshold banner (`Alert`)**: automatically appears with `AlertTone.Warning` (`"Spend crossed your {Percent}% threshold"`) whenever `spendPct >= rule.Percent` for the highest enabled crossed rule.
+5. **Alert thresholds editor & adder**: renders sorted `AlertRule` rows with an enable/disable `Switch`, computed dollar threshold (`"{Percent}% ({amount})"`), delivery channel text, `"Triggered"` badge when active, and delete button (`ArcIcons.X`), followed by a numeric `Input` (`"Threshold %"`) and `"Add threshold"` button.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-danger`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`, `--arc-warning`
+
+## Motion
+
+- `SpendAlert` animates meter bar width changes through `.arc-block-bar` (`320ms var(--ease-arc-smooth)` in `arc-blocks.css`) and inherits `Slider` and `Switch` transitions according to `ArcThemeManager.MotionLevel`: **Full** animates meter fills and slider/switch movement; **Reduced** simplifies bar transitions to `120ms` opacity fades; **Off** snaps values immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Crossed-threshold live announcement**: `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) announces `"Budget alert threshold crossed"` whenever current spend equals or exceeds an enabled alert threshold.
+- **Redundant non-color indicators**: threshold status is communicated via text badges (`"{spendPct}% of budget"`, `"Triggered"`), the warning `Alert` title/description, and computed dollar amounts rather than bar color alone.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves through the budget `Slider`, each rule's `Switch` and remove `Button`, the `"Threshold %"` `Input`, and `"Add threshold"`; `ArrowLeft` / `ArrowRight` adjusts the focused `Slider` by `$100` steps and `Space` / `Enter` toggles switches or triggers buttons.
 
 ## API reference
 
-Public properties and callbacks on `SpendAlert`:
+Public properties on `SpendAlert` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root shell. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+## Supporting types
+
+### `SpendAlert.AlertRule` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Unique rule identifier used for row keys, toggling, and deletion. |
+| `Percent` | `int` | `—` | Budget percentage threshold (`5`–`200` when added via the inline editor). |
+| `Channel` | `string` | `—` | Notification target summary displayed beside the threshold (for example `"Email + Slack"`). |
+| `Enabled` | `bool` | `—` | Controls whether the rule renders a meter tick and participates in threshold evaluation. |
 
 ## Related
 
-- [Settings page](/arc/settings-page): A full settings page: section navigation with an account card, the chosen section beside it, and a save bar for unsaved changes.
-- [Settings command](/arc/settings-command): Find any setting from one search field and change it in place: toggles flip, choices cycle and links open, all from the keyboard.
-- [Security settings](/arc/security-settings): A security checkup, password change, two-step verification and signed-in sessions, each handled in place.
-- [Billing overview](/arc/billing-overview): The current plan, next charge, payment method and invoice history on one page, with the actions next to each.
-- [Usage billing](/arc/usage-billing): A metered billing period: spend so far, a projected total, daily spend, overage per meter and a spending limit.
+- [Usage billing](/arc/usage-billing): Metered billing cycle summary with daily spend `BarChart`, per-meter `UsageMeter` bars, and editable cap.
+- [Billing overview](/arc/billing-overview): Subscription plan card, payment card editor, and downloadable invoice history.
+- [Budget variance](/arc/budget-variance): Multi-department budget vs. actual variance comparison block.
+- [Usage forecast](/arc/usage-forecast): Projected usage trend chart across a billing cycle.
+- [Alert](/arc/alert): Inline alert banner primitive displayed when spending crosses an enabled rule.
 
 ## Source
 

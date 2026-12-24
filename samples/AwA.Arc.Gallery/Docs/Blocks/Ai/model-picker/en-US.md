@@ -1,25 +1,30 @@
 ---
 title: "Model picker"
-summary: "Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs."
+summary: "Complete AI model and reasoning effort selector composing ModelPill, ModelMenu, and ModelSummary with live pricing, context window, and latency estimates."
 ---
 
 <Demo name="Model picker" />
 
 ## When to use
 
-`ModelPicker` — Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
+`ModelPicker` lets users choose which AI model answers and how deeply it reasons, pairing a compact trigger pill with a structured menu and a live cost/latency summary card. It belongs in AI workspace headers, agent configuration forms, and feature settings where pricing and context trade-offs guide the decision.
 
-- Use when you need choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **AI feature configuration panels**: let workspace admins pick a default model while seeing input/output price per million tokens, context size, and estimated TTFT side by side.
+- **Curated favorites plus provider catalog**: surface featured recommendations (`Claude Sonnet 4.5`, `Claude Opus 4.5`, `GPT-5.2`, `Gemini 2.5 Pro`) alongside a collapsible `"More models"` list grouped by provider.
+- **Effort-aware model switching**: adjust `AiModelEffort` (`Low`, `Medium`, `High`) and automatically fall back to `DefaultEffort` when selecting a model with `SupportsEffort = false` (such as `Llama 4 Maverick`).
+- **Custom model registries**: pass your own `IReadOnlyList<AiModelDescriptor>` via `Models` and persist choices through `OnSelectionChanged`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Toolbar trigger only without an inline summary card**: use [Model pill](/arc/model-pill) directly, optionally paired with [Model menu](/arc/model-menu) in a [Popover](/arc/popover).
+- **Comparing two models blind on output quality**: use [Model arena](/arc/model-arena), which pits two anonymous models against one prompt.
+- **Large searchable lists of non-model items**: use [Combobox](/arc/combobox) or [Select](/arc/select).
+- **Short fixed non-AI mode toggles**: use [Segmented control](/arc/segmented-control).
+- **Tuning sampling parameters like temperature or max tokens**: place those beside the picker using form controls rather than overloading model selection.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,22 +37,64 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<ModelPicker Models="@_catalog"
+             OnSelectionChanged="(model, effort) => SaveChoice(model.Id, effort)" />
+```
+
+### Programmatic C# usage
+
+```csharp
+var picker = new ModelPicker
+{
+    Models = AiModelCatalog.DefaultModels,
+    OnSelectionChanged = (model, effort) =>
+    {
+        Console.WriteLine($"Selected {model.Name} ({effort})");
+    },
+    Class = "max-w-4xl",
+};
+```
+
 ## Anatomy and states
+
+### Composed subcomponents
+
+`ModelPicker` wraps its layout in `BlockParts.Shell` (`data-slot="arc-block-model-picker"`) with a `BlockParts.HeaderBar` (`ArcIcons.Cpu` tile, `"Model picker"` title, subtitle, and a `BadgeVariant.Secondary` badge displaying the active model's `Provider`):
+
+1. **Trigger row**: displays a [Model pill](/arc/model-pill) bound to the active `AiModelDescriptor`, current `AiModelEffort`, and `_menuOpen` state, paired with a contextual hint (`"Choose a model and effort tier below"` when open, `"Click the pill to change model"` when collapsed).
+2. **Open two-column grid (`grid-cols-1 lg:grid-cols-2`)**: renders [Model menu](/arc/model-menu) (`Class = "max-w-none"`) on the left and [Model summary](/arc/model-summary) on the right so users immediately see how switching models or effort tiers affects token pricing and estimated TTFT.
+3. **Collapsed view**: when the user clicks the pill to close the menu, `ModelPicker` keeps [Model summary](/arc/model-summary) visible beneath the pill for at-a-glance inspection.
+
+### Selection and effort fallback
+
+- Clicking a model in `ModelMenu` updates the selected model ID, resets `_effort` to `m.DefaultEffort` if `!m.SupportsEffort`, updates the screen-reader announcement, and invokes `OnSelectionChanged(model, effort)`.
+- Clicking an effort tier (`Low`, `Medium`, `High`) updates `_effort`, refreshes the TTFT estimate in `ModelSummary` (`0.72x` for `Low`, `1.0x` for `Medium`, `1.55x` for `High`), and invokes `OnSelectionChanged(selected, effort)`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`Class` merges Tailwind/Arc utility classes onto the outer `BlockParts.Shell` via `BlockParts.Cn`, and `Rest` forwards unmatched attributes to the root element.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its subcomponents:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-focus-ring`, `--arc-foreground`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
+
+## Motion
+
+- Inherits `.arc-ai-card` (`160ms` `--ease-arc-standard`) hover and selection transitions on model rows inside `ModelMenu` and `transition-colors` on effort buttons.
+- Honors `ArcThemeManager.MotionLevel`: **Reduced** switches transitions to `120ms` opacity-only changes, and **Off** disables transitions immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Polite live announcements**: embeds a `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) that announces `"Selected <ModelName>"` and `"Reasoning effort set to <Effort>"` on every change.
+- **Disclosure & pressed states**: `ModelPill` exposes `aria-expanded="true|false"` for the menu toggle, and effort buttons inside `ModelMenu` expose `aria-pressed="true|false"`.
+- **Keyboard navigation**: `Tab` navigates through the pill trigger, featured model buttons, effort toggles, and `"More models"` controls; `Enter` or `Space` activates any control with `focus-visible:ring-2` focus rings.
 
 ## API reference
 
@@ -55,8 +102,8 @@ Public properties and callbacks on `ModelPicker`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Models` | `IReadOnlyList<AiModelDescriptor>?` | `null` | Model descriptors rendered or managed by the component. |
-| `OnSelectionChanged` | `Action<AiModelDescriptor, AiModelEffort>?` | `null` | Invoked after selection changes; inspect the delegate signature for the updated value or event payload. |
+| `Models` | `IReadOnlyList<AiModelDescriptor>?` | `null` | Model catalog passed to the inner `ModelMenu` and `ModelSummary`; falls back to `AiModelCatalog.DefaultModels` when `null` or empty. |
+| `OnSelectionChanged` | `Action<AiModelDescriptor, AiModelEffort>?` | `null` | Invoked whenever the user picks a different model or changes the reasoning effort tier. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -66,38 +113,38 @@ Public properties and callbacks on `ModelPicker`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `ShortName` | `string` | `—` | Text data supplied by the consuming application. |
-| `Provider` | `string` | `—` | Text data supplied by the consuming application. |
-| `ProviderDotClass` | `string` | `—` | Text data supplied by the consuming application. |
-| `Blurb` | `string` | `—` | Text data supplied by the consuming application. |
-| `Description` | `string` | `—` | Human-readable descriptive text. |
-| `ContextTokens` | `long` | `—` | Numeric value supplied by the consuming application. |
-| `MaxOutputTokens` | `long` | `—` | Numeric value supplied by the consuming application. |
-| `InputPricePerMillion` | `decimal` | `—` | Numeric value supplied by the consuming application. |
-| `OutputPricePerMillion` | `decimal` | `—` | Numeric value supplied by the consuming application. |
-| `LatencyMs` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Featured` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Tag` | `string?` | `—` | Text data supplied by the consuming application. |
-| `SupportsEffort` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `DefaultEffort` | `AiModelEffort` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable unique model identifier. |
+| `Name` | `string` | `—` | Full model name shown in `ModelMenu` and `ModelSummary`. |
+| `ShortName` | `string` | `—` | Compact label displayed inside `ModelPill`. |
+| `Provider` | `string` | `—` | Provider name displayed in the header badge and used to group `"More models"`. |
+| `ProviderDotClass` | `string` | `—` | Tailwind background utility class for the provider color dot. |
+| `Blurb` | `string` | `—` | One-line capability summary displayed in featured rows. |
+| `Description` | `string` | `—` | Detailed description displayed inside `ModelSummary`. |
+| `ContextTokens` | `long` | `—` | Maximum context window size in tokens. |
+| `MaxOutputTokens` | `long` | `—` | Maximum output token limit per response. |
+| `InputPricePerMillion` | `decimal` | `—` | Input token cost in USD per 1M tokens. |
+| `OutputPricePerMillion` | `decimal` | `—` | Output token cost in USD per 1M tokens. |
+| `LatencyMs` | `int` | `—` | Baseline TTFT estimate in milliseconds at `Medium` effort. |
+| `Featured` | `bool` | `false` | Marks the model for the top featured section instead of `"More models"`. |
+| `Tag` | `string?` | `null` | Optional short tag (`"Recommended"`, `"Deep"`, `"Fast"`, `"1M ctx"`). |
+| `SupportsEffort` | `bool` | `true` | Enables or hides the `"Reasoning effort"` tier selector for this model. |
+| `DefaultEffort` | `AiModelEffort` | `AiModelEffort.Medium` | Effort tier applied when selecting a fixed-effort model (`SupportsEffort = false`). |
 
 ### `AiModelEffort` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Low` | `0` |  |
-| `Medium` | `1` |  |
-| `High` | `2` |  |
+| `Low` | `0` | Fast, lower-cost reasoning tier (scales estimated TTFT by `0.72x`). |
+| `Medium` | `1` | Balanced default reasoning tier (`1.0x` baseline estimated TTFT). |
+| `High` | `2` | Extended reasoning tier for harder tasks (scales estimated TTFT by `1.55x`). |
 
 ## Related
 
-- [AI chat](/arc/ai-chat): A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
-- [AI composer](/arc/ai-composer): The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
-- [AI answer](/arc/ai-answer): A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
-- [Model arena](/arc/model-arena): A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
-- [Prompt studio](/arc/prompt-studio): A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+- [Model pill](/arc/model-pill): Compact standalone trigger pill displaying the active model and effort badge.
+- [Model menu](/arc/model-menu): Standalone featured/provider-grouped model and effort menu.
+- [Model summary](/arc/model-summary): Standalone pricing, context window, and estimated TTFT summary card.
+- [Model arena](/arc/model-arena): Blind A/B comparison of two models with TTFT, throughput, cost, and ELO standings.
+- [Prompt studio](/arc/prompt-studio): Prompt template editor with model selection, variable fields, and version comparison.
 
 ## Source
 

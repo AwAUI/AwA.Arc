@@ -7,19 +7,23 @@ summary: "Every customer as a dot sized by revenue and colored by health, turnin
 
 ## When to use
 
-`CustomerGalaxy` — Every customer as a dot sized by revenue and colored by health, turning as a galaxy; group them into clusters, fly in, and read the totals.
+`CustomerGalaxy` plots up to thousands of customer accounts as luminous stars on a retained canvas: dot area scales with monthly recurring revenue (`MrrUsd`), and color encodes account health (`Growing`, `Steady`, `Cooling`, `At risk`). In the default `"all"` overview, accounts form a tilted 2-armed spiral galaxy (`0.028 rad/s` rotation when `AutoRotate` is enabled, pausing smoothly under the pointer). Switching the grouping mode morphs every account on staggered wander + clockwise swirl springs into non-overlapping sunflower-packed clusters by `Plan`, `Region`, `Health`, or `Industry`, while a synchronized summary panel totals MRR, cluster share, and top accounts.
 
-- Use when you need every customer as a dot sized by revenue and colored by health, turning as a galaxy; group them into clusters, fly in, and read the totals.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Customer success weekly reviews**: group by `health` and double-click or click the `"At risk"` cluster row to isolate large red renewals and inspect their `Owner` and `Note` on hover.
+- **Executive revenue reviews**: group by `plan` to compare MRR concentration across `Solo`, `Team`, `Business`, and `Corporate` tiers alongside account counts.
+- **Regional territory planning**: group by `region` and fly into an individual territory (`FlyToCluster`) so account executives can inspect their largest renewals first.
+- **Board and portfolio overviews**: leave `AutoRotate = true` on the overview stage to surface total MRR, health distribution, and top strategic accounts at a glance.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Comparing a handful of categories**: a galaxy pays off with dozens to thousands of accounts; use [Bar chart](/arc/bar-chart) or [Donut chart](/arc/donut-chart) for five summary buckets.
+- **Auditing many account columns side by side**: `CustomerGalaxy` displays one hovered or selected account card at a time; use [Data grid](/arc/data-grid) or [Table](/arc/table) for tabular sorting and multi-column comparison.
+- **Tracking revenue trends over time**: the galaxy represents a current-state snapshot; use [Line chart](/arc/line-chart) or [Streamgraph](/arc/streamgraph) for time-series trajectories.
+- **Exact proportional part-to-whole areas**: circular sunflower packing leaves small interstitial gaps; use [Treemap](/arc/treemap) or [Waffle chart](/arc/waffle-chart) when exact rectangular areas are required.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,45 +36,76 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
 
-### Clusters
+```xml
+@using AwA.Arc.Blocks
 
-Grouped by Plan with non-overlapping sunflower discs and floating two-line cluster headers.
+<CustomerGalaxy Title="Customer galaxy"
+                Subtitle="2,400 accounts sized by monthly revenue and colored by health."
+                InitialGroupMode="all"
+                AutoRotate="true"
+                SidePanel="true" />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var galaxy = new CustomerGalaxy
+{
+    Title = "Strategic renewals",
+    Subtitle = "Focused executive book of enterprise accounts.",
+    Customers =
+    [
+        new("s1", "Orbital Health", "Corporate", "Growing", 480_000, 620, 0, 0, "Aurora", "Biotech", "Ada Abernathy", "Second team onboarded"),
+        new("s2", "Aether Bank", "Corporate", "Steady", 410_000, 540, 0, 0, "Meridian", "Banking", "Bruno Castellan", "Quarterly review done"),
+        new("s3", "Boreal Energy", "Corporate", "At risk", 295_000, 360, 0, 0, "Highlands", "Analytics", "Dario Eastbrook", "Renewal in 12 days"),
+    ],
+    InitialGroupMode = "plan",
+    SidePanel = true,
+};
+```
+
+### Examples
+
+#### Clusters
+
+Start directly in `"plan"` grouping (`InitialGroupMode="plan"`) with sunflower-packed discs and two-line floating cluster headers.
 
 <Demo name="Clusters" />
 
-### Focused cluster
+#### Focused cluster
 
-Zoomed smoothly into a single cluster while siblings dim to 16% and totals update to match.
+Combine `InitialGroupMode="region"` with `InitialFocusCluster="Meridian"` to open zoomed into a single cluster while sibling clusters dim and totals reflect only that scope.
 
 <Demo name="Focused cluster" />
 
-### Side panel
+#### Side panel
 
-Places the totals, breakdown, and largest accounts beside the galaxy stage.
+Set `SidePanel="true"` to dock the MRR total, breakdown rows, and top 5 accounts in a `260px` column beside a taller `440px` stage.
 
 <Demo name="Side panel" />
 
-### Your data · Strategic accounts
+#### Your data · Strategic accounts
 
-Pass any custom GalaxyCustomer collection while keeping spiral packing, swirl morphing, and pan/zoom.
+Pass any custom `IReadOnlyList<GalaxyCustomer>` dataset into `Customers` while keeping automatic spiral packing, swirl morphing, and `1×`–`9×` pan/zoom.
 
 <Demo name="Your data · Strategic accounts" />
 
-### Narrow container
+#### Narrow container
 
-Responsive single-column stacking below 620px.
+Setting `CompactLayout = true` stacks the totals, cluster breakdown, and top accounts into a single column beneath the `360px` stage.
 
 <Demo name="Narrow container" />
 
-## Anatomy and states
+### Anatomy and states
 
-`CustomerGalaxy` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+1. **Header and grouping switcher**: Displays `Title`, `Subtitle`, and a `SegmentedControl` for `"all"`, `"plan"`, `"region"`, `"health"`, and `"industry"`.
+2. **Stage (`DrawingSurface`)**: Batches up to thousands of stars into radius-bucketed `FillCircles` calls and caches stationary frames in a retained `DisplayList`. Displays floating cluster titles/subtitles, a hover tooltip card (`MrrUsd/mo · Tier · Owner` + `HealthBand`), a bottom-left gesture hint pill, a `"← Show all"` pill when a cluster is focused, and a bottom-right floating zoom bar (`−`, live zoom readout, `+`, `Fit`).
+3. **Health legend**: Color-coded pills beneath the stage showing `Growing`, `Steady`, `Cooling`, and `At risk` account counts.
+4. **Totals and breakdown panel**: Displays scope MRR and account count, clickable cluster rows (with MRR and portfolio share `%`) that trigger `FlyToCluster`, and the top 5 accounts (clickable via `SelectCustomer`).
 
 ### Design tokens
 
@@ -80,80 +115,91 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- 2,400-account interactive Customer Galaxy matching official `uiarc.dev/components/blocks/customer-galaxy`: tilted 2-armed spiral disc (0.677 squash, 0.028 rad/s slow rotation easing to 0 on hover) morphing on staggered wander + clockwise swirl springs (ω 8.3, ζ 0.85, swirl 0.35) into sunflower-packed Plan, Region, Health, and Industry clusters with ShowpieceCamera2D (1×–9× pointer-anchored zoom, pan with rubber-band, spring cluster fly-in, dimming, hovered dot 1.84× growth + 3px ring + detail card, and synced totals & top accounts).
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Spiral rotation (`AutoRotate`)**: Rotates the spiral overview gently at `0.028 rad/s` under `ArcMotionLevel.Full`, easing smoothly to a halt while the pointer rests inside the stage.
+- **Swirl morphing**: Switching grouping modes (`SetGroupMode`) animates stars along staggered wander and clockwise swirl springs (`ShowpieceCamera2D`) into packed cluster discs.
+- **Camera flights & zoom**: Double-clicking a cluster or choosing a breakdown row flies the camera smoothly to frame the cluster and dims sibling clusters; wheel/Ctrl+wheel/pinch and button zooms anchor around the cursor or center between `1×` and `9×` with rubber-band bounds settling.
+- **Reduced & Off modes**: Honors `MotionLevel` and `ArcThemeManager.MotionLevel`, disabling ambient rotation and snapping grouping morphs, dimming, and camera flights cleanly.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The `DrawingSurface` stage is focusable (`tabindex="0"`), while the grouping `SegmentedControl`, floating zoom controls, `"← Show all"` button, breakdown rows, and top-account buttons are standard keyboard-navigable buttons.
+- Internal announcement messages record grouping transitions, focused cluster changes, and account selections.
+- Health state is reinforced with labeled legend counts (`Growing`, `Steady`, `Cooling`, `At risk`) and text badges inside hover detail cards so color is never the sole indicator.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Responsive**: 2,400-account interactive Customer Galaxy matching official `uiarc.dev/components/blocks/customer-galaxy`: tilted 2-armed spiral disc (0.677 squash, 0.028 rad/s slow rotation easing to 0 on hover) morphing on staggered wander + clockwise swirl springs (ω 8.3, ζ 0.85, swirl 0.35) into sunflower-packed Plan, Region, Health, and Industry clusters with ShowpieceCamera2D (1×–9× pointer-anchored zoom, pan with rubber-band, spring cluster fly-in, dimming, hovered dot 1.84× growth + 3px ring + detail card, and synced totals & top accounts).
+| `+` / `=` | Zooms the galaxy stage in by `1.6×`. |
+| `-` / `_` | Zooms the galaxy stage out by `1.6×`. |
+| `0` / `Home` / `Escape` | Resets zoom, pan, cluster focus, and account selection (`ResetView`). |
+| `Tab` | Moves focus across the grouping switcher, stage, zoom controls, cluster rows, and account rows. |
 
 ## API reference
 
-Public properties and callbacks on `CustomerGalaxy`:
+Public properties and methods on `CustomerGalaxy` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoRotate` | `bool` | `false` | Enables gentle 0.028 rad/s rotation that pauses smoothly when hovering. |
-| `CompactLayout` | `bool` | `false` | Controls the compact layout behavior or state. |
-| `InitialFocusCluster` | `string?` | `null` | Text value controlling the component's initial focus cluster content. |
-| `InitialGroupMode` | `string` | `"all"` | "all", "plan", "region", "health", or "industry". |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `SidePanel` | `bool` | `false` | Places totals and breakdown in a side column beside the stage. |
-| `Subtitle` | `string` | `"2,400 accounts sized by monthly revenue and colored by health."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Customer galaxy"` | Primary title displayed by the component. |
-| `Customers` | `IReadOnlyList<GalaxyCustomer>` | `DefaultCustomers (2,400)` | Seeded 2,400-account dataset (~$6M MRR). |
-| `OnReady` | `Action<CustomerGalaxy>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `Title` | `string` | `"Customer galaxy"` | Primary title displayed above the stage. |
+| `Subtitle` | `string` | `"2,400 accounts sized by monthly revenue and colored by health."` | Descriptive subtitle displayed beneath `Title`. |
+| `Customers` | `IReadOnlyList<GalaxyCustomer>` | `DefaultCustomers (2,400)` | Account dataset rendered as stars (~$6M combined MRR in the seeded dataset). |
+| `InitialGroupMode` | `string` | `"all"` | Starting layout mode: `"all"`, `"plan"`, `"region"`, `"health"`, or `"industry"`. |
+| `InitialFocusCluster` | `string?` | `null` | Optional cluster label or key focused immediately on mount. |
+| `AutoRotate` | `bool` | `false` | Enables gentle `0.028 rad/s` rotation in overview mode, pausing on pointer hover. |
+| `SidePanel` | `bool` | `false` | Docks the totals, breakdown, and top accounts in a `260px` column beside the stage. |
+| `CompactLayout` | `bool` | `false` | Forces single-column stacking below the stage for narrow containers. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides `ArcThemeManager.MotionLevel` for this component instance. |
+| `OnReady` | `Action<CustomerGalaxy>?` | `null` | Invoked once after mount when the component is ready for host interaction. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveGroupMode` | `string` | `not extracted` | Read-only active group mode state exposed by the component. |
+| `ActiveGroupMode` | `string` | `"all"` | Read-only active grouping key (`"all"`, `"plan"`, `"region"`, `"health"`, or `"industry"`). |
+
+### Imperative methods
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `SetGroupMode` | `void SetGroupMode(string mode)` | Morphs stars between `"all"` (or `"galaxy"`) and `"plan"`, `"region"`, `"health"`, or `"industry"`. |
+| `FlyToCluster` | `void FlyToCluster(string name, int index = -1)` | Flies the camera smoothly into the named cluster and dims sibling clusters. |
+| `SelectCustomer` | `void SelectCustomer(string id)` | Selects an account by `Id` and flies the camera to at least `3×` zoom on it. |
+| `ResetView` | `void ResetView()` | Clears cluster focus and account selection and springs the camera back to fit-all (`1×`). |
 
 ## Supporting types
-
-### `ArcMotionLevel` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
 
 ### `GalaxyCustomer` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Tier` | `string` | `—` | Text data supplied by the consuming application. |
-| `HealthBand` | `string` | `—` | Text data supplied by the consuming application. |
-| `ArrUsd` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Seats` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `AngleRad` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `RadiusNorm` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Region` | `string` | `—` | Text data supplied by the consuming application. |
-| `Industry` | `string` | `—` | Text data supplied by the consuming application. |
-| `Owner` | `string` | `—` | Text data supplied by the consuming application. |
-| `Note` | `string` | `—` | Text data supplied by the consuming application. |
-| `MrrUsd` | `double` | `—` | Numeric value supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique account identifier used for selection and lookup. |
+| `Name` | `string` | `—` | Account display name shown in tooltips and the top-accounts list. |
+| `Tier` | `string` | `—` | Plan tier name (for example `"Solo"`, `"Team"`, `"Business"`, `"Corporate"`). |
+| `HealthBand` | `string` | `—` | Health status string (`"Growing"`, `"Steady"`, `"Cooling"`, or `"At risk"`). |
+| `ArrUsd` | `double` | `—` | Annual recurring revenue in USD; used to compute `MrrUsd` and star radius. |
+| `Seats` | `int` | `—` | Licensed seat count for the customer account. |
+| `AngleRad` | `double` | `—` | Optional initial spiral angle in radians (`0` lets the layout engine assign spiral coordinates). |
+| `RadiusNorm` | `double` | `—` | Optional normalized radial coordinate (`0` lets the layout engine pack by MRR). |
+| `Region` | `string` | `"Aurora"` | Geographic or sales region name used by `"region"` clustering. |
+| `Industry` | `string` | `"Analytics"` | Industry vertical name used by `"industry"` clustering. |
+| `Owner` | `string` | `"Self-serve"` | Account owner displayed inside the hover detail card. |
+| `Note` | `string` | `"Usage steady"` | Short status note shown in account details. |
+| `MrrUsd` | `double` | `ArrUsd / 12.0` | Computed monthly recurring revenue (`ArrUsd / 12.0`) used for dot sizing and totals. |
+
+### `ArcMotionLevel` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Full` | `0` | Full swirl morph springs, spiral rotation, and smooth camera flights. |
+| `Reduced` | `1` | Reduced motion: disables ambient rotation and jumps layouts directly. |
+| `Off` | `2` | Motion disabled: all grouping, focus, and zoom updates snap immediately. |
 
 ## Related
 
-- [Activity terrain](/arc/activity-terrain): A week of hourly activity as a 3D terrain: orbit and zoom it, hover an hour for its numbers, fly to a bar, press it flat into a heat map, and read the total, the peak hours and the busiest day beside it.
-- [Revenue globe](/arc/revenue-globe): A live payments map: arcs fly from every city to headquarters on a dotted globe, with a day timeline to replay or scrub and the revenue, regions and top cities beside it.
-- [Semantic zoom](/arc/semantic-zoom): An organization map you zoom through from teams to projects to a single task, each level showing new detail, with breadcrumbs, a minimap, a guided tour and the numbers of whatever is in view.
-- [Layout morph](/arc/layout-morph): One set of cards in six views, from a grid, masonry and list to a fanned stack, a 3D carousel and a helix, with every card flying to its new place.
-- [Exploded view](/arc/exploded-view): A screen that comes apart in 3D: its five layers tip back, separate with callout labels, take turns in focus with a caption each, and close into one screen again.
+- [Activity terrain](/arc/activity-terrain): Weekly 7×24 hourly activity as an interactive 3D bar terrain and heat map.
+- [Revenue globe](/arc/revenue-globe): Live global payments map with great-circle arcs and 24-hour UTC replay.
+- [Semantic zoom](/arc/semantic-zoom): Continuous 1×–53× organization zoom map from teams to task checklists.
+- [Layout morph](/arc/layout-morph): Multi-layout card showcase morphing across Grid, Masonry, List, Stack, Carousel, and Helix.
+- [Exploded view](/arc/exploded-view): Interactive 3D screen layer breakdown with story stops.
+- [Data grid](/arc/data-grid): Tabular sorting, filtering, and multi-column account comparison.
 
 ## Source
 

@@ -1,25 +1,27 @@
 ---
 title: "Metric explorer"
-summary: "A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it."
+summary: "A row of clickable KPI cards paired with metric tabs, 7D / 30D / 90D / 1Y range window presets, a prior-period comparison toggle on LineChart, and a live point scrubber readout."
 ---
 
 <Demo name="Metric explorer" />
 
 ## When to use
 
-`MetricExplorer` — A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
+`MetricExplorer` places four core product and revenue metrics—`Sessions`, `Signups`, `Revenue`, and `p95 Latency`—above a shared interactive `LineChart` workspace. Clicking any KPI card or metric tab swaps the active chart, changing the range preset (`7D`, `30D`, `90D`, `1Y`) rescales both the KPI strip and the chart window together, and toggling `Compare previous period` overlays the preceding period in `--arc-series-3`.
 
-- Use when you need a row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Executive product & telemetry exploration**: Keep traffic (`Sessions`), funnel top (`Signups`), monetization (`Revenue`), and performance (`p95 Latency`, where negative deltas are styled positive) synchronized under one time-range selector.
+- **Window-synchronized period comparison**: Switch between `7D`, `30D`, `90D`, and `1Y` in the header `SegmentedControl` to inspect short-term spikes alongside annual growth while comparing each point against its prior-period baseline.
+- **Point-by-point inspection**: Drag the `Slider` below the chart to read exact current and prior values plus percent difference for any day, week, or month label.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Single-metric trend with dimension share breakdowns**: Use [KPI drilldown](/arc/kpi-drilldown) when you want a breakdown table by plan, region, or channel alongside each KPI card.
+- **Stacked recurring revenue layers (New, Expansion, Churn)**: Use [Revenue explorer](/arc/revenue-explorer) when you need stacked revenue components and net MRR movement over 3M–All windows.
+- **Full-width multi-panel dashboard grids**: Use [Metrics dashboard](/arc/metrics-dashboard) when displaying several unrelated charts simultaneously rather than one focused explorer.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,45 +34,76 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<MetricExplorer Title="Growth & reliability explorer"
+                Subtitle="Select a metric card or switch the range window to compare against the prior period."
+                Class="w-full" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var explorer = new MetricExplorer
+{
+    Title = "Growth & reliability explorer",
+    Subtitle = "Select a metric card or switch the range window to compare against the prior period.",
+    Class = "w-full",
+};
+```
+
 ## Anatomy and states
+
+### Header range presets, KPI strip, and chart panel
+
+1. **Header bar**: Displays `Title`, `Subtitle`, and a `SegmentedControl` for the four range windows: `7D` (`7d`), `30D` (`30d`), `90D` (`90d`), and `1Y` (`1y`). Changing the range updates all four KPI cards and resets the scrubber index to the final point in the selected window.
+2. **Selectable KPI strip**: Four `BlockParts.KpiTile` cards (`Sessions`, `Signups`, `Revenue`, `p95 Latency`) summarize each metric across the active range, highlighting the selected card with `border-accent bg-accent-subtle/40`. Notice that `p95 Latency` sets `positiveGood = false`, so lower latency deltas render with positive `--arc-success` styling.
+3. **Interactive chart toolbar**: Pairs a metric `SegmentedControl` (synced with the KPI cards) and a `Compare previous period` `Switch` (`_comparePrior`, default `true`).
+4. **Trend `LineChart` and scrubber**: Plots `Current` (`--arc-series-1`) and optional `Prior` (`--arc-series-3`) on an AwA.Arc `LineChart` (`640f × 230f`, `ShowArea = true`, `ShowDots = true`, `ShowLegend = true`), followed by a scrubber bar showing the active period `Badge`, current value, prior value (`prior {val} ({diff})`), and `Slider`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`MetricExplorer` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-series-1`, `--arc-series-3`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
 
 ## Motion
 
-- A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
+- KPI card borders and backgrounds transition smoothly on hover and selection, while `LineChart` updates series paths and area fills across metric and range switches.
+- Honors `ArcThemeManager.MotionLevel`: **Full** animates transitions and chart updates; **Reduced** limits transitions to short opacity crossfades without spatial motion; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Both `SegmentedControl` bars (range presets and metric tabs) support arrow-key navigation across options, and the `Compare previous period` `Switch` toggles via `Space` or `Enter`.
+- The scrubber `Slider` (`Min = 0`, `Max = maxIdx`, `Step = 1`) enables keyboard stepping across every point in the active time window.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces range window switches (`"Range window switched to ..."`) and metric changes (`"Switched metric explorer to ..."`).
 
 ## API reference
 
-Public properties and callbacks on `MetricExplorer`:
+Public properties on `MetricExplorer`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Switch metrics, move the range window, and compare against the preceding period."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Metric explorer"` | Primary title displayed by the component. |
+| `Title` | `string` | `"Metric explorer"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"Switch metrics, move the range window, and compare against the preceding period."` | Secondary descriptive text displayed beneath the title. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [KPI drilldown](/arc/kpi-drilldown): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
-- [Usage forecast](/arc/usage-forecast): A billing cycle against a budget: measured usage and a dashed forecast with its likely range, a budget line you drag or step with the keys while the headline, tiles, red overage and alert chips react, and a metric switch that morphs every path.
+- [KPI drilldown](/arc/kpi-drilldown): Selectable KPI cards paired with trend charts and dimension share breakdowns.
+- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue broken into stacked New, Expansion, and Churn layers.
+- [Metrics dashboard](/arc/metrics-dashboard): Multi-panel executive dashboard for displaying broader metric overviews.
+- [Cohort retention](/arc/cohort-retention): Cohort heatmap and retention curves with segment filtering.
 
 ## Source
 

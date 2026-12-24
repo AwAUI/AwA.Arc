@@ -1,25 +1,27 @@
 ---
 title: "AI inline edit"
-summary: "Edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change."
+summary: "Edit a passage with AI in place: enter an instruction or pick a preset, inspect word-level deletions and insertions inline via WordDiff, and accept or reject changes individually or all at once."
 ---
 
 <Demo name="AI inline edit" />
 
 ## When to use
 
-`AiInlineEdit` — Edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
+`AiInlineEdit` keeps writers in their paragraph while refining wording with AI. Users enter a custom rewrite instruction or choose a quick preset (`Shorter`, `Clearer`, `Formal`), inspect the proposed rewrite rendered inline as struck-through deletions and tinted insertions powered by `WordDiff`, and decide each hunk individually or apply/reject the entire edit at once.
 
-- Use when you need edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Docs, emails, and release notes**: let authors tighten, clarify, or formalize prose without losing sight of the surrounding context.
+- **Human-in-the-loop editorial review**: require explicit approval on every changed phrase before committing a rewrite to the base passage.
+- **Before/after diff inspection**: visualize exact word-level additions and removals rather than silently overwriting text.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Drafting new prompts from scratch**: use [AI composer](/arc/ai-composer) or [AI chat](/arc/ai-chat) when there is no existing passage to diff against.
+- **Multi-paragraph document review alongside Q&A**: use [AI side panel](/arc/ai-side-panel) when an assistant reads a full multi-section page and proposes edits beside it.
+- **Non-AI single-field inline renaming**: use [Inline edit](/arc/inline-edit) for simple click-to-edit labels or titles.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,22 +34,64 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<div class="mx-auto max-w-3xl">
+    <AiInlineEdit Class="shadow-raised" />
+</div>
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var inlineEdit = new AiInlineEdit
+{
+    Class = "max-w-3xl",
+};
+
+// Or instantiate AOT-safely via BlockRegistry:
+var fromRegistry = BlockRegistry.Create("AiInlineEdit");
+```
+
 ## Anatomy and states
+
+### Built-in workflow and interactive state
+
+- **Header bar**: displays the pen-line glyph, `"AI inline edit"` title, subtitle, and a live diff badge (`"+<N> / -<M> words"`) that switches to a success variant once zero pending hunks remain.
+- **Instruction input and presets**: pairs an `Input` (`Placeholder="Describe how to edit this passage..."`) and **Rewrite** button with three quick presets (`Shorter`, `Clearer`, `Formal`) that regenerate the proposed text and reset hunk decisions.
+- **Inline `WordDiff` passage**: groups consecutive delete/insert segments from `WordDiff.Compute(before, after)` into reviewable hunks, styling deletions with `.arc-ai-diff-del` (danger-subtle + line-through) and insertions with `.arc-ai-diff-ins` (success-subtle + medium weight). Accepted hunks resolve to their inserted text; rejected hunks revert inline to the original text.
+- **Bulk and per-hunk controls**: shows a `"Changes · <pending> pending of <total>"` section header with **Reject all** and **Accept all** buttons, followed by individual hunk rows showing deleted → inserted fragments and **Reject** / **Accept** buttons (replaced by an **Accepted** / **Rejected** `Badge` once decided).
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AiInlineEdit` wraps `BlockParts.Shell("arc-block-ai-inline-edit", Class, Rest, ...)`: `Class` merges Tailwind/Arc utility classes onto the card root, and `Rest` forwards unmatched attributes.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-danger`, `--arc-danger-subtle`, `--arc-foreground`, `--arc-success`, `--arc-success-subtle`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
+
+## Motion
+
+- Preset pills use `.arc-block-pill` `150ms` transitions; `.arc-ai-diff-del` applies `text-decoration: line-through` cleanly so removals never rely on color alone.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays standard transitions, **Reduced** uses `120ms` opacity fades without transforms, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live status announcements**: renders `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce generated preset rewrites (`"Generated “…” rewrite."`), **Reject all**, and **Accept all** updates.
+- **Non-color diff distinction**: deleted words carry both `line-through` styling and danger-subtle backgrounds; inserted words carry `font-medium` and success-subtle backgrounds, plus explicit **Accepted** / **Rejected** text badges per hunk.
+- **Keyboard flow**: `Tab` moves through the instruction `Input`, **Rewrite**, preset pills (`aria-pressed="true|false"`), **Reject all**, **Accept all**, and each hunk's **Reject** / **Accept** buttons.
+
+## Responsive behavior
+
+- The instruction bar, preset pills, bulk action header, and individual hunk diff rows all use `flex-wrap` so long phrases and action buttons wrap gracefully on narrow viewports.
+- The inline passage card sets `whitespace-pre-wrap` so paragraphs flow naturally across any column width.
 
 ## API reference
 
@@ -60,11 +104,11 @@ Public properties and callbacks on `AiInlineEdit`:
 
 ## Related
 
-- [AI chat](/arc/ai-chat): A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
-- [AI composer](/arc/ai-composer): The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
-- [AI answer](/arc/ai-answer): A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
-- [Model picker](/arc/model-picker): Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
-- [Model arena](/arc/model-arena): A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+- [AI side panel](/arc/ai-side-panel): Assistant docked beside a multi-paragraph document with page Q&A and apply/undo edit cards.
+- [AI composer](/arc/ai-composer): Prompt input box for authoring new requests with tokens, attachments, and model controls.
+- [Prompt studio](/arc/prompt-studio): Side-by-side prompt version comparison using word-level diffs and test runs.
+- [Inline edit](/arc/inline-edit): Lightweight click-to-edit primitive for single titles or table values without AI diffs.
+- [Diff editor](/arc/diff-editor): Dedicated code/text side-by-side diff viewer.
 
 ## Source
 

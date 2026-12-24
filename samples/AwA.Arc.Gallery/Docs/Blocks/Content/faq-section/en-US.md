@@ -7,19 +7,21 @@ summary: "FAQs as an accordion, a topic rail, or a searchable list that highligh
 
 ## When to use
 
-`FaqSection` — FAQs as an accordion, a topic rail, or a searchable list that highlights matches.
+`FaqSection` turns a list of `FaqEntry` questions and answers into an interactive self-service section with a live search bar and three switchable layouts (`Accordion`, `Topic Rail`, and `Searchable List`). Users can collapse and expand answers one at a time, filter by topic with per-topic item counts, or search across questions, answers, and topic labels simultaneously while seeing a live match count badge.
 
-- Use when you need FAQs as an accordion, a topic rail, or a searchable list that highlights matches.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Pricing and product landing pages** answering licensing, deployment, and billing questions before visitors contact sales.
+- **Categorized help hubs** using `TopicRail` to group questions by subject (`Licensing`, `Architecture`, `Motion`, `Support`).
+- **Search-first Q&A lists** using `SearchableList` so users scan expanded two-column answer cards immediately as they type.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **General collapsible UI panels that are not Q&A items**: use [Accordion](/arc/accordion) directly.
+- **Full multi-article help centers with rich markdown, code blocks, and nested navigation**: use [Knowledge base](/arc/knowledge-base).
+- **Direct support inquiries when questions remain unanswered**: link visitors to [Contact section](/arc/contact-section).
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,61 +34,98 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<FaqSection Heading="Questions about billing"
+            Subheading="Plans, invoices, team seats, and cancellation terms." />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var faq = new FaqSection
+{
+    Heading = "Platform FAQ",
+    Subheading = "Answers about NativeAOT builds, theming, and enterprise support.",
+    Items =
+    [
+        new("q1", "Billing", "Can I switch between monthly and annual billing?", "Yes. Upgrades and billing-cadence changes prorate automatically on your next invoice."),
+        new("q2", "Billing", "Do you offer academic or open-source discounts?", "Verified open-source maintainers and university labs receive 50% off team plans."),
+        new("q3", "Security", "Where is workspace data stored?", "All tenant data is encrypted at rest in your chosen US or EU region."),
+    ],
+};
+```
+
+### Anatomy and layout modes
+
+1. **Header bar**: Displays `ArcIcons.CircleHelp`, `Heading`, `Subheading`, and three layout mode `PillButton` toggles (`Accordion`, `Topic Rail`, `Searchable List`).
+2. **Search & match counter row**: Pairs a `SearchField` (`"Search questions or topics..."`) with a live `Badge` showing `"{count} matching"` (switching to `BadgeVariant.Accent` whenever a query is active).
+3. **Three presentation modes (`FaqLayoutMode`)**:
+   - **`Accordion`**: Single-column collapsible `Accordion` (`Collapsible = true`) pre-opening `"q1"`, showing each entry's `Question` and `Topic` subtitle.
+   - **`TopicRail`**: Adds a vertical/wrapping rail of topic pills with per-topic counts beside the `Accordion` (when a search query is typed, matches are searched across all topics).
+   - **`SearchableList`**: Renders all matching entries expanded inside a responsive `grid-cols-1 md:grid-cols-2` grid of cards with outline topic badges.
+4. **Empty state**: Shows a dashed-border message (`"No FAQ entries matched \"{query}\"."`) when zero items match.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`, `--arc-surface-raised`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Accordion expansion, layout pill switching, and `SearchField` interactions inherit `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**) from `Accordion`, `SearchField`, and `Badge`.
+- Under **Reduced** motion, panel and button transitions degrade to short fades without spatial movement; under **Off**, state changes snap immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: FAQ showcase with layout switcher (Accordion, Topic Rail, Searchable List), live search highlighting match count, and expandable Q&A items.
+- **Real search input & live count**: `SearchField` provides a focusable search box with clear action, while the adjacent `Badge` updates the matching item count on every keystroke.
+- **Accessible accordion headers**: Each question inside `Accordion` and `TopicRail` modes exposes semantic button and expanded state semantics via `AccordionItem`.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves across the header layout pills, `SearchField`, optional topic rail pills, and `Accordion` headers; `Enter` or `Space` switches modes, selects a topic, or toggles the focused answer.
 
 ## API reference
 
-Public properties and callbacks on `FaqSection`:
+Public properties on `FaqSection` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Heading` | `string` | `"Frequently asked questions"` | Primary heading displayed by the component. |
-| `Subheading` | `string` | `"Everything you need to know about licensing, NativeAOT, theming, and support."` | Secondary heading displayed beneath the primary heading. |
-| `Items` | `IReadOnlyList<FaqEntry>?` | `null` | Items rendered or managed by the component. |
+| `Heading` | `string` | `"Frequently asked questions"` | Primary heading displayed in the block header bar. |
+| `Subheading` | `string` | `"Everything you need to know about licensing, NativeAOT, theming, and support."` | Secondary description displayed beneath `Heading`. |
+| `Items` | `IReadOnlyList<FaqEntry>?` | `null` | Question-and-answer items rendered by the block; falls back to six built-in sample FAQs when `null` or empty. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
 
+### `FaqLayoutMode` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Accordion` | `0` | Single-column collapsible accordion displaying questions with expandable answers. |
+| `TopicRail` | `1` | Side rail of topic filter pills with item counts paired beside the accordion. |
+| `SearchableList` | `2` | Two-column grid of expanded question-and-answer cards optimized for rapid scan filtering. |
+
 ### `FaqEntry` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Topic` | `string` | `—` | Text data supplied by the consuming application. |
-| `Question` | `string` | `—` | Text data supplied by the consuming application. |
-| `Answer` | `string` | `—` | Text data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique identifier used as the `AccordionItem.Value` key to preserve open state. |
+| `Topic` | `string` | `—` | Category label displayed in badges, accordion subtitles, and `TopicRail` pills. |
+| `Question` | `string` | `—` | Question heading matched during search and displayed on every item. |
+| `Answer` | `string` | `—` | Plain-text answer matched during search and revealed when expanded or in `SearchableList` mode. |
 
 ## Related
 
-- [Changelog feed](/arc/changelog-feed): Release notes you can filter, open in place and scroll through month by month.
-- [Contact section](/arc/contact-section): A validated contact form that morphs into a confirmation, support channels, and office cards with local times.
-- [Team showcase](/arc/team-showcase): A team section with generated portraits, names and roles, a bio over the portrait on hover, focus or tap, and a department filter that slides the grid into place.
-- [Blog grid](/arc/blog-grid): A blog index with a featured post, a category filter, post cards, pagination and an in-place reader.
-- [Manifesto scroll](/arc/manifesto-scroll): A manifesto in large display type whose words slide into place and illuminate as you scroll, lock sentence by sentence, and end with a signature that draws itself.
+- [Accordion](/arc/accordion): Standalone collapsible disclosure primitive for non-FAQ content.
+- [Search field](/arc/search-field): Reusable search input with clear trigger used above the FAQ list.
+- [Knowledge base](/arc/knowledge-base): Multi-article help center when answers require structured guides.
+- [Contact section](/arc/contact-section): Validated contact form and support channels for unanswered questions.
+- [Changelog feed](/arc/changelog-feed): Filterable, searchable release notes feed grouped by month.
 
 ## Source
 

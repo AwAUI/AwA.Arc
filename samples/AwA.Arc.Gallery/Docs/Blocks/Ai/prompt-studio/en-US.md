@@ -1,25 +1,29 @@
 ---
 title: "Prompt studio"
-summary: "A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply."
+summary: "Interactive prompt engineering studio with version and model selectors, color-coded {{variable}} chips, saved test cases, variable inputs, Run preview, and live baseline comparison."
 ---
 
 <Demo name="Prompt studio" />
 
 ## When to use
 
-`PromptStudio` — A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+`PromptStudio` puts the prompt-iteration loop onto a single structured workbench for engineers and product owners maintaining AI features rather than end users. It pairs a parameterized template editor with color-coded variable chips, saved test cases, live variable fields, version/model selectors, and side-by-side baseline output comparison.
 
-- Use when you need a card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Admin and feature prompt consoles**: maintain support replies, extraction instructions, or summary prompts with `v2.4 (Draft)` vs. `v2.3 (Live)` version switching.
+- **Trying templates against real examples**: click saved test-case pills (`Webhook 403`, `Billing credit`, `EU residency`) to populate `{{customer}}`, `{{issue}}`, and `{{tone}}` and click **Run** to preview rendered token counts and model output.
+- **Reviewing changes against a live baseline**: toggle **Compare v2.3** to inspect the draft output directly above the `v2.3 (Live) baseline` card before shipping.
+- **Model-level cost and phrasing checks**: switch between models in `AiModelCatalog.DefaultModels` via the header model selector to compare tone and token estimates (`AiModelCatalog.EstimateTokens`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **End-user multi-turn assistant chat**: use [AI chat](/arc/ai-chat).
+- **Blind side-by-side A/B preference voting between two models**: use [Model arena](/arc/model-arena).
+- **Automated batch regression scoring across many cases**: use [Eval suite](/arc/eval-suite).
+- **General-purpose syntax-highlighted token editing outside prompt workflows**: use [Token text editor](/arc/token-text-editor) or [Code editor](/arc/code-editor).
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,27 +36,70 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<div class="mx-auto w-full max-w-5xl">
+    <PromptStudio Class="shadow-raised" />
+</div>
+```
+
+### Programmatic C# usage
+
+```csharp
+var studio = new PromptStudio
+{
+    Class = "mx-auto w-full max-w-5xl",
+    Rest = new AttributeDictionary
+    {
+        ["aria-label"] = "Support reply prompt studio",
+    },
+};
+```
+
 ## Anatomy and states
+
+### Workbench layout
+
+`PromptStudio` wraps its two-pane workbench in `BlockParts.Shell` (`data-slot="arc-block-prompt-studio"`) with a `BlockParts.HeaderBar` (`ArcIcons.SquareCode` icon tile, `"Prompt studio"` title, subtitle, and trailing controls):
+
+1. **Header toolbar**: contains a version `Select` (`v2.4 (Draft)`, `v2.3 (Live)`), a model `Select` populated from `AiModelCatalog.DefaultModels` grouped by `Provider`, and a primary `"Run"` `Button` (`ArcIcons.Play`).
+2. **Template & variables pane (left column)**:
+   - **Variable chips**: displays `{{customer}}`, `{{issue}}`, and `{{tone}}` in monospace pill badges tinted with `accent`, `success`, and `warning` semantic tokens.
+   - **Template `Textarea`**: a 4-row editor displaying the active version's prompt text and updating live state on edit.
+   - **Saved test cases**: `BlockParts.PillButton` pills (`Webhook 403`, `Billing credit`, `EU residency`) that populate all three variable fields when selected.
+   - **Variable inputs (`grid-cols-1 sm:grid-cols-3`)**: labeled `ControlSize.Small` `Input` fields for `{{customer}}`, `{{issue}}`, and `{{tone}}`.
+3. **Output & baseline pane (right column)**:
+   - **Preview header**: displays `"Output preview"`, the active model's `ShortName`, and a `"Compare v2.3"` toggle pill (`aria-pressed="true|false"`).
+   - **Active output card**: highlights the current version's output (`border-accent/35 bg-surface-raised`) with a `"{versionId} output"` label. Clicking **Run** interpolates `{{customer}}`, `{{issue}}`, and `{{tone}}` and prints the estimated prompt token count (`AiModelCatalog.EstimateTokens`).
+   - **Baseline comparison card**: visible when `"Compare v2.3"` is active, showing the `"v2.3 (Live) baseline"` output beneath the active version card.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`Class` merges Tailwind/Arc utility classes onto the outer `BlockParts.Shell` via `BlockParts.Cn`, and `Rest` forwards unmatched attributes to the root element.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-subtle`, `--arc-foreground`, `--arc-success`, `--arc-success-subtle`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`, `--arc-warning`, `--arc-warning-subtle`
+
+## Motion
+
+- Interactive pills, selects, and buttons use Arc's standard control hover and focus transitions without jarring layout jumps when toggling the baseline comparison card.
+- Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) across all embedded `Select`, `Button`, `Input`, and `Textarea` primitives.
 
 ## Accessibility and keyboard
 
-- A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
-- Prompt template studio with colored {{variable}} chips, version switcher, model menu, saved test cases, variable inputs, Run button, and version output comparison.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Polite live announcements**: embeds a `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) that announces loaded test cases (`"Loaded test case <Name>."`) and executed runs (`"Executed <VersionId> with <ModelShortName>."`).
+- **Pressed state semantics**: saved test-case pills and `"Compare v2.3"` use `BlockParts.PillButton`, setting `type="button"` and `aria-pressed="true|false"`.
+- **Keyboard flow**: `Tab` navigates sequentially through the version `Select`, model `Select`, **Run** `Button`, template `Textarea`, test-case pills, variable `Input` fields, and `"Compare v2.3"` toggle; `Enter` or `Space` activates buttons and toggles.
 
 ## API reference
 
-Public properties and callbacks on `PromptStudio`:
+Public properties on `PromptStudio`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -61,11 +108,11 @@ Public properties and callbacks on `PromptStudio`:
 
 ## Related
 
-- [AI chat](/arc/ai-chat): A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
-- [AI composer](/arc/ai-composer): The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
-- [AI answer](/arc/ai-answer): A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
-- [Model picker](/arc/model-picker): Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
-- [Model arena](/arc/model-arena): A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+- [Model arena](/arc/model-arena): Blind A/B comparison of two models against one prompt with TTFT, speed, cost, and ELO standings.
+- [Eval suite](/arc/eval-suite): Word-diff baseline vs. candidate comparison and pass/fail scoring across evaluation suites.
+- [Model picker](/arc/model-picker): Choose an AI model and reasoning effort tier with cost and latency preview.
+- [Token text editor](/arc/token-text-editor): Specialized inline token editor for custom variable or mention syntax.
+- [AI chat](/arc/ai-chat): End-user multi-turn assistant chat interface.
 
 ## Source
 

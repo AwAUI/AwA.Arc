@@ -1,25 +1,27 @@
 ---
 title: "Pivot builder"
-summary: "Build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals."
+summary: "Interactive pivot matrix builder: assign Region, Plan, Channel, or Quarter to Rows or Columns, swap axes in one click, pick Revenue, Deals, or Margin % with Sum, Avg, Count, or Max aggregation, and inspect live row, column, and grand totals."
 ---
 
 <Demo name="Pivot builder" />
 
 ## When to use
 
-`PivotBuilder` — Build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals.
+`PivotBuilder` lets users slice and aggregate a list of structured `PivotFactRow` records directly in the UI without writing queries or exporting CSVs. Assigning dimensions to Rows and Columns immediately regroups the matrix, computes every cell under the chosen measure and aggregation (`Sum`, `Avg`, `Count`, `Max`), and appends aligned `Row Total`, `Column Total`, and grand total cells.
 
-- Use when you need build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Ad-hoc revenue and deal slicing**: Group `Revenue`, `Deals`, or `Margin %` across `Region`, `Plan`, `Channel`, and `Quarter` to answer cross-dimensional business questions in seconds.
+- **One-click axis swapping**: Click `Swap axes` in the header—or pick a field already assigned to the opposite axis—to transpose Rows and Columns automatically without duplicate-axis collisions.
+- **Aggregation comparison**: Switch between `Sum`, `Avg`, `Count`, and `Max` to inspect both total volume and average deal size or peak margin across segments.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Static fixed-column tables**: Use [Table](/arc/table) when rows and columns do not change dynamically and users only need sorting, filtering, or row selection.
+- **Spreadsheet-style multi-level pivot grids with virtualization**: Use [Pivot grid](/arc/pivot-grid) or [Data grid](/arc/data-grid) for dedicated grid controls with cell editing, column resizing, or large virtualized datasets.
+- **Time-series trend exploration**: Use [Metric explorer](/arc/metric-explorer) or [Revenue explorer](/arc/revenue-explorer) when visualizing continuous changes over time.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,32 +34,81 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<PivotBuilder Title="Pipeline & margin pivot"
+              Subtitle="Slice deal facts across Region, Plan, Channel, and Quarter with live totals."
+              Facts="@_factRows" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var pivot = new PivotBuilder
+{
+    Title = "Pipeline & margin pivot",
+    Subtitle = "Slice deal facts across Region, Plan, Channel, and Quarter with live totals.",
+    Facts =
+    [
+        new PivotFactRow("Americas", "Enterprise", "Direct", "Q1", 184_000, 12, 81.2),
+        new PivotFactRow("Americas", "Business", "Self-Serve", "Q1", 96_000, 38, 84.5),
+        new PivotFactRow("EMEA", "Enterprise", "Partner", "Q2", 168_000, 11, 78.2),
+        new PivotFactRow("APAC", "Starter", "Self-Serve", "Q2", 24_000, 58, 86.2),
+    ],
+};
+```
+
 ## Anatomy and states
+
+### Builder zones and live pivot matrix
+
+1. **Header bar**: Displays `Title`, `Subtitle`, and a `Swap axes` pill button (`ArcIcons.ArrowUpDown`) that swaps `_rowField` and `_colField`.
+2. **Configuration zones** (`grid-cols-1 lg:grid-cols-3`):
+   - **Rows field**: Pill chips for `Region`, `Plan`, `Channel`, and `Quarter`. Clicking a dimension already assigned to Columns swaps the two axes automatically.
+   - **Columns field**: Reciprocal pill chips for `Region`, `Plan`, `Channel`, and `Quarter`.
+   - **Values & aggregation**: Two `SegmentedControl` switches selecting Measure (`Revenue`, `Deals`, `Margin %`) and Aggregation (`Sum`, `Avg`, `Count`, `Max`).
+3. **Computed pivot matrix**: Renders a horizontally scrollable table (`min-w-[560px]`) with `{RowField} \ {ColField}` in the top-left header, distinct sorted column keys, formatted cell values (`—` when a cell has zero matching `PivotFactRow`s), a `Row Total` column, a `Column Total` footer row, and an accent-highlighted grand total cell (`bg-accent-subtle/40 text-accent`).
+
+### Value formatting rules
+
+- When Aggregation is `Count`, every cell and total renders `{N} rows`.
+- Otherwise, `Revenue` formats via `BlockParts.FormatCurrency` (`$184,000`), `Deals` formats as a numeric count, and `Margin %` formats to one decimal place (`81.2%`).
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`PivotBuilder` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-subtle`, `--arc-focus-ring`, `--arc-foreground`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-secondary`
+
+## Motion
+
+- Dimension chips and the `Swap axes` button use `.arc-block-pill` transitions for active highlight and hover states.
+- Honors `ArcThemeManager.MotionLevel`: **Full** animates pill and control transitions; **Reduced** limits transitions to short opacity fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Every `Rows field` and `Columns field` chip plus the `Swap axes` button renders as a native `<button type="button">` with `aria-pressed` and `focus-visible:ring-2 focus-visible:ring-focus-ring`.
+- Both `SegmentedControl` switches (`Measure` and `Aggregation`) support left/right arrow navigation across options.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces row/column assignments, measure/aggregation updates, and axis swaps.
 
 ## API reference
 
-Public properties and callbacks on `PivotBuilder`:
+Public properties on `PivotBuilder`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Assign dimensions to Rows or Columns and choose an aggregation to recompute the matrix live."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Interactive pivot builder"` | Primary title displayed by the component. |
-| `Facts` | `IReadOnlyList<PivotFactRow>` | `15 items` | Collection or structured facts data consumed by the component. |
+| `Title` | `string` | `"Interactive pivot builder"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"Assign dimensions to Rows or Columns and choose an aggregation to recompute the matrix live."` | Secondary descriptive text displayed beneath the title. |
+| `Facts` | `IReadOnlyList<PivotFactRow>` | `15 items` | Fact records aggregated dynamically across the selected row and column dimensions. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -67,21 +118,20 @@ Public properties and callbacks on `PivotBuilder`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Region` | `string` | `—` | Text data supplied by the consuming application. |
-| `Plan` | `string` | `—` | Text data supplied by the consuming application. |
-| `Channel` | `string` | `—` | Text data supplied by the consuming application. |
-| `Quarter` | `string` | `—` | Text data supplied by the consuming application. |
-| `Revenue` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Deals` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `MarginPct` | `double` | `—` | Numeric value supplied by the consuming application. |
+| `Region` | `string` | `—` | Geographic region dimension value (for example, `"Americas"`, `"EMEA"`, `"APAC"`). |
+| `Plan` | `string` | `—` | Subscription tier dimension value (for example, `"Enterprise"`, `"Business"`, `"Starter"`). |
+| `Channel` | `string` | `—` | Acquisition or sales channel dimension value (for example, `"Direct"`, `"Partner"`, `"Self-Serve"`). |
+| `Quarter` | `string` | `—` | Fiscal quarter dimension value (for example, `"Q1"`, `"Q2"`). |
+| `Revenue` | `double` | `—` | Revenue amount in USD aggregated by the `Revenue` measure. |
+| `Deals` | `int` | `—` | Closed deal count aggregated by the `Deals` measure. |
+| `MarginPct` | `double` | `—` | Gross margin percentage aggregated by the `Margin %` measure. |
 
 ## Related
 
-- [KPI drilldown](/arc/kpi-drilldown): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- [Metric explorer](/arc/metric-explorer): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+- [Pivot grid](/arc/pivot-grid): Dedicated multi-level pivot grid primitive for structured analytical tables.
+- [Table](/arc/table): Sortable and filterable data table with row selection and virtualization.
+- [Data grid](/arc/data-grid): Spreadsheet-grade editable data grid control.
+- [KPI drilldown](/arc/kpi-drilldown): Headline KPI cards paired with trend charts and dimension breakdowns.
 
 ## Source
 

@@ -1,25 +1,28 @@
 ---
 title: "Login immersive"
-summary: "Full-bleed immersive sign-in layout over an atmospheric backdrop."
+summary: "Full-bleed atmospheric backdrop sign-in layout featuring a translucent frosted glass card, operational status badge, credentials form, and passkey trigger."
 ---
 
 <Demo name="Login immersive" />
 
 ## When to use
 
-`LoginImmersive` — Full-bleed immersive sign-in layout over an atmospheric backdrop.
+`LoginImmersive` frames authentication inside a full-bleed atmospheric backdrop (`.arc-app-immersive-bg`) with a centered translucent glass card (`bg-surface/90`, `backdrop-blur-md`, `shadow-floating`). It pairs brand identity and a live operational badge with an email/password form and a one-click Passkey action.
 
-- Use when you need full-bleed immersive sign-in layout over an atmospheric backdrop.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Consumer-facing or creative studio apps**: set an expressive mood on the sign-in route using `BrandName` and `Headline` while keeping credentials centered and legible.
+- **Workspaces offering Passkey alongside password sign-in**: expose a secondary `Passkey` button (`ArcIcons.Fingerprint`) directly next to the primary `Sign in` button.
+- **Status-transparent cloud consoles**: surface the built-in `"All systems operational"` status badge inside the card header so users see service health before signing in.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Editorial split layouts with a customer testimonial**: use [Glass split sign in](/arc/glass-split-signin) or [Login split](/arc/login-split) when pairing the form with an adjacent artwork or highlights column.
+- **Minimal OAuth + magic-link toggle card**: use [Login centered](/arc/login-centered) when you need GitHub/Google SSO buttons instead of a Passkey button.
+- **Compact embedded card without atmospheric chrome**: use [Sign in](/arc/sign-in) for a lightweight card with `"Remember me"` and `"Forgot password?"`.
+- **Passwordless email-only authentication**: use [Magic link sign-in](/arc/magic-link-sign-in) or [OTP input](/arc/otp-input).
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,11 +35,36 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` example
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<LoginImmersive BrandName="Northwind Studio"
+                Headline="Welcome back to your workspace"
+                Class="min-h-[540px]" />
+```
+
+### C# example
+
+```csharp
+using AwA.Arc.Blocks;
+
+var immersiveLogin = new LoginImmersive
+{
+    BrandName = "Northwind Studio",
+    Headline = "Step back into your workspace",
+    Class = "min-h-[540px] w-full",
+};
+```
+
+### Anatomy and states
+
+1. **Backdrop container (`arc-block-login-immersive`)**: renders `.arc-app-immersive-bg` with `min-h-[440px]`, `p-10`, rounded surface corners, and a 1 px border.
+2. **Translucent glass card**: constrained to `max-w-md` with `bg-surface/90`, `backdrop-blur-md`, `border-border/80`, and `shadow-floating`.
+3. **Brand and status row**: left-aligned `ArcIcons.Sparkles` glyph and uppercase `BrandName` label beside a `BadgeVariant.Success` dot badge (`"All systems operational"`).
+4. **Heading and credentials**: renders `Headline` (`text-xl font-semibold`), `"Passkey, SSO, or email credentials supported."` subtitle, `"Email"` `Input` (`maya@acme.dev` default), and `"Password"` `PasswordField` (`ArcDesign2026!` default).
+5. **Action row and feedback**: side-by-side `"Sign in"` primary button and `"Passkey"` secondary button. Submitting checks that the email contains `@` and the password is at least 6 characters, showing an `AlertTone.Danger` or `AlertTone.Success` banner below the buttons.
 
 ### Design tokens
 
@@ -44,34 +72,34 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- Form feedback banners and button hover/press transitions follow standard AwAUI reactive rebuilds and inherit `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**) from `Button`, `Input`, `PasswordField`, and `Alert`.
+
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Full-bleed immersive sign-in layout over an atmospheric backdrop.
-- **Responsive**: Atmospheric full-bleed backdrop sign-in layout with translucent glass card and live status feedback.
+- **Status live region**: validation failures, authenticated session notices, and Touch ID passkey verifications are routed to a `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) in sync with the visible `Alert`.
+- **Field semantics**: email input sets `InputType = "email"`, and `PasswordField` supports keyboard-accessible masking and reveal controls with high-contrast OKLCH focus rings.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves across Email, Password, the password visibility button, `Sign in`, and `Passkey`; `Enter` or `Space` activates the focused button.
 
 ## API reference
 
-Public properties and callbacks on `LoginImmersive`:
+Public properties on `LoginImmersive`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BrandName` | `string` | `"Arc Studio"` | Product or brand name rendered by the component. |
-| `Headline` | `string` | `"Step back into your workspace"` | Primary headline copy displayed by the component. |
+| `BrandName` | `string` | `"Arc Studio"` | Product or brand name rendered in uppercase inside the glass card header. |
+| `Headline` | `string` | `"Step back into your workspace"` | Primary headline copy displayed above the credential fields. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [Login](/arc/login): Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
-- [Onboarding illustration](/arc/onboarding-illustration): A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.
-- [OTP input](/arc/otp-input): A six digit verification flow with paste support and keyboard navigation.
-- [Multi-step form](/arc/multi-step-form): A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
-- [Two-factor setup](/arc/two-factor-setup): Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
+- [Login](/arc/login): Interactive auth layout showcase across Compact, Centered, Split, and Immersive modes.
+- [Login centered](/arc/login-centered): Centered card layout with GitHub/Google SSO buttons and magic-link toggle.
+- [Glass split sign in](/arc/glass-split-signin): Split-screen glass artwork and testimonial sign-in card.
+- [Login split](/arc/login-split): Two-column split sign-in layout with product highlights and customer quote.
+- [Sign in](/arc/sign-in): Standalone email and password sign-in card with forgot-password mode.
 
 ## Source
 

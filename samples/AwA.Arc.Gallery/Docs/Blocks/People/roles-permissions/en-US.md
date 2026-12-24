@@ -1,25 +1,27 @@
 ---
 title: "Roles and permissions"
-summary: "A matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once."
+summary: "Workspace role-by-permission matrix with locked Owner grants, grouped capability rows, role duplication, and a staged review bar to discard or save pending edits."
 ---
 
 <Demo name="Roles and permissions" />
 
 ## When to use
 
-`RolesPermissions` — A matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once.
+`RolesPermissions` renders an interactive role-based access control (RBAC) matrix for workspace settings: permissions organized into logical groups (`Workspace`, `Members`, `Billing`) down the rows, roles (`Owner`, `Admin`, `Editor`, `Viewer`, plus any duplicated custom roles) across the columns, and a `Checkbox` at every intersection. Editing cells stages changes and surfaces a bottom review bar with `"Discard"` and `"Save matrix"` actions instead of mutating saved state silently.
 
-- Use when you need a matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Workspace RBAC administration**: give admins a clear grid comparing what `Owner`, `Admin`, `Editor`, and `Viewer` can do across workspace, membership, and billing capabilities.
+- **Guarded owner access**: the `Owner` column displays a lock glyph and disables every checkbox (`Disabled = true`) so critical administrative permissions cannot be accidentally revoked.
+- **Cloning roles as starting points**: clicking `"Duplicate Editor"` copies the `Editor` grant set into a new `"Custom N"` column, increments the pending change count, and announces the new role.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Assigning people to roles**: use [Team members](/arc/team-members) or [Invite people](/arc/invite-people) to pick which role a member or invitee holds.
+- **Independent preference toggles**: use [Settings page](/arc/settings-page) for flat switch rows that do not share a cross-role matrix.
+- **Personal account security**: use [Security settings](/arc/security-settings) for passwords, two-factor setup, and active sessions.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,26 +34,61 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc.Blocks
+
+<RolesPermissions Class="max-w-4xl mx-auto" />
+```
+
+### C# composition
+
+```csharp
+using AwA.Arc.Blocks;
+
+var matrix = new RolesPermissions
+{
+    Class = "max-w-4xl mx-auto",
+};
+matrix.Rest = new()
+{
+    ["aria-label"] = "Workspace roles and permissions matrix",
+};
+```
+
+### Anatomy
+
+- **Header bar**: shield icon, `"Roles & permissions"` title, subtitle noting locked Owner permissions, and the `"Duplicate Editor"` secondary `Button`.
+- **Column header row**: `"Permission"` label column (`min-w-[200px]`) followed by fixed-width (`w-24`) role headers. Locked roles display `ArcIcons.Lock`.
+- **Grouped permission rows**: grouped under `Workspace`, `Members`, and `Billing` section dividers. Each row contains a permission label and one centered `Checkbox` per role (`Key = "m-{roleId}-{permId}"`).
+- **Horizontally scrollable table container**: wrapped in `overflow-x-auto` so adding multiple `"Custom N"` role columns stays usable in narrower panes.
+- **Review and status bar**: appears at the bottom when `_dirtyCount > 0`, showing `"{dirty} unsaved permission change(s)"`, `"Discard"`, and `"Save matrix"`. After saving, it shows a green confirmation line until the next edit.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`RolesPermissions` uses the shared `arc-block-card` shell. Use `Class` to adjust max width or margin, and `Rest` to forward `id`, `data-*`, or `aria-*` attributes to the root container.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- **Checkboxes and card surface**: each `Checkbox` animates checkmarks and focus rings using Arc's standard curve, while `.arc-block-card` transitions border and shadow over 160 ms.
+- **Reduced and off modes**: respects `ArcThemeManager.MotionLevel` (`ArcMotionLevel.Reduced` collapses card transitions to 120 ms opacity fades; `ArcMotionLevel.Off` snaps all visual updates immediately).
+
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Keyboard navigation**: `Tab` moves from `"Duplicate Editor"` through each enabled `Checkbox` in row-major order, then to `"Discard"` and `"Save matrix"` when unsaved changes exist. Pressing `Space` toggles the focused `Checkbox`.
+- **Locked Owner state**: `Owner` checkboxes are marked `Disabled = true`, preventing accidental toggles while remaining clearly distinguished with a lock icon.
+- **Live announcements**: duplicating a role, discarding changes, and saving the matrix update `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
 
 ## API reference
 
-Public properties and callbacks on `RolesPermissions`:
+Public properties on `RolesPermissions`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -60,9 +97,10 @@ Public properties and callbacks on `RolesPermissions`:
 
 ## Related
 
-- [Team members](/arc/team-members): The members page of a workspace: invite by typing or pasting addresses that fly into pending invites as the seat count rolls, change roles, search, and remove people with an inline confirm.
-- [Invite people](/arc/invite-people): Invite people by name or email into a workspace, with a role for each, a seat meter against the plan, and avatars that fly from the suggestions into chips and on into a pending list.
-- [Profile page](/arc/profile-page): A person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once.
+- [Team members](/arc/team-members): Assign roles to existing members, filter by role, and revoke pending invites.
+- [Invite people](/arc/invite-people): Select a role when sending new workspace invitations.
+- [Profile page](/arc/profile-page): View an individual member's bio, activity timeline, and projects.
+- [Checkbox](/arc/checkbox): Underlying toggle primitive used for every permission cell.
 
 ## Source
 

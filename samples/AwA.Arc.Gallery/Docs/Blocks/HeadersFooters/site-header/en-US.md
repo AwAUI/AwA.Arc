@@ -7,19 +7,22 @@ summary: "A sticky website header that turns solid on scroll, with a gliding act
 
 ## When to use
 
-`SiteHeader` — A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
+`SiteHeader` is the top navigation bar for a marketing, product, or documentation site. It pairs the brand mark and primary/secondary CTAs with three desktop layouts (`Mega`, `Simple`, `Centered`), a scroll-hysteresis solid background transition, spring-gliding hover and active indicators, spring-height mega menu panels with a `16:10` feature card, and a collapsible mobile sheet.
 
-- Use when you need a sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **A multi-product marketing site**: Use `SiteHeaderVariant.Mega` so items with child `Links` open a two-column panel beside an optional `SiteHeaderFeature` facade card while flat items act as direct destinations.
+- **A documentation or guide portal**: Use `SiteHeaderVariant.Simple` for flat top-level links with a gliding hover pill and a bottom accent underline on the active section.
+- **A minimal site with centered pill navigation**: Use `SiteHeaderVariant.Centered` for a balanced three-column grid with a raised capsule indicator around the current item.
+- **A narrow viewport or sidebar host**: Enable `CompactLayout` to replace the desktop link row and secondary action with a `40 × 40` menu toggle that drops down an accordion sheet.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Navigation inside an application workspace**: Use [Sidebar](/arc/sidebar) or [Tabs](/arc/tabs) when switching between views or tools inside an app.
+- **A page title bar with breadcrumbs and local filters**: Use [Page header](/arc/page-header).
+- **A single command or account menu**: Use [Dropdown menu](/arc/dropdown-menu).
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,33 +35,90 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<SiteHeader Variant="SiteHeaderVariant.Mega"
+            BrandName="Arc"
+            InitialCurrent="product"
+            PrimaryActionLabel="Get Arc"
+            SecondaryActionLabel="Sign in"
+            OnNavigate="@HandleHeaderNavigate"
+            OnCurrentChange="@HandleSectionChanged" />
+```
+
+### Imperative C# usage
+
+```csharp
+var header = new SiteHeader
+{
+    Variant = SiteHeaderVariant.Mega,
+    BrandName = "Studio",
+    Items =
+    [
+        new SiteHeaderItem(
+            "guides",
+            "Guides",
+            Links:
+            [
+                new SiteHeaderLink("Quick start", "Install and theme in five minutes", ArcIcons.BookOpen, "/guides/start"),
+                new SiteHeaderLink("Motion", "Springs, curves, and reduced motion", ArcIcons.Sparkles, "/guides/motion"),
+            ],
+            Feature: new SiteHeaderFeature("What's new in 2.4", "Headers, footers, and hero sections.", "/changelog")),
+        new SiteHeaderItem("pricing", "Pricing", "/pricing"),
+    ],
+    OnNavigate = e => Navigate(e.Href ?? e.Label, e.Kind),
+};
+```
+
 ## Examples
 
 ### Simple · Custom brand & links
 
-Minimal top bar with custom brand name, three flat links, and primary CTA.
+`SiteHeaderVariant.Simple` renders flat top-level links without mega-menu chevrons, using a gliding hover pill and a bottom accent line beneath the `InitialCurrent` link.
 
 <Demo name="Simple · Custom brand & links" />
 
 ### Events
 
-Subscribe to OnNavigate to handle brand clicks, panel destinations, featured cards, and actions.
+Attach `OnNavigate` to receive `SiteHeaderNavigateEventArgs` (`Label`, `Href`, `Section`, and `SiteHeaderNavigationKind`) whenever a user clicks the brand button, a top-level item, a mega-panel link, the feature card, or either CTA button.
 
 <Demo name="Events" />
 
 ### Narrow container
 
-Below 760px the navigation collapses into a 40×40 menu toggle that reveals the accordion sheet.
+With `CompactLayout = true`, top-level items collapse behind a `40 × 40` menu toggle (`aria-label="Open menu"` / `"Close menu"`) that reveals an accordion sheet with expandable link groups and equal-width action buttons.
 
 <Demo name="Narrow container" />
 
 ## Anatomy and states
 
-`SiteHeader` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Variants (`SiteHeaderVariant`)
+
+| `SiteHeaderVariant` | Navigation bar appearance |
+| --- | --- |
+| `Mega` | Left brand, navigation items with chevron triggers that open spring-height mega panels and a `236 px` feature card, plus right-aligned actions. |
+| `Simple` | Left brand, flat navigation links with a gliding hover pill and a `2 px` bottom accent underline on the active link, plus right-aligned actions. |
+| `Centered` | Three-column grid placing links inside a pill capsule in the center with a raised active pill indicator. |
+
+### Scroll hysteresis (`UpdateScrollOffset`)
+
+Call `UpdateScrollOffset(scrollY)` from your scroll container or host callback to transition the header between transparent and solid:
+
+- Transitions to solid (`IsScrolled == true`, showing `bg-background`, bottom border, and optional `shadow-resting`) when `scrollY > ScrollThreshold` (`8.0` by default).
+- Returns to transparent only when `scrollY <= ScrollThreshold * 0.5`, preventing border flicker near the threshold. The bar also stays solid while a mega panel or the mobile sheet is open.
+
+### Mega panel hover intent & programmatic control
+
+- Hovering a trigger with `Links` opens its panel after `70 ms` (`HoverIntentSeconds`); moving across adjacent triggers switches immediately with a `36 px` directional slide.
+- Leaving the header schedules panel closure after `180 ms` (`LeaveGraceSeconds`); clicking a trigger toggles its panel immediately.
+- Use `OpenPanel(value)`, `ClosePanel()`, `ToggleMenu()`, `CloseMenu()`, and `SetCurrent(value)` for programmatic control, or inspect `Current`, `OpenItemValue`, `IsMenuOpen`, and `IsScrolled`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root (`data-slot="arc-block-site-header"`), and `Rest` forwards unmatched attributes to the rendered root element.
 
 ### Design tokens
 
@@ -68,58 +128,57 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent & 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Hover & active indicators**: The hover pill tracks pointer movement on `SiteMotion.Glide` (`Snappy` alpha fade) while the active underline or centered pill glides smoothly on `SiteMotion.Morph`.
+- **Mega panel springs**: Opening, switching, and closing panels animate height via `SiteMotion.Grow` and `SiteMotion.Shrink`, with directional `36 px` horizontal face slide (`SiteMotion.Slide`) and subtle hover zoom (`scale(1.03)`) on the feature facade card.
+- **Reduced / Off motion**: Under `Reduced` or `Off`, hover/active indicators, panels, and the mobile sheet snap without spatial spring interpolation.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-current`, `aria-expanded`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **ARIA attributes**: Mega-panel triggers set `aria-expanded` (`"true"` / `"false"`), the active navigation item sets `aria-current="page"`, and the mobile menu button toggles `aria-label` between `"Open menu"` and `"Close menu"` alongside `aria-expanded`.
+- **Native button controls**: All brand, navigation, panel, feature, and action triggers render as `<button type="button">` elements for reliable keyboard focus and activation.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- **Responsive**: Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent & 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
+| `Tab` / `Shift+Tab` | Moves focus through the brand button, navigation triggers, action buttons, and (when open) mega-panel links or mobile sheet rows. |
+| `Enter` / `Space` | Activates the focused link or action, toggles a mega panel, or expands/collapses a group in the mobile sheet. |
+| `Escape` | Closes the open mega panel or mobile menu sheet (`OnKeyDown` calls `ClosePanel()` / `CloseMenu()`). |
 
 ## API reference
 
-Public properties and callbacks on `SiteHeader`:
+Public properties, methods, and callbacks on `SiteHeader`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BrandHref` | `string?` | `null` | Text value controlling the component's brand href content. |
-| `BrandName` | `string` | `"Arc"` | Brand name beside the Arc arch mark. |
-| `CompactLayout` | `bool` | `false` | Collapses links into the mobile Menu/X accordion sheet. |
-| `InitialCurrent` | `string?` | `null` | Text value controlling the component's initial current content. |
-| `IsPrimaryActionVisible` | `bool` | `true` | Controls whether the component is in the primary action visible state. |
-| `IsSecondaryActionVisible` | `bool` | `true` | Controls whether the component is in the secondary action visible state. |
-| `IsSticky` | `bool` | `true` | Controls whether the component is in the sticky state. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `PrimaryActionHref` | `string?` | `null` | Text value controlling the component's primary action href content. |
-| `PrimaryActionLabel` | `string` | `"Get Arc"` | Primary action label on the right. |
-| `PrimaryCta` | `string?` | `null` | Legacy alias for PrimaryActionLabel. |
-| `ScrollThreshold` | `double` | `8` | Controls the scroll threshold setting. |
-| `SecondaryActionHref` | `string?` | `null` | Text value controlling the component's secondary action href content. |
-| `SecondaryActionLabel` | `string` | `"Sign in"` | Secondary action label (wide layout). |
-| `ShowShadowWhenSolid` | `bool` | `true` | Controls whether the shadow when solid is visible. |
-| `Variant` | `SiteHeaderVariant` | `Mega` | Mega (spring panels), Simple (flat links), or Centered (pill nav). |
-| `Items` | `IReadOnlyList<SiteHeaderItem>?` | `DefaultItems (4)` | Top-level items with optional mega-panel links and 16:10 feature card. |
-| `OnCurrentChange` | `Action<string>?` | `null` | Invoked after current changes; inspect the delegate signature for the updated value or event payload. |
-| `OnNavigate` | `Action<SiteHeaderNavigateEventArgs>?` | `null` | Raised on brand, nav item, panel link, feature card, or action click. |
-| `OnReady` | `Action<SiteHeader>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `Variant` | `SiteHeaderVariant` | `Mega` | Desktop header layout: `Mega`, `Simple`, or `Centered`. |
+| `BrandName` | `string` | `"Arc"` | Brand name rendered beside the `22 × 22` Arc arch mark. |
+| `BrandHref` | `string?` | `null` | Optional URI passed in `SiteHeaderNavigateEventArgs` when clicking the brand button. |
+| `Items` | `IReadOnlyList<SiteHeaderItem>?` | `null` | Top-level navigation items; defaults to `DefaultItems` (`Product`, `Resources`, `Pricing`, `Customers`). |
+| `InitialCurrent` | `string?` | `null` | Initial `Current` item `Value` applied on mount (defaults to `"product"` internally when `null`). |
+| `PrimaryActionLabel` | `string` | `"Get Arc"` | Label for the primary right-hand CTA button. |
+| `PrimaryActionHref` | `string?` | `null` | Optional destination URI for the primary CTA. |
+| `IsPrimaryActionVisible` | `bool` | `true` | Controls visibility of the primary CTA button. |
+| `SecondaryActionLabel` | `string` | `"Sign in"` | Label for the secondary action button (hidden on narrow wide-bar view, shown in sheet). |
+| `SecondaryActionHref` | `string?` | `null` | Optional destination URI for the secondary action. |
+| `IsSecondaryActionVisible` | `bool` | `true` | Controls visibility of the secondary action button. |
+| `IsSticky` | `bool` | `true` | Indicates sticky header intent for host scroll containers. |
+| `ScrollThreshold` | `double` | `8.0` | Scroll offset in pixels above which `IsScrolled` becomes `true` (with `0.5×` hysteresis). |
+| `CompactLayout` | `bool` | `false` | Collapses desktop navigation into the mobile menu toggle and accordion sheet. |
+| `ShowShadowWhenSolid` | `bool` | `true` | Adds `shadow-resting` when the header transitions to its solid background state. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-component override for `ArcThemeManager.MotionLevel`. |
+| `PrimaryCta` | `string?` | `null` | Legacy alias overriding `PrimaryActionLabel` when non-null. |
+| `OnNavigate` | `Action<SiteHeaderNavigateEventArgs>?` | `null` | Invoked when the brand, a nav item, a panel link, a feature card, or an action button is clicked. |
+| `OnCurrentChange` | `Action<string?>?` | `null` | Invoked when `Current` changes via `SetCurrent()` or destination selection. |
+| `OnReady` | `Action<SiteHeader>?` | `null` | Invoked once after mount when the header is ready for calls like `UpdateScrollOffset()`. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Current` | `string?` | `not extracted` | Read-only current state exposed by the component. |
-| `IsMenuOpen` | `bool` | `not extracted` | Read-only is menu open state exposed by the component. |
-| `IsScrolled` | `bool` | `not extracted` | Read-only is scrolled state exposed by the component. |
-| `OpenItemValue` | `string?` | `not extracted` | Read-only open item value state exposed by the component. |
+| `Current` | `string?` | `"product"` | Read-only active item `Value`. |
+| `OpenItemValue` | `string?` | `null` | Read-only `Value` of the item whose mega panel is currently open. |
+| `IsMenuOpen` | `bool` | `false` | Read-only flag indicating whether the `CompactLayout` mobile sheet is open. |
+| `IsScrolled` | `bool` | `false` | Read-only flag reflecting solid scrolled header state. |
+
+Methods on `SiteHeader`: `UpdateScrollOffset(double scrollY)`, `SetCurrent(string? value)`, `OpenPanel(string value)`, `ClosePanel()`, `ToggleMenu()`, `CloseMenu()`, `CreateExampleItems(bool includeFacade = true)`.
 
 ## Supporting types
 
@@ -127,57 +186,57 @@ Public properties and callbacks on `SiteHeader`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Enables spring-gliding hover/active indicators, panel height springs, and horizontal face slides. |
+| `Reduced` | `1` | Jumps hover, active, panel, and mobile sheet transitions immediately without spring motion. |
+| `Off` | `2` | Disables all motion timers and applies layout changes instantaneously. |
 
 ### `SiteHeaderFeature` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Description` | `string` | `—` | Human-readable descriptive text. |
-| `Href` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ShowFacadeArtwork` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Title` | `string` | `—` | Headline rendered below the preview artwork inside the feature card. |
+| `Description` | `string` | `—` | Short summary line inside the mega-panel feature card. |
+| `Href` | `string?` | `null` | Optional destination URI passed to `OnNavigate`. |
+| `ShowFacadeArtwork` | `bool` | `true` | Renders the `126 px` procedural `SiteArtwork.PaintFacade` preview when `true`. |
 
 ### `SiteHeaderItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Href` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Links` | `IReadOnlyList<SiteHeaderLink>?` | `—` | Collection data supplied by the consuming application. |
-| `Feature` | `SiteHeaderFeature?` | `—` | Structured data supplied by the consuming application. |
+| `Value` | `string` | `—` | Stable key used for `Current`, `OpenItemValue`, and `Section`. |
+| `Label` | `string` | `—` | Visible text label displayed on the top-level navigation item. |
+| `Href` | `string?` | `null` | Optional direct URI used when the item does not open a mega panel. |
+| `Links` | `IReadOnlyList<SiteHeaderLink>?` | `null` | Child links rendered in the `Mega` panel and `CompactLayout` accordion group. |
+| `Feature` | `SiteHeaderFeature?` | `null` | Optional right-hand feature card rendered inside the `Mega` panel. |
 
 ### `SiteHeaderLink` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Description` | `string` | `—` | Human-readable descriptive text. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `Href` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Label` | `string` | `—` | Destination title rendered inside the panel grid and mobile sheet. |
+| `Description` | `string` | `—` | One-line summary displayed beneath `Label` inside the mega panel. |
+| `Icon` | `SvgDocument?` | `null` | Optional SVG glyph; defaults to `ArcIcons.Sparkles` when `null`. |
+| `Href` | `string?` | `null` | Optional destination URI forwarded in `SiteHeaderNavigateEventArgs`. |
 
 ### `SiteHeaderNavigateEventArgs` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Href` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Section` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Kind` | `SiteHeaderNavigationKind` | `—` | Structured data supplied by the consuming application. |
+| `Label` | `string` | `—` | Display text of the clicked brand, link, feature card, or action button. |
+| `Href` | `string?` | `null` | Optional URI associated with the activated destination. |
+| `Section` | `string?` | `null` | Parent `SiteHeaderItem.Value` for items, panel links, and feature cards; `null` for brand/actions. |
+| `Kind` | `SiteHeaderNavigationKind` | `—` | Classification of the clicked target (`Item`, `PanelLink`, `Feature`, `Brand`, `PrimaryAction`, or `SecondaryAction`). |
 
 ### `SiteHeaderNavigationKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Item` | `0` |  |
-| `PanelLink` | `1` |  |
-| `Feature` | `2` |  |
-| `Brand` | `3` |  |
-| `PrimaryAction` | `4` |  |
-| `SecondaryAction` | `5` |  |
+| `Item` | `0` | Top-level flat navigation item without an open mega panel. |
+| `PanelLink` | `1` | Child destination link inside a mega panel or mobile sheet group. |
+| `Feature` | `2` | Featured highlight card on the right side of a mega panel. |
+| `Brand` | `3` | Brand mark and name button on the left side of the header. |
+| `PrimaryAction` | `4` | Primary right-side call-to-action button. |
+| `SecondaryAction` | `5` | Secondary action button (e.g. `"Sign in"`). |
 
 ### `SiteHeaderVariant` (enum)
 

@@ -7,19 +7,21 @@ summary: "A one-screen analytics overview with a range switch, metric tabs that 
 
 ## When to use
 
-`MetricsDashboard` — A one-screen analytics overview with a range switch, metric tabs that count to their totals, an inspectable area chart that can overlay the previous period, and two ranked lists.
+`MetricsDashboard` is a full-page web analytics workspace for Halden properties (`halden.io`, `docs.halden.io`, `status.halden.io`). It pairs a persistent sidebar (primary navigation, custom saved views, and a live 30-bar `Online now` pulse card) with a single retained 60fps `DrawingSurface` that draws five interactive KPI tabs, a monotone cubic spline area chart with optional previous-period comparison and drag-to-zoom brushing, ranked breakdown cards, and sortable drilldown tables backed by a floating detail drawer.
 
-- Use when you need a one-screen analytics overview with a range switch, metric tabs that count to their totals, an inspectable area chart that can overlay the previous period, and two ranked lists.
-- **Complete workspace templates**: assemble full-page CRM, calendar, inbox, commerce, or project views wired to Arc tokens.
-- **Interactive product prototypes**: demonstrate realistic multi-panel workflows with keyboard navigation and live state.
+- **Product and SaaS web analytics**: monitor visitors, page views, signups, bounce rate, and visit duration across properties with date range presets (`7d`, `30d`, `90d`, `mtd`, `lastMonth`) and brush-selected custom spans.
+- **Multi-dimension filtering and saved reports**: stack dimension filter chips (`page`, `source`, `campaign`, `country`, `device`, `browser`, `os`), save custom filter/range presets in the sidebar, and export the active breakdown to CSV.
+- **Drilldown inspection without page reloads**: click any breakdown row or conversion goal to open the floating right detail drawer while keeping root `BuildCount` at 1.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Financial OHLC candlesticks and live order entry**: use [Market terminal](/arc/market-terminal) for price bars, moving averages, and buy/sell tickets.
+- **Multi-series side-by-side comparison on one plot**: use [Line chart](/arc/line-chart) or [Small multiples](/arc/small-multiples) when comparing more than a single metric and its prior period.
+- **Compact single-KPI drilldowns**: use [KPI drilldown](/arc/kpi-drilldown) or [Metric explorer](/arc/metric-explorer) when you only need one card rather than a multi-page analytics shell.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Screens` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Screens` and register Arc theme tokens and workspace screen styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Screens
@@ -32,47 +34,67 @@ AwA.Arc.Blocks.ArcBlocksScreensWorkspaceControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`MetricsDashboard` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Blocks
 
-### Composition and shell properties
+<MetricsDashboard Title="Halden Analytics"
+                  DefaultSite="web"
+                  DefaultRange="30d"
+                  DefaultMetric="visitors" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var dashboard = new MetricsDashboard
+{
+    Title = "Product Analytics",
+    DefaultSite = "docs",
+    DefaultRange = "90d",
+    DefaultMetric = "pageviews",
+    OnReady = db =>
+    {
+        db.SetCompare(true);
+        db.ToggleFilter("country", "DE");
+    },
+};
+```
+
+### Anatomy and states
+
+1. **Workspace sidebar**: Switches sites (`halden.io`, `docs.halden.io`, `status.halden.io`), navigates across `Overview`, `Pages`, `Sources`, `Locations`, `Devices`, and `Goals`, selects or creates saved views (`Launch week`, `Pricing page`, `Organic search`, `DACH visitors`), and shows a 30-bar `Online now` visitor pulse indicator.
+2. **Header and filter toolbar**: Houses date range presets, custom zoomed span indicator with `Reset zoom`, searchable dimension filter popover (`+ Filter`), removable active filter chips, and CSV export (`LastExportedCsv`).
+3. **Retained analytics `DrawingSurface`**: Renders the 5-KPI hero selector (`Visitors`, `Page views`, `Signups`, `Bounce rate`, `Visit duration`) with spring-counted totals, the monotone cubic spline area chart with dashed previous-period overlay (`ComparePrevious`), hover crosshair + floating tooltip, drag-to-zoom brush selection, and ranked breakdown cards or full sortable tables.
+4. **Floating detail drawer**: Opens on row or goal selection to inspect segment conversion, bounce, duration, and filter/remove actions.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this screen and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Switching date ranges, filters, or metrics drives 60fps spring interpolation across the five KPI values (`_kpiCur`), the 64-point morphing area spline (`_curGridVal` / `_prevGridVal`), the previous-period comparison alpha (`_compareAlpha`), and breakdown bar lengths (`_barSprings`), stopping the frame loop cleanly once settled.
+- Honors `ArcThemeManager.MotionLevel` (or the local `MotionLevel` override): **Full** animates KPI counters and spline morphs, **Reduced** falls back to immediate target updates without morphing springs, and **Off** snaps every visual update at once.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `status`.
-- **ARIA attributes**: `aria-atomic`, `aria-current`, `aria-hidden`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live announcements and semantics**: Site switches, navigation changes, range selections, filter toggles, and exports announce updates through a polite `status` live region (`aria-live="polite"`, `aria-atomic="true"`), while active navigation tabs expose `aria-current`.
+- **Non-color delta cues**: Positive and negative KPI changes render signed percentages and directional arrows; `Bounce rate` marks `LowerIsBetter = true` so declines indicate improvement.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Responsive**: Full-page Web Analytics Metrics Dashboard screen (1:1 port of official `uiarc.dev/components/screens/metrics-dashboard`): Features Halden multi-site analytics (`halden.io`, `docs.halden.io`, `status.halden.io`), primary nav (`Overview`, `Pages`, `Sources`, `Locations`, `Devices`, `Goals`), saved views (`Launch week`, `Pricing page`, `Organic search`, `DACH visitors`) with save-view creation, realtime `Online now` 30-bar pulse card, date range dropdown & CSV export, interactive filter chips & searchable filter popover, a single retained 60fps DrawingSurface rendering the 5-KPI hero card, monotone cubic spline area chart with previous-period dashed overlay, hover crosshair + tooltip, drag-to-zoom brush selection, breakdown cards, sortable drilldown tables, and an isolated floating right detail drawer — all with 0 root VDOM rebuilds and 0 idle timers.
-- **Performance**: Full-page Web Analytics Metrics Dashboard screen (1:1 port of official `uiarc.dev/components/screens/metrics-dashboard`): Features Halden multi-site analytics (`halden.io`, `docs.halden.io`, `status.halden.io`), primary nav (`Overview`, `Pages`, `Sources`, `Locations`, `Devices`, `Goals`), saved views (`Launch week`, `Pricing page`, `Organic search`, `DACH visitors`) with save-view creation, realtime `Online now` 30-bar pulse card, date range dropdown & CSV export, interactive filter chips & searchable filter popover, a single retained 60fps DrawingSurface rendering the 5-KPI hero card, monotone cubic spline area chart with previous-period dashed overlay, hover crosshair + tooltip, drag-to-zoom brush selection, breakdown cards, sortable drilldown tables, and an isolated floating right detail drawer — all with 0 root VDOM rebuilds and 0 idle timers.
+| `ArrowLeft` / `ArrowRight` | Steps the chart inspection point one day backward or forward (`Shift` extends a brush zoom selection). |
+| `Home` / `End` | Jumps chart inspection to the first or last day of the active span (`Shift` extends brush selection). |
+| `Enter` | Zooms the dashboard into the active brush selection when at least 2 days are spanned. |
+| `Escape` | Clears the active brush selection and hover point, or closes the floating detail drawer. |
 
 ## API reference
 
@@ -80,34 +102,34 @@ Public properties and callbacks on `MetricsDashboard`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultMetric` | `string` | `"visitors"` | Text value controlling the component's default metric content. |
-| `DefaultRange` | `string` | `"30d"` | Text value controlling the component's default range content. |
-| `DefaultSite` | `string` | `"web"` | Text value controlling the component's default site content. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Overrides or selects the Arc motion intensity used by this component. |
-| `Title` | `string` | `"Metrics dashboard"` | Primary title displayed by the component. |
-| `OnReady` | `Action<MetricsDashboard>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `Title` | `string` | `"Metrics dashboard"` | Primary title and root workspace label. |
+| `DefaultSite` | `string` | `"web"` | Initial site ID (`"web"`, `"docs"`, or `"status"`). |
+| `DefaultRange` | `string` | `"30d"` | Initial date range preset (`"7d"`, `"30d"`, `"90d"`, `"mtd"`, or `"lastMonth"`). |
+| `DefaultMetric` | `string` | `"visitors"` | Initial KPI metric key (`"visitors"`, `"pageviews"`, `"signups"`, `"bounce"`, or `"duration"`). |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional motion level override for testing or local control. |
+| `OnReady` | `Action<MetricsDashboard>?` | `null` | Invoked once when mounted for programmatic control or test inspection. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveMetricKey` | `string` | `not extracted` | Read-only active metric key state exposed by the component. |
-| `ActiveNavId` | `string` | `not extracted` | Read-only active nav id state exposed by the component. |
-| `ActivePage` | `string` | `not extracted` | Read-only active page state exposed by the component. |
-| `ActiveRange` | `string` | `not extracted` | Read-only active range state exposed by the component. |
-| `ActiveSiteId` | `string` | `not extracted` | Read-only active site id state exposed by the component. |
-| `ComparePrevious` | `bool` | `not extracted` | Read-only compare previous state exposed by the component. |
-| `CurrentSpan` | `MetricsDateSpan` | `not extracted` | Read-only current span state exposed by the component. |
-| `ExcludeInternalTraffic` | `bool` | `not extracted` | Read-only exclude internal traffic state exposed by the component. |
-| `Filters` | `IReadOnlyList<MetricsFilter>` | `not extracted` | Read-only filters state exposed by the component. |
-| `HoveredPointIndex` | `int?` | `not extracted` | Read-only hovered point index state exposed by the component. |
-| `IsZoomed` | `bool` | `not extracted` | Read-only is zoomed state exposed by the component. |
-| `LastExportedCsv` | `string` | `not extracted` | Read-only last exported csv state exposed by the component. |
-| `PreviousSpan` | `MetricsDateSpan` | `not extracted` | Read-only previous span state exposed by the component. |
-| `SavedViews` | `IReadOnlyList<MetricsSavedView>` | `not extracted` | Read-only saved views state exposed by the component. |
-| `SelectedDetail` | `MetricsDetailSelection?` | `not extracted` | Read-only selected detail state exposed by the component. |
-| `SeriesPointCount` | `int` | `not extracted` | Read-only series point count state exposed by the component. |
-| `TableSearch` | `string` | `not extracted` | Read-only table search state exposed by the component. |
-| `TableSortAscending` | `bool` | `not extracted` | Read-only table sort ascending state exposed by the component. |
-| `TableSortKey` | `string` | `not extracted` | Read-only table sort key state exposed by the component. |
-| `WeeklyEmailReport` | `bool` | `not extracted` | Read-only weekly email report state exposed by the component. |
+| `ActiveMetricKey` | `string` | `not extracted` | Read-only active KPI metric key plotted on the spline chart. |
+| `ActiveNavId` | `string` | `not extracted` | Read-only active sidebar navigation item or saved view ID. |
+| `ActivePage` | `string` | `not extracted` | Read-only resolved page ID (`"overview"`, `"pages"`, `"sources"`, `"locations"`, `"devices"`, or `"goals"`). |
+| `ActiveRange` | `string` | `not extracted` | Read-only active range key or `"custom"` when zoomed/saved. |
+| `ActiveSiteId` | `string` | `not extracted` | Read-only active site property ID. |
+| `ComparePrevious` | `bool` | `not extracted` | Read-only flag indicating whether the dashed previous-period overlay is enabled. |
+| `CurrentSpan` | `MetricsDateSpan` | `not extracted` | Read-only inclusive day-index span currently displayed. |
+| `ExcludeInternalTraffic` | `bool` | `not extracted` | Read-only flag indicating whether internal team traffic is excluded. |
+| `Filters` | `IReadOnlyList<MetricsFilter>` | `not extracted` | Read-only list of active dimension filters. |
+| `HoveredPointIndex` | `int?` | `not extracted` | Read-only index of the currently inspected point on the chart, or `null`. |
+| `IsZoomed` | `bool` | `not extracted` | Read-only flag indicating whether a custom brush zoom span is active. |
+| `LastExportedCsv` | `string` | `not extracted` | Read-only CSV payload produced by the most recent export action. |
+| `PreviousSpan` | `MetricsDateSpan` | `not extracted` | Read-only inclusive day-index span used for previous-period comparison. |
+| `SavedViews` | `IReadOnlyList<MetricsSavedView>` | `not extracted` | Read-only list of sidebar saved view presets. |
+| `SelectedDetail` | `MetricsDetailSelection?` | `not extracted` | Read-only row or goal open in the detail drawer, or `null`. |
+| `SeriesPointCount` | `int` | `not extracted` | Read-only number of daily points in the active series. |
+| `TableSearch` | `string` | `not extracted` | Read-only search query filtering drilldown table rows. |
+| `TableSortAscending` | `bool` | `not extracted` | Read-only sort direction flag for the active drilldown table. |
+| `TableSortKey` | `string` | `not extracted` | Read-only column key currently sorting the drilldown table. |
+| `WeeklyEmailReport` | `bool` | `not extracted` | Read-only flag indicating whether weekly summary emails are enabled. |
 
 ## Supporting types
 
@@ -117,44 +139,47 @@ Public properties and callbacks on `MetricsDashboard`:
 | --- | --- | --- |
 | `Full` | `0` | Full spring physics and transitions. |
 | `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Off` | `2` | Disables motion and applies all visual updates immediately. |
 
 ### `MetricsDateSpan` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Start` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `End` | `int` | `—` | Numeric value supplied by the consuming application. |
+| `Start` | `int` | `—` | Inclusive starting day index (`0..199`) within the 200-day dataset. |
+| `End` | `int` | `—` | Inclusive ending day index (`0..199`) within the 200-day dataset. |
 
 ### `MetricsDetailSelection` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Kind` | `string` | `—` | Text data supplied by the consuming application. |
-| `Dim` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
+| `Kind` | `string` | `—` | Selection category (`"row"` or `"goal"`). |
+| `Dim` | `string?` | `null` | Dimension identifier when `Kind` is `"row"` (for example `"page"` or `"source"`). |
+| `Id` | `string` | `—` | Identifier of the selected row item or conversion goal. |
 
 ### `MetricsFilter` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Dim` | `string` | `—` | Text data supplied by the consuming application. |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
+| `Dim` | `string` | `—` | Filterable dimension key (`"page"`, `"source"`, `"campaign"`, `"country"`, `"device"`, `"browser"`, or `"os"`). |
+| `Id` | `string` | `—` | Catalog item identifier within that dimension. |
 
 ### `MetricsSavedView` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Site` | `string` | `—` | Text data supplied by the consuming application. |
-| `Range` | `string` | `—` | Text data supplied by the consuming application. |
-| `Custom` | `MetricsDateSpan?` | `—` | Structured data supplied by the consuming application. |
-| `Filters` | `IReadOnlyList<MetricsFilter>` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable unique identifier for the saved view preset. |
+| `Label` | `string` | `—` | Display label shown in the sidebar saved views list. |
+| `Site` | `string` | `—` | Target site ID activated when selecting this preset. |
+| `Range` | `string` | `—` | Target range preset key or `"custom"`. |
+| `Custom` | `MetricsDateSpan?` | `null` | Optional custom day span when `Range` is `"custom"`. |
+| `Filters` | `IReadOnlyList<MetricsFilter>` | `—` | Dimension filters applied when activating this preset. |
 
 ## Related
 
-- [Market terminal](/arc/market-terminal): A trading screen with a candlestick chart you zoom and pan, a live watchlist with sparklines and flashing prices, and a market and limit order ticket with its order list.
+- [Market terminal](/arc/market-terminal): OHLC candlestick trading terminal with live watchlist and order ticket.
+- [KPI drilldown](/arc/kpi-drilldown): Focused KPI card with category breakdown and chart drilldown.
+- [Metric explorer](/arc/metric-explorer): Exploratory metric breakdown block with interactive filtering.
+- [Small multiples](/arc/small-multiples): Synchronized grid of charts for comparing many series side by side.
 
 ## Source
 

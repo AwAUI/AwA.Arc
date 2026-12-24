@@ -1,25 +1,27 @@
 ---
 title: "Seat manager"
-summary: "A team seats card with an avatar row and a seat meter for members, invites and open seats, a stepper that rolls today's prorated charge and the new monthly total, a confirm step before any charge, invites you can resend or revoke with undo, and a full-team state that offers another seat."
+summary: "Workspace seat billing card with AvatarGroup stack, UsageMeter seat allocation, quantity stepper with rolling prorated today charge and monthly total, inline confirmation, and pending invite resend/revoke with undo."
 ---
 
 <Demo name="Seat manager" />
 
 ## When to use
 
-`SeatManager` — A team seats card with an avatar row and a seat meter for members, invites and open seats, a stepper that rolls today's prorated charge and the new monthly total, a confirm step before any charge, invites you can resend or revoke with undo, and a full-team state that offers another seat.
+`SeatManager` is the team seat management section of a workspace billing page. It surfaces active members (`AvatarGroup`), pending invitations, and open seats inside a single `UsageMeter`, lets an admin increment or decrement purchased seats with `-` / `+` stepper buttons, rolls both `"Prorated charge today"` (computed via `delta * PricePerSeatMonthly * ProrationFraction`) and `"New monthly total"` via `AnimatedCounter` before anything is committed, reveals an inline `"Cancel"` / `"Confirm seat update"` bar whenever `effectiveDelta != 0`, and manages pending invites with `"Resend"` (`"Sent ✓"`) and `"Revoke"` plus a one-click `"Undo"` recovery bar.
 
-- Use when you need a team seats card with an avatar row and a seat meter for members, invites and open seats, a stepper that rolls today's prorated charge and the new monthly total, a confirm step before any charge, invites you can resend or revoke with undo, and a full-team state that offers another seat.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Mid-cycle per-seat billing adjustments**: let admins preview today's prorated charge (`ProrationFraction`) alongside the recurring monthly total before confirming seat additions or reductions.
+- **Seat capacity guardrails**: the decrement (`-`) button disables automatically once `targetSeats <= usedSeats`, preventing admins from removing seats already occupied by active members or pending invites.
+- **Recoverable invite revocation**: revoking a pending invite frees an open seat immediately and displays a warning-toned `"Revoked invite for {email}"` bar with an `"Undo"` button so the seat can be restored without retyping.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Member roles, search, and removing active users**: use [Team members](/arc/team-members) for full roster management and role changes.
+- **Comparing or switching subscription tiers**: use [Plan comparison](/arc/plan-comparison) or [Pricing calculator](/arc/pricing-calculator) when choosing between plans.
+- **Prepaid usage credits or metered spend**: use [Credit top-up](/arc/credit-topup) or [Usage billing](/arc/usage-billing) when billing is driven by consumption rather than seats.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,41 +34,87 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc.Blocks
+
+<SeatManager PricePerSeatMonthly="29"
+             ProrationFraction="0.45"
+             Class="max-w-2xl mx-auto" />
+```
+
+### C# composition
+
+```csharp
+using AwA.Arc.Blocks;
+
+var seats = new SeatManager
+{
+    PricePerSeatMonthly = 24.0,
+    ProrationFraction = 0.5,
+    Class = "max-w-2xl mx-auto",
+};
+```
+
+### Anatomy
+
+- **Header bar**: users icon, `"Seat manager"` title, live summary subtitle (`"{active} active members · {pending} pending · {open} open"`), and a trailing `AvatarGroup` (`Max = 5`, `Size = ControlSize.Small`).
+- **Seat allocation meter**: `UsageMeter` showing `usedSeats` against `targetSeats` (`Unit = "seats"`).
+- **Plan seats stepper & quote card**: displays `"{PricePerSeatMonthly} / seat / month"`, `-` / `+` stepper buttons around the target seat count, two `AnimatedCounter` readouts (`"Prorated charge today"` with `Format = "N2"` and `"New monthly total"` with `Format = "N0"`), and the conditional `"Cancel"` / `"Confirm seat update"` action row when `effectiveDelta != 0`.
+- **Pending invitations card**: lists each `PendingSeatInvite` with email, role, relative timestamp (or `"Resent just now"`), `"Resend"` / `"Sent ✓"` button, `"Revoke"` button, and the `"Undo"` banner after a revocation.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`SeatManager` renders inside the shared `arc-block-card` shell. Use `Class` to constrain max width or spacing, and `Rest` to forward `id`, `data-*`, or `aria-*` attributes.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- **Rolling financial counters and seat meter**: adjusting the stepper rolls both `"Prorated charge today"` and `"New monthly total"` `AnimatedCounter` readouts simultaneously while `.arc-block-bar` transitions the `UsageMeter` fill width over 320 ms (`--ease-arc-smooth`).
+- **Reduced and off modes**: governed by `ArcThemeManager.MotionLevel`. `ArcMotionLevel.Reduced` replaces bar and card transitions with 120 ms opacity fades; `ArcMotionLevel.Off` updates counts, meter fill, and pending invite rows immediately.
+
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live status announcements**: confirming a seat update, resending an invite, revoking an invite, and undoing a revocation update `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
+- **Keyboard navigation**: `Tab` moves through the `-` / `+` stepper buttons, conditional `"Cancel"` / `"Confirm seat update"` buttons, each invite's `"Resend"` and `"Revoke"` buttons, and the `"Undo"` button when visible.
+- **Disabled lower bound**: when `targetSeats <= usedSeats`, the `-` button is disabled cleanly so users cannot reduce purchased seats below active plus pending usage.
 
 ## API reference
 
-Public properties and callbacks on `SeatManager`:
+Public properties on `SeatManager`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PricePerSeatMonthly` | `double` | `29` | Controls the price per seat monthly setting. |
-| `ProrationFraction` | `double` | `0.45` | Controls the proration fraction setting. |
+| `PricePerSeatMonthly` | `double` | `29` | Monthly price per seat used to compute the prorated charge today and the new recurring monthly total. |
+| `ProrationFraction` | `double` | `0.45` | Fraction of the current billing period remaining, multiplied by `delta * PricePerSeatMonthly` for today's prorated charge. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
+## Supporting types
+
+### `PendingSeatInvite` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Email` | `string` | `—` | Invitee email address displayed in the pending invitations list. |
+| `Role` | `string` | `—` | Assigned role label shown beside the invite timestamp. |
+| `SentAgo` | `string` | `—` | Relative time string describing when the invitation was originally sent. |
+| `Resent` | `bool` | `false` | Indicates whether the invitation has been resent in the current session, updating the row status to `"Resent just now"`. |
+
 ## Related
 
-- [Plan comparison](/arc/plan-comparison): Plan cards with a monthly or yearly switch that rolls every price to the new period, a highlighted plan, and a feature matrix that shows what each tier adds.
-- [Pricing calculator](/arc/pricing-calculator): Plan cards priced by a seat slider and a billing switch: prices roll digit by digit as you drag, and the recommended badge glides to the plan that fits the team.
-- [Usage pricing](/arc/usage-pricing): A pricing calculator that picks the plan for you: drag seats and monthly traffic and the plan name morphs, the estimate counts to the new total and the call to action follows.
-- [Cart drawer](/arc/cart-drawer): A product grid whose items fly into the cart button, a count that rolls, and a side drawer with quantity steppers, a free-shipping progress bar, a rolling subtotal and checkout.
-- [Checkout summary](/arc/checkout-summary): An order summary where an accepted promo code turns into a removable chip, discount and tax lines slide in, totals roll to the new amount and the pay button walks through processing to paid.
+- [Team members](/arc/team-members): Full workspace roster with search, role selector, and member removal.
+- [Plan comparison](/arc/plan-comparison): Side-by-side plan tiers with monthly/annual billing switch.
+- [Pricing calculator](/arc/pricing-calculator): Seat-slider pricing calculator for prospective teams.
+- [Usage billing](/arc/usage-billing): Metered spend and quota tracking for active subscriptions.
+- [Credit top-up](/arc/credit-topup): Prepaid compute credits card with balance roll and auto top-up.
+- [Usage meter](/arc/usage-meter): Progress bar primitive tracking occupied vs. total seats.
 
 ## Source
 

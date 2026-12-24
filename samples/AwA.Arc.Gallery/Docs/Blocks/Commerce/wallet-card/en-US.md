@@ -7,19 +7,21 @@ summary: "A payment card as it sits in a wallet: a drawn card face with an inven
 
 ## When to use
 
-`WalletCard` — A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
+`WalletCard` presents a single corporate or personal payment card the way a modern banking or expense wallet does. On the left sit the styled card face (with an invented two-disc network mark, masked or full PAN, cardholder, expiry, and CVC), quick actions to freeze the card or reveal/copy its details, and a balance plus `UsageMeter` tracking monthly spend against `MonthlyLimit`. On the right sits the list of recent transactions.
 
-- Use when you need a payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Individual card detail screens** in a corporate spend, neobank, or wallet application.
+- **Virtual card workflows** where team members reveal and copy the card number and CVC into an online checkout.
+- **Lost or compromised card triage** letting cardholders freeze outgoing charges immediately while reviewing recent activity.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Switching among multiple cards in a stacked deck**: use [Wallet stack](/arc/wallet-stack) when users browse and select from several cards at once.
+- **Interactive new-card enrollment**: use [Card mirror form](/arc/card-mirror-form) or [Payment flow](/arc/payment-flow) when users are typing in card details.
+- **Full filterable account statements**: `WalletCard` summarizes the latest transactions; use [Table](/arc/table) or [Data grid](/arc/data-grid) for paginated, searchable ledgers.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,37 +34,84 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<WalletCard CardHolder="INES MOREAU"
+            CardNumber="4929 1820 5531 4821"
+            Expiry="08 / 29"
+            Cvc="317"
+            Balance="2481.56"
+            MonthlySpend="1240.18"
+            MonthlyLimit="3000" />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var wallet = new WalletCard
+{
+    CardHolder = "INES MOREAU",
+    CardNumber = "4929 1820 5531 4821",
+    Expiry = "08 / 29",
+    Cvc = "317",
+    Balance = 2481.56,
+    MonthlySpend = 1240.18,
+    MonthlyLimit = 3000.0,
+    Transactions =
+    [
+        new("Lantern Coffee", "Cafes", "Today · 8:45 AM", -6.40),
+        new("Linear Technologies", "Software", "Yesterday · 4:10 PM", -48.00),
+        new("Rebate Credit", "Cashback", "Oct 18 · 9:00 AM", 36.20),
+    ],
+};
+```
+
+### Anatomy and states
+
+1. **Card face (`min-h-[196px]`)**: Displays `"ARC CORPORATE"` with a credit-card glyph, either the two-disc network mark or a `BadgeVariant.Warning` `"Frozen"` dot badge, masked (`•••• •••• •••• 7742`) or revealed `CardNumber`, active/frozen status subtitle, `CardHolder`, `Expiry`, and masked (`•••`) or revealed `Cvc`.
+2. **Freeze & reveal controls bar**:
+   - **Freeze `Switch`**: Toggles between `"Freeze card"` and `"Unfreeze card"`, switching the card face to `.arc-mkt-frosted` (`opacity: 0.72`, muted background) and updating the subtitle to `"Card temporarily frozen — new charges declined"`.
+   - **Reveal button**: Toggles between `"Reveal details"` (`ArcIcons.Eye`) and `"Hide details"` (`ArcIcons.EyeOff`), unmasking `CardNumber` and `Cvc`.
+   - **`CopyButton`**: Copies `CardNumber` with spaces stripped for direct paste into checkout fields.
+3. **Balance & spend meter**: Formats `Balance` in USD (`tabular-nums`) above a `UsageMeter` comparing `MonthlySpend` against `MonthlyLimit`.
+4. **Recent transactions panel**: Shows the item count badge and each `WalletTransaction` with merchant, category, timestamp, and signed amount (`text-success` for credits, `text-foreground` for charges).
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-warning`
+
+## Motion
+
+- Toggling the freeze switch applies `.arc-mkt-frosted`, transitioning opacity and border color over `220ms var(--ease-arc-standard)`.
+- Under `ArcThemeManager.MotionLevel`: **Full** plays the frost fade, switch thumb slide, and `UsageMeter` bar transitions; **Reduced** shortens transitions; **Off** disables `.arc-mkt-frosted` transitions immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Polite status announcements**: Freezing/unfreezing the card (`"Card frozen. Outgoing payments paused."` / `"Card active again."`) and revealing/hiding card details (`"Card number revealed."` / `"Card number hidden."`) are announced through `BlockAnnouncer` (`role="status"`, `aria-live="polite"`).
+- **Masked defaults & explicit status text**: Sensitive digits (`CardNumber` and `Cvc`) default to masked bullets until explicitly revealed, and the frozen state is spelled out in both a badge and descriptive status text rather than color alone.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves between the freeze `Switch`, `"Reveal details"` button, and `"Copy number"` `CopyButton`; `Space` or `Enter` toggles or activates the focused control.
 
 ## API reference
 
-Public properties and callbacks on `WalletCard`:
+Public properties on `WalletCard` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Balance` | `double` | `14820.65` | Controls the balance setting. |
-| `CardHolder` | `string` | `"CLAIRE HENDERSON"` | Text value controlling the component's card holder content. |
-| `CardNumber` | `string` | `"4921 8402 3190 7742"` | Text value controlling the component's card number content. |
-| `Cvc` | `string` | `"842"` | Text value controlling the component's cvc content. |
-| `Expiry` | `string` | `"09 / 29"` | Text value controlling the component's expiry content. |
-| `MonthlyLimit` | `double` | `5000` | Controls the monthly limit setting. |
-| `MonthlySpend` | `double` | `3240` | Controls the monthly spend setting. |
-| `Transactions` | `IReadOnlyList<WalletTransaction>?` | `null` | Collection or structured transactions data consumed by the component. |
+| `CardHolder` | `string` | `"CLAIRE HENDERSON"` | Embossed cardholder name rendered at the bottom-left of the card face. |
+| `CardNumber` | `string` | `"4921 8402 3190 7742"` | Full card number; masked to the last four digits until revealed, and copied without spaces. |
+| `Expiry` | `string` | `"09 / 29"` | Expiration date string shown on the card face. |
+| `Cvc` | `string` | `"842"` | Security code; masked as `•••` until details are revealed. |
+| `Balance` | `double` | `14820.65` | Available balance displayed above the monthly spend meter. |
+| `MonthlySpend` | `double` | `3240.0` | Current month's spending passed to `UsageMeter.Used`. |
+| `MonthlyLimit` | `double` | `5000.0` | Monthly spending cap passed to `UsageMeter.Total`. |
+| `Transactions` | `IReadOnlyList<WalletTransaction>?` | `null` | Recent transaction rows; falls back to five sample transactions when `null` or empty. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -72,17 +121,19 @@ Public properties and callbacks on `WalletCard`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Merchant` | `string` | `—` | Text data supplied by the consuming application. |
-| `Category` | `string` | `—` | Text data supplied by the consuming application. |
-| `Timestamp` | `string` | `—` | Text data supplied by the consuming application. |
-| `Amount` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Pending` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Merchant` | `string` | `—` | Merchant or counterparty name displayed on the row's primary line. |
+| `Category` | `string` | `—` | Spend category label paired with `Timestamp` on the secondary line. |
+| `Timestamp` | `string` | `—` | Formatted date and time string for the transaction. |
+| `Amount` | `double` | `—` | Signed transaction amount (negative for charges, positive for credits/rebates). |
+| `Pending` | `bool` | `false` | Optional flag indicating whether the authorization is still pending settlement. |
 
 ## Related
 
-- [Delivery tracker](/arc/delivery-tracker): Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
-- [Seat map](/arc/seat-map): Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
-- [Turntable viewer](/arc/turntable-viewer): A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
+- [Wallet stack](/arc/wallet-stack): Stacked multi-card wallet selector when users manage several cards.
+- [Credit top-up](/arc/credit-topup): Top-up purchase flow using a saved payment method.
+- [Spend alert](/arc/spend-alert): Budget threshold and spend notification configuration block.
+- [Delivery tracker](/arc/delivery-tracker): Five-stage order tracking card with route diagram and scan history.
+- [Seat map](/arc/seat-map): Interactive venue seat picker with price-tier legend and fee summary.
 
 ## Source
 

@@ -7,19 +7,21 @@ summary: "Choose seats on a map of a venue or a cabin: sections colored by price
 
 ## When to use
 
-`SeatMap` — Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+`SeatMap` lets attendees pick seats directly from a tiered seating layout with a center aisle, live price-tier legend, removable seat chips, per-seat booking fees, and an instant 10-minute hold confirmation. Rows `A`–`F` map automatically across three price tiers (`Front Orchestra`, `Main Floor`, and `Mezzanine`), while taken seats are marked unavailable and pre-selected seats (`B3`, `B4` on mount) can be toggled or cleared at any time.
 
-- Use when you need choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Event and concert ticketing**: let buyers compare row pricing tiers and pick adjacent seats up to an order cap (`MaxSelection`).
+- **Conference keynote or theater reservations**: display available vs. taken seats alongside transparent service-fee calculations before checkout.
+- **Structured cabin or auditorium booking**: organize numbered seats into lettered rows separated by a center aisle.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **General admission or unreserved tickets**: a simple quantity control or [Pricing calculator](/arc/pricing-calculator) is clearer than a seat grid.
+- **Team license seat allocation**: use [Seat manager](/arc/seat-manager) when adjusting workspace member counts rather than physical venue positions.
+- **Payment collection after seats are held**: hand off to [Checkout summary](/arc/checkout-summary) or [Checkout live](/arc/checkout-live) once seats are reserved.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and marketing block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,46 +34,101 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<SeatMap VenueTitle="Arc Design Keynote · Main Hall"
+         EventSubtitle="Fri, Nov 14 · 7:30 PM · Up to 6 seats per order"
+         MaxSelection="6"
+         ServiceFeePerSeat="12.5" />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+var seatMap = new SeatMap
+{
+    VenueTitle = "Symphony Hall · Evening Gala",
+    EventSubtitle = "Sat, Dec 6 · 8:00 PM · Max 4 seats per order",
+    MaxSelection = 4,
+    ServiceFeePerSeat = 15.0,
+    Class = "max-w-5xl",
+};
+```
+
+### Anatomy and states
+
+1. **Header bar**: Displays `VenueTitle`, `EventSubtitle`, and an accent `"Interactive Map"` badge.
+2. **Legend and stage**: Shows color swatches with formatted prices for `Front Orchestra` ($165), `Main Floor` ($110), `Mezzanine` ($72), and `Taken`, positioned above a pill-shaped `"Stage"` indicator.
+3. **Seating grid (`A`–`F`, seats `1`–`8`)**: Rows `A`–`B` map to `Front Orchestra`, `C`–`D` to `Main Floor`, and `E`–`F` to `Mezzanine`, with a center aisle spacer between seats `4` and `5`.
+4. **Seat states**:
+   - **Available**: Styled with its tier swatch (`aria-pressed="false"`).
+   - **Selected**: Highlighted with `bg-foreground text-background scale-105` (`aria-pressed="true"`).
+   - **Taken**: Muted with `line-through`, `cursor-not-allowed`, and `disabled="true"`.
+5. **Summary sidebar**: Displays the `Selected seats` count badge (`count / MaxSelection`, turning `BadgeVariant.Warning` at the limit), removable seat chips (`B3 · $165`), seat subtotal, `Venue & booking fees`, tabular `Total`, a `"Reserve seats"` button (which transitions to a `"Held N seat(s) for 10:00."` confirmation banner), and `"Clear selection"`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-danger`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-success-subtle`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`
+
+## Motion
+
+- Available seat buttons transition border and background colors smoothly, while selected seats scale to `1.05` via `scale-105 transition-transform`.
+- Interactive action buttons and badges inherit `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**).
 
 ## Accessibility and keyboard
 
-- Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
-- **ARIA attributes**: `aria-label`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+- **Seat labels and pressed state**: Each seat renders as a `<button type="button">` with `aria-pressed` (`"true"` or `"false"`) and a full `aria-label` (for example `"Seat B3, Front Orchestra, Selected"` or `"Seat A3, Front Orchestra, Taken"`). Taken seats also carry `disabled="true"`.
+- **Polite live announcements**: Adding a seat, removing a seat via the grid or summary chip, hitting `MaxSelection`, clearing all seats, or reserving seats writes a status message to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`).
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves across enabled seats, removable seat chips in the summary panel, `"Reserve seats"`, and `"Clear selection"`; `Enter` or `Space` toggles or activates the focused button.
 
 ## API reference
 
-Public properties and callbacks on `SeatMap`:
+Public properties on `SeatMap` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `EventSubtitle` | `string` | `"Fri, Nov 14 · 7:30 PM · Up to 6 seats per order"` | Text value controlling the component's event subtitle content. |
-| `MaxSelection` | `int` | `6` | Controls the max selection setting. |
-| `ServiceFeePerSeat` | `double` | `12.5` | Controls the service fee per seat setting. |
-| `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | Text value controlling the component's venue title content. |
+| `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | Primary venue or event title rendered in the block header bar. |
+| `EventSubtitle` | `string` | `"Fri, Nov 14 · 7:30 PM · Up to 6 seats per order"` | Schedule and order-limit subtitle shown under `VenueTitle`. |
+| `MaxSelection` | `int` | `6` | Maximum number of seats a user may select simultaneously (clamped to at least `1`). |
+| `ServiceFeePerSeat` | `double` | `12.5` | Per-seat venue and booking fee added to the ticket subtotal in the summary panel. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
+## Supporting types
+
+### `SeatTier` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Identifier key for the pricing tier (`"vip"`, `"std"`, or `"bal"`). |
+| `Label` | `string` | `—` | Human-readable tier name displayed in the legend and seat `aria-label`. |
+| `Price` | `double` | `—` | Base ticket price per seat in this tier. |
+| `SwatchClass` | `string` | `—` | Tailwind/Arc utility classes applied to legend swatches and available seats. |
+
+### `SeatItem` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Seat identifier combining row letter and column number (for example `"B3"`). |
+| `Row` | `string` | `—` | Row label letter (`"A"` through `"F"`). |
+| `Number` | `int` | `—` | 1-based seat number within the row. |
+| `TierId` | `string` | `—` | Identifier referencing the seat's `SeatTier`. |
+| `Taken` | `bool` | `false` | Whether the seat is already occupied and disabled from selection. |
+
 ## Related
 
-- [Wallet card](/arc/wallet-card): A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
-- [Delivery tracker](/arc/delivery-tracker): Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
-- [Turntable viewer](/arc/turntable-viewer): A product card for a glass speaker on a machined aluminium base: drag, swipe or use the arrow keys to turn a 48-frame turntable with fractional blending and crossfading glass finishes.
+- [Seat manager](/arc/seat-manager): Manage team seat quotas rather than physical venue positions.
+- [Checkout summary](/arc/checkout-summary): Order summary and payment confirmation step after reserving seats.
+- [Wallet card](/arc/wallet-card): Payment card face, spend meter, freeze toggle, and recent activity.
+- [Delivery tracker](/arc/delivery-tracker): Five-stage order tracking card with route diagram and scan history.
+- [Turntable viewer](/arc/turntable-viewer): 48-frame 360° glass speaker viewer with drag coasting and finish switching.
 
 ## Source
 

@@ -1,25 +1,27 @@
 ---
 title: "Sign up form"
-summary: "Account creation form with password strength meter and terms acceptance."
+summary: "Account creation form with full name, work email, password strength meter, terms acceptance checkbox, validation, and created confirmation."
 ---
 
 <Demo name="Sign up form" />
 
 ## When to use
 
-`SignupForm` — Account creation form with password strength meter and terms acceptance.
+`SignupForm` provides a self-contained (`max-w-sm`) account registration card inside `BlockParts.Shell`. It collects full name, work email, and password alongside a live `PasswordStrength` meter, enforces terms acceptance via a `Checkbox`, validates all fields before firing `OnAccountCreated(fullName, email)`, and transitions into an `"Account created"` welcome card.
 
-- Use when you need account creation form with password strength meter and terms acceptance.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Self-serve SaaS trial sign-ups**: customize `Title` and `Subtitle` (defaulting to a 14-day Pro trial callout) and hook `OnAccountCreated` to provision the user's account.
+- **Registration flows needing upfront password guidance**: embed `PasswordStrength` (`ShowLabel = true`) directly beneath `PasswordField` so users see password quality as they type.
+- **Compact onboarding inside modals or layout switchers**: drop into a centered stage (as [Login](/arc/login) does in `Sign up` mode) or a standalone `/signup` view.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Returning user authentication**: use [Sign in](/arc/sign-in), [Login centered](/arc/login-centered), or [Glass split sign in](/arc/glass-split-signin).
+- **Multi-step workspace provisioning**: use [Multi-step form](/arc/multi-step-form) when onboarding collects workspace slugs, team sizes, and security preferences across multiple steps.
+- **Password input inside a custom form layout**: use [Password strength](/arc/password-strength) or [Password field](/arc/password-field) directly.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.App` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.App` and register Arc theme tokens and app block styles once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.App
@@ -32,11 +34,43 @@ AwA.Arc.Blocks.ArcBlocksAppControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` example
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<SignupForm Title="Create your Northwind account"
+            Subtitle="Start with a 14-day team trial. No credit card required."
+            OnAccountCreated="@HandleAccountCreated" />
+```
+
+### C# example
+
+```csharp
+using AwA.Arc.Blocks;
+
+var signup = new SignupForm
+{
+    Title = "Create your workspace account",
+    Subtitle = "Start with a 14-day Pro trial. No credit card required.",
+    OnAccountCreated = (fullName, email) => authService.RegisterAsync(fullName, email),
+};
+```
+
+### Anatomy and validation
+
+1. **Header**: renders `Title` and `Subtitle`.
+2. **Fields**:
+   - `"Full name"` `Input` (prefilled `"Jordan Rivera"`).
+   - `"Work email"` `Input` (`InputType = "email"`, prefilled `"jordan@northstar.dev"`).
+   - `"Password"` `PasswordField` (prefilled `"N0rthstar!2026"`) paired with a live `PasswordStrength` (`ShowLabel = true`) indicator.
+   - `"I agree to the Terms of Service and Privacy Policy"` `Checkbox` (`true` by default).
+3. **Validation rules**: clicking `"Create account"` checks in order:
+   - Non-empty full name (`"Please enter your name."`).
+   - Non-empty email containing `@` (`"Please enter a valid work email."`).
+   - Password length of at least 8 characters (`"Password must be at least 8 characters."`).
+   - Accepted terms checkbox (`"You must accept the terms to continue."`).
+4. **Created state**: on success, invokes `OnAccountCreated(trimmedName, trimmedEmail)` and renders `"Account created"`, `"Welcome aboard, {fullName}! Verification sent to {email}."`, and `"Create another"` to reset back to the form.
 
 ### Design tokens
 
@@ -44,10 +78,15 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- Password strength segments update dynamically on every keystroke, while validation alerts and the `"Account created"` confirmation transition inherit `ArcThemeManager.MotionLevel` from `PasswordStrength`, `Checkbox`, `Alert`, and `Button`.
+
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Live status announcements**: a `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) announces validation errors and account creation (`"Account created for {fullName}"`).
+- **Labeled controls**: every input carries an explicit field label, the email field specifies `InputType = "email"`, and the terms `Checkbox` exposes its label directly for click and screen-reader activation.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves sequentially through Full name, Work email, Password, the password visibility button, Terms checkbox, and `"Create account"`; `Space` toggles the checkbox and `Enter` or `Space` activates buttons.
 
 ## API reference
 
@@ -55,19 +94,19 @@ Public properties and callbacks on `SignupForm`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Start with a 14-day Pro trial. No credit card required."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Create your workspace account"` | Primary title displayed by the component. |
-| `OnAccountCreated` | `Action<string, string>?` | `null` | Invoked when the account created event occurs; inspect the delegate signature for its event payload. |
+| `Subtitle` | `string` | `"Start with a 14-day Pro trial. No credit card required."` | Secondary descriptive text displayed beneath `Title`. |
+| `Title` | `string` | `"Create your workspace account"` | Primary heading displayed at the top of the registration card. |
+| `OnAccountCreated` | `Action<string, string>?` | `null` | Invoked with `(fullName, email)` after all registration checks pass. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [Login](/arc/login): Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
-- [Onboarding illustration](/arc/onboarding-illustration): A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.
-- [OTP input](/arc/otp-input): A six digit verification flow with paste support and keyboard navigation.
-- [Multi-step form](/arc/multi-step-form): A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
-- [Two-factor setup](/arc/two-factor-setup): Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
+- [Password strength](/arc/password-strength): Live strength meter primitive embedded under the password input.
+- [Sign in](/arc/sign-in): Companion single-column sign-in card with remember-me and forgot-password flow.
+- [Multi-step form](/arc/multi-step-form): Four-step workspace setup wizard for post-signup provisioning.
+- [Login](/arc/login): Interactive auth showcase featuring `SignupForm` in `Sign up` mode.
+- [Two-factor setup](/arc/two-factor-setup): Post-registration 2FA security enrollment flow.
 
 ## Source
 

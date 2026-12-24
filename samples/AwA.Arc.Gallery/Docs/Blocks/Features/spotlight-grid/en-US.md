@@ -7,19 +7,21 @@ summary: "Feature cards lit by one soft light that follows the pointer or the ke
 
 ## When to use
 
-`SpotlightGrid` — Feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
+`SpotlightGrid` presents a responsive grid of equal-weight feature cards where hovering or clicking any card illuminates its accent spotlight border, fills its icon badge, and expands its benchmark metric footer (`MetricCaption` and `MetricValue`):
 
-- Use when you need feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Product capability grids.** Showcase 3 to 9 equally weighted engineering pillars (`Compiled styling`, `Semantic theming`, `Accessible defaults`, `Vector data viz`, `NativeAOT ready`, `Composable slots`) in a balanced `1 / 2 / 3`-column grid.
+- **Interactive benchmark reveals.** Keep cards clean and scannable at rest while spotlighting the active card's concrete metric (`0.4 ms`, `120 fps`, `< 40 ms`) on pointer enter or click.
+- **Landing pages needing subtle tactile polish.** Provide clear visual focus across light and dark appearances without heavy media assets.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Features of unequal importance with embedded charts.** Use [Feature bento](/arc/feature-bento) when flagship capabilities need wider spans and embedded sparklines or status lists.
+- **Navigation cards with explicit links or CTAs.** Use [Card](/arc/card) with a [Button](/arc/button) when each tile navigates to another route.
+- **Dense tabular metrics.** Use [Table](/arc/table) or [Metrics dashboard](/arc/metrics-dashboard) when users need to compare every metric simultaneously without selecting one card at a time.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Marketing` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Marketing` and register Arc theme tokens and Marketing block controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Marketing
@@ -32,37 +34,85 @@ AwA.Arc.Blocks.ArcBlocksMarketingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+@using AwA.Arc.Blocks
+
+<div class="mx-auto max-w-5xl p-6">
+    <SpotlightGrid Heading="Crafted primitives, illuminated on focus"
+                   Subheading="Hover or click any card to focus the spotlight and reveal its benchmark metric."
+                   Class="shadow-resting" />
+</div>
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+using AwAUI.UI;
+
+public sealed partial class ArchitectureGridSection : Component
+{
+    protected override Node Build() => new Div
+    {
+        Class = "mx-auto max-w-5xl p-6",
+        Children =
+        [
+            new SpotlightGrid
+            {
+                Heading = "Crafted primitives, illuminated on focus",
+                Subheading = "Hover or click any card to focus the spotlight and reveal its benchmark metric.",
+                Features =
+                [
+                    new SpotlightFeature("perf", "Compiled styling", "Static stylesheet resolution with zero runtime CSS parsing.", "0.4 ms", "Average style resolution", ArcIcons.Zap),
+                    new SpotlightFeature("aot", "NativeAOT ready", "Trim-safe component trees shrink cold startup.", "< 40 ms", "Cold launch to first frame", ArcIcons.Cpu),
+                    new SpotlightFeature("a11y", "Accessible defaults", "High-contrast tokens and live regions ship out of the box.", "WCAG AA", "Verified contrast ratios", ArcIcons.ShieldCheck),
+                ],
+                Class = "shadow-resting",
+            },
+        ],
+    };
+}
+```
+
+### Anatomy and responsive grid
+
+- **Header bar**: Renders the `Sparkles` icon, `Heading`, and `Subheading`.
+- **Responsive 3-column grid**: Uses `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`, adapting cleanly from phone to desktop without horizontal scrolling.
+- **Spotlight card states**: Each `SpotlightFeature` card displays an icon tile, a top-right metric `Badge`, `Title`, and `Description`. The illuminated card switches to an accent border, `bg-accent-subtle/25` wash, `shadow-raised`, an accent-filled icon container, and an expanded bottom divider row showing `MetricCaption` alongside `MetricValue`.
+- **Pointer and tap parity**: Both `OnPointerEnter` and `OnClick` update the illuminated card (`_litId`), ensuring touch users get the exact same metric expansion on tap.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes onto the rendered root element.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- Card border, icon badge fill, and background tint transitions use `transition-colors` and honor `ArcThemeManager.MotionLevel`: **Full** plays smooth color transitions, **Reduced** minimizes motion while keeping focus clarity, and **Off** snaps immediately.
+
 ## Accessibility and keyboard
 
-- Feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
-- **Responsive**: Feature card grid where selecting or hovering a card illuminates its accent spotlight border and expands its metric callout.
+- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
+- Every card shows its metric `Badge` in the header even when not lit, so information never hides behind pointer hover alone.
+- Provide a descriptive `aria-label` via `Rest` when placing multiple spotlight grids on one page.
 
 ## API reference
 
-Public properties and callbacks on `SpotlightGrid`:
+Public properties on `SpotlightGrid`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Heading` | `string` | `"Crafted primitives, illuminated on focus"` | Primary heading displayed by the component. |
+| `Heading` | `string` | `"Crafted primitives, illuminated on focus"` | Primary heading displayed in the block header bar. |
 | `Subheading` | `string` | `"Hover or click any card to focus the spotlight and reveal its benchmark metric."` | Secondary heading displayed beneath the primary heading. |
-| `Features` | `IReadOnlyList<SpotlightFeature>?` | `null` | Collection or structured features data consumed by the component. |
+| `Features` | `IReadOnlyList<SpotlightFeature>?` | `null` | Custom feature cards; renders the 6 built-in architecture features when null or empty. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -72,12 +122,12 @@ Public properties and callbacks on `SpotlightGrid`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Description` | `string` | `—` | Human-readable descriptive text. |
-| `MetricValue` | `string` | `—` | Text data supplied by the consuming application. |
-| `MetricCaption` | `string` | `—` | Text data supplied by the consuming application. |
-| `Icon` | `SvgDocument` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique identifier used to track the currently spotlighted card. |
+| `Title` | `string` | `—` | Feature heading displayed inside the card. |
+| `Description` | `string` | `—` | Concise summary explaining the capability. |
+| `MetricValue` | `string` | `—` | Benchmark metric value shown in the top badge and expanded footer (for example `0.4 ms`). |
+| `MetricCaption` | `string` | `—` | Descriptive label paired with `MetricValue` when the card is illuminated. |
+| `Icon` | `SvgDocument` | `—` | Vector icon rendered inside the card's top-left badge. |
 
 ## Related
 

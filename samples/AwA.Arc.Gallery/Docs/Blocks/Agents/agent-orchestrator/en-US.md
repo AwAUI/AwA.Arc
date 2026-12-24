@@ -1,25 +1,28 @@
 ---
 title: "Agent orchestrator"
-summary: "A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result."
+summary: "A lead agent handing work to sub-agents, shown live: a delegation topology connecting lead and specialist nodes, a chronological message log, and a detail inspector showing each agent's task, current step, and latest output."
 ---
 
 <Demo name="Agent orchestrator" />
 
 ## When to use
 
-`AgentOrchestrator` — A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
+`AgentOrchestrator` visualizes a multi-agent run in which a lead planner delegates parallel work to specialist sub-agents (`Repo Analyst`, `Telemetry Scout`, `Release Scribe`). The interactive workspace combines a delegation topology graph on top, a chronological inter-agent message log below, and a selected-agent inspector on the right. Header controls let operators pause/resume or step through and replay the 4-tick orchestration lifecycle while inspecting each agent's assigned task, active step, and produced output.
 
-- Use when you need a lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Multi-agent run inspection**: Show which specialist sub-agent is waiting, streaming, coordinating, or completed during a complex goal such as launch readiness.
+- **Step-by-step replay & debugging**: Walk forward tick by tick (`Step` / `Replay`) to inspect when each `Task` dispatch and `Result` message occurs.
+- **Operator visibility**: Pair high-level topology nodes with a detailed inspector panel so users can click any node to read its current step and output.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Single-agent execution trace**: Use [Agent run](/arc/agent-run) when tracking one agent's thinking, tool I/O, and file edits rather than multi-agent delegation.
+- **Single-assistant conversation**: Use [AI chat](/arc/ai-chat) or [AI answer](/arc/ai-answer) for direct user-to-assistant Q&A.
+- **Cross-team task board**: Use [Agent tasks](/arc/agent-tasks) when managing independent tasks across Queued, Running, Needs you, and Done columns.
+- **Freeform node-and-edge flow authoring**: Use [Workflow canvas](/arc/workflow-canvas) when users need to drag and wire arbitrary graph workflows.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Ai` and register Arc theme tokens and AI block styles once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Ai
@@ -32,39 +35,70 @@ AwA.Arc.Blocks.ArcBlocksAiControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Blocks
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<AgentOrchestrator Class="max-w-6xl" />
+```
+
+### C#
+
+```csharp
+using AwA.Arc.Blocks;
+
+new AgentOrchestrator
+{
+    Class = "max-w-6xl",
+}
+```
+
+### Anatomy and step lifecycle
+
+- **Header bar**: Features the `Share2` icon, `"Agent orchestrator"` title, subtitle, and `Pause`/`Resume` plus `Step`/`Replay` buttons (`tick` cycles from `0` to `4`).
+- **Delegation topology**: Displays the lead `Orchestrator` node (`Lead planner`) branching via a parallel delegation indicator to three specialist sub-agent cards in a responsive 3-column grid (`grid-cols-1 sm:grid-cols-3`). Each card displays a semantic status dot, name, status badge (`Waiting`, `Coordinating`, `Streaming`, `Completed`), role, and task summary.
+- **Message log**: Chronologically lists visible `Task` and `Result` dispatches (`From -> To`, summary, and kind badge) filtered up to the current `_tick`.
+- **Detail inspector**: Right-hand panel (`lg:col-span-1`) displaying the selected node's role, name, `Assigned task`, `Current step`, and `Latest output` (showing `"Pending dispatch from lead orchestrator..."` before the node's activation tick).
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and `AwAUI.Arc.Blocks.Ai`:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-focus-ring`, `--arc-foreground`, `--arc-scrim`, `--arc-success`, `--arc-surface`, `--arc-surface-raised`, `--arc-warning`
+
+## Motion
+
+- Agent node cards use `.arc-ai-card` transitions (`160ms var(--ease-arc-standard)`) for border, background, and resting shadow highlights when selected or hovered.
+- Stepping or replaying updates visible topology status dots, badges, and log events cleanly without layout flicker.
+- Honors `ArcThemeManager.MotionLevel`: **Reduced** switches card transitions to `120ms` opacity fades, and **Off** snaps all updates immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Every agent node in the topology renders as a `button` (`type="button"`) with `:focus-visible` ring styling so keyboard users can select the lead or any sub-agent to populate the inspector.
+- Agent status never relies on color alone: each node pairs a colored `ToneDotClass` dot with an explicit status badge (`Waiting`, `Coordinating`, `Streaming`, `Completed`), and each log entry pairs sender/receiver arrows with a `Task` or `Result` badge.
+- A `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces pause, resume, and step transitions.
+
+| Keys | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus between `Pause`/`Resume`, `Step`/`Replay`, the lead node, and the three sub-agent cards. |
+| `Enter` or `Space` | Pauses/resumes orchestration, advances or replays the step tick, or selects the focused agent node in the detail inspector. |
 
 ## API reference
 
-Public properties and callbacks on `AgentOrchestrator`:
+Public properties on `AgentOrchestrator` (inherits `AwAUI.UI.Component`):
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root shell. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [Agent run](/arc/agent-run): One AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
-- [Agent tasks](/arc/agent-tasks): A board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
-- [Agent approvals](/arc/agent-approvals): A queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
-- [Agent routines](/arc/agent-routines): Scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
-- [MCP servers](/arc/mcp-servers): Manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+- [Agent run](/arc/agent-run): Inspect a single agent's thinking, tool I/O, and file edits in detail.
+- [Agent tasks](/arc/agent-tasks): Track multiple independent agent tasks across Queued, Running, Needs you, and Done lanes.
+- [Agent approvals](/arc/agent-approvals): Review and authorize high-risk actions requested by agents.
+- [Workflow canvas](/arc/workflow-canvas): Author and inspect multi-node workflow graphs.
 
 ## Source
 

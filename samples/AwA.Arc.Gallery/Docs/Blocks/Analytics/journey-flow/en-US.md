@@ -1,25 +1,27 @@
 ---
 title: "Journey flow"
-summary: "A journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph."
+summary: "User journey Sankey flow from acquisition through activation to outcome: filter across All Users, Organic, Paid, and Enterprise segments, click any Sankey node or step chip, and inspect ranked incoming sources and outgoing next steps."
 ---
 
 <Demo name="Journey flow" />
 
 ## When to use
 
-`JourneyFlow` — A journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph.
+`JourneyFlow` combines AwA.Arc's interactive `SankeyFlow` diagram with a segment switcher, three funnel summary KPIs, and a step-level flow inspector. Users can trace how acquisition channels (`Organic Search`, `Paid Ads`, `Partner Referral`) flow through activation (`Workspace Signup`, `Guided Demo`) into final outcomes (`Paid Plan`, `Free Tier`, `Dropped Off`), and click any node to inspect exact incoming and outgoing shares.
 
-- Use when you need a journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph.
-- **Rapid product scaffolding**: drop complete, theme-token-consistent sections into dashboards, marketing sites, or SaaS consoles.
-- **Consistent interaction patterns**: reuse battle-tested headers, auth flows, billing views, and empty states across teams.
+- **Multi-channel funnel attribution**: Compare how `All Users`, `Organic`, `Paid`, and `Enterprise` segments distribute volume across stages and convert to `Paid Plan`.
+- **Step-by-step drop-off diagnostics**: Select `Workspace Signup` or `Guided Demo`—either directly on the `SankeyFlow` canvas or via the `Inspect step:` pill chips—to inspect upstream sources and downstream conversion/drop-off percentages side by side.
+- **Interactive stakeholder walkthroughs**: Enable animated particle flow (`Particles = true` with `ShowParticleToggle = true`) inside the Sankey diagram to highlight relative traffic weight across ribbons.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Single-stage linear conversion percentages**: Use [Funnel chart](/arc/funnel-chart) when steps form a strict linear drop-off list without branching acquisition sources or multiple end outcomes.
+- **Custom arbitrary node-link graphs**: Use [Sankey flow](/arc/sankey-flow) directly when you need custom columns, non-funnel topologies, or domain-specific node schemas without the KPI tiles and inspector panel.
+- **Time-based retention after signup**: Use [Cohort retention](/arc/cohort-retention) when tracking how starting cohorts remain active month over month.
 
 ## Usage
 
-Install `AwAUI.Arc.Blocks.Analytics` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Blocks.Analytics` and register Arc theme tokens and analytics blocks once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Blocks.Analytics
@@ -32,45 +34,79 @@ AwA.Arc.Blocks.ArcBlocksAnalyticsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Blocks
+
+<JourneyFlow Title="Trial to paid conversion flow"
+             Subtitle="Compare acquisition segments and click any step to inspect incoming and outgoing user share."
+             Class="w-full" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Blocks;
+
+var journey = new JourneyFlow
+{
+    Title = "Trial to paid conversion flow",
+    Subtitle = "Compare acquisition segments and click any step to inspect incoming and outgoing user share.",
+    Class = "w-full",
+};
+```
+
 ## Anatomy and states
+
+### Segment switcher, Sankey diagram, and inspector panel
+
+1. **Header bar**: Displays `Title`, `Subtitle`, and a `SegmentedControl` with four segment presets (`All Users`, `Organic`, `Paid`, `Enterprise`).
+2. **Summary KPI strip**: Three `KpiTile` cards dynamically compute:
+   - `Cohort volume`: Total root acquisition users entering column 0.
+   - `Converted to paid`: Users reaching `paid-plan` along with end-to-end conversion percentage (marked positive at `>= 18%`).
+   - `Selected step`: Currently inspected node label and total users touching that step (`Math.Max(inTotal, outTotal)`).
+3. **Interactive `SankeyFlow` canvas**: Configured with three columns (`Acquisition`, `Activation`, `Outcome`), `Unit = "users"`, `Height = 270f`, `Particles = true`, `ShowParticleToggle = true`, and `OnNodeClick` wired to update `_selectedNodeId`.
+4. **Step selector chips & two-column inspector**: Eight pill buttons mirror every Sankey node so users can switch focus by keyboard or click, updating the two-column inspector (`Incoming to <Step>` and `Outgoing from <Step>`) with sorted `ProgressBar` rows and percentage shares—or clear empty-state messages at entry and terminal stages.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`JourneyFlow` supports standard AwA.Arc composition hooks: `Class` merges Tailwind/Arc utility classes onto the root shell, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this block and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-subtle`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-series-1`, `--arc-series-2`, `--arc-series-3`, `--arc-series-4`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-text-muted`, `--arc-text-secondary`
 
 ## Motion
 
-- A journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph.
+- `SankeyFlow` renders live particle flow along ribbons (toggleable via `ShowParticleToggle`) and smoothly updates flow geometry when switching segments; inspector progress bars and pill chips follow `.arc-block-pill` transitions.
+- Honors `ArcThemeManager.MotionLevel`: **Full** runs Sankey particle and layout transitions; **Reduced** limits CSS transitions to `120ms` fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Every step pill chip under `Inspect step:` is a native `<button type="button">` with `aria-pressed` and `focus-visible:ring-2 focus-visible:ring-focus-ring`, giving keyboard users full access to the same node inspection triggered by clicking inside `SankeyFlow`.
+- The header `SegmentedControl` supports left/right arrow selection across all four user segments.
+- A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces segment switches and selected journey node changes.
 
 ## API reference
 
-Public properties and callbacks on `JourneyFlow`:
+Public properties on `JourneyFlow`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Subtitle` | `string` | `"Trace cohorts from acquisition through activation to revenue. Select any step to inspect incoming and outgoing flows."` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"User journey flow"` | Primary title displayed by the component. |
+| `Title` | `string` | `"User journey flow"` | Primary title displayed in the header bar. |
+| `Subtitle` | `string` | `"Trace cohorts from acquisition through activation to revenue. Select any step to inspect incoming and outgoing flows."` | Secondary descriptive text displayed beneath the title. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
-- [KPI drilldown](/arc/kpi-drilldown): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
-- [Metric explorer](/arc/metric-explorer): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
-- [Revenue explorer](/arc/revenue-explorer): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
-- [MRR waterfall](/arc/mrr-waterfall): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
-- [Cohort retention](/arc/cohort-retention): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+- [Sankey flow](/arc/sankey-flow): Standalone multi-column Sankey diagram primitive supporting custom node/link schemas and particle toggles.
+- [Funnel chart](/arc/funnel-chart): Linear stage-by-stage conversion funnel chart for single-path drop-off analysis.
+- [Cohort retention](/arc/cohort-retention): Cohort heatmap and retention curves comparing monthly active retention across segments.
+- [KPI drilldown](/arc/kpi-drilldown): Headline KPI cards that expand into trend charts and dimension breakdowns.
 
 ## Source
 
