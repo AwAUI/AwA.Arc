@@ -2,12 +2,24 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
-## [未发布]
+## [0.3.6] - 2026-12-24
+
+**AwA.Arc 0.3.6 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.16`**，并修复 StreamMark 的脚注解析与自定义行内规则递归解析问题；同步更新 `agentdocs/` 至 `0.3.6`。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.13` 升级至 **`0.3.16`**。
+- 随框架升级带来的行为变化：系统字体与字符回退改由平台原生接口解析（macOS 界面字体变为 San Francisco，Windows 使用 DirectWrite，Linux 使用 fontconfig），文字度量与换行位置可能与此前略有差异；触摸滚动现在遵守 `touch-action`。
 
 ### 修复
 
 - StreamMark：相邻脚注定义之间没有空行时，后一条不再被并入前一条（[#44](https://github.com/AwAUI/AwA.Arc/issues/44)）。
 - StreamMark：自定义行内规则调用 `InlineSyntaxContext.ParseInlines` 时，子区间内未匹配的 `]` 不再弹出外层 `[` 并抛出 `ArgumentOutOfRangeException`；未匹配的反引号与公式定界符也不再影响外层文本的解析。
+
+### 测试与验证
+
+- 全解决方案 `AwA.Arc.slnx` Release 与 Debug 构建：**0 警告、0 错误**；`AwA.Arc.AgentDocs` 生成与校验通过（546 个文件、9,777 条 API）。
+- 11 组测试共 3,516 项：首轮 3,510 项通过，6 项按耗时判定的用例在本机高负载下超时；单独重跑 `AwA.Arc.StreamMark.Mermaid.Tests`（242 项）与主测试项目中涉及的测试类（147 项）全部通过。
 
 ## [0.3.5] - 2026-12-23
 
