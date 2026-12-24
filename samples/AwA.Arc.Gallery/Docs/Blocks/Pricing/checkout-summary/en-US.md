@@ -60,9 +60,9 @@ var summary = new CheckoutSummary
 ### Anatomy
 
 - **Header bar**: credit card icon, `"Order summary"` title, promo hint subtitle, and an `"Encrypted"` outline `Badge`.
-- **Line items**: itemized list above a hairline divider (`AwA.Arc Pro Annual Seat × 2` and `GradientMesh Studio Add-on`).
-- **Promo section**: `Input` (`Placeholder = "Try SAVE20 or ARC10"`) paired with an `"Apply"` secondary `Button`. Applying a valid code renders a green removable chip with a tag icon and close button; invalid codes show a `text-danger` message underneath.
-- **Totals breakdown**: displays `Subtotal`, an optional green `Promo discount ({code})` line when active, `Estimated tax (8.5%)`, and the `Total due` row driven by `AnimatedCounter` (`Prefix = "$"`, `Format = "N2"`).
+- **Line items**: itemized list above a hairline divider (`AwA.Arc Pro Annual Seat × 2` at `75%` of `BaseSubtotal` and `GradientMesh Studio Add-on` at the remaining `25%`).
+- **Promo section**: `Input` (`Placeholder = "Try SAVE20 or ARC10"`, `OnSubmit` applies the code when `Ready`) paired with an `"Apply"` secondary `Button`. Applying a valid code renders a green removable chip with a tag icon and close button (`aria-label="Remove promo code {code}"`); invalid codes show a `text-danger` message underneath.
+- **Totals breakdown**: displays `Subtotal`, an optional green `Promo discount ({code})` line when active, `Estimated tax ({taxPct}%)` formatted dynamically from `TaxRate`, and the `Total due` row driven by `AnimatedCounter` (`Prefix = "$"`, `Format = "N2"`).
 - **Pay action & confirmation**: a full-width primary `Button` (`"Pay $..."`) that enters `IsLoading = true` (`"Processing payment..."`) during `CheckoutPayState.Processing`, then switches to a green confirmation banner (`"Payment confirmed · $..."`) with a `"Reset"` button in `CheckoutPayState.Paid`.
 
 ### Composition and shell properties
@@ -83,8 +83,8 @@ Tokens referenced by this block and its package stylesheet:
 ## Accessibility and keyboard
 
 - **Live status announcements**: applying or removing a promo code, starting payment processing, and completing payment announce updates via `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
-- **Input locking during payment**: when `PayState != CheckoutPayState.Ready`, the promo `Input`, `"Apply"` `Button`, and `"Pay"` `Button` are disabled so totals cannot drift mid-transaction.
-- **Keyboard navigation**: `Tab` moves sequentially through the promo `Input`, `"Apply"` button, optional chip remove button, and `"Pay"` (or `"Reset"` once paid).
+- **Input locking during payment**: during `CheckoutPayState.Processing` and `CheckoutPayState.Paid`, the promo `Input`, `"Apply"` `Button`, applied promo chip remove button, and `"Pay"` `Button` (while processing) are disabled so discounts and totals cannot drift mid-transaction.
+- **Keyboard navigation**: `Tab` moves sequentially through the promo `Input` (`Enter` submits `Apply` when `Ready`), `"Apply"` button, optional chip remove button (`type="button"`, `aria-label="Remove promo code {code}"`), and `"Pay"` (or `"Reset"` once paid).
 
 ## API reference
 

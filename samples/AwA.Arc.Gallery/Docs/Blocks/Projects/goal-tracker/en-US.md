@@ -7,11 +7,11 @@ summary: "Team goals and key results for a period: progress bars marked where ea
 
 ## When to use
 
-`GoalTracker` organizes team Objectives and Key Results (OKRs) for a reporting cycle, pairing each measurable result with an owner `Avatar`, a confidence badge, a progress bar marked with where progress should be today (`ExpectedPaceFraction`), and an inline check-in editor that updates both progress and confidence in place.
+`GoalTracker` organizes team Objectives and Key Results (OKRs) for a reporting cycle, pairing each measurable result with an owner `Avatar`, a confidence badge, a progress bar marked with where progress should be today (`ExpectedPaceFraction`), and an inline check-in editor that updates the recorded value, confidence status, and latest note in place.
 
-- **Weekly OKR check-ins**: Let owners click `Check in` on a single key result, update the numeric value and latest note inline, and immediately see the pace indicator and overall period percentage recalculate.
-- **Quarterly leadership reviews**: Group key results by objective beneath a single period summary badge (`"{avgProgress}% overall"`) and surface `"At risk"` items automatically when actual progress falls behind expected pace.
-- **Early drift detection**: Compare the colored progress fill against the vertical today-pace tick mark on each bar to spot metrics falling behind schedule before end-of-quarter reviews.
+- **Weekly OKR check-ins**: Let owners click `Check in` on a single key result, update the numeric value, choose a confidence level (`On track`, `At risk`, or `Off track`), and edit the latest note inline so the pace bar and overall period percentage recalculate immediately.
+- **Quarterly leadership reviews**: Group key results by objective beneath a single period summary badge (`"{avgProgress}% overall"`) with support for both higher-is-better targets (`%`, `teams`) and lower-is-better latency metrics (`ms`).
+- **Early drift detection**: Compare the colored progress fill (`bg-success` when on pace, `bg-warning` when behind `ExpectedPaceFraction - 0.05`) against the vertical today-pace tick mark on each bar to spot metrics falling behind schedule before end-of-quarter reviews.
 
 ## When not to use
 
@@ -64,8 +64,8 @@ var tracker = new GoalTracker
 3. **Key result rows**:
    - **Owner & summary**: Displays a small `Avatar` for `Owner`, the `Title`, and `LatestNote`.
    - **Confidence & action**: Shows a `Badge` with `ShowDot = true` (`"On track"` -> `BadgeVariant.Success`, `"At risk"` -> `BadgeVariant.Warning`, otherwise `BadgeVariant.Danger`) next to a `"Check in"` / `"Cancel"` secondary `Button`.
-   - **Pace-marked progress bar**: A `h-2.5 rounded-pill` track overlays the progress fill (`bg-success` when `frac >= ExpectedPaceFraction - 0.05`, otherwise `bg-warning`) with a vertical tick mark (`w-0.5 bg-foreground/70`) positioned at `ExpectedPaceFraction`, followed by tabular readouts (`"{Current} / {Target} {Unit} ({pct}%)"` and `"Expected pace: {pace}%"`).
-4. **Inline check-in editor**: Clicking `"Check in"` opens a highlighted form strip (`border-accent/40 bg-surface-muted/40`) with a numeric `Input` (`"Current ({Unit})"`), a `"Check-in note"` `Input`, and a `"Save check-in"` primary `Button` (`ArcIcons.Check`). Saving parses the numeric value with `CultureInfo.InvariantCulture`, updates `Current`, `LatestNote`, and `Confidence`, and closes the editor.
+   - **Pace-marked progress bar**: A `h-2.5 rounded-pill` track overlays the progress fill (`bg-success` when `frac >= ExpectedPaceFraction - 0.05`, otherwise `bg-warning`) with a vertical tick mark (`w-0.5 bg-foreground/70`) positioned at `ExpectedPaceFraction`. For `"ms"` (lower-is-better) metrics, values at or below `Target` score `100%` (`Target / Current` when slower) and render `"{Current} ms (target ≤ {Target} ms · {pct}%)"`; all other units render `"{Current} / {Target} {Unit} ({pct}%)"` beside `"Expected pace: {pace}%"`.
+4. **Inline check-in editor**: Clicking `"Check in"` opens a highlighted form strip (`border-accent/40 bg-surface-muted/40`) with a numeric `Input` (`"Current ({Unit})"`), a `"Confidence"` `Select` (`"On track"`, `"At risk"`, `"Off track"`), a `"Check-in note"` `Input`, and a `"Save check-in"` primary `Button` (`ArcIcons.Check`). Both `Input` fields support `Enter` submission; saving requires a non-negative number parsed with `CultureInfo.InvariantCulture` (invalid or negative input marks the value field `Invalid` and displays `"Enter a valid number."`), then updates `Current`, `LatestNote`, and `Confidence` and closes the editor.
 
 ### Composition and shell properties
 
@@ -86,7 +86,7 @@ Tokens referenced by this block and its package stylesheet:
 
 - Every key result pairs semantic bar colors with explicit text (`"On track"` / `"At risk"` confidence `Badge`, exact `Current / Target Unit` figures, and `"Expected pace: ...%"`).
 - Numeric values and percentages use `tabular-nums` so numbers stay aligned when checking in.
-- `"Check in"`, `"Cancel"`, and `"Save check-in"` buttons plus both inline `Input` controls follow natural keyboard tab order.
+- `"Check in"`, `"Cancel"`, and `"Save check-in"` buttons plus the inline value `Input`, `"Confidence"` `Select`, and note `Input` follow natural keyboard tab order.
 - A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces `"Saved OKR check-in"` when a check-in is saved.
 
 ## API reference

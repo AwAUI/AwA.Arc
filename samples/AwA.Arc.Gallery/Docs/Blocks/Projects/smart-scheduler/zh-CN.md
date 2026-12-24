@@ -7,9 +7,9 @@ summary: "用自然语言描述会议偏好并搭配约束标签，实时为候�
 
 ## 何时使用
 
-`SmartScheduler` 将自然语言偏好输入与快捷约束切换标签（`Prefer mornings`、`Protect lunch`、`No back-to-back`）结合在一起，帮助团队快速选出最合适的会议窗口。每当切换约束条件时，系统都会实时重算各候选时段的匹配度并重新排序，突出显示 `"Best match"` 首选方案及具体的冲突上下文，支持原地一键预订。
+`SmartScheduler` 将实时解析的自然语言偏好输入与快捷约束切换标签（`Prefer mornings`、`Protect lunch`、`No back-to-back`）结合在一起，帮助团队快速选出最合适的会议窗口。当用户输入时长、上下午时段、星期、午休/缓冲关键词或参会人名称，或切换约束胶囊时，下方会即时展示解析后的条件徽标，并实时重算各候选时段的匹配度、会议起止时间区间与排序，突出显示 `"Best match"` 首选方案供一键预订。
 
-- **AI 日程助手与智能排期面板**：将偏好输入框与可切换的约束胶囊组合，让用户直观观察勾选“保护午休”或“避免连轴会议”后候选时段排名的即时变化。
+- **AI 日程助手与智能排期面板**：将自由文本偏好输入与快捷约束胶囊组合，让用户直观观察输入提示（如 `"30 min afternoon with Priya"`）以及勾选“保护午休”或“避免连轴会议”后候选时段排名与时长的即时变化。
 - **存在软偏好的跨团队约会**：清晰对比 `98% fit`（全员空闲且前后留有缓冲）与 `64% fit`（虽无人冲突但占用午休时间）等方案，并用易懂的文字说明取舍原因。
 - **一键确认最推荐时段**：为排名第一的时段高亮 `"Best match"` 徽章与主按钮 `"Book"`，点击任意时段后立即进入绿色 `"Booked"` 确认态。
 
@@ -58,11 +58,12 @@ var scheduler = new SmartScheduler
 ### 页眉栏、偏好输入与约束标签、排序推荐卡片
 
 1. **页眉栏**：通过 `BlockParts.HeaderBar` 与 `ArcIcons.CalendarCheck` 渲染，显示 `"Smart scheduler"`、说明副标题以及带有 `ArcIcons.Sparkles` 的 `"Auto-ranked"` 徽章。
-2. **偏好与约束区**：
-   - **偏好输入框**：带标签 `"Scheduling preferences"` 与前置 `ArcIcons.Sparkles` 图标的 `Input` 控件，默认示例文案为 `"45 min with Design & Platform, prefer mornings with buffer"`。
-   - **约束切换胶囊**：三个 `BlockParts.PillButton`（`"Prefer mornings"`、`"Protect lunch"`、`"No back-to-back"`）。每次切换都会动态调整各候选时段的 `AdjustedScore`（命中上午加 `10` 分、避开午休加 `8` 分、前后留有缓冲加 `10` 分；开启 `"Protect lunch"` 且占用午休时扣 `25` 分，最终限幅在 `10–99`）并降序重排。
+2. **偏好输入、约束胶囊与解析条件徽标**：
+   - **偏好输入框**：带标签 `"Scheduling preferences"` 与前置 `ArcIcons.Sparkles` 图标的 `Input` 控件，默认示例文案为 `"45 min with Design & Platform, prefer mornings with buffer"`。`ParsePrompt` 会实时提取会议时长（按分钟/小时解析并限制在 `15–120` 分钟，默认 `45` 分钟）、时段偏好（`morning`/`am` 与 `afternoon`/`pm`）、午休避让（`avoid lunch`/`no lunch`/`protect lunch`）、缓冲需求（`buffer`/`no back-to-back`）、偏好星期（`tue`、`wed`、`thu`）以及已知参会团队或成员（`Maya`、`Devon`、`Priya`、`Design`、`Platform`、`Engineering`）。
+   - **约束切换胶囊**：三个 `BlockParts.PillButton`（`"Prefer mornings"`、`"Protect lunch"`、`"No back-to-back"`）。结合文本解析结果共同调整各候选时段的 `AdjustedScore`（限幅 `10–99`）并降序重排；若用户在文本中明确指定上午或下午，则会优先采信文本中的时段偏好。
+   - **解析条件摘要徽标**：约束胶囊下方会动态展示一组 `Badge`，回显当前识别出的时长（`"{N} min"`）、时段（`"Morning"` / `"Afternoon"`）、星期（`"TUE"` / `"WED"` / `"THU"`）及参会方。
 3. **推荐时段卡片列表**：每张卡片应用 `.arc-app-row` 样式（首位推荐项带 `border-accent/50 bg-accent-subtle/15`，已预订项带 `border-success bg-success-subtle/20`）：
-   - 显示 `"{DayLabel} · {TimeRange}"`、匹配分 `Badge`（`"{AdjustedScore}% fit"`，`90%` 及以上呈 `Success`），并为榜首条目展示 `"Best match"` 强调徽章。
+   - 显示 `"{DayLabel} · {TimeRange}"`（起止时间会根据解析出的会议时长实时重新格式化）、匹配分 `Badge`（`"{AdjustedScore}% fit"`，`90%` 及以上呈 `Success`），并为榜首条目展示 `"Best match"` 强调徽章。
    - 下方展示人类可读的 `Reason` 推荐理由与 `"Team context: {BusyNote}"` 邻近忙闲说明。
    - 右侧 `"Book"` 按钮（`ArcIcons.CalendarCheck`）点击后切换为带绿色对勾图标（`ArcIcons.CircleCheck`）的 `"Booked"` 状态。
 

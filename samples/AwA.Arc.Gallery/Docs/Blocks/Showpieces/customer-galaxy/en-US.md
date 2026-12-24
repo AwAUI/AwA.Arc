@@ -123,7 +123,7 @@ Tokens referenced by this component and its package stylesheet:
 ## Accessibility and keyboard
 
 - The `DrawingSurface` stage is focusable (`tabindex="0"`), while the grouping `SegmentedControl`, floating zoom controls, `"← Show all"` button, breakdown rows, and top-account buttons are standard keyboard-navigable buttons.
-- Internal announcement messages record grouping transitions, focused cluster changes, and account selections.
+- Grouping transitions, focused cluster changes, and account selections are announced via `BlockAnnouncer` (`role="status"`, `aria-live="polite"`).
 - Health state is reinforced with labeled legend counts (`Growing`, `Steady`, `Cooling`, `At risk`) and text badges inside hover detail cards so color is never the sole indicator.
 
 ### Keyboard interaction

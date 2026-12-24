@@ -76,13 +76,13 @@ var center = new NotificationCenter
 
 1. **顶部标题栏**：通过 `BlockParts.HeaderBar` 展示 `Bell` 图标、`"Notifications"` 标题、动态未读数副标题（`"<N> unread updates"` 或 `"All caught up"`），以及无未读项时自动禁用的 `"Mark all read"` 幽灵按钮。
 2. **视图筛选栏**：提供 `All`、`Unread` 与 `Mentions` 三个 `BlockParts.PillButton` 切换胶囊，各自附带实时计数。
-3. **分组通知列表**：按 `NotificationEntry.Group`（如 `"Today"`、`"Earlier"`）分组展示。未读行带有浅强调底色（`bg-accent-subtle/20`）、加粗标题以及 `Avatar` 旁的 `8px` 语义圆点（`ToneDotClass`）。
+3. **分组通知列表**：按 `NotificationEntry.Group`（如 `"Today"`、`"Earlier"`）分组展示。每行会在 `Avatar` 右下角显示 `16px` 语义色调图标角标（`NotificationEntry.Icon`）；未读行带有浅强调底色（`bg-accent-subtle/20`）、加粗标题以及标题旁的 `8px` 语义圆点（`ToneDotClass`）。
 4. **行操作与展开详情**：每行右侧提供 `"Mark read"` / `"Unread"` 切换按钮与折叠箭头按钮；同一时间只展开一条通知的 `Detail` 详情框。
 5. **空视图状态**：当当前筛选视图无匹配项时，居中显示 `EmptyState`（`BellOff` 图标与 `"No notifications here"`）。
 
 ### 最佳实践
 
-- **确保 `Id` 唯一且稳定**：已读集合与展开状态均依据 `NotificationEntry.Id` 追踪（默认示例将 `"n4"` 与 `"n5"` 预设为已读）。
+- **确保 `Id` 唯一且稳定**：每条通知的初始未读状态由 `NotificationEntry.IsUnread` 决定，用户通过 `"Mark read"`、`"Unread"` 或 `"Mark all read"` 触发的状态覆盖与行展开状态均按 `NotificationEntry.Id` 追踪。
 - **让 `Title` 与 `Summary` 一眼可读**：将版本号、耗时或文件路径等辅助排查细节放入 `Detail`，在需要时再展开阅读。
 - **一致地分配 `Tone` 语义色**：`@` 提及用 `Accent`，上线成功用 `Success`，配额预警用 `Warning`，故障失败用 `Danger`。
 
@@ -103,9 +103,8 @@ var center = new NotificationCenter
 
 ## 无障碍与键盘
 
-- 筛选胶囊（`All`、`Unread`、`Mentions`）维护 `aria-pressed="true" | "false"`；无未读通知时 `"Mark all read"` 按钮进入原生禁用状态。
+- 筛选胶囊（`All`、`Unread`、`Mentions`）维护 `aria-pressed="true" | "false"`，无未读通知时 `"Mark all read"` 按钮进入原生禁用状态，每行右侧详情折叠按钮自动设置 `type="button"`、`aria-label="Details for {Title}"` 与 `aria-expanded="true" | "false"`。
 - 内置 `BlockAnnouncer` 实时区域（`role="status"`、`aria-live="polite"`）会在操作后播报 `"Marked all notifications as read"`、`"Marked read"` 或 `"Marked unread"`。
-- 每行右侧展开按钮为纯图标触发器；在自定义无文本图标按钮时，请务必通过 `Rest` 或属性字典补充清晰的 `aria-label`。
 
 | 按键 | 操作 |
 | --- | --- |

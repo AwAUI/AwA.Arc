@@ -11,7 +11,7 @@ summary: "A row of clickable KPI cards paired with metric tabs, 7D / 30D / 90D /
 
 - **Executive product & telemetry exploration**: Keep traffic (`Sessions`), funnel top (`Signups`), monetization (`Revenue`), and performance (`p95 Latency`, where negative deltas are styled positive) synchronized under one time-range selector.
 - **Window-synchronized period comparison**: Switch between `7D`, `30D`, `90D`, and `1Y` in the header `SegmentedControl` to inspect short-term spikes alongside annual growth while comparing each point against its prior-period baseline.
-- **Point-by-point inspection**: Drag the `Slider` below the chart to read exact current and prior values plus percent difference for any day, week, or month label.
+- **Point-by-point inspection**: Drag the `Slider` below the chart—or hover/scrub directly on the `LineChart`—to read exact current and prior values plus percent difference for any day, week, or month label.
 
 ## When not to use
 
@@ -62,9 +62,9 @@ var explorer = new MetricExplorer
 ### Header range presets, KPI strip, and chart panel
 
 1. **Header bar**: Displays `Title`, `Subtitle`, and a `SegmentedControl` for the four range windows: `7D` (`7d`), `30D` (`30d`), `90D` (`90d`), and `1Y` (`1y`). Changing the range updates all four KPI cards and resets the scrubber index to the final point in the selected window.
-2. **Selectable KPI strip**: Four `BlockParts.KpiTile` cards (`Sessions`, `Signups`, `Revenue`, `p95 Latency`) summarize each metric across the active range, highlighting the selected card with `border-accent bg-accent-subtle/40`. Notice that `p95 Latency` sets `positiveGood = false`, so lower latency deltas render with positive `--arc-success` styling.
+2. **Selectable KPI strip**: Four native `<button type="button">` KPI cards (`Sessions`, `Signups`, `Revenue`, `p95 Latency`) summarize each metric across the active range, exposing `aria-pressed` and highlighting the selected card with `border-accent bg-accent-subtle/40`. Notice that `p95 Latency` sets `positiveGood = false`, so lower latency deltas render with positive `--arc-success` styling.
 3. **Interactive chart toolbar**: Pairs a metric `SegmentedControl` (synced with the KPI cards) and a `Compare previous period` `Switch` (`_comparePrior`, default `true`).
-4. **Trend `LineChart` and scrubber**: Plots `Current` (`--arc-series-1`) and optional `Prior` (`--arc-series-3`) on an AwA.Arc `LineChart` (`640f × 230f`, `ShowArea = true`, `ShowDots = true`, `ShowLegend = true`), followed by a scrubber bar showing the active period `Badge`, current value, prior value (`prior {val} ({diff})`), and `Slider`.
+4. **Trend `LineChart` and scrubber**: Plots `Current` (`--arc-series-1`) and optional `Prior` (`--arc-series-3`) on an AwA.Arc `LineChart` (`640f × 230f`, `ShowArea = true`, `ShowDots = true`, `ShowLegend = true`) whose `OnActiveIndexChanged` callback keeps the scrubber synchronized with direct chart pointer interaction, followed by a scrubber bar showing the active period `Badge`, current value, prior value (`prior {val} ({diff})`), and `Slider`.
 
 ### Composition and shell properties
 
@@ -83,7 +83,7 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- Both `SegmentedControl` bars (range presets and metric tabs) support arrow-key navigation across options, and the `Compare previous period` `Switch` toggles via `Space` or `Enter`.
+- All four KPI cards render as native `<button type="button">` controls with `aria-pressed="true" | "false"` and `focus-visible:ring-2 focus-visible:ring-focus-ring`, while both `SegmentedControl` bars (range presets and metric tabs) support arrow-key navigation across options and the `Compare previous period` `Switch` toggles via `Space` or `Enter`.
 - The scrubber `Slider` (`Min = 0`, `Max = maxIdx`, `Step = 1`) enables keyboard stepping across every point in the active time window.
 - A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces range window switches (`"Range window switched to ..."`) and metric changes (`"Switched metric explorer to ..."`).
 

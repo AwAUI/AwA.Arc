@@ -78,7 +78,7 @@ var logoWall = new LogoField
 ### 结构与状态
 
 1. **顶部标题栏**：通过 `BlockParts.HeaderBar` 搭配 `ArcIcons.Trophy` 图标展示 `Heading` 与 `Subheading`。
-2. **品牌网格（`grid-cols-2 sm:grid-cols-3`）**：为每个 `CustomerLogoStory` 渲染一张可点击卡片，内含 `AccentHex` 圆形色点、大写字标与行业说明。
+2. **品牌网格（`grid-cols-2 sm:grid-cols-3`）**：为每个 `CustomerLogoStory` 渲染一个可点击的 `<button type="button">` 磁贴，内含 `AccentHex` 圆形色点、大写字标与行业说明。
    - **默认态**：`border-border bg-surface-raised hover:border-border-strong`。
    - **选中态**：匹配 `_selectedId` 时切换为 `border-accent bg-accent-subtle/25 shadow-resting` 高亮样式。
 3. **案例详情卡片**：位于网格下方（`border-accent/40 bg-surface-raised`），左侧展示选中品牌色点、名称、轮廓风格 `Industry` 徽章、带引号的 `Quote` 与 `— Author`，右侧 `"Measured impact"` 卡片以 `tabular-nums` 突出显示 `MetricLift`。
@@ -96,6 +96,7 @@ var logoWall = new LogoField
 
 ## 无障碍与键盘
 
+- 每个品牌磁贴均为原生 `<button type="button">`，设置 `aria-pressed="true" | "false"` 与 `focus-visible:ring-2` 焦点环，键盘用户可通过 `Tab` / `Shift+Tab` 移动焦点并用 `Enter` 或 `Space` 切换选中品牌。
 - 选中状态除了边框与浅底色强调外，案例卡片还会完整呈现 `Brand`、`Industry`、`Quote`、`Author` 与 `MetricLift` 文本信息，不依赖单一色彩区分。
 - 所有表面与文本色彩均采用 OKLCH 语义令牌，在浅色与深色模式下保持高对比度。
 - 如需将该区块纳入页面语义区域，可通过 `Rest` 传入 `aria-label` 或 `aria-labelledby`。

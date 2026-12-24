@@ -60,10 +60,10 @@ checkout.Rest = new()
 ### Anatomy
 
 - **Header bar**: credit card icon (switching to a check badge in receipt mode), `"Live subscription checkout"` title, and subtitle.
-- **Step 1 — Plan & billing (`lg:col-span-7`)**: `"1. Choose plan"` heading beside a `BillingToggle` (`SavingsBadge = "Save 20%"`), followed by clickable `.arc-mkt-card` cards for `Starter` ($29/mo), `Pro Studio` ($79/mo), and `Scale` ($199/mo), showing discounted per-month prices under `BillingPeriod.Annual`.
-- **Step 2 — Add-ons & billing details**: checkboxes for `Enterprise SAML SSO (+$25/mo)` and `Priority Slack Support (+$40/mo)`, plus a 2-column grid of `Input` fields for `Company name` and `Billing email`.
-- **Live summary (`lg:col-span-5`)**: shows the active `BillingPeriod` badge, plan monthly line, any checked add-on lines, the `"Billed annually today"` / `"Billed monthly today"` `AnimatedCounter` (`Format = "N2"`), and the primary `"Complete purchase"` button.
-- **Receipt view**: centered `max-w-md` card with `BadgeVariant.Success` (`ShowDot = true`), welcome heading, `"Billed to {company} ({email})"`, itemized summary lines, `"Total paid"`, and `"Modify subscription"` button.
+- **Step 1 — Plan & billing (`lg:col-span-7`)**: `"1. Choose plan"` heading beside a `BillingToggle` (`SavingsBadge = "Save 20%"`), followed by native `<button type="button">` `.arc-mkt-card` cards (`aria-pressed`) for `Starter` ($29/mo), `Pro Studio` ($79/mo), and `Scale` ($199/mo), showing discounted per-month prices under `BillingPeriod.Annual`.
+- **Step 2 — Add-ons & billing details**: checkboxes for `Enterprise SAML SSO (+$25/mo)` and `Priority Slack Support (+$40/mo)`, plus a 2-column grid of `Input` fields for `Company name` and `Billing email` (both supporting `Enter` submission and clearing validation errors on input).
+- **Live summary (`lg:col-span-5`)**: shows the active `BillingPeriod` badge, plan monthly line, any checked add-on lines, the `"Billed annually today"` / `"Billed monthly today"` `AnimatedCounter` (`Format = "N2"`), an inline danger banner when company name or email validation fails, and the primary `"Complete purchase"` button.
+- **Receipt view**: centered `max-w-md` card with `BadgeVariant.Success` (`ShowDot = true`), welcome heading, trimmed `"Billed to {company} ({email})"`, itemized summary lines (only rendering selected add-ons), `"Total paid"`, and `"Modify subscription"` button.
 
 ### Composition and shell properties
 
@@ -82,8 +82,8 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- **Live purchase announcements**: completing checkout pushes the formatted amount to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
-- **Keyboard navigation**: `Tab` moves through the `BillingToggle`, add-on `Checkbox` controls (`Space` toggles), `Company name` and `Billing email` `Input` fields, and `"Complete purchase"` (or `"Modify subscription"` on the receipt).
+- **Live purchase and validation announcements**: failing customer validation (`Company name` blank or invalid `Billing email`) marks the offending `Input` `Invalid`, displays a danger banner above `"Complete purchase"`, and announces the error via `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`); completing checkout announces the formatted total paid.
+- **Keyboard navigation**: `Tab` moves through the `BillingToggle`, each plan selector button (`type="button"`, `aria-pressed`, `focus-visible:ring-2`), add-on `Checkbox` controls (`Space` toggles), `Company name` and `Billing email` `Input` fields (`Enter` attempts purchase), and `"Complete purchase"` (or `"Modify subscription"` on the receipt).
 - **Semantic contrast and decorative icons**: lock and checkmark glyphs inside headers and buttons use `aria-hidden="true"`, and all text uses OKLCH foreground/secondary tokens across Light and Dark themes.
 
 ## API reference

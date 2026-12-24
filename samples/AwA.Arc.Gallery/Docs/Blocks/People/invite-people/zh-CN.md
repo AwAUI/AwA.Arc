@@ -74,7 +74,7 @@ var inviteBlock = new InvitePeople
 
 ### 校验与席位统计
 
-提交邮箱时会去除首尾空白并检查是否包含 `@`。若格式无效，输入草稿保留不变，并通过 `BlockAnnouncer` 播报 `"Enter a valid email address to invite."`。校验通过的邀请会从邮箱前缀提取默认显示名称（通过推荐标签触发时则使用联系人姓名），以 `"Just now"` 插入待接受列表顶部，清空输入框并更新实时席位数。
+提交邮箱时（点击 **Send invite** 或在邮箱 `Input` 中按回车提交）会去除首尾空白，校验包含有效的本地部分、`@`、带 `.` 的域名且不含空格，同时检查是否已存在同邮箱的待接受邀请。若格式无效或重复邀请，邮箱 `Input` 会设置 `Invalid = true` 并展示行内错误（`"Enter a valid email address to invite."` 或 `"{email} already has a pending invite."`），保留当前输入并通过 `BlockAnnouncer` 播报提示。校验通过的邀请会从邮箱前缀提取默认显示名称（通过推荐标签触发时则使用联系人姓名），以 `"Just now"` 插入待接受列表顶部，清空输入框并更新实时席位数。
 
 ### 组合与外壳属性
 

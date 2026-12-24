@@ -123,7 +123,7 @@ Tokens referenced by this component and its package stylesheet:
 ## Accessibility and keyboard
 
 - The `DrawingSurface` stage is keyboard-focusable (`tabindex="0"`) and tracks focus independently from pointer hover, while the toolbar `SegmentedControl`s, `"↺ Reset view"` button, and peak-hour summary rows are standard focusable controls.
-- Updates to view mode, active metric, and camera reset populate an internal announcement state for assistive feedback.
+- Updates to view mode, active metric, and camera reset populate `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) for assistive feedback.
 - Values are never conveyed by color alone: every hovered or focused bar displays its numeric value, previous-week delta, and share in the detail card, and top peaks are listed explicitly in the summary strip.
 
 ### Keyboard interaction

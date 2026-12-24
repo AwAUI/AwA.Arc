@@ -77,12 +77,12 @@ var header = new PageHeader
 1. **Breadcrumb strip**: renders `Breadcrumbs` separated by `ChevronRight` glyphs with the final crumb emphasized in `text-foreground`; hidden automatically when toggled into compact mode.
 2. **Title & status row**: displays `Title` (`text-xl` expanded, `text-base` compact), a `"v2.4 Live"` `BadgeVariant.Success` dot badge, and `Subtitle` (`max-w-xl`, hidden in compact mode).
 3. **Header actions**: groups a `"Compact"` / `"Expand"` `Ghost` density button, a `"Starred"` / `"Star"` `Secondary` toggle button, and a `"New issue"` `Primary` action button.
-4. **Section tabs & trailing slot**: renders each `HeaderTab` as a `<button type="button">` with a `border-b-2` active indicator and an `AnimatedCounter` pill whenever `Count > 0`. On the trailing right edge, shows either the latest action notice (`"Created issue #19"`, `"Starred project"`) or an `AvatarGroup` (`Max = 3`).
+4. **Section tabs & trailing slot**: renders each `HeaderTab` as a `<button type="button">` with a `border-b-2` active indicator and an `AnimatedCounter` pill whenever `Count > 0`. On the trailing right edge, shows an `AvatarGroup` (`Max = 3`) by default, temporarily replacing it with the latest action notice (`"Created issue #19"`, `"Starred project"`, `"Removed star"`) for `2.4s` before restoring the avatars.
 
 ### Compact mode & live count behavior
 
 - Clicking `"Compact"` / `"Expand"` hides the breadcrumb strip and `Subtitle`, shrinks `Title` from `text-xl` to `text-base`, and tightens vertical padding (`py-3.5` to `py-3`).
-- Clicking `"New issue"` increments the `"issues"` tab counter locally, switches focus to the `"issues"` tab, and updates the trailing notice and `BlockAnnouncer`.
+- Clicking `"New issue"` increments the `"issues"` tab counter locally, switches focus to the `"issues"` tab, and shows a transient `2400ms` trailing notice (also announced via `BlockAnnouncer`, with the timer disposed on unmount).
 
 ### Composition and shell properties
 

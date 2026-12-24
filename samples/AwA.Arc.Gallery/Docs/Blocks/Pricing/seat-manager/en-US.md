@@ -7,11 +7,11 @@ summary: "Workspace seat billing card with AvatarGroup stack, UsageMeter seat al
 
 ## When to use
 
-`SeatManager` is the team seat management section of a workspace billing page. It surfaces active members (`AvatarGroup`), pending invitations, and open seats inside a single `UsageMeter`, lets an admin increment or decrement purchased seats with `-` / `+` stepper buttons, rolls both `"Prorated charge today"` (computed via `delta * PricePerSeatMonthly * ProrationFraction`) and `"New monthly total"` via `AnimatedCounter` before anything is committed, reveals an inline `"Cancel"` / `"Confirm seat update"` bar whenever `effectiveDelta != 0`, and manages pending invites with `"Resend"` (`"Sent ✓"`) and `"Revoke"` plus a one-click `"Undo"` recovery bar.
+`SeatManager` is the team seat management section of a workspace billing page. It surfaces active members (`AvatarGroup`), pending invitations, and open seats inside a single `UsageMeter`, lets an admin increment or decrement purchased seats with `-` / `+` stepper buttons, rolls both `"Prorated charge today"` (computed via `delta * PricePerSeatMonthly * ProrationFraction`) and `"New monthly total"` via `AnimatedCounter` before anything is committed, reveals an inline `"Cancel"` / `"Confirm seat update"` bar whenever `effectiveDelta != 0`, and manages pending invites with one-shot `"Resend"` (disabling as `"Sent ✓"`) and `"Revoke"` backed by a LIFO `"Undo"` stack.
 
 - **Mid-cycle per-seat billing adjustments**: let admins preview today's prorated charge (`ProrationFraction`) alongside the recurring monthly total before confirming seat additions or reductions.
 - **Seat capacity guardrails**: the decrement (`-`) button disables automatically once `targetSeats <= usedSeats`, preventing admins from removing seats already occupied by active members or pending invites.
-- **Recoverable invite revocation**: revoking a pending invite frees an open seat immediately and displays a warning-toned `"Revoked invite for {email}"` bar with an `"Undo"` button so the seat can be restored without retyping.
+- **Recoverable invite revocation**: revoking pending invites frees open seats immediately and pushes each item onto a LIFO undo stack, displaying `"Revoked invite for {email}"` (or `"{email} ({count} revoked)"` when multiple are revoked) with an `"Undo"` button to restore them one by one.
 
 ## When not to use
 
@@ -62,7 +62,7 @@ var seats = new SeatManager
 - **Header bar**: users icon, `"Seat manager"` title, live summary subtitle (`"{active} active members · {pending} pending · {open} open"`), and a trailing `AvatarGroup` (`Max = 5`, `Size = ControlSize.Small`).
 - **Seat allocation meter**: `UsageMeter` showing `usedSeats` against `targetSeats` (`Unit = "seats"`).
 - **Plan seats stepper & quote card**: displays `"{PricePerSeatMonthly} / seat / month"`, `-` / `+` stepper buttons around the target seat count, two `AnimatedCounter` readouts (`"Prorated charge today"` with `Format = "N2"` and `"New monthly total"` with `Format = "N0"`), and the conditional `"Cancel"` / `"Confirm seat update"` action row when `effectiveDelta != 0`.
-- **Pending invitations card**: lists each `PendingSeatInvite` with email, role, relative timestamp (or `"Resent just now"`), `"Resend"` / `"Sent ✓"` button, `"Revoke"` button, and the `"Undo"` banner after a revocation.
+- **Pending invitations card**: lists each `PendingSeatInvite` with email, role, relative timestamp (or `"Resent just now"`), `"Resend"` (which sets `Disabled = true` and switches to `"Sent ✓"` after sending), `"Revoke"`, and the LIFO `"Undo"` banner whenever revoked items are stacked.
 
 ### Composition and shell properties
 
@@ -82,7 +82,7 @@ Tokens referenced by this block and its package stylesheet:
 ## Accessibility and keyboard
 
 - **Live status announcements**: confirming a seat update, resending an invite, revoking an invite, and undoing a revocation update `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`).
-- **Keyboard navigation**: `Tab` moves through the `-` / `+` stepper buttons, conditional `"Cancel"` / `"Confirm seat update"` buttons, each invite's `"Resend"` and `"Revoke"` buttons, and the `"Undo"` button when visible.
+- **Keyboard navigation and accessible stepper labels**: `Tab` moves through the `-` (`aria-label="Decrease seats"`) and `+` (`aria-label="Increase seats"`) stepper buttons, conditional `"Cancel"` / `"Confirm seat update"` buttons, each invite's `"Resend"` (disabled once sent) and `"Revoke"` buttons, and the `"Undo"` button when visible.
 - **Disabled lower bound**: when `targetSeats <= usedSeats`, the `-` button is disabled cleanly so users cannot reduce purchased seats below active plus pending usage.
 
 ## API reference

@@ -11,7 +11,7 @@ summary: "Two-column split sign-in layout pairing high-contrast product highligh
 
 - **B2B SaaS and developer platform login pages**: reinforce enterprise readiness (SOC 2, edge latency, RBAC) and customer proof right beside the credential form.
 - **Full-width desktop auth portals**: automatically splits `50/50` from the `md` breakpoint (`grid-cols-1 md:grid-cols-2`, `min-h-[440px]`) and stacks cleanly on narrow viewports.
-- **Composable sign-in integration**: reuses `SignIn` inside the right column and hooks `OnSignedIn` to surface `"Session active: {email}"` feedback immediately.
+- **Composable sign-in integration**: reuses `SignIn` inside the right column and hooks `OnSignedIn` and `OnSignedOut` to show `"Session active: {email}"` feedback immediately and clear it on sign-out.
 
 ## When not to use
 
@@ -68,7 +68,7 @@ var splitLogin = new LoginSplit
    - Brand lockup (`ArcIcons.Sparkles` inside a `bg-accent` badge + `BrandName`).
    - Value proposition headline (`"Ship reliable interfaces faster with built-in telemetry and auth."`) and three icon highlight rows (`ShieldCheck`, `Zap`, `Users`).
    - Bordered quote panel (`border-background/15 bg-background/5`) rendering `Quote`, a small `Avatar` derived from `QuoteAuthor`, `QuoteAuthor`, and `QuoteRole`.
-3. **Right form column**: centers an embedded `SignIn` instance (`Title = "Welcome back"`, `Subtitle = "Sign in to manage projects, keys, and deployments."`, borderless styling) and displays a `BadgeVariant.Success` `"Session active: {email}"` indicator when `OnSignedIn` fires.
+3. **Right form column**: centers an embedded `SignIn` instance (`Title = "Welcome back"`, `Subtitle = "Sign in to manage projects, keys, and deployments."`, borderless styling), displays a `BadgeVariant.Success` `"Session active: {email}"` indicator when `OnSignedIn` fires, and clears it when `OnSignedOut` fires.
 
 ### Design tokens
 

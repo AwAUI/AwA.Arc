@@ -60,7 +60,7 @@ ArcTheme.Attach(root);
 ### Programmatic C# usage
 
 ```csharp
-@using AwA.Arc
+using AwA.Arc;
 
 var openSection = new State<string>("free-plan");
 

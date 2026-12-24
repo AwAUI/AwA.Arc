@@ -71,9 +71,9 @@ public sealed partial class CustomDomainPage : Component
 ### 结构与验证流程
 
 - **页头栏**：显示 `Globe` 图标、`"Custom domain verification"` 标题、当前配置域名副标题，以及实时状态 `Badge`（`DNS Pending` 或 `Verified · SSL Issued`）。
-- **域名输入栏**：提供 `Domain name` `Input`、**Update domain** 按钮（更新目标域名并自动提取子域名前缀重置记录集）以及 **Verify DNS records** / **Re-check DNS** 校验按钮。
+- **域名输入栏**：提供 `Domain name` `Input`（支持回车触发 `OnSubmit`）、**Update domain** 按钮（校验非空、包含 `.` 且不含空格，无效时置 `Invalid = true` 并显示 `"Enter a valid domain name such as docs.yourdomain.com."`；通过后自动提取子域名前缀并重置记录集）以及 **Verify DNS records** / **Re-check DNS** 校验按钮（逐步推进校验，全部通过后继续点击会累加复检计数）。
 - **DNS 记录行**：每条 `DnsRecord` 显示记录类型轮廓徽章（`TXT`、`CNAME`、`A`）、主机名、箭头分隔符、期望值、带圆点的状态徽章以及 `CopyButton`（`Copy` -> `Copied`）。处于 `Misconfigured` 或 `Missing` 状态时，会在记录下方显示警告色 `FixHint` 修复提示。
-- **验证完成提示与播报**：当所有记录均为 `DnsRecordStatus.Valid` 时，下方展示成功态 `Alert` 确认 TLS 1.3 生效，并通过礼貌型 `BlockAnnouncer` 播报 `"Domain verified and SSL certificate issued"`。
+- **验证完成提示与播报**：当所有记录均为 `DnsRecordStatus.Valid` 时，下方展示成功态 `Alert` 确认 TLS 1.3 生效（再次点击 **Re-check DNS** 后会附加 `"Re-checked DNS (#N): all 3 records remain healthy."` 复检摘要），并通过礼貌型 `BlockAnnouncer` 播报 `"Domain verified and SSL certificate issued"` 或 `"Re-checked DNS (#N): all records valid"`。
 
 ### 组合与外壳属性
 
@@ -93,7 +93,7 @@ public sealed partial class CustomDomainPage : Component
 
 - 通过 OKLCH 主题令牌在浅色与深色外观下保持语义对比度，并展示清晰的键盘焦点环。
 - 每条记录状态均采用带文字标签的 `Badge`（`Pending`、`Valid`、`Missing`、`Misconfigured`）与图标/颜色组合，不单纯依赖颜色区分状态。
-- 验证通过时会更新礼貌型 `BlockAnnouncer` 实时区域（`"Domain verified and SSL certificate issued"`）。
+- 验证通过或点击 **Re-check DNS** 时会更新礼貌型 `BlockAnnouncer` 实时区域（`"Domain verified and SSL certificate issued"` 或 `"Re-checked DNS (#N): all records valid"`）；域名格式无效时输入框设置 `Invalid = true` 并展示行内错误提示。
 - 键盘用户可通过 **Tab** 依次导航域名输入框、**Update domain**、**Verify DNS records** 以及每行的 `CopyButton`，按 **Enter** 或 **Space** 触发。
 
 ## API 参考

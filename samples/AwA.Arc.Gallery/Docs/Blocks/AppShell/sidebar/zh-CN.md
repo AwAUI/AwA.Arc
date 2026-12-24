@@ -85,6 +85,16 @@ var sidebar = new Sidebar
 };
 ```
 
+### 禁用 `[` 快捷键
+
+`IsShortcutEnabled` 默认为 `true`，按 `[` 键即可折叠或展开图标窄栏。当页面中同时嵌入多个侧边栏，或宿主应用已有自定义 `[` 快捷键绑定时，可将其设为 `false`：
+
+```xml
+<Sidebar IsShortcutEnabled="false"
+         Workspaces="@_workspaces"
+         Sections="@_sections" />
+```
+
 ## 结构与状态
 
 ### 结构组成
@@ -124,7 +134,7 @@ var sidebar = new Sidebar
 
 | 按键 | 操作 |
 | --- | --- |
-| `[` | 在非输入框、`contenteditable`、对话框、菜单或列表框的任意焦点位置切换 `256px` 展开态与 `64px` 图标窄栏。 |
+| `[` | 在 `IsShortcutEnabled` 为 `true`（默认）时，于非输入框、`contenteditable`、对话框、菜单或列表框的任意焦点位置切换 `256px` 展开态与 `64px` 图标窄栏；设为 `false` 后不再响应 `[`。 |
 | `Tab` / `Shift+Tab` | 在工作区 `Select`、折叠开关、顶级导航行与展开的子页面之间移动焦点。 |
 | `Enter` / `Space` | 激活当前聚焦的导航项（存在子页面时同步切换展开状态）并触发 `ItemSelected`。 |
 
@@ -136,6 +146,7 @@ var sidebar = new Sidebar
 | --- | --- | --- | --- |
 | `Workspaces` | `IReadOnlyList<SelectOption>` | `3 items` | 填充顶部 `Select` 工作区切换器的选项列表。 |
 | `Sections` | `IReadOnlyList<SidebarSection>` | `2 items` | 导航分组集合，每组包含多个 `BlockNavItem` 行及可选嵌套子页面。 |
+| `IsShortcutEnabled` | `bool` | `true` | 是否响应 `[` 键盘快捷键来折叠或展开侧边栏；设为 `false` 可停用 `[` 监听，适用于多侧边栏共存或宿主应用自定义 `[` 快捷键的场景。 |
 | `ItemSelected` | `Action<string>?` | `null` | 点击任意顶级导航项或子页面时触发，传入选中的 `BlockNavItem.Id`。 |
 | `Class` | `string?` | `null` | 合并到组件根容器（展开态默认 `w-64`）的额外 Tailwind/Arc 工具类。 |
 | `Rest` | `AttributeDictionary?` | `null` | 透传到渲染根元素的未匹配属性字典。 |

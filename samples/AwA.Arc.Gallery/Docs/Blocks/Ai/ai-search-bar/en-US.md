@@ -64,8 +64,8 @@ var fromRegistry = BlockRegistry.Create("AiSearchBar");
 
 - **Header bar**: renders the search glyph, `"AI search bar"` title, and subtitle.
 - **`SearchField` & suggestion pills**: provides a search input with `ShortcutHint = "⌘K"` and three quick-query pills (for example `"How do webhook retries handle 503 responses?"`, `"What is the enterprise SLA credit threshold?"`, `"How do I register AOT JSON envelopes?"`).
-- **AI overview panel**: dynamically adapts the synthesized lead sentence to the query topic (`SLA`, `AOT`, or default `503` retry guidance), embeds interactive `AiBlockParts.CitationPill` buttons (`1`, `2`), renders a 2-column grid of clickable source cards (`Webhook Retry Runbook`, `Gateway Error Handling`) whose active state stays synchronized with the citation pills, and lists follow-up question pills.
-- **Classic results list**: filters `ClassicResult` rows by matching query terms of 3+ characters against titles and snippets (falling back to all results when no narrow match is found), showing title, monospace path, snippet, and category `Badge`.
+- **AI overview panel**: dynamically resolves the synthesized lead/tail sentence, clickable `AiBlockParts.CitationPill` buttons (`1`, `2`), source cards (up to 2 in a 2-column grid whose active state stays synchronized with the citation pills), and context-specific follow-up question pills across built-in topics (webhook retries, signature verification, dead-letter replay, SLA credits, and AOT JSON envelopes) or top matched classic results for custom queries. Selecting a suggestion or follow-up resets the active citation focus to `1`.
+- **Classic results list**: filters `ClassicResult` rows by matching query terms of 3+ characters against titles and snippets (falling back to all results when no narrow match is found), highlighting matched query terms inline with `AiBlockParts.HighlightMatches`. Each row is a selectable button displaying title, monospace path, snippet, and category `Badge`; clicking a row displays a `"Viewing: <Title> (<Path>)"` banner above the list.
 
 ### Composition and shell properties
 
@@ -84,9 +84,9 @@ Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 
 ## Accessibility and keyboard
 
-- **Live status announcements**: renders `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce selected suggestion queries (`"Searched: ..."`).
-- **Pressed state**: suggestion pills, follow-up pills, and `AiBlockParts.CitationPill` triggers expose `type="button"` and `aria-pressed="true|false"`; decorative glyphs carry `aria-hidden="true"`.
-- **Keyboard flow**: `Tab` moves across `SearchField`, suggestion pills, inline citation pills, source cards, and follow-up pills; `Enter` or `Space` activates any focused pill or source card.
+- **Live status announcements**: renders `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce selected suggestion queries (`"Searched: ..."`), follow-up selections (`"Asked follow-up: ..."`), and opened classic result rows (`"Opened <Title> (<Path>)."`).
+- **Pressed state**: suggestion pills, follow-up pills, `AiBlockParts.CitationPill` triggers, and classic result rows expose `type="button"` and `aria-pressed="true|false"`; decorative glyphs carry `aria-hidden="true"`.
+- **Keyboard flow**: `Tab` moves across `SearchField`, suggestion pills, inline citation pills, source cards, follow-up pills, and classic result rows; `Enter` or `Space` activates any focused pill, source card, or result row.
 
 ## Responsive behavior
 

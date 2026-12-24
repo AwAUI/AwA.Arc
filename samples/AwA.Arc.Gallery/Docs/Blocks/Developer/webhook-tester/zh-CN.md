@@ -72,8 +72,8 @@ public sealed partial class EndpointTestPage : Component
 ### 结构与双栏布局
 
 - **页头栏**：显示 `SendHorizontal` 图标、`"Webhook tester"` 标题、`"Target: " + EndpointUrl` 副标题及 `HMAC-SHA256` 徽章。
-- **左侧请求栏**：包含 `Event type` `Select`、等宽字体的 `JSON payload` `Textarea`（`Rows = 6`）、签名头预览（`X-Arc-Signature: t=17700192,v1=...`）以及 **Send signed test event** 主按钮。
-- **右侧响应与历史栏**：依次展示三阶段投递 `Stepper`（`Signed`、`Sent`、`Response`）、带耗时与签名摘要及 `JsonViewer` 的 **Latest response** 卡片，以及显示 HTTP 状态码徽章（`200`、`500`）、毫秒耗时与 **Retry** 按钮的 **Recent test deliveries** 列表。
+- **左侧请求栏**：包含 `Event type` `Select`、等宽字体的 `JSON payload` `Textarea`（`Rows = 6`，发送前通过 `JsonDocument.Parse` 校验空值与 JSON 语法，错误时设置 `Invalid = true` 并显示行内提示）、签名头预览（`X-Arc-Signature: t=17700192,v1=...`）以及 **Send signed test event** 主按钮（发送时计算 FNV-1a 签名摘要并在模拟响应中回传 `event`、UTF-8 `bytes` 与可选 `ack` 字段）。
+- **右侧响应与历史栏**：依次展示三阶段投递 `Stepper`（`Signed`、`Sent`、`Response`）、展示当前选中记录的 **Response · {EventType}** 响应检查卡片（含耗时、签名摘要与 `JsonViewer`），以及支持点击切换选中（`<button type="button">` 且带 `aria-pressed`）的 **Recent test deliveries** 列表，同时展示 HTTP 状态码徽章（`200`、`500`）、毫秒耗时与失败项 **Retry** 按钮。
 
 ### 组合与外壳属性
 
@@ -93,8 +93,8 @@ public sealed partial class EndpointTestPage : Component
 
 - 通过 OKLCH 主题令牌在浅色与深色外观下保持语义对比度，并展示清晰的键盘焦点环。
 - 投递结果同时展示具体 HTTP 状态码文本（`200`、`500`）与 `BadgeVariant.Success` / `BadgeVariant.Danger` 语义样式，不单纯依赖颜色。
-- 发送或重试测试 Webhook 时，会更新礼貌型 `BlockAnnouncer` 实时区域（`"Test webhook returned HTTP 200"`）。
-- 键盘用户可通过 **Tab** 依次移动至 `Event type` `Select`、`JSON payload` `Textarea`、**Send signed test event** 按钮、`JsonViewer` 节点及失败记录的 **Retry** 按钮。
+- 发送或重试测试 Webhook 时，会更新礼貌型 `BlockAnnouncer` 实时区域（`"Test webhook returned HTTP 200"`）；当 JSON 负载无效时，也会播报对应的校验错误。
+- 键盘用户可通过 **Tab** 依次移动至 `Event type` `Select`、`JSON payload` `Textarea`、**Send signed test event** 按钮、`JsonViewer` 节点、可点击的历史记录项（带 `aria-pressed`）及失败记录的 **Retry** 按钮。
 
 ## API 参考
 

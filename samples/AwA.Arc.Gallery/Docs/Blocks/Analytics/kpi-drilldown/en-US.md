@@ -10,7 +10,7 @@ summary: "Selectable KPI cards with inline sparklines and period delta badges th
 `KpiDrilldown` pairs a scannable row of executive KPI cards with an immediately synchronized drilldown workspace below. Each card displays a formatted headline value, a signed period delta badge, and an inline `Sparkline`; clicking any card switches the detail panel to that metric's 12-period `LineChart`, optional prior-period overlay, cursor scrubber, and dimension share breakdown.
 
 - **Finance and growth executive overviews**: Keep `Net MRR`, `Weekly Active Teams`, `Trial → Paid`, and `Gross Churn` visible on top while inspecting one metric's trend and segment contribution in detail.
-- **Period-over-period comparisons**: Toggle the `Prior period` `Switch` to overlay `PriorSeries` against `CurrentSeries`, and step the `Cursor` `Slider` or `←` / `→` buttons to read exact point-in-time deltas (`{Period}: {Value} ({Delta} vs prior)`).
+- **Point-and-click or scrubbed trend inspection**: Hovering or clicking points on the `LineChart`, toggling the `Prior period` `Switch`, or stepping the `Cursor` `Slider` or `←` / `→` buttons updates exact point-in-time deltas (`{Period}: {Value} ({Delta} vs prior)`).
 - **Dimension attribution**: Review how `Enterprise`, `Mid-Market`, `Self-Serve Pro`, or geographic regions contribute to the selected KPI with proportional `ProgressBar` rows and YoY deltas.
 
 ## When not to use
@@ -79,9 +79,9 @@ var drilldown = new KpiDrilldown
 
 ### KPI card strip and detail panel
 
-1. **KPI card grid**: Renders up to 4 columns (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) of clickable card buttons. Each card shows `Label`, a `Success` (`DeltaPct >= 0`) or `Danger` (`DeltaPct < 0`) `Badge`, `FormattedValue`, and a `92f × 30f` `Sparkline` with area fill and end dot. Clicking a card selects it (`border-accent bg-accent-subtle/35 shadow-resting`) and resets the cursor to the latest period.
-2. **Trend chart pane**: Displays `{Label} trend`, the active cursor readout (`{Period}: {UnitPrefix}{Value}{UnitSuffix} ({Diff} vs prior)`), a `Prior period` `Switch` controlling whether `PriorSeries` is plotted in `--arc-text-muted`, an AwA.Arc `LineChart` (`480f × 200f`), and a `Cursor` `Slider` paired with `←` / `→` pill buttons.
-3. **Dimension breakdown pane**: Lists every `KpiDimensionItem` with its label, formatted value (`UnitPrefix + Compact(Value) + UnitSuffix`), signed delta, and a proportional `ProgressBar` driven by `ShareFraction`.
+1. **KPI card grid**: Renders up to 4 columns (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) of clickable card buttons. Each card shows `Label`, a `Success` or `Danger` `Badge`, `FormattedValue`, and a `92f × 30f` `Sparkline` with area fill and end dot. For most metrics, `DeltaPct >= 0` is styled `Success` (`--arc-series-1` sparkline stroke); for churn metrics (`Id == "churn"` or `"churn"` in `Label`), lower values are better so `DeltaPct <= 0` renders as `Success`. Clicking a card selects it (`border-accent bg-accent-subtle/35 shadow-resting`) and resets the cursor to the latest period.
+2. **Trend chart pane**: Displays `{Label} trend`, the active cursor readout (`{Period}: {UnitPrefix}{Value}{UnitSuffix} ({Diff} vs prior)`), a `Prior period` `Switch` controlling whether `PriorSeries` is plotted in `--arc-text-muted`, an AwA.Arc `LineChart` (`480f × 200f`) whose `OnActiveIndexChanged` updates the cursor live as you inspect points on the chart, and a `Cursor` `Slider` paired with `←` / `→` pill buttons.
+3. **Dimension breakdown pane**: Lists every `KpiDimensionItem` with its label, formatted value (`UnitPrefix + Compact(Value) + UnitSuffix`), signed delta (likewise treating negative deltas as `text-success` for churn metrics), and a proportional `ProgressBar` driven by `ShareFraction`.
 
 ### Empty metrics fallback
 

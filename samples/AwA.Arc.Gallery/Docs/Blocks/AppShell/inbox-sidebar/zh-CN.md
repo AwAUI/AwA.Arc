@@ -79,6 +79,16 @@ var inboxSidebar = new InboxSidebar
 };
 ```
 
+### 禁用 `[` 快捷键
+
+`IsShortcutEnabled` 默认为 `true`，按 `[` 键即可折叠或展开图标窄栏。当同一页面嵌入多个侧边栏，或宿主应用已为 `[` 绑定了自定义操作时，可将其设为 `false`：
+
+```xml
+<InboxSidebar IsShortcutEnabled="false"
+              Folders="@_folders"
+              Labels="@_labels" />
+```
+
 ## 结构与状态
 
 ### 结构组成
@@ -117,7 +127,7 @@ var inboxSidebar = new InboxSidebar
 
 | 按键 | 操作 |
 | --- | --- |
-| `[` | 在非文本输入、`contenteditable`、对话框、菜单或列表框的任意焦点位置切换 `256px` 展开态与 `64px` 图标窄栏。 |
+| `[` | 在 `IsShortcutEnabled` 为 `true`（默认）时，于非文本输入、`contenteditable`、对话框、菜单或列表框的任意焦点位置切换 `256px` 展开态与 `64px` 图标窄栏；设为 `false` 后不再响应 `[`。 |
 | `Tab` / `Shift+Tab` | 在撰写按钮、折叠开关、文件夹行与标签行之间移动键盘焦点。 |
 | `Enter` / `Space` | 激活当前聚焦的文件夹、标签、撰写按钮或折叠开关。 |
 
@@ -131,6 +141,7 @@ var inboxSidebar = new InboxSidebar
 | `Labels` | `IReadOnlyList<MailLabel>` | `4 items` | 渲染在文件夹下方的彩色分类标签列表。 |
 | `StorageUsedGb` | `double` | `11.4` | 已使用的邮箱存储容量（GB），传递给 `UsageMeter.Used`。 |
 | `StorageTotalGb` | `double` | `15` | 邮箱总存储配额（GB），传递给 `UsageMeter.Total`。 |
+| `IsShortcutEnabled` | `bool` | `true` | 是否响应 `[` 键盘快捷键来折叠或展开侧边栏；设为 `false` 可停用 `[` 监听，适用于多侧边栏共存或宿主应用自定义 `[` 快捷键的场景。 |
 | `FolderSelected` | `Action<string>?` | `null` | 点击文件夹或标签时触发，传入选中的 `MailFolder.Id` 或 `MailLabel.Id`。 |
 | `OnCompose` | `Action?` | `null` | 点击 `"Compose"` 按钮时触发的回调。 |
 | `Class` | `string?` | `null` | 合并到组件根容器（展开时默认 `w-64`）的额外 Tailwind/Arc 工具类。 |

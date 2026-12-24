@@ -63,8 +63,8 @@ var gate = new ReleaseReadiness
 2. **Progress bar**: Uses AwA.Arc `Progress` (`Value = requiredPassed`, `Max = Math.Max(1, requiredTotal)`, `ShowLabel = true`, `Label = "{passed} of {total} required gates verified"`), switching tone from `ProgressTone.Accent` to `ProgressTone.Success` once all required checks pass.
 3. **Gate checklist rows**:
    - **Automated gates** (`Automated = true`): Render a locked, checked `Checkbox` (`Disabled = true`) with an `"Auto"` `Badge`.
-   - **Manual required gates** (`Automated = false`, `Required = true`): Interactive `Checkbox` rows tagged `"Manual · Required"` (`BadgeVariant.Outline`) that directly control whether the ship button unlocks.
-   - **Optional gates** (`Required = false`): Tagged `"Optional"`; can be checked without affecting `requiredPassed` or blocking the release gate.
+   - **Manual required gates** (`Automated = false`, `Required = true`): Interactive `Checkbox` rows tagged `"Manual · Required"` (`BadgeVariant.Outline`) that directly control whether the ship button unlocks. Clicking either the `Checkbox` or the check's title/owner container toggles its state while unshipped.
+   - **Optional gates** (`Required = false`): Tagged `"Optional"`; can be checked (via the `Checkbox` or row text) without affecting `requiredPassed` or blocking the release gate.
    - Each row displays its `Owner` and a right-aligned `"Passed"` (`Success`) or `"Pending"` (`Warning`) `Badge`.
 4. **Shipped confirmation & footer**:
    - Before shipping, the footer renders a `"Notify #releases on ship"` `Switch` and the `"Ship {ReleaseVersion}"` primary `Button` (`ArcIcons.Zap`, disabled until `requiredPassed == requiredTotal`).
@@ -87,7 +87,7 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- Interactive manual `Checkbox` items, the `"Notify #releases on ship"` `Switch`, and the footer `"Ship"` / `"Reset gate"` `Button` participate in standard `Tab` navigation; automated checks and the gated `"Ship"` button remain disabled until prerequisites pass.
+- Interactive manual `Checkbox` items (each labeled with `aria-label` set to the check's `Title`), the `"Notify #releases on ship"` `Switch`, and the footer `"Ship"` / `"Reset gate"` `Button` participate in standard `Tab` navigation; automated checks and the gated `"Ship"` button remain disabled until prerequisites pass.
 - Gate status is always conveyed in text (`"Auto"`, `"Manual · Required"`, `"Optional"`, `"Passed"`, `"Pending"`, `"Gated"`, `"Ready to ship"`, `"Shipped"`) alongside semantic badge colors.
 - A polite `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces `"{ReleaseVersion} shipped to production"` once the release action completes.
 

@@ -64,8 +64,8 @@ var fromRegistry = BlockRegistry.Create("AiSearchBar");
 
 - **顶部栏**：显示搜索图标、`"AI search bar"` 标题与副标题。
 - **`SearchField` 与推荐问题**：提供带 `"⌘K"` 快捷键提示的搜索框，以及三个高频推荐问题胶囊。
-- **AI 概览面板**：根据输入关键词（如 `SLA`、`AOT` 或默认 `503` 重试）动态切换概览首句，嵌入可点击的 `AiBlockParts.CitationPill` 引用按钮，下方以两列网格展示来源卡片（`Webhook Retry Runbook`、`Gateway Error Handling`）并与引用高亮状态联动，底部提供追问胶囊。
-- **经典结果列表**：按长度不少于 3 的查询词对标题与摘要进行实时过滤（无精确命中时展示全部条目），每行展示标题、等宽文件路径、摘要以及分类 `Badge`。
+- **AI 概览面板**：根据查询主题（Webhook 重试、签名校验、死信重放、SLA 额度、AOT JSON 封包或基于匹配结果生成的任意自定义查询）动态解析概览首尾句、可点击的 `AiBlockParts.CitationPill` 引用按钮、两列网格来源卡片（与引用高亮同步）以及情境化的追问建议胶囊；点击推荐或追问胶囊时会将高亮引用重置为 `1`。
+- **经典结果列表**：按长度不少于 3 的查询词对标题与摘要进行实时过滤（无精确命中时展示全部条目），并通过 `AiBlockParts.HighlightMatches` 在标题与摘要中高亮匹配词。每行均为可点击按钮，展示标题、等宽路径、摘要及分类 `Badge`，选中后会在列表上方展示 `"Viewing: <Title> (<Path>)"` 提示条。
 
 ### 组合与外壳属性
 
@@ -84,9 +84,9 @@ var fromRegistry = BlockRegistry.Create("AiSearchBar");
 
 ## 无障碍与键盘
 
-- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在选择推荐问题时播报 `"Searched: ..."`。
-- **按压态与按钮语义**：推荐问题、追问按钮及 `AiBlockParts.CitationPill` 均设置 `type="button"` 与 `aria-pressed="true|false"`；装饰性图标标记 `aria-hidden="true"`。
-- **键盘导航**：`Tab` 依次遍历 `SearchField`、推荐胶囊、行内引用编号、来源卡片与追问胶囊；按 `Enter` 或 `Space` 激活当前聚焦项。
+- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在选择推荐问题（`"Searched: ..."`）、追问（`"Asked follow-up: ..."`）及打开经典结果行（`"Opened <Title> (<Path>)."`）时播报通知。
+- **按压态与按钮语义**：推荐问题、追问按钮、`AiBlockParts.CitationPill` 以及经典结果行均设置 `type="button"` 与 `aria-pressed="true|false"`；装饰性图标标记 `aria-hidden="true"`。
+- **键盘导航**：`Tab` 依次遍历 `SearchField`、推荐胶囊、行内引用编号、来源卡片、追问胶囊与经典结果列表；按 `Enter` 或 `Space` 激活当前聚焦项。
 
 ## 响应式
 

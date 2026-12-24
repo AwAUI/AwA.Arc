@@ -68,7 +68,7 @@ var retention = new CohortRetention
 ### Heatmap triangle vs retention curves
 
 - **Heatmap mode**: Renders a horizontally scrollable triangle matrix (`min-w-[560px]`) with columns `Cohort`, `Size`, and `M0`–`M7`. Each measured cell normalizes retention (`(pct - 40) / 60`, clamped `0.05..1.0`) and interpolates its fill in OKLab space (`ArcColor.LerpOklab(tokens.SurfaceMuted, tokens.Series1, norm * 0.78)`), switching text ink to `text-background` when `norm > 0.55` for contrast. Unmeasured future months render as muted placeholder cells, and the selected cell shows a `ring-2 ring-foreground` outline.
-- **Curves mode**: Builds a `LineSeries` per cohort using `BlockParts.SeriesColor(i)` and renders an AwA.Arc `LineChart` (`Width = 640f`, `Height = 250f`, `ShowDots = true`, `ShowLegend = true`, `ShowArea = false`) across `M0`–`M7`.
+- **Curves mode**: Builds a `LineSeries` per cohort using `BlockParts.SeriesColor(i)` and renders an AwA.Arc `LineChart` (`Width = 640f`, `Height = 250f`, `ShowDots = true`, `ShowLegend = true`, `ShowArea = false`) across `M0`–`M7`. Hovering or scrubbing month indices on the chart (`OnActiveIndexChanged`) synchronizes the active month column (clamped to the selected cohort's measured months) with the cursor readout banner below.
 - **Cursor readout banner**: Displays `{Cohort} · M{col}` badge, `{pct:0.0}% retained ({retained} of {Size} accounts)`, and `←` / `→` pill buttons to step through measured months within the selected cohort row.
 
 ### Composition and shell properties

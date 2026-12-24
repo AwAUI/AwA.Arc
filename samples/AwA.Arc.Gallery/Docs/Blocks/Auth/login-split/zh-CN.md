@@ -11,7 +11,7 @@ summary: "双栏分栏登录布局，左侧展示高对比度产品特性与客�
 
 - **B2B SaaS 与开发者平台登录页**：在表单旁突出企业级合规、全球边缘节点延迟与细粒度权限能力，并辅以客户证言提升转化率。
 - **桌面端宽屏认证入口**：在 `md` 断点以上自动切换为左右等宽双栏（`grid-cols-1 md:grid-cols-2`、`min-h-[440px]`），窄屏下垂直堆叠。
-- **开箱即用的表单组合**：右侧直接复用 `SignIn` 的邮箱校验、记住我与忘记密码流程，并通过 `OnSignedIn` 展示 `"Session active: {email}"` 状态徽章。
+- **开箱即用的表单组合**：右侧直接复用 `SignIn` 的邮箱校验、记住我与忘记密码流程，并通过 `OnSignedIn` 与 `OnSignedOut` 实时展示或清除 `"Session active: {email}"` 状态徽章。
 
 ## 何时不用
 
@@ -68,7 +68,7 @@ var splitLogin = new LoginSplit
    - 品牌标识行（强调色徽章内的 `ArcIcons.Sparkles` 图标与 `BrandName`）。
    - 价值主张标题（`"Ship reliable interfaces faster with built-in telemetry and auth."`）与三条带图标的特性列表（`ShieldCheck`、`Zap`、`Users`）。
    - 描边证言卡片（`border-background/15 bg-background/5`），展示 `Quote`、基于 `QuoteAuthor` 生成的小号 `Avatar`、`QuoteAuthor` 及 `QuoteRole`。
-3. **右侧表单栏**：居中放置无外框的 `SignIn` 实例（标题 `"Welcome back"`），并在 `OnSignedIn` 触发后显示绿点状态徽章（`"Session active: {email}"`）。
+3. **右侧表单栏**：居中放置无外框的 `SignIn` 实例（标题 `"Welcome back"`），在 `OnSignedIn` 触发后显示绿点状态徽章（`"Session active: {email}"`），并在 `OnSignedOut` 触发后清除该徽章。
 
 ### 设计令牌
 

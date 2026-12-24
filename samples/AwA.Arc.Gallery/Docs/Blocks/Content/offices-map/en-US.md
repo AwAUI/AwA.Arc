@@ -68,7 +68,7 @@ var map = new OfficesMap
 3. **Retained `DrawingSurface` map (`640 × 260`)**:
    - Shades a translucent `--arc-accent` daylight band across the 42×18 dotted continent grid (`IsLandMask`).
    - Draws quadratic Bezier arcs from `Offices[0]` to every other hub, emphasizing the arc connected to `ActiveOfficeId`.
-   - Supports direct pointer hit-testing (`HitTestPin` within a `22 px` radius) for hover halos (`OnMapPointerMove`) and selection (`OnMapPointerDown`), calling `InvalidatePaint()` without rebuilding component nodes.
+   - Supports direct pointer hit-testing (`HitTestPin` within a `22 px` radius) for hover halos (`OnMapPointerMove`), clearing the halo when the pointer leaves (`OnMapPointerLeave`), and selection (`OnMapPointerDown`), calling `InvalidatePaint()` without rebuilding component nodes.
 4. **Detail card**: Shows `{City}, {Country}`, a `"Daylight"` (`7 <= Hour < 19`) or `"Night"` status badge, `Address`, `TeamFocus`, tabular `Local time`, and `Headcount`.
 
 ### Design tokens

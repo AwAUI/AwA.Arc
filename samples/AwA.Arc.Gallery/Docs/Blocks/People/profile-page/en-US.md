@@ -7,9 +7,9 @@ summary: "Member profile screen with an immersive cover banner, online avatar, a
 
 ## When to use
 
-`ProfilePage` renders a complete member profile layout inside a single card: an immersive gradient cover header with an `Avatar` (`PresenceStatus.Online`), name, role and location line, and an `"Edit profile"` / `"Save profile"` action button; a two-column responsive body pairing an About & KPI column on the left with a `SegmentedControl`-switched content area on the right (`Activity` timeline vs. `Projects` milestone grid).
+`ProfilePage` renders a complete member profile layout inside a single card: an immersive gradient cover header with an `Avatar` (`PresenceStatus.Online`), name, role and location line, and an `"Edit profile"` action button (swapping to `"Cancel"` and `"Save profile"` buttons while editing); a two-column responsive body pairing an About & KPI column on the left with a `SegmentedControl`-switched content area on the right (`Activity` timeline vs. `Projects` milestone grid).
 
-- **In-app user profile and inline editing**: toggle directly between read mode and edit mode (`Display name`, `Title`, `Location`, and `Bio` fields) without routing to a separate settings screen, displaying a success `Alert` banner on save.
+- **In-app user profile and inline editing**: toggle directly between read mode and draft-backed edit mode (`Display name`, `Title`, `Location`, and `Bio` fields) without routing to a separate settings screen. Edits stay in draft states until `"Save profile"` is clicked (or `Enter` is pressed in a single-line field), validating a non-empty display name before updating the profile and showing a success `Alert` banner; clicking `"Cancel"` or pressing `Escape` discards draft changes.
 - **Colleague overview**: showcase a teammate's bio, merged PRs/reviews/projects KPI tiles, recent `Timeline` activity, and project milestone progress bars in one scannable page.
 - **Portfolio or engineering showcase**: display project cards with status badges (`BadgeVariant.Success`, `BadgeVariant.Secondary`, `BadgeVariant.Warning`) and completion progress bars.
 
@@ -59,9 +59,9 @@ profile.Rest = new()
 
 ### Anatomy
 
-- **Cover banner (`arc-app-immersive-bg`)**: a `h-28` header layered with radial `--arc-accent-subtle` and `--arc-success-subtle` gradients over `--arc-surface-muted`. Houses a `ControlSize.Large` `Avatar`, display name, `{role} · {location}` subtitle, and the edit/save toggle `Button`.
+- **Cover banner (`arc-app-immersive-bg`)**: a `h-28` header layered with radial `--arc-accent-subtle` and `--arc-success-subtle` gradients over `--arc-surface-muted`. Houses a `ControlSize.Large` `Avatar`, display name, `{role} · {location}` subtitle, and either the `"Edit profile"` secondary `Button` in read mode or `"Cancel"` (ghost) and `"Save profile"` (primary) buttons in edit mode.
 - **Confirmation banner**: when saving edits, a success `Alert` (`AlertTone.Success`) mounts above the body columns and triggers `BlockAnnouncer`.
-- **Left column (`lg:col-span-2`)**: in read mode, shows the `"About"` bio paragraph, three `BlockParts.KpiTile` metrics (`PRs merged`, `Reviews`, `Projects`), and contact email. In edit mode, swaps to labeled `Input` controls (`Display name`, `Title`, `Location`) and a 3-row `Textarea` (`Bio`).
+- **Left column (`lg:col-span-2`)**: in read mode, shows the `"About"` bio paragraph, three `BlockParts.KpiTile` metrics (`PRs merged`, `Reviews`, `Projects`), and contact email. In edit mode, swaps to draft-bound `Input` controls (`Display name`, `Title`, `Location`) with `Enter` submit and a 3-row `Textarea` (`Bio`); leaving `Display name` blank marks the field `Invalid` and displays `"Display name cannot be empty."` without closing edit mode.
 - **Right column (`lg:col-span-3`)**: controlled by a `SegmentedControl` switching between `"activity"` (an Arc `Timeline` of milestones with `TimelineTone`) and `"projects"` (a responsive 1- or 2-column grid of project cards with `Badge` and `BlockParts.ProgressBar`).
 
 ### Responsive grid
@@ -86,7 +86,7 @@ Tokens referenced by this block and its package stylesheet:
 ## Accessibility and keyboard
 
 - **Live save announcement**: saving edits sets `_savedBanner` and passes it to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`), informing screen readers of the updated display name.
-- **Keyboard navigation**: `Tab` moves from the `"Edit profile"` / `"Save profile"` button through the form fields (when editing) and into the `SegmentedControl` options (`Left`/`Right` arrows switch between `Activity` and `Projects`).
+- **Keyboard navigation**: `Tab` moves from the `"Edit profile"` button (or `"Cancel"` / `"Save profile"` while editing) through the form fields and into the `SegmentedControl` options (`Left`/`Right` arrows switch between `Activity` and `Projects`). While editing, pressing `Enter` in `Display name`, `Title`, or `Location` saves the profile, and pressing `Escape` anywhere inside the block cancels edit mode and discards unsaved drafts.
 - **Semantic contrast and focus**: cover text and bio details use `--arc-foreground` and `--arc-text-secondary` OKLCH tokens for legibility over the tinted cover in both Light and Dark themes.
 
 ## API reference

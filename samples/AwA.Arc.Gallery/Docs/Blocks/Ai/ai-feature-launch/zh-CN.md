@@ -63,7 +63,7 @@ var fromRegistry = BlockRegistry.Create("AiFeatureLaunch");
 ### 内置交互流程与状态
 
 - **顶部栏**：显示星标图标、`"Introducing Inline AI Rewrite"` 标题、副标题以及 `"New"` 强调色 `Badge`。
-- **交互预览舞台**：内置三帧演示阶段（`"1 · Select passage"`、`"2 · Describe edit"`、`"3 · Review inline diff"`），配备 **Pause** / **Resume**、**Next frame** 与 `Step 1`–`Step 3` 切换胶囊。
+- **交互预览舞台**：内置三帧演示阶段（`"1 · Select passage"`、`"2 · Describe edit"`、`"3 · Review inline diff"`，初始停留在第 3 帧），配备 **Pause** / **Resume**、**Next frame** 与 `Step 1`–`Step 3` 切换胶囊。在未暂停且未关闭时，**Full** 动效模式下每 `1800ms` 自动轮播下一帧。
 - **亮点卡片网格**：以 `grid-cols-1 sm:grid-cols-3` 展示 `Word-level diffs`、`Workspace grounded` 与 `Zero data retention` 三项能力说明。
 - **底部操作与关闭反馈**：**Try now** 点击后变为带对勾的 **Enabled in editor**；点击 **Dismiss** 展开三个反馈原因胶囊，选择后卡片收起为带 **Restore preview** 按钮的已关闭摘要态。
 
@@ -79,8 +79,8 @@ var fromRegistry = BlockRegistry.Create("AiFeatureLaunch");
 
 ## 动效
 
-- 步骤切换胶囊与关闭原因胶囊应用 `.arc-block-pill` 的 `150ms` 过渡；外层卡片遵循 `.arc-block-card` 过渡令牌。
-- 响应 `ArcThemeManager.MotionLevel`：**Full** 启用标准过渡，**Reduced** 退化为 `120ms` 淡入淡出并取消位移动画，**Off** 立即更新无动画。
+- 步骤切换胶囊与关闭原因胶囊应用 `.arc-block-pill` 的 `150ms` 过渡；外层卡片遵循 `.arc-block-card` 过渡令牌，**Full** 动效模式下预览舞台每 `1800ms` 自动切换帧。
+- 响应 `ArcThemeManager.MotionLevel`：**Full** 启用标准过渡与自动轮播，**Reduced** 退化为 `120ms` 淡入淡出并取消位移动画，**Off** 立即更新无动画；在 **Reduced** 与 **Off** 模式下不启用后台定时器，点击 **Resume** 时直接向前切换一帧。
 
 ## 无障碍与键盘
 

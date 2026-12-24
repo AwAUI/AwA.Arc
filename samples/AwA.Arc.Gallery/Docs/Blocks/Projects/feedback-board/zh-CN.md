@@ -58,13 +58,13 @@ var board = new FeedbackBoard
 ### 页眉栏、建议提报抽屉、筛选排序栏与主从双栏
 
 1. **页眉栏**：通过 `BlockParts.HeaderBar` 与 `ArcIcons.Lightbulb` 渲染，显示 `"Feature requests"`、引导语以及右侧 `"Suggest feature"` / `"Close"` 切换按钮（`ArcIcons.Plus` / `ArcIcons.X`）。
-2. **折叠建议表单**：展开后显示 `"Feature title"` 与 `"Details"` 两个 `Input` 输入框及 `"Submit proposal"` 主按钮。提交非空标题后会在列表顶部插入一条新的 `FeedbackItem`（`Status = "Planned"`、`Author = "You"`、`Votes = 1`、`TrendScore = 99`），自动选中并为其投票，随后收起表单。
+2. **折叠建议表单**：展开后显示 `"Feature title"`（支持按 `Enter` 提交；若标题为空会标记 `Invalid` 并显示 `"Enter a feature title before submitting."`，重新输入时自动清除）与 `"Details"` 两个 `Input` 输入框及 `"Submit proposal"` 主按钮。提交非空标题后会在列表顶部插入一条新的 `FeedbackItem`（`Status = "Planned"`、`Author = "You"`、`Votes = 1`、`TrendScore = 99`），自动选中并为其投票，随后收起表单。
 3. **状态筛选与排序工具栏**：
    - **状态胶囊栏**：提供 `"All"`、`"Planned"`、`"In Progress"` 与 `"Shipped"` 四个 `BlockParts.PillButton`，并附带实时条目计数。
-   - **排序选择器**：通过 `Select`（`ControlSize.Small`、`w-36`）在 `"Top voted"`（`top`）、`"Trending"`（`trending`）与 `"Newest"`（`newest`）间切换。
+   - **排序选择器**：通过 `Select`（`ControlSize.Small`、`w-36`）在 `"Top voted"`（`top`）、`"Trending"`（`trending`）与 `"Newest"`（`newest`）间切换，并在同分时按 `Id` 稳定排序。
 4. **主从网格（`grid-cols-1 lg:grid-cols-5`）**：
-   - **左侧请求列表（`lg:col-span-3`）**：每张卡片包含带 `AnimatedCounter` 的投票按钮（`ArcIcons.ChevronUp`）、标题、状态 `Badge`（`Shipped` 为 `Success`、`In Progress` 为 `Secondary`、`Planned` 为 `Default`）、描述以及 `"By {Author} · {count} comment(s)"`。
-   - **右侧详情与讨论区（`lg:col-span-2`）**：展示选中项的状态 `Badge`（`ShowDot = true`）、总票数（`tabular-nums`）、完整描述及可回复的 AwA.Arc `CommentThread`（通过 `OnReply` 原地追加 `CommentItem`）。若当前筛选无匹配项，则渲染虚线占位提示 `"Select a request to view discussion."`。
+   - **左侧请求列表（`lg:col-span-3`）**：每张卡片包含带 `AnimatedCounter` 的投票按钮（`ArcIcons.ChevronUp`，点击时调用 `e.StopPropagation()` 避免误触切换当前选中行）、标题、状态 `Badge`（`Shipped` 为 `Success`、`In Progress` 为 `Secondary`、`Planned` 为 `Default`）、描述以及 `"By {Author} · {count} comment(s)"`。
+   - **右侧详情与讨论区（`lg:col-span-2`）**：展示选中项的状态 `Badge`（`ShowDot = true`）、总票数（`tabular-nums`）、完整描述及始终挂载的 AwA.Arc `CommentThread`（`Key = "ct-" + selected.Id`，即使当前尚无评论也可直接通过 `OnReply` 原地追加 `CommentItem`）。若当前筛选无匹配项，则渲染虚线占位提示 `"Select a request to view discussion."`。
 
 ### 组合与通用属性
 
@@ -84,7 +84,7 @@ var board = new FeedbackBoard
 
 ## 无障碍与键盘
 
-- 状态筛选按钮使用 `type="button"` 与 `aria-pressed`（`"true"` / `"false"`），投票按钮同样为可聚焦的原生 `type="button"`。
+- 状态筛选按钮使用 `type="button"` 与 `aria-pressed`（`"true"` / `"false"`），投票按钮同样使用原生 `type="button"` 并附带 `aria-pressed` 与动态 `aria-label`（`"Upvote {Title}"` 或 `"Remove vote for {Title}"`）。
 - 路线图状态（`Planned`、`In Progress`、`Shipped`）均以明确文本呈现在 `Badge` 中，不单独依赖颜色区分。
 - 排序 `Select`、提案表单 `Input` 以及详情区 `CommentThread` 回复框均遵循标准键盘 `Tab` 顺序访问。
 

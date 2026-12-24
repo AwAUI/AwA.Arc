@@ -72,8 +72,8 @@ public sealed partial class EndpointTestPage : Component
 ### Anatomy and two-column layout
 
 - **Header bar**: Displays the `SendHorizontal` icon, `"Webhook tester"` title, `"Target: " + EndpointUrl` subtitle, and an `HMAC-SHA256` badge.
-- **Request column (left)**: Contains the `Event type` `Select`, a monospace `JSON payload` `Textarea` (`Rows = 6`), the signature header preview (`X-Arc-Signature: t=17700192,v1=...`), and the **Send signed test event** primary button.
-- **Response & history column (right)**: Stacks a 3-step delivery `Stepper` (`Signed`, `Sent`, `Response`), a **Latest response** card featuring latency, signature digest, and an expandable `JsonViewer`, and the **Recent test deliveries** list with status code badges (`200`, `500`), millisecond timings, and **Retry** triggers on failed deliveries.
+- **Request column (left)**: Contains the `Event type` `Select`, a monospace `JSON payload` `Textarea` (`Rows = 6`, validated with `JsonDocument.Parse` before sending so empty or malformed JSON marks `Invalid = true` and shows an inline error), the signature header preview (`X-Arc-Signature: t=17700192,v1=...`), and the **Send signed test event** primary button (which computes an FNV-1a signature digest and echoes `event`, UTF-8 `bytes`, and optional `ack` in the simulated response).
+- **Response & history column (right)**: Stacks a 3-step delivery `Stepper` (`Signed`, `Sent`, `Response`), a **Response · {EventType}** inspector card for the currently selected delivery featuring latency, signature digest, and an expandable `JsonViewer`, and the **Recent test deliveries** list where each row is selectable (`<button type="button">` with `aria-pressed`) alongside status code badges (`200`, `500`), millisecond timings, and **Retry** triggers on failed deliveries.
 
 ### Composition and shell properties
 
@@ -93,8 +93,8 @@ Tokens referenced by this block and its package stylesheet:
 
 - Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
 - Delivery outcomes combine numeric HTTP status codes (`200`, `500`) with semantic `BadgeVariant.Success` / `BadgeVariant.Danger` styling rather than relying on color alone.
-- Sending or retrying a test webhook updates a polite `BlockAnnouncer` live region (`"Test webhook returned HTTP 200"`).
-- Keyboard users can **Tab** across the `Event type` `Select`, `JSON payload` `Textarea`, **Send signed test event** button, `JsonViewer` nodes, and failed delivery **Retry** buttons.
+- Sending or retrying a test webhook updates a polite `BlockAnnouncer` live region (`"Test webhook returned HTTP 200"`), and invalid JSON payloads announce the validation error message.
+- Keyboard users can **Tab** across the `Event type` `Select`, `JSON payload` `Textarea`, **Send signed test event** button, `JsonViewer` nodes, selectable **Recent test deliveries** buttons (`aria-pressed`), and failed delivery **Retry** buttons.
 
 ## API reference
 

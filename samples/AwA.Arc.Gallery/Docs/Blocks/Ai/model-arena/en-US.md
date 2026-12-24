@@ -63,8 +63,8 @@ var arena = new ModelArena
 
 ### Layout and battle workflow
 
-1. **Header bar**: renders the `Trophy` icon tile, `"Model arena"` title, explanatory subtitle, and a `"Next battle"` secondary button (`RefreshCw` icon) that cycles rounds, updates the prompt input, and resets the reveal state.
-2. **Prompt bar**: pairs a `ControlSize.Small` `Input` with a `"Run battle"` primary button so reviewers can inspect or edit the prompt and re-arm voting for the active round.
+1. **Header bar**: renders the `Trophy` icon tile, `"Model arena"` title, explanatory subtitle, and a `"Next battle"` secondary button (`RefreshCw` icon) that cycles built-in rounds, updates the prompt input, and restores any previously cast vote for that prompt (or clears reveal state for unvoted rounds).
+2. **Prompt bar**: pairs a `ControlSize.Small` `Input` with a `"Run battle"` primary button. Submitting a new non-empty prompt pairs two models from the candidate pool (`Claude Sonnet 4.5`, `GPT-5.2`, `Gemini 2.5 Pro`, `Claude Opus 4.5`) and starts a fresh blind battle; re-submitting the already active prompt keeps the existing vote locked to prevent duplicate ELO adjustments.
 3. **Dual competitor cards**: a `grid-cols-1 md:grid-cols-2` layout displays `Model A` and `Model B` side by side. Before a vote, cards show `"Model A"` / `"Model B"` and `"Anonymous"` badges; after a vote, the real model name, provider badge (`ShowDot = true`), and winning `border-success bg-success-subtle/20` highlight appear.
 4. **Telemetry footer**: each competitor card ends with a tabular-nums footer showing `TTFT <ms> ms`, `<tok/s> tok/s`, and `$<cost>`.
 5. **Vote strip**: offers four buttons—`"A is better"`, `"B is better"`, `"Tie"`, and `"Both bad"`—that disable once a vote is cast for the current round and update the live standings.
@@ -73,7 +73,7 @@ var arena = new ModelArena
 ### Interaction states
 
 - **Blind (pre-vote)**: model identities and provider badges are masked as `"Model A"`, `"Model B"`, and `"Anonymous"`; all four vote buttons are enabled.
-- **Revealed (post-vote)**: casting any vote reveals both model names and provider badges, highlights the winning card (`A` or `B`) with `border-success`, increments match counts, adjusts ELO (`+8` / `-6` on decisive wins), and locks vote buttons until `"Run battle"` or `"Next battle"` is clicked.
+- **Revealed (post-vote)**: casting any vote records the choice per prompt (`_votedByPrompt`), reveals both model names and provider badges, highlights the winning card (`A` or `B`) with `border-success`, increments match counts, adjusts ELO (`+8` / `-6` on decisive wins), and locks vote buttons for that prompt until a new prompt is run via `"Run battle"` or an unvoted round is selected via `"Next battle"`.
 
 ### Composition and shell properties
 

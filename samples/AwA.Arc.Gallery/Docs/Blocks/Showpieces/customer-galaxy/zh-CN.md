@@ -123,7 +123,7 @@ var galaxy = new CustomerGalaxy
 ## 无障碍与键盘
 
 - `DrawingSurface` 舞台可接收键盘焦点（`tabindex="0"`），顶部分组 `SegmentedControl`、右下角缩放按钮、`"← Show all"` 返回按钮、分组明细行与大客户行均为标准可聚焦按钮。
-- 内部播报状态记录分组切换、聚焦簇变更与账户选中结果，便于辅助技术读取上下文。
+- 分组切换、聚焦簇变更与账户选中结果会通过内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）实时播报，便于辅助技术读取上下文。
 - 健康状态不单独依赖颜色表达：图例带文本标签与计数，悬停详情卡同时展示 `HealthBand` 文本状态与负责人信息。
 
 ### 键盘交互

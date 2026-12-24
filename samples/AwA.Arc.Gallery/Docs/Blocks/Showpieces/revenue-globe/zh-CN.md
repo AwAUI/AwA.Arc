@@ -90,7 +90,7 @@ var globe = new RevenueGlobe
 
 #### 减弱动效
 
-设置 `MotionLevel="ArcMotionLevel.Reduced"` 后，环境漂移与飞行弧头停止运动，改为呈现沉稳的静态完整弧线，同时保留大区筛选与时间刻度跳转功能。
+设置 `MotionLevel="ArcMotionLevel.Reduced"` 后，环境漂移、回放按钮与飞行弧头均会停用或隐藏，改为呈现沉稳的静态完整弧线，同时保留大区筛选与时间刻度跳转功能。
 
 <Demo name="Reduced motion" />
 
@@ -104,7 +104,7 @@ var globe = new RevenueGlobe
 
 1. **头部标题区**：在顶部呈现 `Title` 与 `Subtitle`。
 2. **地球舞台（`DrawingSurface`）**：绘制基于斐波那契采样点的正射地球、按日交易量缩放的城市标记、总部信标、四层挑高大圆弧线、城市悬停提示卡以及起点/落点光环。
-3. **24 小时 UTC 时间轴**：包含 `▶ Replay` / `⏸ Pause` 按钮、带状态圆点的 `HH:mm UTC` 实时时钟、`00:00` 至 `24:00` 快捷刻度按钮以及通过细粒度 `BindStyle` 刷新的进度条（回放时零树重建）。
+3. **24 小时 UTC 时间轴**：包含 `▶ Replay` / `⏸ Pause` 按钮（仅在完整动效 `ArcMotionLevel.Full` 下提供）、带状态圆点的 `HH:mm UTC` 实时时钟、`00:00` 至 `24:00` 快捷刻度按钮以及通过细粒度 `BindStyle` 刷新的进度条（回放时零树重建）。
 4. **统计与明细面板**：展示当前范围总营收（`Today's revenue` 或 `{Region} revenue`）、订单数与平均客单价、可点击过滤的大区预测卡（`Americas`、`EMEA`、`APAC`）以及前 6 大热门城市列表（悬停城市行会联动高亮地球上的城市光环）。
 
 ### 设计令牌
@@ -123,7 +123,7 @@ var globe = new RevenueGlobe
 ## 无障碍与键盘
 
 - `DrawingSurface` 舞台支持键盘聚焦（`tabindex="0"`），每个大区预测卡、热门城市行、`"All regions"` 清除按钮、`▶ Replay` / `⏸ Pause` 按钮及时间轴刻度按钮均为标准 `<button type="button">`。
-- 城市选中、大区筛选、播放切换与时间点跳转都会更新内部播报状态文本。
+- 城市选中、大区筛选、播放切换与时间点跳转都会通过内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）播报清晰的状态文本。
 - 侧栏热门城市行悬停联动地球标记，同时以数字文本明确给出当日金额、预测百分比、订单总数与客单价，不依赖单一颜色传达信息。
 
 ### 键盘交互

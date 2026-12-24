@@ -64,8 +64,8 @@ var usageBilling = new UsageBilling
    - **Spend so far**：保留两位小数的当前已花费金额（默认 `$522.40`）。
    - **Projected cycle**：保留两位小数的预计周期总额（默认 `$784.00`）及 `"On budget"` / `"Above cap"` 状态差值。
    - **Hard spending cap**：当前月度硬上限金额（默认 `$900`）。
-3. **每日消费柱状图面板（`BarChart`）**：包含 `"Daily metered spend (USD)"` 标题、内联上限编辑器（点击 `"Edit limit ($900)"` 切换为 `w-28` `Input` 与 `"Save"` 按钮，校验 `>= 100`），以及 8 天采样数据的 `BarChart`（`Width = 460f`、`Height = 190f`、`ShowGrid = true`、`ShowLabels = true`）。
-4. **分项计量明细面板（`UsageMeter`）**：依次列出 Edge API requests（展示超出 `1,000,000` 免费额度的超额情况）、Build minutes 与 Managed bandwidth（`FormatBytes = true`）。
+3. **每日消费柱状图面板（`BarChart`）**：包含 `"Daily metered spend (USD)"` 标题、内联上限编辑器（点击 `"Edit limit ($900)"` 切换为支持 `OnSubmit` 回车提交的 `w-28` `Input`、`"Save"` 与 `"Cancel"` 按钮；若输入非数字或低于 `$100`，保持编辑态并将输入框标记为 `Invalid`，同时显示 `"Enter a spending limit of at least $100."` 错误提示），以及 8 天采样数据的 `BarChart`（`Width = 460f`、`Height = 190f`、`ShowGrid = true`、`ShowLabels = true`）。
+4. **分项计量明细面板（`UsageMeter`）**：依次堆叠四条 `UsageMeter` 用量条，分别为 `"Cycle spend vs hard cap"`（`Used = SpendSoFar`、`Total = limit`、`Unit = "USD"`）、`"Edge API requests (+$18.40 overage)"`、`"Build minutes"` 与 `"Managed bandwidth"`（`FormatBytes = true`）。
 5. **底部提示条与无障碍播报**：保存新的消费上限后，底部显示 `text-success` 确认文案并通过 `BlockAnnouncer` 播报。
 
 ### 设计令牌
@@ -80,9 +80,9 @@ var usageBilling = new UsageBilling
 
 ## 无障碍与键盘
 
-- **上限变更实时播报**：保存新的月度消费上限时，`BlockAnnouncer`（`role="status"`、`aria-live="polite"`）会播报 `"Updated monthly spending limit to {amount}"`。
+- **上限变更与校验播报**：保存新的月度消费上限时，`BlockAnnouncer`（`role="status"`、`aria-live="polite"`）会播报 `"Updated monthly spending limit to {amount}"`；若提交了无效上限，则优先播报校验错误 `"Enter a spending limit of at least $100."`。
 - **清晰的文字与数值语义**：是否超出上限同时通过徽章色调与明确文案（`"Within limit"` / `"Projected over limit"`、`"On budget"` / `"Above cap"`）表达，金额统一采用等宽数字对齐（`tabular-nums`）。
-- **键盘导航**：`Tab` / `Shift+Tab` 可顺序焦点移动至 `"Edit limit ($900)"` 按钮（编辑态下为上限 `Input` 与 `"Save"` 按钮）及 `BarChart`；`Enter` 或 `Space` 激活当前焦点按钮。
+- **键盘导航**：`Tab` / `Shift+Tab` 可顺序焦点移动至 `"Edit limit ($900)"` 按钮（编辑态下为上限 `Input`、`"Save"` 与 `"Cancel"` 按钮）及 `BarChart`；在上限 `Input` 中按 `Enter` 提交保存，`Enter` 或 `Space` 激活当前焦点按钮。
 
 ## API 参考
 

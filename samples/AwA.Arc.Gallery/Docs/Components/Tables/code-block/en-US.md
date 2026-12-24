@@ -70,7 +70,7 @@ var block = new CodeBlock
 ### Anatomy
 
 1. **Header bar** (`data-slot="arc-code-block-header"`): Rendered whenever `FileName`, `Language`, or `ShowCopyButton` is active. Displays a `FileCode` glyph with the truncated `FileName`, a pill badge for `Language`, and the trailing copy button on a muted surface with a bottom border.
-2. **Copy action**: Shows a `Copy` icon and `"Copy"` label, switching to a `Check` glyph and `"Copied"` in success tokens for 1,800 ms after `OnCopy` fires.
+2. **Copy action**: Shows a `Copy` icon and `"Copy"` label; clicking it writes `Code` to `Root?.Input.Clipboard` (when available), invokes `OnCopy`, and switches to a `Check` glyph and `"Copied"` in success tokens for 1,800 ms.
 3. **Line number gutter** (`ShowLineNumbers`): A fixed-width (`w-10`), right-aligned `tabular-nums` column marked `select-none` so dragging to select code excludes line numbers.
 4. **Code body** (`data-slot="arc-code-block-body"`): Horizontal-scrolling monospace rows (`text-[13px] leading-6`) with subtle row hover highlighting. When `CodeBlockHighlighter.Provider` is configured, tokens are colored using Light/Dark OKLCH syntax roles (`CodeBlockSyntaxColors`) with italicized comments.
 
@@ -90,7 +90,7 @@ Disable `ShowLineNumbers` for single-line CLI commands while preserving the head
 
 ### Line endings and syntax highlighting
 
-- `CodeBlock` normalizes `\r\n` line endings to `\n` before splitting lines for display and highlighting, while `OnCopy` always receives the exact `Code` string supplied by your component.
+- `CodeBlock` normalizes `\r\n` line endings to `\n` before splitting lines for display and highlighting, while clipboard writes and `OnCopy` always receive the exact `Code` string supplied by your component.
 - Syntax highlighting runs through `CodeBlockHighlighter.CreateSession(language)` when `CodeBlockHighlighter.Provider` is registered; without a provider or when `Language` is empty, lines render in crisp foreground monospace text.
 
 ### Composition and shell properties
@@ -119,7 +119,7 @@ Tokens referenced by this component and its package stylesheet:
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Moves focus to or away from the header copy button. |
-| `Enter` / `Space` | Invokes `OnCopy` with `Code` when the copy button is focused. |
+| `Enter` / `Space` | Copies `Code` to the clipboard (when available) and invokes `OnCopy` when the copy button is focused. |
 | `Ctrl+C` / `Cmd+C` | Copies text manually selected inside the code body. |
 
 ## API reference
@@ -133,7 +133,7 @@ Public properties and callbacks on `CodeBlock`:
 | `Language` | `string?` | `null` | Optional language badge and syntax highlighter key displayed in the header bar. |
 | `ShowCopyButton` | `bool` | `true` | Renders the Copy button with timed 1,800 ms Copied confirmation. |
 | `ShowLineNumbers` | `bool` | `true` | Displays a tabular-nums line number gutter. |
-| `OnCopy` | `Action<string>?` | `null` | Invoked with the `Code` payload when the user clicks Copy. |
+| `OnCopy` | `Action<string>?` | `null` | Optional callback invoked with the `Code` payload when the user clicks Copy (in addition to writing to `Root?.Input.Clipboard`). |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 

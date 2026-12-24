@@ -7,11 +7,11 @@ summary: "周期性团队目标与关键结果（OKR）追踪区块：按目标�
 
 ## 何时使用
 
-`GoalTracker` 用于在一个周期（如季度）内追踪团队目标（Objective）及各项可量化关键结果（Key Result）。每条关键结果均配有负责人 `Avatar`、信心状态徽章、带今日预期进度刻度线（`ExpectedPaceFraction`）的进度条，以及支持就地更新数值、备注并自动重算信心状态的 `"Check in"` 编辑器。
+`GoalTracker` 用于在一个周期（如季度）内追踪团队目标（Objective）及各项可量化关键结果（Key Result）。每条关键结果均配有负责人 `Avatar`、信心状态徽章、带今日预期进度刻度线（`ExpectedPaceFraction`）的进度条，以及支持就地更新数值、选择信心状态和填报进展备注的 `"Check in"` 编辑器。
 
-- **每周例行 OKR Check-in**：负责人无需离开页面即可点击 `"Check in"` 填报最新指标与进展备注，周期总完成度与信心徽章即时刷新。
-- **季度管理层复盘**：按目标分组汇总关键结果，并通过页眉总览徽章（`"{avgProgress}% overall"`）一眼掌握整体达成率。
-- **及早识别进度偏离**：将彩色进度填充条与竖向预期进度刻度线直接对比，快速发现落后于时间基线的 `"At risk"` 指标。
+- **每周例行 OKR Check-in**：负责人无需离开页面即可点击 `"Check in"` 填报最新指标、手动选择信心评级（`"On track"`、`"At risk"` 或 `"Off track"`）并更新备注，进度条与周期总达成率即时重算。
+- **季度管理层复盘**：按目标分组汇总关键结果，并通过页眉总览徽章（`"{avgProgress}% overall"`）一眼掌握整体达成率，同时支持越高越好（`%`、`teams`）与越低越好（`ms` 延迟）两类指标。
+- **及早识别进度偏离**：将彩色进度填充条（达标时为 `bg-success`，落后于 `ExpectedPaceFraction - 0.05` 时为 `bg-warning`）与竖向预期进度刻度线直接对比，快速发现落后于时间基线的指标。
 
 ## 何时不用
 
@@ -64,8 +64,8 @@ var tracker = new GoalTracker
 3. **关键结果行**：
    - **负责人与说明**：显示小号 `Avatar`（`Name = kr.Owner`）、关键结果 `Title` 与最新备注 `LatestNote`。
    - **信心徽章与操作**：展示带圆点的 `Badge`（`"On track"` 为 `BadgeVariant.Success`、`"At risk"` 为 `BadgeVariant.Warning`，其余为 `BadgeVariant.Danger`）及 `"Check in"` / `"Cancel"` 次按钮。
-   - **带今日基线的进度条**：`h-2.5 rounded-pill` 轨道内叠加实际完成填充条（达到 `ExpectedPaceFraction - 0.05` 时呈 `bg-success`，否则呈 `bg-warning`）和位于 `ExpectedPaceFraction` 位置的竖向基线标记（`w-0.5 bg-foreground/70`），下方配合 `tabular-nums` 数值读数（`"{Current} / {Target} {Unit} ({pct}%)"` 与 `"Expected pace: {pace}%"`）。
-4. **原地 Check-in 编辑区**：点击 `"Check in"` 后在该行下方展开带高亮边框的表单区（`border-accent/40 bg-surface-muted/40`），包含数值输入框（`"Current ({Unit})"`）、进展备注输入框（`"Check-in note"`）与 `"Save check-in"` 主按钮（`ArcIcons.Check`）。保存后以 `CultureInfo.InvariantCulture` 解析数值，更新 `Current`、`LatestNote` 并自动重新判定 `Confidence`，随后收起编辑区。
+   - **带今日基线的进度条**：`h-2.5 rounded-pill` 轨道内叠加实际完成填充条（达到 `ExpectedPaceFraction - 0.05` 时呈 `bg-success`，否则呈 `bg-warning`）和位于 `ExpectedPaceFraction` 位置的竖向基线标记（`w-0.5 bg-foreground/70`）。对于单位为 `"ms"` 的越低越好指标，低于或等于 `Target` 计为 `100%`（更高则按 `Target / Current` 折算）并显示 `"{Current} ms (target ≤ {Target} ms · {pct}%)"`；其余单位显示 `"{Current} / {Target} {Unit} ({pct}%)"`，右侧配合 `"Expected pace: {pace}%"`。
+4. **原地 Check-in 编辑区**：点击 `"Check in"` 后在该行下方展开带高亮边框的表单区（`border-accent/40 bg-surface-muted/40`），包含数值输入框（`"Current ({Unit})"`）、信心选择器（`"Confidence"` `Select`，提供 `"On track"` / `"At risk"` / `"Off track"`）、进展备注输入框（`"Check-in note"`）与 `"Save check-in"` 主按钮（`ArcIcons.Check`）。两个输入框均支持按 `Enter` 提交；保存时以 `CultureInfo.InvariantCulture` 校验非负数字（无效或负数会标红 `Invalid` 并提示 `"Enter a valid number."`），随后更新 `Current`、`LatestNote` 与所选 `Confidence` 并收起编辑区。
 
 ### 组合与通用属性
 
@@ -86,7 +86,7 @@ var tracker = new GoalTracker
 
 - 每条关键结果均结合色彩与明确文本表达进度状态（`"On track"` / `"At risk"` 信心 `Badge`、精确的 `Current / Target Unit` 读数及 `"Expected pace: ...%"`）。
 - 进度与百分比文本使用 `tabular-nums`，避免更新数字时产生版式跳动。
-- `"Check in"`、`"Cancel"`、`"Save check-in"` 按钮及两处原地 `Input` 控件均按自然阅读顺序支持键盘 `Tab` 导航。
+- `"Check in"`、`"Cancel"`、`"Save check-in"` 按钮以及行内数值 `Input`、`"Confidence"` `Select` 和备注 `Input` 均按自然阅读顺序支持键盘 `Tab` 导航。
 - 内置礼貌实时播报区域 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），保存 Check-in 后自动播报 `"Saved OKR check-in"`。
 
 ## API 参考

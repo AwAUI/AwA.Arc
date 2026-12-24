@@ -90,7 +90,7 @@ Capture the component via `OnReady` and call `AddPayment(city, amount)` as order
 
 #### Reduced motion
 
-Under `MotionLevel="ArcMotionLevel.Reduced"`, idle drift and moving arc heads give way to calm static full arcs while regional filtering and timeline scrubbing remain active.
+Under `MotionLevel="ArcMotionLevel.Reduced"`, idle drift, the replay button, and moving arc heads give way to calm static full arcs while regional filtering and timeline scrubbing remain active.
 
 <Demo name="Reduced motion" />
 
@@ -104,7 +104,7 @@ Setting `CompactLayout="true"` switches the stage height from `410px` to `300px`
 
 1. **Header**: Displays `Title` and `Subtitle` at the top of the block.
 2. **Globe stage (`DrawingSurface`)**: Renders the orthographic Fibonacci-dotted globe, city markers scaled by daily volume, headquarters beacon, lifted 4-tier great-circle arcs, hover tooltip cards, and geodesic launch/arrival rings.
-3. **24-hour UTC timeline bar**: Includes the `▶ Replay` / `⏸ Pause` toggle button, live status dot with `HH:mm UTC` readout, clickable hour tick buttons (`00:00`, `06:00`, `12:00`, `18:00`, `24:00`), and progress track driven by fine-grained style bindings without rebuilding the component tree.
+3. **24-hour UTC timeline bar**: Includes the `▶ Replay` / `⏸ Pause` toggle button (shown when `EffectiveMotionLevel == ArcMotionLevel.Full`), live status dot with `HH:mm UTC` readout, clickable hour tick buttons (`00:00`, `06:00`, `12:00`, `18:00`, `24:00`), and progress track driven by fine-grained style bindings without rebuilding the component tree.
 4. **Summary and breakdown panel**: Shows scoped revenue (`Today's revenue` or `{Region} revenue`), order count and average order size, clickable `Regions` forecast cards (`Americas`, `EMEA`, `APAC`) with progress bars, and the top 6 `Top cities` rows (hovering a city row highlights its marker ring on the globe).
 
 ### Design tokens
@@ -123,7 +123,7 @@ Tokens referenced by this component and its package stylesheet:
 ## Accessibility and keyboard
 
 - The `DrawingSurface` stage is focusable (`tabindex="0"`), and every region forecast card, top-city row, `"All regions"` clear link, `"▶ Replay"` / `"⏸ Pause"` button, and timeline hour tick (`00:00`–`24:00`) is a standard `<button type="button">`.
-- City selections, region filters, playback toggles, and timeline scrubs update the internal announcement state with clear text summaries.
+- City selections, region filters, playback toggles, and timeline scrubs update `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) with clear text summaries.
 - Hovering a city row in the sidebar highlights the corresponding city ring on the globe, pairing visual geographic context with explicit numeric readouts (`DayUsd`, forecast `%`, orders, average order value).
 
 ### Keyboard interaction

@@ -61,7 +61,7 @@ var survey = new OnboardingSurvey
 3. **Step 0 — Single choice (`RadioGroup`)**: asks `"Which team best describes your role?"` with four `RadioGroupItem` options (`Engineering`, `Design`, `Product`, `Operations`).
 4. **Step 1 — Multi-select chips (`BlockParts.PillButton`)**: asks `"What are you building first? (Select all that apply)"` with wrap-aligned toggle pills (`"Design systems"`, `"Developer tools"`, `"Analytics dashboards"`, `"Team collaboration"`, `"Customer portals"`).
 5. **Step 2 — Optional text (`Textarea`)**: asks `"Anything else we should know? (Optional)"` with a 3-row `Textarea` (`Placeholder = "Share a stack, migration timeline, or goal..."`).
-6. **Navigation footer & summary**: `"Back"` (disabled on Step 0) and `"Next"` (`"Finish"` with `ArcIcons.Check` on Step 2). Completing or skipping transitions to a centered `"Thanks for sharing!"` card summarizing the chosen role and goals alongside a `"Retake survey"` button.
+6. **Navigation footer & summary**: `"Back"` (disabled on Step 0) and `"Next"` (`"Finish"` with `ArcIcons.Check` on Step 2). Completing or skipping transitions to a centered `"Thanks for sharing!"` card summarizing the chosen role and goals, plus a `"Your note"` card when a non-empty note was entered in Step 2. Clicking `"Retake survey"` returns to Step 0 and resets the role (`"Engineering"`), goals (`"Design systems"`, `"Developer tools"`), and note (`""`) back to their defaults.
 
 ### Composition and shell properties
 

@@ -70,10 +70,10 @@ public sealed partial class CustomerImportPage : Component
 ### 结构与四步流程
 
 - **页头与步骤条**：展示 `FileSpreadsheet` 图标、`"CSV import wizard"` 标题、当前文件名、行数 `Badge` 以及四阶段 `Stepper`（`Upload`、`Map columns`、`Clean up`、`Import`），实时反映剩余待修复问题数。
-- **第 1 步 — 上传与预览**：组合 `FileDropzone`（`Accept = ".csv"`）与 3 行预览 `Table`（`full_name`、`work_email`、`plan_tier`、`mrr_usd`）。点击浏览可切换示例文件。
+- **第 1 步 — 上传与预览**：组合 `FileDropzone`（`Accept = ".csv"`、支持 `FilesChanged`）与 3 行预览 `Table`（`full_name`、`work_email`、`plan_tier`、`mrr_usd`）。点击浏览可切换示例文件（`customers_q3_export.csv` -> `workspace_contacts_2026.csv`）；清空已选文件后徽标显示 `"No file loaded"` 并禁用 **Continue** 按钮。
 - **第 2 步 — 列映射**：为每个源列提供目标字段 `Select`（`Customer Name`、`Email Address`、`Subscription Plan`、`Monthly Spend (USD)`、`Skip column`）与置信度 `Badge`（`99% match`、`97% match`、`86% match`、`74% match`）；手动选定目标后置信度更新为 `100% match`。
 - **第 3 步 — 数据清理**：列出每条异常单元格的行号、字段名、原值与建议值对比、错误原因、单行 **Apply fix** 按钮以及顶部 **Auto-fix all** 一键修复按钮。
-- **第 4 步 — 分批导入与摘要**：通过 `Progress` 展示批次进度（`120 / 120 rows`）、三项 KPI 统计卡片（`Imported`、`Cleaned cells`、`Skipped`）、完成态 `Alert` 以及页脚的 **Import another file** 重置操作。
+- **第 4 步 — 分批导入与摘要**：进入时从第 1 批开始（`Importing batch 1 of 4...`），提供 **Run next batch (+30 rows)** 按钮推进至第 4 批完成；通过 `Progress` 追踪可导入行数（`120` 减去未修复问题数）、三项 KPI 统计卡片（`Imported`、`Cleaned cells`、`Skipped`）、完成态 `Alert`（存在未修复行时注明跳过的行数）以及页脚的 **Import another file** 重置操作。
 
 ### 组合与外壳属性
 

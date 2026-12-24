@@ -11,7 +11,7 @@ summary: "带阈值提醒的预算管理面板：展示当前支出与预算及�
 
 - **云资源或 API 月度预算护栏**：拖动月度预算滑块，即可实时观察各阈值对应的美元金额、进度条语义颜色（`bg-accent`、`bg-warning`、`bg-danger`）以及周期预测涨跌（`"+18% pace"`）联动更新。
 - **多级通知渠道配置**：维护不同百分比的预警规则（如 `50%` Email、`80%` Email + Slack、`100%` Email + Slack + Webhook），支持逐条开关与 `"Triggered"` 触发状态徽章。
-- **自定义阈值扩展**：输入自定义百分比（`5%`–`200%`）并点击 `"Add threshold"`，即可在进度条上实时增加对应刻度并参与越线判定。
+- **自定义阈值扩展**：输入整数百分比（`5%`–`100%`）并按 `Enter` 或点击 `"Add threshold"`，即可在进度条上实时增加对应刻度并参与越线判定，越界或重复值会显示内联校验错误。
 
 ## 何时不用
 
@@ -62,10 +62,10 @@ var spendAlert = new SpendAlert
    - **Monthly budget**：随滑块实时调整的月度预算（默认 `$1,000`）。
    - **Projected cycle**：按 `spend * 1.18` 计算的周期预测总支出，附带 `"+18% pace"` 标识（未超预算为 `text-success`，超出则为 `text-danger`）。
 3. **带阈值刻度的进度条与预算滑块**：
-   - `h-3` 圆角进度条根据支出比例切换填充色（`>= 95%` 为 `bg-danger`，触发规则为 `bg-warning`，其余为 `bg-accent`），并在每个启用规则的 `Math.Clamp(r.Percent, 2, 98)%` 位置绘制竖向刻度线。
+   - `h-3` 圆角进度条根据支出比例切换填充色（`>= 95%` 为 `bg-danger`，触发规则为 `bg-warning`，其余为 `bg-accent`），并在每个启用规则的 `Math.Clamp(r.Percent, 1, 99)%` 位置绘制竖向刻度线。
    - 下方 `Slider`（`Min = 500`、`Max = 3000`、`Step = 100`、`ShowValue = true`）可实时调节月度预算。
 4. **越线预警横幅（`Alert`）**：当当前支出比例达到或超过最高已启用规则阈值时，自动显示 `AlertTone.Warning` 警告框（`"Spend crossed your {Percent}% threshold"`）。
-5. **阈值规则编辑器与新增行**：按百分比升序排列 `AlertRule`，每行提供开关 `Switch`、百分比与折算金额、通知渠道说明、触发状态 `"Triggered"` 徽章及删除按钮（`ArcIcons.X`）；底部提供百分比输入框（`"Threshold %"`）与 `"Add threshold"` 按钮。
+5. **阈值规则编辑器与新增行**：按百分比升序排列 `AlertRule`，每行提供带 `aria-label="Toggle {Percent}% alert"` 的开关 `Switch`、百分比与折算金额、通知渠道说明、触发状态 `"Triggered"` 徽章及带 `aria-label="Remove {Percent}% alert"` 的删除按钮（`ArcIcons.X`）；底部提供百分比输入框（`"Threshold % (5–100)"`，支持 `OnSubmit` 回车提交）与 `"Add threshold"` 按钮。若输入非整数、超出 `5`–`100` 范围或与已有规则百分比重复，输入框会标记 `Invalid` 并显示内联错误提示（`"Enter a whole percentage between 5 and 100."` 或 `"An alert at {pct}% already exists."`），编辑输入时自动清除错误。
 
 ### 设计令牌
 
@@ -79,9 +79,9 @@ var spendAlert = new SpendAlert
 
 ## 无障碍与键盘
 
-- **越线状态实时播报**：当当前消费跨越任意已启用预警阈值时，内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）播报 `"Budget alert threshold crossed"`。
-- **非纯色辅助表达**：除进度条语义颜色外，同步提供 `"{spendPct}% of budget"`、`"Triggered"` 徽章、`Alert` 警告标题与具体金额，确保色觉障碍用户同样清晰可辨。
-- **键盘导航**：`Tab` / `Shift+Tab` 依次移动至预算 `Slider`、各规则行的 `Switch` 与删除 `Button`、`"Threshold %"` `Input` 以及 `"Add threshold"` 按钮；在 `Slider` 上使用 `ArrowLeft` / `ArrowRight` 按 `$100` 步长调整预算，使用 `Space` / `Enter` 切换开关或触发按钮。
+- **实时状态播报**：`BlockAnnouncer`（`role="status"`、`aria-live="polite"`）会在新增规则校验出错时优先播报错误信息，否则在当前消费跨越任意已启用预警阈值时播报 `"Budget alert threshold crossed"`。
+- **非纯色辅助表达与标签**：除进度条语义颜色外，同步提供 `"{spendPct}% of budget"`、`"Triggered"` 徽章、`Alert` 警告标题与具体金额，且每条规则的 `Switch` 与删除按钮均配置了描述性 `aria-label`。
+- **键盘导航**：`Tab` / `Shift+Tab` 依次移动至预算 `Slider`、各规则行的 `Switch` 与删除 `Button`、`"Threshold % (5–100)"` `Input` 以及 `"Add threshold"` 按钮；在 `Slider` 上使用 `ArrowLeft` / `ArrowRight` 按 `$100` 步长调整预算，在输入框按 `Enter` 提交规则，使用 `Space` / `Enter` 切换开关或触发按钮。
 
 ## API 参考
 
@@ -99,7 +99,7 @@ var spendAlert = new SpendAlert
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `Id` | `string` | `—` | 用于行 `Key`、开关切换与删除过滤的唯一规则标识。 |
-| `Percent` | `int` | `—` | 预算预警百分比阈值（通过编辑器新增时限定在 `5`–`200` 之间）。 |
+| `Percent` | `int` | `—` | 预算预警百分比阈值（通过编辑器新增时校验为 `5`–`100` 之间的整数）。 |
 | `Channel` | `string` | `—` | 显示在阈值旁的通知渠道说明（如 `"Email + Slack"`）。 |
 | `Enabled` | `bool` | `—` | 控制该规则是否在进度条上绘制刻度并参与越线判定。 |
 

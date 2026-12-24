@@ -64,12 +64,12 @@ var fromRegistry = BlockRegistry.Create("AiAnswer");
 
 ### 内置交互流程与状态
 
-- **顶部栏**：显示书本图标、`"AI answer"` 标题、副标题以及 `"3 citations"` 徽标。
-- **问题标题与推理折叠**：大号展示当前问题，其下是整行折叠按钮（`"Reasoned for 2.4s across 3 verified sources"`），点击展开或收起分步推理说明。
-- **来源卡片网格**：以 `grid-cols-1 md:grid-cols-3` 响应式网格展示编号来源卡片（编号徽标、标题、域名与摘要），点击卡片切换高亮状态。
+- **顶部栏**：显示书本图标、`"AI answer"` 标题、副标题以及动态引用数量徽标（预置专题为 `"3 citations"`，自定义追问为 `"2 citations"`）。
+- **问题标题与推理折叠**：大号展示当前问题，其下是整行折叠按钮（带 `aria-expanded="true|false"`，例如 `"Reasoned for 2.4s across 3 verified sources"`），点击展开或收起对应专题的分步推理说明。
+- **来源卡片网格**：以 `grid-cols-1 md:grid-cols-3` 响应式网格展示编号来源卡片（编号徽标、标题、域名与摘要），点击卡片切换高亮状态。组件为 Tailwind 编译时构建（`AwAUIJsonContext.cs`）、AOT 自定义主题（`CustomTheme.csproj`）、Minimal API 裁剪（`EnvelopeFilter.cs`）与 `.NET 10`/`.NET 11` 启动延迟（`BenchmarkSummary.txt`）内置了专属来源与代码示例，任意自定义追问则动态生成 2 条来源（`FollowUpNote.cs`）。
 - **论点与引用胶囊**：每条论断下方附带 `AiBlockParts.CitationPill` 编号按钮（`[1]`、`[2]`、`[3]`）；激活某引用时，对应的论断容器和来源卡片同步高亮。
-- **代码块与操作栏**：内嵌 `CodeBlock`（`AwAUIJsonContext.cs`）、`CopyButton`（`"Copy answer"`）、互斥切换的 **Helpful** / 点踩按钮，以及模型署名（`"Sonnet 4.5 · Grounded in 3 sources"`）。
-- **相关问题与追问栏**：提供可点击的相关问题芯片，以及底部支持回车提交的 `Input` 与 **Ask** 按钮。
+- **代码块与操作栏**：内嵌对应专题的 `CodeBlock`、`CopyButton`（`"Copy answer"`）、互斥切换的 **Helpful** / 点踩按钮，以及动态模型署名（`"Sonnet 4.5 · Grounded in N sources"`）。
+- **相关问题与追问栏**：提供可点击的相关问题芯片与底部支持回车提交的 `Input` / **Ask** 按钮；切换或提交问题时会自动刷新回答、将引用焦点重置为 `[1]` 并清空既有评价。
 
 ### 组合与外壳属性
 
@@ -90,7 +90,7 @@ var fromRegistry = BlockRegistry.Create("AiAnswer");
 ## 无障碍与键盘
 
 - **实时状态播报**：通过 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）播报反馈状态（`"Marked answer helpful."`、`"Marked answer needs work."`）和问题切换结果。
-- **按压状态**：每个引用胶囊均标记 `type="button"` 与 `aria-pressed="true|false"`，辅助技术可清晰识别当前高亮的引用来源。
+- **展开与按压状态**：推理折叠按钮标记 `type="button"` 与 `aria-expanded="true|false"`，每个引用胶囊标记 `type="button"` 与 `aria-pressed="true|false"`，辅助技术可清晰识别展开状态与当前高亮的引用来源。
 - **键盘导航**：`Tab` 依次移动至推理折叠按钮、来源卡片、引用胶囊、复制与反馈按钮、相关问题芯片及底部追问输入框；在追问框中按 `Enter` 提交提问。
 
 ## 响应式

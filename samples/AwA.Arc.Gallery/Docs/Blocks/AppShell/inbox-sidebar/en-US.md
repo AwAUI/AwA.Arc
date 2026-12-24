@@ -79,6 +79,16 @@ var inboxSidebar = new InboxSidebar
 };
 ```
 
+### Disabling the `[` shortcut
+
+By default, `IsShortcutEnabled` is `true`, so pressing `[` collapses or expands the rail. Set `IsShortcutEnabled="false"` (`.awaui`) or `IsShortcutEnabled = false` (C#) when embedding multiple sidebars on the same view or hosting inside an app with its own `[` key binding:
+
+```xml
+<InboxSidebar IsShortcutEnabled="false"
+              Folders="@_folders"
+              Labels="@_labels" />
+```
+
 ## Anatomy and states
 
 ### Anatomy
@@ -117,7 +127,7 @@ Tokens referenced by this component and its package stylesheet:
 
 | Key | Action |
 | --- | --- |
-| `[` | Toggles between the `256px` expanded sidebar and the `64px` icon rail from anywhere outside text inputs, `contenteditable` elements, dialogs, menus, or listboxes. |
+| `[` | Toggles between the `256px` expanded sidebar and the `64px` icon rail from anywhere outside text inputs, `contenteditable` elements, dialogs, menus, or listboxes when `IsShortcutEnabled` is `true` (default). Set `IsShortcutEnabled="false"` to stop responding to `[`. |
 | `Tab` / `Shift+Tab` | Moves focus between the Compose button, collapse toggle, folder rows, and label rows. |
 | `Enter` / `Space` | Activates the focused folder, label, Compose button, or collapse toggle. |
 
@@ -131,6 +141,7 @@ Public properties and callbacks on `InboxSidebar`:
 | `Labels` | `IReadOnlyList<MailLabel>` | `4 items` | Color-coded label filters rendered below folders. |
 | `StorageUsedGb` | `double` | `11.4` | Current mailbox storage consumed in gigabytes, passed to `UsageMeter.Used`. |
 | `StorageTotalGb` | `double` | `15` | Total mailbox storage quota in gigabytes, passed to `UsageMeter.Total`. |
+| `IsShortcutEnabled` | `bool` | `true` | Enables the `[` keyboard shortcut to collapse or expand the sidebar; set to `false` to disable `[` handling when embedding multiple sidebars or preserving custom app bindings. |
 | `FolderSelected` | `Action<string>?` | `null` | Callback invoked with the selected `MailFolder.Id` or `MailLabel.Id`. |
 | `OnCompose` | `Action?` | `null` | Callback invoked when the user activates the `"Compose"` button. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root (`w-64` when expanded). |

@@ -11,7 +11,7 @@ summary: "由一排可点击 KPI 卡片、指标标签页、7D / 30D / 90D / 1Y 
 
 - **产品增长与服务性能联合排查**：在单一时间窗口控制下，同时跟踪流量（`Sessions`）、注册转化（`Signups`）、营收（`Revenue`）与延迟（`p95 Latency`，其中延迟下降自动呈正向绿色）。
 - **多周期窗口联动对比**：在 `7D`、`30D`、`90D` 与 `1Y` 之间切换，既能观察短期波动，也能检视年度增长趋势，并与上一等长周期逐点对照。
-- **逐点游标精确读数**：拖动图表下方的 `Slider`，即时读取任意日期、周次或月份的当前值、上期对照值以及变化百分比。
+- **逐点游标精确读数**：拖动图表下方的 `Slider`，或直接在 `LineChart` 上悬停与滑动指针，即可同步读取任意日期、周次或月份的当前值、上期对照值以及变化百分比。
 
 ## 何时不用
 
@@ -62,9 +62,9 @@ var explorer = new MetricExplorer
 ### 范围预设、KPI 卡片栏与图表面板
 
 1. **页眉栏**：显示 `Title`、`Subtitle` 与右上角四档时间窗口 `SegmentedControl`（`7D`、`30D`、`90D`、`1Y`）。切换窗口后，四张卡片的汇总值与同比变化会同步更新，游标索引重置到新窗口末尾。
-2. **可选 KPI 卡片栏**：四张 `BlockParts.KpiTile`（`Sessions`、`Signups`、`Revenue`、`p95 Latency`）展示各自指标在所选周期内的核心数值及变化率，选中卡片高亮为 `border-accent bg-accent-subtle/40`。其中 `p95 Latency` 设置了 `positiveGood = false`，延迟降低会标记为 `--arc-success`。
+2. **可选 KPI 卡片栏**：四张原生 `<button type="button">` KPI 卡片（`Sessions`、`Signups`、`Revenue`、`p95 Latency`）展示各自指标在所选周期内的核心数值及变化率，维护 `aria-pressed` 并将选中卡片高亮为 `border-accent bg-accent-subtle/40`。其中 `p95 Latency` 设置了 `positiveGood = false`，延迟降低会标记为 `--arc-success`。
 3. **图表工具栏**：左侧为与卡片双向同步的指标切换 `SegmentedControl`，右侧为 `Compare previous period` 对比开关 `Switch`（默认开启）。
-4. **趋势 `LineChart` 与游标栏**：通过 AwA.Arc `LineChart`（`640f × 230f`、`ShowArea = true`、`ShowDots = true`、`ShowLegend = true`）绘制当前系列（`--arc-series-1`）与可选上期对比系列（`--arc-series-3`）；下方游标栏显示当前点位标签 `Badge`、实测值、上期值（`prior {val} ({diff})`）以及可拖动 `Slider`。
+4. **趋势 `LineChart` 与游标栏**：通过 AwA.Arc `LineChart`（`640f × 230f`、`ShowArea = true`、`ShowDots = true`、`ShowLegend = true`）绘制当前系列（`--arc-series-1`）与可选上期对比系列（`--arc-series-3`），并通过 `OnActiveIndexChanged` 将图表上的直接点位交互同步至游标；下方游标栏显示当前点位标签 `Badge`、实测值、上期值（`prior {val} ({diff})`）以及可拖动 `Slider`。
 
 ### 组合与通用属性
 
@@ -83,7 +83,7 @@ var explorer = new MetricExplorer
 
 ## 无障碍与键盘
 
-- 页眉范围预设与工具栏指标切换两个 `SegmentedControl` 均支持方向键选择，`Compare previous period` 开关支持 `Space` 或 `Enter` 切换。
+- 四张 KPI 卡片均渲染为原生 `<button type="button">` 按钮，带有 `aria-pressed="true" | "false"` 与 `focus-visible:ring-2 focus-visible:ring-focus-ring` 焦点环；页眉范围预设与工具栏指标切换两个 `SegmentedControl` 均支持方向键选择，`Compare previous period` 开关支持 `Space` 或 `Enter` 切换。
 - 游标 `Slider`（`Min = 0`、`Max = maxIdx`、`Step = 1`）支持键盘方向键逐点检视当前周期内的每一个数据点。
 - 内置礼貌实时播报区域 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在切换时间范围窗口或聚焦不同指标时向屏幕阅读器播报变更通知。
 

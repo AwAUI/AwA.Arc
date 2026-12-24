@@ -72,7 +72,7 @@ public sealed partial class ProjectEnvPage : Component
 
 - **页头栏**：显示 `Terminal` 图标、`"Environment variables"` 标题、跨环境已配置键数摘要，以及 **Import .env** / **Close .env import** 切换按钮。
 - **待重新部署横幅**：当发生新增、删除、导入或环境开关变更时自动以警告底色呈现，提供 **Redeploy now** 按钮以清除待发布标记并更新状态提示。
-- **`.env` 粘贴导入面板**：包含等宽字体多行文本框（`Paste .env lines (KEY=VALUE)`）和 **Import variables** 按钮，解析 `KEY=VALUE` 行并批量加入列表。
+- **`.env` 粘贴导入面板**：包含等宽字体多行文本框（`Paste .env lines (KEY=VALUE)`）和 **Import variables** 按钮，自动跳过空行与 `#` 注释行并去除行首 `export ` 前缀后解析 `KEY=VALUE`（若无有效行则保持面板打开、将文本框置为 `Invalid = true` 并显示行内错误提示）。
 - **快速行内新增栏**：提供 `Key`（`NEW_API_KEY`）和 `Value` 输入框以及 **Add** 按钮，自动将键名规范化为大写。
 - **变量矩阵行**：每条 `EnvEntry` 显示等宽键名、遮罩（`••••••••••••••••`）或明文值（敏感项配有 `Eye` / `EyeOff` 显隐按钮）、三个环境 `Switch`（`Dev`、`Staging`、`Prod`）以及删除按钮（`Trash2`）。
 
@@ -96,7 +96,7 @@ public sealed partial class ProjectEnvPage : Component
 - 每个环境 `Switch` 均带有可见标签（`Dev`、`Staging`、`Prod`），确保读屏器能明确播报对应的目标环境。
 - 新增、删除、导入变量或触发重新部署时，会更新礼貌型 `BlockAnnouncer` 实时区域（`Added ...`、`Removed ...`、`Imported ... variable(s) from .env`、`Triggered zero-downtime redeploy with updated env snapshot`）。
 - 键盘用户可通过 **Tab** 依次移动至 **Import .env**、行内 `Key`/`Value` 输入框、显隐按钮、环境开关与删除按钮，按 **Space** 或 **Enter** 操作。
-- 若仅图标的显隐或删除按钮需要额外语义说明，可通过 `Rest` 补充 `aria-label`。
+- 仅图标的显隐和删除按钮默认内置了语义化的 `aria-label`（`"Reveal {KEY}"` / `"Hide {KEY}"` 与 `"Delete {KEY}"`）。
 
 ## API 参考
 

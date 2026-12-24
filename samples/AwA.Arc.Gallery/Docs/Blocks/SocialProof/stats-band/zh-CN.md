@@ -65,9 +65,9 @@ var statsBand = new StatsBand
 
 1. **顶部标题栏**：左侧以 `ArcIcons.ChartBar` 搭配 `Heading` 和 `Subheading`，右侧提供 `Hairline Grid` 与 `Plain` 布局切换胶囊按钮。
 2. **指标网格（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`）**：
-   - **细线网格模式（`Hairline Grid`）**：各单元格由 `divide-y sm:divide-y-0 sm:divide-x divide-border-subtle` 分隔，当前激活项呈 `bg-accent-subtle/25` 底色。
+   - **细线网格模式（`Hairline Grid`）**：采用 `gap-px bg-border-subtle border-b border-border-subtle` 在 1 列、2×2 与 4 列布局下统一绘制清晰的 `1px` 行列细线；当前激活项呈 `bg-surface-muted` 底色，其余单元格为 `bg-surface hover:bg-surface-muted`。
    - **平铺模式（`Plain`）**：单元格保留 `gap-4` 留白间距，激活项带有 `border-accent bg-accent-subtle/20` 边框高亮。
-3. **指标磁贴**：依次包含指标 `Label`、`BadgeVariant.Success` 趋势徽章、等宽对齐（`tabular-nums`）的 `AnimatedCounter` 以及 `140 × 30` 的 `Sparkline`。
+3. **指标磁贴（`<button type="button">`）**：依次包含指标 `Label`、`BadgeVariant.Success` 趋势徽章、等宽对齐（`tabular-nums`）的 `AnimatedCounter`（`AnimateOnView = true`）以及装饰性 `Sparkline`（`140 × 30`，开启 `AnimateOnMount = true`、`IsInteractive = false` 与 `aria-hidden="true"`）。点击、悬停或键盘聚焦磁贴都会同步更新底部口径栏。
 4. **底部口径说明栏**：固定于网格下方（`bg-surface-muted/35`），以 `ArcIcons.Info` 图标配合 `"{Label}: {ContextLine}"` 展示当前选中指标的统计口径。
 
 ### 设计令牌
@@ -78,11 +78,12 @@ var statsBand = new StatsBand
 
 ## 动效
 
-- 核心数值由 `AnimatedCounter` 驱动计数动画，并配合 `tabular-nums` 避免计数过程中数字列抖动。
+- 核心数值由 `AnimatedCounter`（`AnimateOnView = true`）驱动计数动画并配合 `tabular-nums` 避免计数过程中数字列抖动，同时 `Sparkline` 启用了 `AnimateOnMount = true`。
 - 磁贴悬停与切换态通过 `transition-colors` 平滑过渡背景与边框色，全局遵循 `ArcThemeManager.MotionLevel`（**Full**、**Reduced** 或 **Off**）。
 
 ## 无障碍与键盘
 
+- 每个指标磁贴均为原生 `<button type="button">`，设置 `aria-pressed="true" | "false"`、`focus-visible:ring-2` 内嵌焦点环，并在 `OnFocus`、`OnClick` 与 `OnPointerEnter` 时同步更新底部口径说明栏（可通过 `Tab` / `Shift+Tab` 与 `Enter` / `Space` 切换）；内部 `Sparkline` 设为 `IsInteractive = false` 与 `aria-hidden="true"`，避免干扰焦点遍历。
 - 每项指标均同时提供格式化数字（`Prefix` + `Value` + `Suffix`）、文本 `Label`、对比 `Delta` 徽章以及底部完整 `ContextLine` 说明，不依赖颜色或迷你折线形状单独传递信息。
 - `Hairline Grid` 与 `Plain` 切换按钮为标准可聚焦按钮，支持通过 `Tab` 导航并用 `Enter` 或 `Space` 切换布局。
 - 若作为独立地标区域使用，可通过 `Rest` 添加描述性 `aria-label`。
@@ -90,7 +91,7 @@ var statsBand = new StatsBand
 ## 响应式
 
 - 网格列数随视口自动调整：超窄屏单列（`grid-cols-1`）、`sm` 屏两列（`sm:grid-cols-2`）、`lg` 屏四列（`lg:grid-cols-4`）。
-- 在 `Hairline Grid` 模式下，分隔线会在 `sm` 断点以上自动由水平分隔（`divide-y`）转为垂直分隔（`sm:divide-x`）。
+- 在 `Hairline Grid` 模式下，基于 `bg-border-subtle` 的 `gap-px` 间隙可在单列、`sm` 两列（`2×2`）与 `lg` 四列布局间自动保持利落一致的 `1px` 分隔线。
 
 ## API 参考
 

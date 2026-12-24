@@ -84,8 +84,8 @@ Tokens referenced by this block and its package stylesheet:
 ## Accessibility and keyboard
 
 - **Textual status & readable bios**: Member role, department, location, and expanded bio copy are always rendered as plain text (not hidden behind hover-only overlays), making the section equally accessible on touch screens and desktop keyboards.
-- **High-contrast active state**: The revealed card pairs `border-accent` and `bg-accent-subtle/25` with explicit structural expansion of the bio divider.
-- **Keyboard flow**: `Tab` / `Shift+Tab` navigates across the department filter `PillButton` controls; `Enter` or `Space` applies the focused department filter and updates the `"N of M members"` badge.
+- **High-contrast active state & expanded state**: Each card renders as a `<button type="button">` with `aria-expanded` (`"true"` or `"false"`) and `focus-visible:ring-2`, pairing `border-accent` and `bg-accent-subtle/25` with structural expansion of the bio divider.
+- **Keyboard flow**: `Tab` / `Shift+Tab` navigates across the department filter `PillButton` controls and every portrait card button; `Enter` or `Space` applies the focused department filter or toggles the focused member's bio.
 
 ## API reference
 

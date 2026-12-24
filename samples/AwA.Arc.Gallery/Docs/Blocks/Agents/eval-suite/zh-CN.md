@@ -7,7 +7,7 @@ summary: "面向提示词与模型的回归评测套件：对比基准版本与�
 
 ## 何时使用
 
-`EvalSuite` 用于在提示词或模型版本上线前对比基准版本（`v2.3 production`）与候选版本（`v2.4`）在回归测试集上的表现。顶部三格 KPI 卡片汇总基准通过率、候选通过率及百分点变化，以及退步与修复用例数量；下方工具栏提供状态筛选胶囊（`All`、`Regressed`、`Fixed`、`Passing`、`Failing`）和对比模式切换（`Word diff`、`Side by side`）。点击 `Run eval` 会触发新一轮评测并实时验证修复结果（将 PII 脱敏退步用例更新为 `Fixed`）。
+`EvalSuite` 用于在提示词或模型版本上线前对比基准版本（`v2.3 production`）与递增候选版本（`v2.4`、`v2.5`、`v2.6`…）在回归测试集上的表现。顶部三格 KPI 卡片汇总基准通过率、候选通过率及百分点变化，以及退步与修复用例数量；下方工具栏提供状态筛选胶囊（`All`、`Regressed`、`Fixed`、`Passing`、`Failing`）和对比模式切换（`Word diff`、`Side by side`）。点击 `Run eval` 会按 3 阶段循环推进候选迭代：第 2 轮修复 PII 脱敏退步（`ev-3`），第 3 轮进一步修复严格 JSON 提取失败（`ev-5`），随后按模 3 循环重置。
 
 - **上线前的提示词与护栏回归验证**：确认退款审批阈值、PII 隐私脱敏、Webhook 重试说明等关键用例在版本迭代中没有出现退步。
 - **跨版本输出差异审查**：通过 `PASS` / `FAIL` 并排对比或 `AiBlockParts.RenderWordDiffInline` 逐词高亮差异定位具体措辞变化。
@@ -55,10 +55,10 @@ new EvalSuite
 
 ### 结构与对比模式
 
-- **头部栏**：显示对比图标、`"Eval suite"` 标题、副标题以及 `Run eval (#N)` 主按钮；再次运行会递增执行次数并验证退步修复。
+- **头部栏**：显示对比图标、`"Eval suite"` 标题、副标题以及 `Run eval (#N)` 主按钮；再次运行会递增运行计数与候选版本号（`v2.{3 + runCount}`），并按 `(runCount - 1) % 3` 推进修复阶段（第 2 轮将 `ev-3` 转为 `Fixed`，第 3 轮同时将 `ev-5` 转为 `Fixed`，第 4 轮恢复初始基线集）。
 - **KPI 指标条（`grid-cols-1 sm:grid-cols-3`）**：展示 `Baseline pass rate`（`v2.3 production`）、带正负百分点差值的 `Candidate pass rate`，以及 `Regressions` 与已修复数量。
 - **筛选与视图栏**：左侧提供五个带计数的状态筛选胶囊，右侧提供 `Word diff` 与 `Side by side` 视图切换。
-- **用例列表与详情检查器（`lg:grid-cols-5`）**：左侧列表展示用例标题、截断后的输入和状态徽章（`Passing`、`Fixed`、`Regressed`、`Failing`）；右侧详情展示完整标题、状态徽章、`Prompt input`，以及 `Word diff`（逐词增删高亮）或并排的 `Baseline (v2.3)` / `Candidate (v2.4)` 输出与 `PASS` / `FAIL` 标记。
+- **用例列表与详情检查器（`lg:grid-cols-5`）**：左侧列表展示用例标题、截断后的输入和状态徽章（`Passing`、`Fixed`、`Regressed`、`Failing`）；右侧详情展示完整标题、状态徽章、`Prompt input`，以及 `Word diff`（逐词增删高亮）或并排的 `Baseline (v2.3)` / `Candidate (v2.{3 + runCount})` 输出与 `PASS` / `FAIL` 标记。当当前筛选条件下无匹配用例时，列表与检查器均展示空状态提示及 `Show all cases` 重置胶囊。
 
 ### 设计令牌
 

@@ -76,13 +76,13 @@ var center = new NotificationCenter
 
 1. **Header bar**: uses `BlockParts.HeaderBar` with a `Bell` icon, `"Notifications"` title, dynamic unread count subtitle (`"<N> unread updates"` or `"All caught up"`), and a `"Mark all read"` `Ghost` button that disables automatically once every item is read.
 2. **View filter strip**: renders three `BlockParts.PillButton` tabs (`All`, `Unread`, `Mentions`) with live badge counts for each view.
-3. **Grouped notification feed**: groups filtered entries by `NotificationEntry.Group` (such as `"Today"` and `"Earlier"`). Unread rows receive a subtle accent tint (`bg-accent-subtle/20`), bold title, and `8px` `ToneDotClass` indicator beside the actor's `Avatar`.
+3. **Grouped notification feed**: groups filtered entries by `NotificationEntry.Group` (such as `"Today"` and `"Earlier"`). Each row renders `NotificationEntry.Icon` as a `16px` tone-colored corner badge on the actor's `Avatar`, while unread rows receive a subtle accent tint (`bg-accent-subtle/20`), bold title, and an `8px` `ToneDotClass` indicator beside `Title`.
 4. **Row actions & expandable detail**: each row provides a `"Mark read"` / `"Unread"` ghost toggle and a chevron button that expands or collapses the `Detail` callout beneath the row (single-item expansion at a time).
 5. **Empty view state**: when `Unread` or `Items` has zero entries, renders a centered `EmptyState` (`BellOff` icon, `"No notifications here"`).
 
 ### Best practices
 
-- **Keep `Id` values unique and stable**: read state and row expansion track entries by `NotificationEntry.Id` (the default sample initializes `"n4"` and `"n5"` as read).
+- **Keep `Id` values unique and stable**: initial read state is driven by each `NotificationEntry.IsUnread` flag, while user toggles (`"Mark read"`, `"Unread"`, `"Mark all read"`) and row expansion are tracked per `NotificationEntry.Id`.
 - **Write scannable `Title` and `Summary` lines**: reserve `Detail` for secondary diagnostics (commit hashes, latency metrics, or diff locations) revealed on demand.
 - **Assign semantic `Tone` values consistently**: use `Accent` for mentions, `Success` for completed deploys/jobs, `Warning` for approaching limits, and `Danger` for failures.
 
@@ -103,9 +103,8 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- Filter pills (`All`, `Unread`, `Mentions`) expose `aria-pressed="true" | "false"`, and `"Mark all read"` disables cleanly when no unread notifications remain.
+- Filter pills (`All`, `Unread`, `Mentions`) expose `aria-pressed="true" | "false"`, `"Mark all read"` disables cleanly when no unread notifications remain, and each row's chevron detail button sets `type="button"`, `aria-label="Details for {Title}"`, and `aria-expanded="true" | "false"`.
 - A `BlockAnnouncer` live region (`role="status"`, `aria-live="polite"`) announces `"Marked all notifications as read"`, `"Marked read"`, and `"Marked unread"`.
-- Note that the per-row chevron expand button renders an icon without visible text; provide a descriptive `aria-label` (via `Rest` or button attributes) whenever customizing icon-only triggers.
 
 | Key | Action |
 | --- | --- |

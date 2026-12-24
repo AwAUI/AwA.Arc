@@ -64,12 +64,12 @@ var fromRegistry = BlockRegistry.Create("AiAnswer");
 
 ### Built-in workflow and interactive state
 
-- **Header bar**: shows the book glyph, `"AI answer"` title, subtitle, and a `"3 citations"` badge.
-- **Question and reasoning toggle**: renders the active question as a prominent headline above a full-width toggle button (`"Reasoned for 2.4s across 3 verified sources"`) that expands or collapses the numbered reasoning steps.
-- **Source cards grid**: displays numbered source cards (title, domain, and excerpt) in a responsive 1-to-3 column grid (`grid-cols-1 md:grid-cols-3`); clicking a card toggles its active citation highlight.
+- **Header bar**: shows the book glyph, `"AI answer"` title, subtitle, and a dynamic citation count badge (`"3 citations"` for built-in topics, `"2 citations"` for custom follow-ups).
+- **Question and reasoning toggle**: renders the active question as a prominent headline above a full-width toggle button (`aria-expanded="true|false"`, e.g. `"Reasoned for 2.4s across 3 verified sources"`) that expands or collapses the topic's numbered reasoning steps.
+- **Source cards grid**: displays numbered source cards (title, domain, and excerpt) in a responsive 1-to-3 column grid (`grid-cols-1 md:grid-cols-3`); clicking a card toggles its active citation highlight. Built-in topics cover Tailwind build-time compilation (`AwAUIJsonContext.cs`), custom AOT Tailwind themes (`CustomTheme.csproj`), Minimal API trimming (`EnvelopeFilter.cs`), and `.NET 10` vs `.NET 11` startup latency (`BenchmarkSummary.txt`), while arbitrary follow-up questions synthesize a 2-source response (`FollowUpNote.cs`).
 - **Claims and citation pills**: renders structured headings and sentences paired with `AiBlockParts.CitationPill` buttons (`[1]`, `[2]`, `[3]`); activating a pill highlights both the supporting claim container and its matching source card.
-- **Code block and action bar**: embeds a `CodeBlock` (`AwAUIJsonContext.cs`), a `CopyButton` (`"Copy answer"`), **Helpful** / thumbs-down feedback buttons with exclusive toggle state, and model attribution (`"Sonnet 4.5 · Grounded in 3 sources"`).
-- **Related questions and follow-up bar**: lists clickable follow-up chips that update the active question and reset citation focus, plus a bottom `Input` (`OnSubmit`) paired with an **Ask** button.
+- **Code block and action bar**: embeds the active payload's `CodeBlock`, a `CopyButton` (`"Copy answer"`), **Helpful** / thumbs-down feedback buttons with exclusive toggle state, and dynamic model attribution (`"Sonnet 4.5 · Grounded in N sources"`).
+- **Related questions and follow-up bar**: lists clickable follow-up chips that load the corresponding answer, reset citation focus to `[1]`, and clear prior feedback, plus a bottom `Input` (`OnSubmit`) paired with an **Ask** button.
 
 ### Composition and shell properties
 
@@ -90,7 +90,7 @@ Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 ## Accessibility and keyboard
 
 - **Live status announcements**: uses `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce feedback selection (`"Marked answer helpful."`, `"Marked answer needs work."`) and question updates (`"Loaded follow-up question."`, `"Updated answer for follow-up question."`).
-- **Pressed state**: citation pills expose `type="button"` and `aria-pressed="true|false"` so screen readers know which source is currently highlighted.
+- **Expanded & pressed states**: the reasoning toggle exposes `type="button"` and `aria-expanded="true|false"`, and citation pills expose `type="button"` and `aria-pressed="true|false"` so screen readers know which panels and sources are active.
 - **Keyboard flow**: `Tab` moves through the reasoning toggle, source cards, citation pills, copy/feedback buttons, related-question chips, and the follow-up `Input` / **Ask** button; `Enter` submits the follow-up input.
 
 ## Responsive behavior

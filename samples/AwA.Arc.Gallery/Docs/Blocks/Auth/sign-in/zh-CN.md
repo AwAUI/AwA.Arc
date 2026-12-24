@@ -7,7 +7,7 @@ summary: "独立的单栏邮箱与密码登录卡片，内置记住我选项、�
 
 ## 何时使用
 
-`SignIn` 是一张基于 `BlockParts.Shell` 的紧凑型（`max-w-sm`）单栏登录卡片。它提供邮箱与密码格式校验、`"Remember me"` 复选框以及原地切换的 `"Forgot password?"` 密码重置流程；校验通过后触发 `OnSignedIn` 回调并进入展示 `"Sign out"` 按钮的已登录确认态。
+`SignIn` 是一张基于 `BlockParts.Shell` 的紧凑型（`max-w-sm`）单栏登录卡片。它提供邮箱与密码格式校验、`"Remember me"` 复选框以及原地切换的 `"Forgot password?"` 密码重置流程；校验通过后触发 `OnSignedIn` 回调并进入展示 `"Sign out"` 按钮的已登录确认态，点击退出时复位状态并触发 `OnSignedOut`。
 
 - **对话框、弹出层或侧边栏**：无需额外外层舞台或分栏背景，直接嵌入轻量级凭据登录表单。
 - **组合式登录页核心表单**：可作为右侧表单嵌入双栏结构（如 [Login split](/arc/login-split) 的做法），或放进布局切换展示器（如 [Login](/arc/login)）。
@@ -42,7 +42,8 @@ ArcTheme.Attach(root);
 
 <SignIn Title="Sign in to Northwind"
         Subtitle="Enter your work email and password to continue."
-        OnSignedIn="@HandleSignedIn" />
+        OnSignedIn="@HandleSignedIn"
+        OnSignedOut="@HandleSignedOut" />
 ```
 
 ### C# 示例
@@ -55,6 +56,7 @@ var signIn = new SignIn
     Title = "Sign in to Northwind",
     Subtitle = "Enter your workspace credentials to continue.",
     OnSignedIn = email => sessionService.StartSession(email),
+    OnSignedOut = () => sessionService.EndSession(),
 };
 ```
 
@@ -63,7 +65,7 @@ var signIn = new SignIn
 1. **登录表单视图**：渲染 `Title`、`Subtitle`、`"Email"` 输入框（默认 `"maya@acme.dev"`，`InputType = "email"`）、`"Password"` `PasswordField`（默认 `"ArcDesign2026!"`）、`"Remember me"` 复选框（默认勾选）、`"Forgot password?"` 文字按钮以及占满宽度的 `"Sign in"` 主按钮。
 2. **客户端校验**：点击 `"Sign in"` 时校验去除首尾空白的邮箱非空且包含 `@`（`"Please enter a valid work email address."`），且密码长度不少于 6 个字符（`"Password must be at least 6 characters."`），同时为出错字段设置 `Invalid = true` 并显示 `AlertTone.Danger` 错误横幅。
 3. **忘记密码视图**：点击 `"Forgot password?"` 原地切换至 `"Reset your password"`，校验邮箱后显示 `AlertTone.Success` 的 `"Reset link sent"` 提示，并提供 `"Back to sign in"` 返回按钮。
-4. **已登录视图**：验证通过后触发 `OnSignedIn(email)`，展示 `"Signed in"`、`"Welcome back, {email}."` 与 `"Sign out"` 退出按钮。
+4. **已登录视图**：验证通过后触发 `OnSignedIn(email)`，展示 `"Signed in"`、`"Welcome back, {email}."` 与 `"Sign out"` 退出按钮；点击 `"Sign out"` 后退出已登录视图并触发 `OnSignedOut`。
 
 ### 设计令牌
 
@@ -90,6 +92,7 @@ var signIn = new SignIn
 | `Subtitle` | `string` | `"Enter your workspace credentials to continue."` | 显示在 `Title` 下方的副标题说明文案。 |
 | `Title` | `string` | `"Sign in to your account"` | 显示在登录卡片顶部的主标题。 |
 | `OnSignedIn` | `Action<string>?` | `null` | 登录校验通过时触发，传入去除首尾空白的邮箱字符串。 |
+| `OnSignedOut` | `Action?` | `null` | 在已登录确认视图中点击 `"Sign out"` 按钮时触发。 |
 | `Class` | `string?` | `null` | 合并到组件根节点上的额外 Tailwind/Arc 工具类。 |
 | `Rest` | `AttributeDictionary?` | `null` | 转发到根元素的未匹配特性集合。 |
 

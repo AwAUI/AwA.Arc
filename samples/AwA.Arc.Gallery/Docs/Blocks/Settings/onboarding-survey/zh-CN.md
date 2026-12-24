@@ -61,7 +61,7 @@ var survey = new OnboardingSurvey
 3. **第 0 步 — 单选（`RadioGroup`）**：提问 `"Which team best describes your role?"`，包含四个 `RadioGroupItem` 选项（`Engineering`、`Design`、`Product`、`Operations`）。
 4. **第 1 步 — 多选胶囊（`BlockParts.PillButton`）**：提问 `"What are you building first? (Select all that apply)"`，提供流式排布的多选胶囊（`"Design systems"`、`"Developer tools"`、`"Analytics dashboards"`、`"Team collaboration"`、`"Customer portals"`）。
 5. **第 2 步 — 可选文本（`Textarea`）**：提问 `"Anything else we should know? (Optional)"`，提供 3 行 `Textarea`（占位 `"Share a stack, migration timeline, or goal..."`）。
-6. **页脚导航与结果页**：页脚包含 `"Back"`（第 0 步禁用）与 `"Next"`（第 2 步变为带对勾图标的 `"Finish"`）。完成或跳过后切换为居中的 `"Thanks for sharing!"` 摘要卡片，展示所选角色、目标汇总以及 `"Retake survey"` 重测按钮。
+6. **页脚导航与结果页**：页脚包含 `"Back"`（第 0 步禁用）与 `"Next"`（第 2 步变为带对勾图标的 `"Finish"`）。完成或跳过后切换为居中的 `"Thanks for sharing!"` 摘要卡片，展示所选角色与目标汇总；若在第 2 步填写了非空备注，还会额外显示 `"Your note"` 备注卡片。点击 `"Retake survey"` 会回到第 0 步并将角色（`"Engineering"`）、目标（`"Design systems"`、`"Developer tools"`）与备注（`""`）重置为初始默认值。
 
 ### 组合与外壳属性
 

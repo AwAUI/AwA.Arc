@@ -11,7 +11,7 @@ summary: "A budget with spending alerts: what was spent against the budget and t
 
 - **Cloud or API monthly budget guardrails**: let workspace owners adjust the monthly budget slider and watch threshold dollar equivalents, meter fill tone (`bg-accent`, `bg-warning`, `bg-danger`), and projected pace indicator (`"+18% pace"`) update live.
 - **Multi-tier notification routing**: maintain distinct percentage thresholds (`50%` Email, `80%` Email + Slack, `100%` Email + Slack + Webhook) with individual enable/disable switches and `"Triggered"` warning badges.
-- **Custom threshold creation**: let finance or ops admins type a custom percentage (`5%`–`200%`) and click `"Add threshold"` to insert new alert ticks directly onto the meter.
+- **Custom threshold creation**: let finance or ops admins type a whole percentage (`5%`–`100%`) and press `Enter` or click `"Add threshold"` to insert new alert ticks directly onto the meter, with inline validation for out-of-range or duplicate percentages.
 
 ## When not to use
 
@@ -62,10 +62,10 @@ var spendAlert = new SpendAlert
    - **Monthly budget**: current budget controlled by the slider (`$1,000` default).
    - **Projected cycle**: `spend * 1.18` with `"+18% pace"` delta colored `text-success` while within budget and `text-danger` when projected spend exceeds `budget`.
 3. **Threshold meter & budget slider**:
-   - `h-3` rounded pill track showing the fill bar (`bg-danger` at `>= 95%`, `bg-warning` when any enabled rule is crossed, otherwise `bg-accent`) plus vertical tick markers positioned at `Math.Clamp(r.Percent, 2, 98)%` for every enabled `AlertRule`.
+   - `h-3` rounded pill track showing the fill bar (`bg-danger` at `>= 95%`, `bg-warning` when any enabled rule is crossed, otherwise `bg-accent`) plus vertical tick markers positioned at `Math.Clamp(r.Percent, 1, 99)%` for every enabled `AlertRule`.
    - `Slider` (`Min = 500`, `Max = 3000`, `Step = 100`, `ShowValue = true`) updates the monthly budget in real time.
 4. **Crossed-threshold banner (`Alert`)**: automatically appears with `AlertTone.Warning` (`"Spend crossed your {Percent}% threshold"`) whenever `spendPct >= rule.Percent` for the highest enabled crossed rule.
-5. **Alert thresholds editor & adder**: renders sorted `AlertRule` rows with an enable/disable `Switch`, computed dollar threshold (`"{Percent}% ({amount})"`), delivery channel text, `"Triggered"` badge when active, and delete button (`ArcIcons.X`), followed by a numeric `Input` (`"Threshold %"`) and `"Add threshold"` button.
+5. **Alert thresholds editor & adder**: renders sorted `AlertRule` rows with an enable/disable `Switch` (`aria-label="Toggle {Percent}% alert"`), computed dollar threshold (`"{Percent}% ({amount})"`), delivery channel text, `"Triggered"` badge when active, and delete button (`ArcIcons.X`, `aria-label="Remove {Percent}% alert"`), followed by a numeric `Input` (`"Threshold % (5–100)"`, `OnSubmit` support) and `"Add threshold"` button. Entering a non-integer, a value outside `5`–`100`, or an already-configured percentage marks the input `Invalid` and displays an inline error (`"Enter a whole percentage between 5 and 100."` or `"An alert at {pct}% already exists."`), which clears on input edit.
 
 ### Design tokens
 
@@ -79,9 +79,9 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- **Crossed-threshold live announcement**: `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) announces `"Budget alert threshold crossed"` whenever current spend equals or exceeds an enabled alert threshold.
-- **Redundant non-color indicators**: threshold status is communicated via text badges (`"{spendPct}% of budget"`, `"Triggered"`), the warning `Alert` title/description, and computed dollar amounts rather than bar color alone.
-- **Keyboard flow**: `Tab` / `Shift+Tab` moves through the budget `Slider`, each rule's `Switch` and remove `Button`, the `"Threshold %"` `Input`, and `"Add threshold"`; `ArrowLeft` / `ArrowRight` adjusts the focused `Slider` by `$100` steps and `Space` / `Enter` toggles switches or triggers buttons.
+- **Live announcements**: `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) announces validation errors when adding a threshold (taking priority while an error is active) or `"Budget alert threshold crossed"` whenever current spend equals or exceeds an enabled alert threshold.
+- **Redundant non-color indicators & labels**: threshold status is communicated via text badges (`"{spendPct}% of budget"`, `"Triggered"`), the warning `Alert` title/description, and computed dollar amounts rather than bar color alone, while each rule's `Switch` and remove button expose descriptive `aria-label` attributes.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves through the budget `Slider`, each rule's `Switch` and remove `Button`, the `"Threshold % (5–100)"` `Input`, and `"Add threshold"`; `ArrowLeft` / `ArrowRight` adjusts the focused `Slider` by `$100` steps, `Enter` submits the threshold `Input`, and `Space` / `Enter` toggles switches or triggers buttons.
 
 ## API reference
 
@@ -99,7 +99,7 @@ Public properties on `SpendAlert` (inherits `AwAUI.UI.Component`):
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
 | `Id` | `string` | `—` | Unique rule identifier used for row keys, toggling, and deletion. |
-| `Percent` | `int` | `—` | Budget percentage threshold (`5`–`200` when added via the inline editor). |
+| `Percent` | `int` | `—` | Budget percentage threshold (validated to whole numbers `5`–`100` when added via the inline editor). |
 | `Channel` | `string` | `—` | Notification target summary displayed beside the threshold (for example `"Email + Slack"`). |
 | `Enabled` | `bool` | `—` | Controls whether the rule renders a meter tick and participates in threshold evaluation. |
 

@@ -63,7 +63,7 @@ var fromRegistry = BlockRegistry.Create("AiFeatureLaunch");
 ### Built-in workflow and interactive state
 
 - **Header bar**: shows the sparkles glyph, `"Introducing Inline AI Rewrite"` title, subtitle, and an accent `"New"` `Badge`.
-- **Interactive preview stage**: displays one of three walkthrough frames (`"1 · Select passage"`, `"2 · Describe edit"`, `"3 · Review inline diff"`), **Pause** / **Resume** toggle, **Next frame** advance button, prompt/result boxes, and `Step 1`–`Step 3` pill buttons.
+- **Interactive preview stage**: displays one of three walkthrough frames (`"1 · Select passage"`, `"2 · Describe edit"`, `"3 · Review inline diff"`, starting on frame 3), **Pause** / **Resume** toggle, **Next frame** advance button, prompt/result boxes, and `Step 1`–`Step 3` pill buttons. When unpaused and not dismissed, frames auto-advance every `1800ms` under **Full** motion.
 - **Highlights grid**: renders three capability tiles (`Word-level diffs`, `Workspace grounded`, `Zero data retention`) in a responsive `grid-cols-1 sm:grid-cols-3` layout.
 - **Footer actions & dismiss reasons**: pairs **Try now** (toggles to **Enabled in editor** with a check icon) and **Dismiss** (expands three reason pills: `"Not relevant to my workflow"`, `"Remind me next week"`, `"Already using an external tool"`). Choosing a reason collapses the card into an `"Announcement dismissed"` state with a **Restore preview** button.
 
@@ -79,8 +79,8 @@ Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 
 ## Motion
 
-- Step indicator pills and dismiss-reason pills use `.arc-block-pill` `150ms` transitions; the card shell uses `.arc-block-card` transition tokens.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays standard transitions, **Reduced** falls back to `120ms` opacity fades without spatial transforms, and **Off** updates immediately.
+- Step indicator pills and dismiss-reason pills use `.arc-block-pill` `150ms` transitions; the card shell uses `.arc-block-card` transition tokens, and the preview stage schedules `1800ms` auto-advance ticks under **Full** motion.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays standard transitions and auto-loops preview frames, **Reduced** falls back to `120ms` opacity fades without spatial transforms, and **Off** updates immediately. Under **Reduced** and **Off**, the background frame timer is disabled and clicking **Resume** advances one frame immediately.
 
 ## Accessibility and keyboard
 
