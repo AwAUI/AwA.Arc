@@ -1593,13 +1593,15 @@ public sealed partial class TreeView : Component
                         {
                             el.SetStyleOverride("height", FormattableString.Invariant($"{RowSlotHeight:0}px"));
                             el.SetStyleOverride("overflow", "visible");
-                            el.SetStyleOverride("opacity", null);
-                            el.SetStyleOverride("transform", null);
+                            // Rest values, not null: nothing rebuilds here, so the node still carries the start frame
+                            // (opacity 0, shifted) it was built with, and clearing the override would bring it back.
+                            el.SetStyleOverride("opacity", "1");
+                            el.SetStyleOverride("transform", "none");
                         }
                         if (!finished.Exiting && _guideRefs.TryGetValue(id, out var gRef) && gRef.Current is { } gEl)
                         {
-                            gEl.SetStyleOverride("transform", null);
-                            gEl.SetStyleOverride("opacity", null);
+                            gEl.SetStyleOverride("transform", "none");
+                            gEl.SetStyleOverride("opacity", "1");
                         }
                     }
                 }
@@ -1646,7 +1648,7 @@ public sealed partial class TreeView : Component
                 _folderPopSprings.Remove(donePops[i]);
                 if (_iconRefs.TryGetValue(donePops[i], out var ic) && ic.Current is { } el)
                 {
-                    el.SetStyleOverride("transform", null);
+                    el.SetStyleOverride("transform", "none");
                 }
             }
         }

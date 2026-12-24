@@ -420,10 +420,12 @@ public sealed class RowAccordionAnimator<TRow>
     {
         if (_wrapRefs.TryGetValue(id, out var r) && r.Current is { } el)
         {
-            el.SetStyleOverride("height", null);
+            // Rest values, not null: the wrapper keeps the start frame it was built with (height 0, opacity 0) until the
+            // owner rebuilds, and clearing the overrides would bring that frame back.
+            el.SetStyleOverride("height", "auto");
             el.SetStyleOverride("overflow", "visible");
-            el.SetStyleOverride("opacity", null);
-            el.SetStyleOverride("transform", null);
+            el.SetStyleOverride("opacity", "1");
+            el.SetStyleOverride("transform", "none");
         }
     }
 
