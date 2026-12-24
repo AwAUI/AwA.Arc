@@ -13,6 +13,18 @@ export function getLocationPathname() {
         : '';
 }
 
+// Every bundle is its own WebAssembly instance, so the language has to live outside of them.
+const LANGUAGE_KEY = 'awa-arc-gallery-language';
+
+export function getSavedLanguage() {
+    // Storage throws when the browser blocks it; the gallery then just starts in English.
+    try { return localStorage.getItem(LANGUAGE_KEY) || ''; } catch { return ''; }
+}
+
+export function saveLanguage(language) {
+    try { localStorage.setItem(LANGUAGE_KEY, language); } catch { /* ignore */ }
+}
+
 export function pushRoutePath(path) {
     if (typeof history !== 'undefined' && typeof location !== 'undefined' && path) {
         const search = location.search || '';
