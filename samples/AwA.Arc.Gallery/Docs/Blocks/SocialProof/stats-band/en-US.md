@@ -65,9 +65,9 @@ var statsBand = new StatsBand
 
 1. **Header bar**: Renders `ArcIcons.ChartBar`, `Heading`, `Subheading`, and a right-aligned layout switcher (`Hairline Grid` vs `Plain` pill buttons).
 2. **Metric grid (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`)**:
-   - **Hairline Grid mode (`_hairlineGrid = true`)**: Tiles share subtle `divide-y sm:divide-y-0 sm:divide-x divide-border-subtle` dividers; the active tile highlights with `bg-accent-subtle/25`.
+   - **Hairline Grid mode (`_hairlineGrid = true`)**: Renders `gap-px bg-border-subtle border-b border-border-subtle` so `1px` row and column hairlines align cleanly across 1-column, 2×2, and 4-column layouts; the active tile highlights with `bg-surface-muted` while resting tiles use `bg-surface hover:bg-surface-muted`.
    - **Plain mode (`_hairlineGrid = false`)**: Tiles render with `gap-4` whitespace; the active tile highlights with `rounded-panel border border-accent bg-accent-subtle/20`.
-3. **Stat tile**: Contains the metric `Label`, `BadgeVariant.Success` delta pill, `AnimatedCounter` (`tabular-nums`), and `Sparkline` (`140 × 30` with filled area and end dot).
+3. **Stat tile (`<button type="button">`)**: Contains the metric `Label`, `BadgeVariant.Success` delta pill, `AnimatedCounter` (`AnimateOnView = true`, `tabular-nums`), and decorative `Sparkline` (`140 × 30` with filled area, end dot, `AnimateOnMount = true`, `IsInteractive = false`, and `aria-hidden="true"`). Clicking, hovering, or focusing a tile updates the active stat.
 4. **Methodology context bar**: Docked beneath the grid (`bg-surface-muted/35`), displaying `ArcIcons.Info` and `"{Label}: {ContextLine}"` for the active stat.
 
 ### Design tokens
@@ -78,11 +78,12 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Each headline value uses `AnimatedCounter` (`tabular-nums`) so digits roll smoothly into place without horizontal layout shift.
+- Each headline value uses `AnimatedCounter` (`AnimateOnView = true`, `tabular-nums`) so digits roll smoothly into place without horizontal layout shift, paired with a `Sparkline` (`AnimateOnMount = true`).
 - Tile hover/selection highlights transition background and border colors smoothly (`transition-colors`), honoring `ArcThemeManager.MotionLevel` (**Full**, **Reduced**, or **Off**).
 
 ## Accessibility and keyboard
 
+- Each stat tile is a native `<button type="button">` with `aria-pressed="true" | "false"`, a `focus-visible:ring-2` inset focus ring, and `OnFocus` / `OnClick` / `OnPointerEnter` handlers that keep the bottom methodology bar synced during keyboard navigation (`Tab` / `Shift+Tab`, `Enter` / `Space`). Decorative sparklines inside the tiles set `IsInteractive = false` and `aria-hidden="true"`.
 - Every metric pairs its `AnimatedCounter` value (`Prefix` + formatted `Value` + `Suffix`) with an explicit `Label`, `Delta` badge, and full `ContextLine` description in the bottom bar so information is never conveyed by color or sparkline shape alone.
 - The `Hairline Grid` and `Plain` toggle pills are standard focusable buttons reachable via `Tab` and activated with `Enter` or `Space`.
 - Provide an `aria-label` via `Rest` when placing `StatsBand` inside a standalone page landmark.
@@ -90,7 +91,7 @@ Tokens referenced by this component and its package stylesheet:
 ## Responsive behavior
 
 - Adapts cleanly across breakpoints: 1 column on narrow phones (`grid-cols-1`), 2 columns on `sm` screens (`sm:grid-cols-2`), and 4 columns on `lg` viewports (`lg:grid-cols-4`).
-- In `Hairline Grid` mode, horizontal dividers (`divide-y`) switch automatically to vertical dividers (`sm:divide-x`) above the `sm` breakpoint.
+- In `Hairline Grid` mode, `gap-px` over `bg-border-subtle` keeps `1px` horizontal and vertical hairlines crisp across single-column, `2×2` (`sm`), and `4`-column (`lg`) grids.
 
 ## API reference
 

@@ -67,14 +67,14 @@ var studio = new PromptStudio
 
 1. **顶部控制栏**：依次包含版本 `Select`（`v2.4 (Draft)`、`v2.3 (Live)`）、按 `Provider` 分组的模型 `Select`（数据来自 `AiModelCatalog.DefaultModels`）以及主按钮 **Run**（`ArcIcons.Play`）。
 2. **左侧模板与变量编辑区**：
-   - **变量芯片行**：以等宽胶囊形式展示 `{{customer}}`、`{{issue}}` 与 `{{tone}}`，分别对应 `accent`、`success` 与 `warning` 语义色。
-   - **模板 `Textarea`**：4 行可编辑文本框，加载所选版本的模板内容并实时响应输入变更。
-   - **已保存测试用例**：通过 `BlockParts.PillButton` 渲染 `Webhook 403`、`Billing credit`、`EU residency`，点击后自动填充三项变量并更新状态。
-   - **变量输入网格（`grid-cols-1 sm:grid-cols-3`）**：为 `customer`、`issue`、`tone` 提供带等宽标签的 `ControlSize.Small` `Input` 输入框。
+   - **变量芯片行**：从当前模板中实时提取去重后的 `{{variable}}` 占位符（匹配 `[A-Za-z0-9_]+`），默认以 `accent`、`success` 与 `warning` 语义色胶囊展示 `{{customer}}`、`{{issue}}` 与 `{{tone}}`（无变量时显示 `"No variables"`）。
+   - **模板 `Textarea`**：4 行可编辑文本框，加载所选版本的模板内容并在编辑时同步更新检测到的变量列表。
+   - **已保存测试用例**：通过 `BlockParts.PillButton` 渲染 `Webhook 403`、`Billing credit`、`EU residency`，点击后自动填充 `customer`、`issue` 与 `tone` 变量值。
+   - **变量输入网格（`grid-cols-1 sm:grid-cols-3`）**：为模板中检测到的每一个变量动态生成带等宽标签的 `ControlSize.Small` `Input` 输入框。
 3. **右侧输出与对比预览区**：
-   - **预览头部**：显示“Output preview”、当前选中模型的 `ShortName`，以及默认开启的“Compare v2.3”切换胶囊（`aria-pressed="true|false"`）。
-   - **当前版本输出卡片**：以强调边框（`border-accent/35 bg-surface-raised`）展示 `"{versionId} output"`；点击 **Run** 会实时替换 `{{customer}}`、`{{issue}}`、`{{tone}}` 并附带 `AiModelCatalog.EstimateTokens` 计算的提示词词元数。
-   - **基线对比卡片**：当开启“Compare v2.3”时，在当前输出下方显示 `v2.3 (Live) baseline` 对照输出。
+   - **预览头部**：显示“Output preview”、当前选中模型的 `ShortName`，在查看 `v2.4` 时提供默认开启的“Compare v2.3”切换胶囊（`aria-pressed="true|false"`）；切换到 `v2.3` 时则显示 `"Baseline (v2.3)"` 徽章并自动关闭对比。
+   - **当前版本输出卡片**：以强调边框（`border-accent/35 bg-surface-raised`）展示 `"{versionId} output"`；点击 **Run** 会将全部检测到的 `{{variable}}` 替换进当前模板文本，并附带 `AiModelCatalog.EstimateTokens` 计算的提示词词元数。
+   - **基线对比卡片**：当开启“Compare v2.3”且当前并非 `v2.3` 时，在当前输出下方显示 `v2.3 (Live) baseline` 对照输出。
 
 ### 组合与通用属性
 

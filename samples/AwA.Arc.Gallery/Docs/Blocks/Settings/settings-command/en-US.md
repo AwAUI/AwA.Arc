@@ -80,7 +80,7 @@ Tokens referenced by this block and its package stylesheet:
 
 - **Live status announcements**: every toggle flip, choice cycle, and triggered action updates `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) in addition to the visible footer status text.
 - **Readable match highlights & empty feedback**: query filtering highlights matching text spans without hiding category context, and zero-match queries surface a descriptive `EmptyState` suggesting sample keywords.
-- **Keyboard flow**: `Tab` / `Shift+Tab` moves between the header `SearchField` (with visible `⌘,` shortcut hint) and the interactive `Switch` / `Button` controls in each filtered row; `Space` or `Enter` toggles switches, cycles choices, or runs actions.
+- **Keyboard flow**: Pressing `⌘,` (`Meta+,`) or `Ctrl+,` while focus is inside the panel focuses the header `SearchField` input directly. `Tab` / `Shift+Tab` moves between the header `SearchField` (with visible `⌘,` shortcut hint) and the interactive `Switch` / `Button` controls in each filtered row; `Space` or `Enter` toggles switches, cycles choices, or runs actions.
 
 ## API reference
 

@@ -60,9 +60,9 @@ var summary = new CheckoutSummary
 ### 结构
 
 - **页头栏**：信用卡图标、`"Order summary"` 标题、提示支持优惠码的副标题，以及 `"Encrypted"` 描边 `Badge`。
-- **商品明细**：分隔线上方的订单条目列表（`AwA.Arc Pro Annual Seat × 2` 与 `GradientMesh Studio Add-on`）。
-- **优惠码区域**：包含 `Input`（占位文本 `"Try SAVE20 or ARC10"`）与次要 `"Apply"` 按钮。应用有效优惠码后渲染带标签图标与关闭按钮的绿色折扣标签；无效优惠码则在下方显示 `text-danger` 错误提示。
-- **金额明细**：依次展示 `Subtotal`、激活时出现的绿色 `Promo discount ({code})` 行、`Estimated tax (8.5%)`，以及由 `AnimatedCounter`（`Prefix = "$"`、`Format = "N2"`）驱动的 `Total due` 总计行。
+- **商品明细**：分隔线上方的订单条目列表（`AwA.Arc Pro Annual Seat × 2` 占 `BaseSubtotal` 的 `75%`，`GradientMesh Studio Add-on` 占其余 `25%`）。
+- **优惠码区域**：包含 `Input`（占位文本 `"Try SAVE20 or ARC10"`，处于就绪态时支持按 `Enter` 提交）与次要 `"Apply"` 按钮。应用有效优惠码后渲染带标签图标与关闭按钮（`aria-label="Remove promo code {code}"`）的绿色折扣标签；无效优惠码则在下方显示 `text-danger` 错误提示。
+- **金额明细**：依次展示 `Subtotal`、激活时出现的绿色 `Promo discount ({code})` 行、根据 `TaxRate` 动态格式化百分比的 `Estimated tax ({taxPct}%)`，以及由 `AnimatedCounter`（`Prefix = "$"`、`Format = "N2"`）驱动的 `Total due` 总计行。
 - **支付按钮与确认状态**：全宽主按钮（`"Pay $..."`）在 `CheckoutPayState.Processing` 时显示 `IsLoading = true`（`"Processing payment..."`），随后在 `CheckoutPayState.Paid` 切换为带 `"Reset"` 按钮的绿色 `"Payment confirmed · $..."` 横幅。
 
 ### 组合与外壳属性
@@ -83,8 +83,8 @@ var summary = new CheckoutSummary
 ## 无障碍与键盘
 
 - **实时状态播报**：应用或移除优惠码、开始处理支付以及支付完成均会通过 `BlockAnnouncer` 播报（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）。
-- **支付期间锁定输入**：当 `PayState != CheckoutPayState.Ready` 时，优惠码 `Input`、`"Apply"` 按钮与支付按钮均处于禁用状态，防止扣款期间金额发生变化。
-- **键盘导航**：按 `Tab` 可依次聚焦优惠码 `Input`、`"Apply"` 按钮、已应用优惠码标签的移除按钮，以及 `"Pay"`（或支付完成后的 `"Reset"`）按钮。
+- **支付期间锁定输入**：处于 `CheckoutPayState.Processing` 与 `CheckoutPayState.Paid` 状态时，优惠码 `Input`、`"Apply"` 按钮、已应用优惠码标签的移除按钮以及（处理中的）支付按钮均处于禁用状态，防止交易过程中金额发生变动。
+- **键盘导航**：按 `Tab` 可依次聚焦优惠码 `Input`（就绪态按 `Enter` 可直接应用）、`"Apply"` 按钮、已应用优惠码标签的移除按钮（`type="button"`、`aria-label="Remove promo code {code}"`），以及 `"Pay"`（或支付完成后的 `"Reset"`）按钮。
 
 ## API 参考
 

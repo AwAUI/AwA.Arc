@@ -42,7 +42,8 @@ ArcTheme.Attach(root);
 
 <TwoFactorSetup Issuer="Northwind"
                 AccountEmail="robin@northwind.dev"
-                TotpSecret="JBSW Y3DP EHPK 3PXP" />
+                TotpSecret="JBSW Y3DP EHPK 3PXP"
+                OnDone="@HandleEnrollmentDone" />
 ```
 
 ### C# 示例
@@ -60,6 +61,7 @@ var twoFactor = new TwoFactorSetup
         "NW42-81KD", "NW73-19MX", "NW29-55QT", "NW91-10PL",
         "NW64-72VN", "NW18-44RW", "NW85-63ZB", "NW50-29HY",
     ],
+    OnDone = () => securityService.CompleteTwoFactorSetup(),
 };
 ```
 
@@ -71,8 +73,8 @@ var twoFactor = new TwoFactorSetup
    - **身份验证器应用**：响应式双列布局（`grid-cols-1 sm:grid-cols-2`），左侧为 `156px` `QrCode`（编码 `otpauth://totp/{Issuer}:{AccountEmail}?secret={secretNoSpaces}&issuer={Issuer}`），右侧展示格式化 `TotpSecret` 与复制去空格密钥的 `CopyButton`。
    - **短信验证**：展示 `"Mobile phone number"` 输入框（默认 `"+1 (415) 555-0192"`）及短信提醒说明。
    - 点击 `"Continue to verify"` 进入确认步骤。
-3. **第 1 步 — Confirm（确认六位验证码）**：提供等宽字体 `"Verification code"` 输入框、`"Back"` 幽灵按钮、`"Fill demo code"`（自动填入 `"654321"`）以及 `"Verify & enable"` 主按钮（校验去除空白后长度为 6，否则提示 `"Enter a 6-digit confirmation code."`）。
-4. **第 2 步 — Backup codes（保存备用恢复码）**：展示 `AlertTone.Success` 成功横幅（`"Two-factor authentication is active"`）、`grid-cols-2 sm:grid-cols-4` 排列的等宽恢复码网格、`"I have saved my recovery codes"` 复选框、按换行符拼接全部恢复码的 `"Copy all"` `CopyButton`，以及返回第 0 步的 `"Reconfigure"` 按钮。
+3. **第 1 步 — Confirm（确认六位验证码）**：提供等宽字体 `"Verification code"` 输入框、`"Back"` 幽灵按钮、`"Fill demo code"`（自动填入 `"654321"`）以及 `"Verify & enable"` 主按钮（校验去除首尾空白后为 6 位纯数字字符 `char.IsAsciiDigit`，否则提示 `"Enter a 6-digit confirmation code."`）。
+4. **第 2 步 — Backup codes（保存备用恢复码）**：展示 `AlertTone.Success` 成功横幅（`"Two-factor authentication is active"`）、`grid-cols-2 sm:grid-cols-4` 排列的等宽恢复码网格、`"I have saved my recovery codes"` 复选框、按换行符拼接全部恢复码的 `"Copy all"` `CopyButton`、返回第 0 步并清空验证码与完成状态的 `"Reconfigure"` 按钮，以及在勾选已保存复选框后启用的 `"Done"` 主按钮（点击后触发 `OnDone` 并将按钮文案更新为 `"All set"`）。
 
 ### 设计令牌
 
@@ -88,7 +90,7 @@ var twoFactor = new TwoFactorSetup
 
 - **二维码可访问标签**：`QrCode` 设置了 `AccessibleLabel = "Authenticator app QR code for {AccountEmail}"`，旁侧的手动密钥文本也支持选中与键盘可达的 `CopyButton` 复制。
 - **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）在验证码位数不足或两步验证启用成功（`"Two-factor authentication enabled"`）时播报通知。
-- **键盘导航**：`Tab` / `Shift+Tab` 依次流经方式切换 `SegmentedControl`、密钥 `CopyButton` 或手机号输入框、步骤导航按钮、验证码输入框、已保存确认复选框、`"Copy all"` 与 `"Reconfigure"` 按钮。
+- **键盘导航**：`Tab` / `Shift+Tab` 依次流经方式切换 `SegmentedControl`、密钥 `CopyButton` 或手机号输入框、步骤导航按钮、验证码输入框、已保存确认复选框、`"Copy all"`、`"Reconfigure"` 与 `"Done"` 按钮。
 
 ## API 参考
 
@@ -100,6 +102,7 @@ var twoFactor = new TwoFactorSetup
 | `Issuer` | `string` | `"ArcCloud"` | 编码进 `otpauth://totp/{Issuer}:{AccountEmail}` URI 的服务发行方名称。 |
 | `TotpSecret` | `string` | `"JBSW Y3DP EHPK 3PXP"` | 以等宽字体展示的 Base32 手动配置密钥（在 URI 与 `CopyButton` 复制内容中会自动去除空格）。 |
 | `RecoveryCodes` | `IReadOnlyList<string>` | 8 个默认恢复码（`"ARC4-91KD"` … `"ARC5-29HY"`） | 最终步骤展示并由 `"Copy all"` 按钮复制的一次性备用恢复码集合。 |
+| `OnDone` | `Action?` | `null` | 在确认勾选 `"I have saved my recovery codes"` 后点击 `"Done"` 按钮时触发。 |
 | `Class` | `string?` | `null` | 合并到组件根节点上的额外 Tailwind/Arc 工具类。 |
 | `Rest` | `AttributeDictionary?` | `null` | 转发到根元素的未匹配特性集合。 |
 

@@ -7,7 +7,7 @@ summary: "在场馆或客舱平面图上挑选座位：按票价档位着色的�
 
 ## 何时使用
 
-`SeatMap` 让用户在带中央过道的分级座位图中直接挑选座位，并在右侧摘要面板实时查看票价图例、可移除的已选座位标签、单座服务费与合计金额，点击预订后立即展示 10 分钟锁座确认。`A`–`F` 排自动映射到三个票价档位（`Front Orchestra`、 `Main Floor` 与 `Mezzanine`），已占座位自动禁用，初始预选座位（`B3`、`B4`）可随时切换或清空。
+`SeatMap` 让用户在带中央过道的分级座位图中直接挑选座位，并在右侧摘要面板实时查看票价图例、可移除的已选座位标签、单座服务费与合计金额，点击预订后即刻启动 10 分钟（`10:00`）实时锁座倒计时。默认将 `A`–`F` 排映射到三个票价档位（`Front Orchestra`、`Main Floor` 与 `Mezzanine`），已占座位自动禁用，初始预选座位（`B3`、`B4`）可随时切换或清空；也可通过 `Tiers` 与 `Seats` 传入自定义座位布局。
 
 - **演出、音乐会与大会购票**：让用户直观对比不同排次的票价档位，并在单笔限购上限（`MaxSelection`）内连座选票。
 - **主题演讲或剧院选座**：清晰区分可选、已选与已售座位，并在进入结算前透明列出场馆与服务费。
@@ -63,13 +63,13 @@ var seatMap = new SeatMap
 ### 结构与状态
 
 1. **顶部标题栏**：显示 `VenueTitle`、`EventSubtitle` 以及高亮的 `"Interactive Map"` 徽章。
-2. **图例与舞台条**：在胶囊形 `"Stage"` 舞台标志上方展示 `Front Orchestra`（$165）、`Main Floor`（$110）、`Mezzanine`（$72）与 `Taken` 图例色块。
-3. **座位网格（`A`–`F` 排，每排 `1`–`8` 座）**：`A`–`B` 排属于 `Front Orchestra`，`C`–`D` 排属于 `Main Floor`，`E`–`F` 排属于 `Mezzanine`，第 `4` 座与第 `5` 座之间留有中央过道。
+2. **图例与舞台条**：在胶囊形 `"Stage"` 舞台标志上方展示各 `SeatTier`（默认为 `Front Orchestra` $165、`Main Floor` $110、`Mezzanine` $72）与 `Taken` 图例色块。
+3. **座位网格**：按声明顺序依据 `SeatItem.Row` 分组渲染（默认 `A`–`F` 排、每排 `1`–`8` 座），当单排座位数不少于 8 时在正中自动插入过道间距。
 4. **座位三种状态**：
    - **可选**：呈现对应票价档位边框与底色（`aria-pressed="false"`）。
    - **已选**：切换为高对比前景反色并轻微放大（`scale-105`、`aria-pressed="true"`）。
    - **已售**：显示删除线文字、禁用光标并设置 `disabled="true"`。
-5. **右侧摘要面板**：包含已选计数徽章（`count / MaxSelection`，达到上限时切换为 `BadgeVariant.Warning`）、可点击移除的座位标签（如 `B3 · $165`）、票价小计、`Venue & booking fees` 服务费、等宽对齐的 `Total` 合计、`"Reserve seats"` 锁座按钮（点击后变为 `"Held N seat(s) for 10:00."` 提示）以及 `"Clear selection"` 清空按钮。
+5. **右侧摘要面板**：包含已选计数徽章（`count / MaxSelection`，达到上限时切换为 `BadgeVariant.Warning`）、可点击移除的座位标签（如 `B3 · $165`）、票价小计、`Venue & booking fees` 服务费、等宽对齐的 `Total` 合计、`"Reserve seats"` 锁座按钮（点击后通过 `Root.Clock.Schedule` 启动 `"Held N seat(s) for MM:SS."` 10 分钟每秒倒计时提示，改选或清空会取消锁定，超时后自动结束并播报过期）以及 `"Clear selection"` 清空按钮。
 
 ### 设计令牌
 
@@ -85,7 +85,7 @@ var seatMap = new SeatMap
 ## 无障碍与键盘
 
 - **完整无障碍名称与按下状态**：每个座位均为 `<button type="button">`，设置 `aria-pressed`（`"true"` 或 `"false"`）与完整 `aria-label`（例如 `"Seat B3, Front Orchestra, Selected"` 或 `"Seat A3, Front Orchestra, Taken"`），已售座位同时设置 `disabled="true"`。
-- **实时状态播报**：增删座位、触发 `MaxSelection` 上限、清空选座或点击预订都会向 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）写入播报消息。
+- **实时状态播报**：增删座位、触发 `MaxSelection` 上限、清空选座、点击预订或锁座倒计时结束（`"Seat hold expired."`）都会向 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`）写入播报消息。
 - **键盘导航**：使用 `Tab` / `Shift+Tab` 可在可用座位按钮、摘要区移除标签、`"Reserve seats"` 与 `"Clear selection"` 间切换焦点，按 `Enter` 或 `Space` 确认操作。
 
 ## API 参考
@@ -96,6 +96,8 @@ var seatMap = new SeatMap
 | --- | --- | --- | --- |
 | `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | 显示在区块顶部标题栏的主场馆或活动名称。 |
 | `EventSubtitle` | `string` | `"Fri, Nov 14 · 7:30 PM · Up to 6 seats per order"` | 展示在主标题下方的场次时间与限购提示。 |
+| `Tiers` | `IReadOnlyList<SeatTier>?` | `null` | 自定义票价档位集合；为 `null` 或空时回退为 `Front Orchestra`（$165）、`Main Floor`（$110）与 `Mezzanine`（$72）。 |
+| `Seats` | `IReadOnlyList<SeatItem>?` | `null` | 按 `Row` 声明顺序分组展示的自定义座位集合；为 `null` 或空时回退为内置 48 个座位（`A1`–`F8`）。 |
 | `MaxSelection` | `int` | `6` | 单次最多允许同时选中的座位数（最小限制为 `1`）。 |
 | `ServiceFeePerSeat` | `double` | `12.5` | 摘要面板中按座计算的场馆与订票服务费单价。 |
 | `Class` | `string?` | `null` | 合并到组件根节点上的额外 Tailwind/Arc 工具类。 |

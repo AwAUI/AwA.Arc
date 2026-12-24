@@ -7,7 +7,7 @@ summary: "An evaluation suite for a prompt or a model: test cases run on a basel
 
 ## When to use
 
-`EvalSuite` compares a baseline prompt or model version (`v2.3 production`) against a candidate version (`v2.4`) across regression test cases before shipping. A three-tile KPI strip reports the baseline pass rate, candidate pass rate with point delta, and regression/fixed counts. Below it, status filter pills (`All`, `Regressed`, `Fixed`, `Passing`, `Failing`) and comparison mode toggles (`Word diff`, `Side by side`) let engineers isolate regressions and inspect outputs inline. Clicking `Run eval` triggers a fresh evaluation pass that verifies fixes live (turning the PII redaction regression into `Fixed`).
+`EvalSuite` compares a baseline prompt or model version (`v2.3 production`) against incrementing candidate versions (`v2.4`, `v2.5`, `v2.6`, …) across regression test cases before shipping. A three-tile KPI strip reports the baseline pass rate, candidate pass rate with point delta, and regression/fixed counts. Below it, status filter pills (`All`, `Regressed`, `Fixed`, `Passing`, `Failing`) and comparison mode toggles (`Word diff`, `Side by side`) let engineers isolate regressions and inspect outputs inline. Clicking `Run eval` advances through a 3-stage candidate cycle: run `#2` fixes the PII redaction regression (`ev-3`), run `#3` also fixes the strict JSON extraction failure (`ev-5`), and subsequent runs cycle modulo 3.
 
 - **Pre-release prompt & guardrail verification**: Confirm boundary checks (such as refund escalation thresholds and PII redaction rules) improve without introducing regressions.
 - **Model or version comparison**: Inspect baseline vs. candidate outputs either side by side with `PASS` / `FAIL` labels or as an inline word-level diff.
@@ -55,10 +55,10 @@ new EvalSuite
 
 ### Anatomy and comparison modes
 
-- **Header bar**: Shows the diff-compare icon, `"Eval suite"` title, subtitle, and `Run eval (#N)` primary button; re-running increments the run counter and updates the PII redaction case from `Regressed` to `Fixed`.
+- **Header bar**: Shows the diff-compare icon, `"Eval suite"` title, subtitle, and `Run eval (#N)` primary button; re-running increments the run counter and candidate version (`v2.{3 + runCount}`) while cycling through 3 fix stages (`(runCount - 1) % 3`: run `#2` turns `ev-3` PII redaction into `Fixed`, run `#3` also turns `ev-5` JSON extraction into `Fixed`, and run `#4` resets to the initial baseline set).
 - **KPI summary strip (`grid-cols-1 sm:grid-cols-3`)**: Displays `Baseline pass rate` (`v2.3 production`), `Candidate pass rate` with signed `+N pts` / `-N pts` delta, and `Regressions` paired with fixed count.
 - **Toolbar**: Five counted status filter pills (`All`, `Regressed`, `Fixed`, `Passing`, `Failing`) on the left and `Word diff` / `Side by side` mode pills on the right.
-- **Case list & detail inspector (`lg:grid-cols-5`)**: Left column lists each case with its title, truncated prompt input, and status badge (`Passing`, `Fixed`, `Regressed`, `Failing`); right column shows the selected case's full header, `Prompt input`, and either `AiBlockParts.RenderWordDiffInline` (`Word diff`) or two side-by-side `Baseline (v2.3)` / `Candidate (v2.4)` cards with `PASS` / `FAIL` indicators.
+- **Case list & detail inspector (`lg:grid-cols-5`)**: Left column lists each case with its title, truncated prompt input, and status badge (`Passing`, `Fixed`, `Regressed`, `Failing`); right column shows the selected case's full header, `Prompt input`, and either `AiBlockParts.RenderWordDiffInline` (`Word diff`) or two side-by-side `Baseline (v2.3)` / `Candidate (v2.{3 + runCount})` cards with `PASS` / `FAIL` indicators. When a filter matches zero cases in the current run, both columns show empty states with a `Show all cases` reset pill.
 
 ### Design tokens
 

@@ -123,7 +123,7 @@ var terrain = new ActivityTerrain
 ## 无障碍与键盘
 
 - `DrawingSurface` 舞台具备独立键盘焦点（`tabindex="0"`），并与工具栏 `SegmentedControl`、`"↺ Reset view"` 按钮及高峰时段行共同组成完整 Tab 导航链路。
-- 视图切换、指标切换与视角重置会同步更新内部状态播报文本，便于辅助技术感知状态变更。
+- 视图切换、指标切换与视角重置会同步更新内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`），便于辅助技术实时播报状态变更。
 - 数值信息不依赖单一颜色传达：详情卡完整展示数字、周环比与当天占比，摘要栏则以文本和数字列出高峰时段与最繁忙日期。
 
 ### 键盘交互

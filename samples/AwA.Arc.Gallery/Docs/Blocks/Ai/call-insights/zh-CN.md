@@ -62,7 +62,7 @@ var fromRegistry = BlockRegistry.Create("CallInsights");
 
 ### 内置交互流程与状态
 
-- **顶部栏**：显示电话图标、`"Call insights · Northwind Enterprise Renewal"` 标题、通话总结副标题，以及 **Play** / **Pause** 按钮和等宽时间读数。
+- **顶部栏**：显示电话图标、`"Call insights · Northwind Enterprise Renewal"` 标题、通话总结副标题，以及 **Play** / **Pause** 按钮和等宽时间读数。在 **Full** 动效下，点击 **Play** 会每 `500ms` 推进 1 分钟播放头直至 `26:00`（若已在结尾则从 `00:00` 重头播放）；在 **Reduced** 或 **Off** 动效下，点击 **Play** 不启动定时器循环，而是直接跳转到下一段关键发言时刻。
 - **情绪时间轴与播放头卡片**：右侧展示情绪 `Sparkline`（含面积与终点圆点），下方提供 `0`–`26` 分钟步进的 `Slider` 播放头及五个关键时刻胶囊，点击任意胶囊或文字记录行均可跳转播放头位置。
 - **同步文字记录（`lg:col-span-3`）**：每条 `TranscriptLine` 显示发言人 `Badge`、时间戳、带情绪色调的话题标签（`>= 0.7` 为 `Success`，否则 `Warning`）与原话文本，距离当前播放头最近的发言自动高亮。
 - **发言占比与待办清单（`lg:col-span-2`）**：展示 `44%` / `56%` 双色占比条，以及带完成计数（`1/3 done`）、删除线完成态和负责人徽标的可勾选行动项列表。
@@ -79,12 +79,12 @@ var fromRegistry = BlockRegistry.Create("CallInsights");
 
 ## 动效
 
-- 文字记录卡片应用 `.arc-ai-card` 的 `160ms` 边框、背景与阴影过渡；关键时刻胶囊使用 `.arc-block-pill`（`150ms`）。
-- 响应 `ArcThemeManager.MotionLevel`：**Full** 启用标准过渡，**Reduced** 切换为 `120ms` 不透明度过渡并禁用位移，**Off** 立即更新无动画。
+- 文字记录卡片应用 `.arc-ai-card` 的 `160ms` 边框、背景与阴影过渡；关键时刻胶囊使用 `.arc-block-pill`（`150ms`），**Full** 动效下播放以 `500ms` 为步长自动推进。
+- 响应 `ArcThemeManager.MotionLevel`：**Full** 启用标准过渡与定时播放，**Reduced** 切换为 `120ms` 不透明度过渡并禁用位移，**Off** 立即更新无动画；在 **Reduced** 与 **Off** 模式下点击 **Play** 直接跳转至下一个通话节点而不运行定时器循环。
 
 ## 无障碍与键盘
 
-- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在勾选或取消待办事项时播报完成状态。
+- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），播报播放状态切换（`"Playback started."`、`"Playback paused."`、`"Playback completed."`、`"Jumped to next call moment."`）以及待办事项的勾选状态。
 - **语义化控件**：关键时刻胶囊设置 `type="button"` 与 `aria-pressed="true|false"`；发言记录行与待办项均渲染为原生 `<button type="button">`；`Slider` 支持方向键按分钟步进调节播放头。
 - **非纯色区分**：已完成待办同时具备绿色 `CircleCheck` 图标与 `line-through` 删除线；装饰性图标均标记 `aria-hidden="true"`。
 

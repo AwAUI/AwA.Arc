@@ -7,9 +7,9 @@ summary: "Find a meeting time by saying what matters in plain words: ranked slot
 
 ## When to use
 
-`SmartScheduler` helps teams pick an optimal meeting window by combining a natural-language preference input with interactive constraint chips (`Prefer mornings`, `Protect lunch`, `No back-to-back`). As constraints toggle, candidate time slots dynamically re-score and re-order, surfacing the top `"Best match"` window along with clear rationales and teammate busy context ready for one-click booking.
+`SmartScheduler` helps teams pick an optimal meeting window by combining a live-parsed natural-language preference input with interactive constraint chips (`Prefer mornings`, `Protect lunch`, `No back-to-back`). As you type duration, time-of-day, day-of-week, lunch/buffer keywords, or participant names—or toggle constraint chips—parsed interpretation badges update inline and candidate time slots dynamically re-score, adjust their formatted time ranges, and re-order to surface the top `"Best match"` window ready for one-click booking.
 
-- **Scheduling assistants and AI calendar tools**: Pair a free-text preference prompt with quick toggle constraints so users can immediately see how `"Protect lunch"` or `"No back-to-back"` affects slot rankings.
+- **Scheduling assistants and AI calendar tools**: Pair a free-text preference prompt with quick toggle constraints so users can immediately see how typed phrases (such as `"30 min afternoon with Priya"`) and chips like `"Protect lunch"` or `"No back-to-back"` affect slot rankings and durations.
 - **Cross-team meetings with soft preferences**: Distinguish a `98% fit` conflict-free morning buffer slot from a `64% fit` slot that overlaps lunch, explaining the exact tradeoff in plain words.
 - **Fast one-click slot confirmation**: Highlight the top recommendation with a primary `"Book"` button and transition any chosen slot to a confirmed `"Booked"` state in place.
 
@@ -58,11 +58,12 @@ var scheduler = new SmartScheduler
 ### Header, preference input, constraint chips, and ranked slot cards
 
 1. **Header bar**: Uses `BlockParts.HeaderBar` with `ArcIcons.CalendarCheck`, showing `"Smart scheduler"`, `"Describe your ideal meeting constraints to rank conflict-free slots"`, and an `"Auto-ranked"` `Badge` paired with `ArcIcons.Sparkles`.
-2. **Preferences & constraint bar**:
-   - **Prompt input**: An AwA.Arc `Input` labeled `"Scheduling preferences"` with a leading `ArcIcons.Sparkles` icon, prefilled with `"45 min with Design & Platform, prefer mornings with buffer"`.
-   - **Constraint chips**: Three `BlockParts.PillButton` toggles (`"Prefer mornings"`, `"Protect lunch"`, `"No back-to-back"`). Toggling any chip dynamically adjusts each candidate slot's `AdjustedScore` (`+10` for morning match, `+8` for avoiding lunch, `+10` for no back-to-back, `-25` penalty when `"Protect lunch"` is on and a slot overlaps lunch, clamped to `10–99`) and re-sorts the list descending.
+2. **Preferences, constraint chips, and parsed summary**:
+   - **Prompt input**: An AwA.Arc `Input` labeled `"Scheduling preferences"` with a leading `ArcIcons.Sparkles` icon, prefilled with `"45 min with Design & Platform, prefer mornings with buffer"`. `ParsePrompt` extracts duration (`15–120` min from minutes/hours, defaulting to `45` min), time window (`morning`/`am` vs. `afternoon`/`pm`), lunch protection (`avoid lunch`/`no lunch`/`protect lunch`), buffer preference (`buffer`/`no back-to-back`), preferred day (`tue`, `wed`, `thu`), and known participants (`Maya`, `Devon`, `Priya`, `Design`, `Platform`, `Engineering`).
+   - **Constraint chips**: Three `BlockParts.PillButton` toggles (`"Prefer mornings"`, `"Protect lunch"`, `"No back-to-back"`). Combined with parsed prompt criteria, these adjust each slot's `AdjustedScore` (clamped to `10–99`) and re-sort descending; explicit typed morning/afternoon intent takes priority in window scoring.
+   - **Parsed criteria badges**: Directly below the chips, `Badge` pills display the interpreted duration (`"{N} min"`), detected time window (`"Morning"` / `"Afternoon"`), preferred day (`"TUE"` / `"WED"` / `"THU"`), and matched attendees.
 3. **Ranked slot cards**: Each row renders `.arc-app-row` styling (`border-accent/50 bg-accent-subtle/15` for the top pick, `border-success bg-success-subtle/20` when booked):
-   - Date and time range (`"{DayLabel} · {TimeRange}"`), fit score `Badge` (`"{AdjustedScore}% fit"`, `Success` at `90%+`), and `"Best match"` `Badge` (`BadgeVariant.Accent`) on the first ranked slot.
+   - Date and dynamically formatted time range (`"{DayLabel} · {TimeRange}"`, recalculated from the slot's start time and parsed duration), fit score `Badge` (`"{AdjustedScore}% fit"`, `Success` at `90%+`), and `"Best match"` `Badge` (`BadgeVariant.Accent`) on the first ranked slot.
    - Plain-language `Reason` and `"Team context: {BusyNote}"`.
    - `"Book"` / `"Booked"` `Button` (`ArcIcons.CalendarCheck` switching to `ArcIcons.CircleCheck` with `text-success`).
 

@@ -78,7 +78,7 @@ var logoWall = new LogoField
 ### Anatomy and states
 
 1. **Header bar**: Uses `BlockParts.HeaderBar` with `ArcIcons.Trophy`, `Heading`, and `Subheading`.
-2. **Logo tile grid (`grid-cols-2 sm:grid-cols-3`)**: Renders each `CustomerLogoStory` as an interactive card displaying a colored circular dot (`AccentHex`), bold tracked brand wordmark, and muted `Industry` caption.
+2. **Logo tile grid (`grid-cols-2 sm:grid-cols-3`)**: Renders each `CustomerLogoStory` as an interactive `<button type="button">` tile displaying a colored circular dot (`AccentHex`), bold tracked brand wordmark, and muted `Industry` caption.
    - **Resting**: `border-border bg-surface-raised hover:border-border-strong`.
    - **Selected**: Matches `_selectedId` and highlights with `border-accent bg-accent-subtle/25 shadow-resting`.
 3. **Case study card**: Positioned beneath the logo grid (`border-accent/40 bg-surface-raised`), displaying the selected brand dot, brand name, outline `Badge` for `Industry`, quoted `Quote`, `— Author`, and a right-aligned `"Measured impact"` panel highlighting `MetricLift` in `tabular-nums`.
@@ -96,6 +96,7 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Accessibility and keyboard
 
+- Each brand tile is a native `<button type="button">` with `aria-pressed="true" | "false"` and a `focus-visible:ring-2` outline, so keyboard users can step across tiles with `Tab` / `Shift+Tab` and select any logo with `Enter` or `Space`.
 - Selected and resting states pair accent borders and subtle fills with full readable text inside the case study card (`Brand`, `Industry`, `Quote`, `Author`, and `MetricLift`), never relying on brand dot color alone.
 - All color tokens maintain semantic contrast across Light and Dark appearances.
 - Supply `Rest` attributes (such as `aria-label` or `aria-labelledby`) if integrating the shell into a larger landmark structure.

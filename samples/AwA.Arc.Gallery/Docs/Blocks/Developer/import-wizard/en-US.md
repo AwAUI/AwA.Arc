@@ -70,10 +70,10 @@ public sealed partial class CustomerImportPage : Component
 ### Anatomy and four-step workflow
 
 - **Header & stepper**: Displays the `FileSpreadsheet` icon, `"CSV import wizard"` title, selected file subtitle, row-count `Badge`, and a 4-stage `Stepper` (`Upload`, `Map columns`, `Clean up`, `Import`) that updates step status and remaining issue counts live.
-- **Step 1 — Upload**: Combines a `FileDropzone` (`Accept = ".csv"`) with a 3-row preview `Table` (`full_name`, `work_email`, `plan_tier`, `mrr_usd`). Clicking browse switches the sample file (`customers_q3_export.csv` -> `workspace_contacts_2026.csv`).
+- **Step 1 — Upload**: Combines a `FileDropzone` (`Accept = ".csv"`, `FilesChanged`) with a 3-row preview `Table` (`full_name`, `work_email`, `plan_tier`, `mrr_usd`). Clicking browse switches the sample file (`customers_q3_export.csv` -> `workspace_contacts_2026.csv`); removing all files shows `"No file loaded"` and disables **Continue**.
 - **Step 2 — Map columns**: Lists each source column (`full_name`, `work_email`, `plan_tier`, `mrr_usd`) alongside a target `Select` (`Customer Name`, `Email Address`, `Subscription Plan`, `Monthly Spend (USD)`, `Skip column`) and a confidence `Badge` (`99% match`, `97% match`, `86% match`, `74% match` colored by threshold). Manually choosing a target raises its badge to `100% match`.
 - **Step 3 — Clean up**: Lists flagged cells with row number, field name, original vs. suggested value, reason, an individual **Apply fix** button (`Applied` -> `Fixed`), and an **Auto-fix all** button that resolves all remaining issues together.
-- **Step 4 — Import**: Tracks batched progress with `Progress` (`120 / 120 rows`), three KPI summary tiles (`Imported`, `Cleaned cells`, `Skipped`), a completion `Alert`, and a footer **Import another file** reset action.
+- **Step 4 — Import**: Starts at batch 1 (`Importing batch 1 of 4...`) with a **Run next batch (+30 rows)** button to advance through batch 4, tracks `importableRows = 120 - remainingIssues` via `Progress`, shows three KPI summary tiles (`Imported`, `Cleaned cells`, `Skipped`), renders a completion `Alert` (noting any skipped invalid rows), and provides a footer **Import another file** reset action.
 
 ### Composition and shell properties
 

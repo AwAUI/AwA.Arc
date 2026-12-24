@@ -60,10 +60,10 @@ checkout.Rest = new()
 ### 结构
 
 - **页头栏**：信用卡图标（收据模式下切换为对勾圆标）、`"Live subscription checkout"` 标题及副标题。
-- **第 1 步 —— 套餐与计费周期（`lg:col-span-7`）**：`"1. Choose plan"` 标题旁放置 `BillingToggle`（`SavingsBadge = "Save 20%"`），下方为可点击的 `.arc-mkt-card` 套餐卡片（`Starter` $29/月、`Pro Studio` $79/月、`Scale` $199/月），在 `BillingPeriod.Annual` 下自动显示折后月均价格。
-- **第 2 步 —— 附加项与账单信息**：提供 `Enterprise SAML SSO (+$25/mo)` 与 `Priority Slack Support (+$40/mo)` 复选框，以及两列排布的 `Company name` 与 `Billing email` `Input` 输入框。
-- **实时摘要栏（`lg:col-span-5`）**：展示当前 `BillingPeriod` 徽标、套餐折算行、已勾选的附加项、`"Billed annually today"` / `"Billed monthly today"` 合计 `AnimatedCounter`（`Format = "N2"`），以及主按钮 `"Complete purchase"`。
-- **收据视图**：居中展示的 `max-w-md` 卡片，包含 `BadgeVariant.Success`（`ShowDot = true`）、欢迎标题、`"Billed to {company} ({email})"`、明细行、`"Total paid"` 以及 `"Modify subscription"` 按钮。
+- **第 1 步 —— 套餐与计费周期（`lg:col-span-7`）**：`"1. Choose plan"` 标题旁放置 `BillingToggle`（`SavingsBadge = "Save 20%"`），下方为使用原生 `<button type="button">`（带 `aria-pressed`）的 `.arc-mkt-card` 套餐卡片（`Starter` $29/月、`Pro Studio` $79/月、`Scale` $199/月），在 `BillingPeriod.Annual` 下自动显示折后月均价格。
+- **第 2 步 —— 附加项与账单信息**：提供 `Enterprise SAML SSO (+$25/mo)` 与 `Priority Slack Support (+$40/mo)` 复选框，以及两列排布的 `Company name` 与 `Billing email` `Input` 输入框（均支持按 `Enter` 提交并在输入时清除错误状态）。
+- **实时摘要栏（`lg:col-span-5`）**：展示当前 `BillingPeriod` 徽标、套餐折算行、已勾选的附加项、`"Billed annually today"` / `"Billed monthly today"` 合计 `AnimatedCounter`（`Format = "N2"`），校验失败时在主按钮上方渲染错误横幅，以及主按钮 `"Complete purchase"`。
+- **收据视图**：居中展示的 `max-w-md` 卡片，包含 `BadgeVariant.Success`（`ShowDot = true`）、欢迎标题、去除首尾空格的 `"Billed to {company} ({email})"`、仅包含已选项目的明细行、`"Total paid"` 以及 `"Modify subscription"` 按钮。
 
 ### 组合与外壳属性
 
@@ -82,8 +82,8 @@ checkout.Rest = new()
 
 ## 无障碍与键盘
 
-- **实时结账播报**：完成购买后会将实付金额发送至 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）。
-- **键盘导航**：按 `Tab` 可依次聚焦 `BillingToggle`、附加项 `Checkbox`（按 `Space` 切换）、`Company name` 与 `Billing email` `Input` 输入框，以及 `"Complete purchase"`（或在收据视图中聚焦 `"Modify subscription"`）。
+- **实时结账与校验播报**：当公司名称为空或账单邮箱格式无效时，对应 `Input` 会标记为 `Invalid`，按钮上方出现错误提示框并通过 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）播报原因；完成购买后则播报实付金额。
+- **键盘导航**：按 `Tab` 可依次聚焦 `BillingToggle`、各套餐卡片按钮（`type="button"`、`aria-pressed`、`focus-visible:ring-2`）、附加项 `Checkbox`（按 `Space` 切换）、`Company name` 与 `Billing email` `Input` 输入框（按 `Enter` 尝试完成购买），以及 `"Complete purchase"`（或在收据视图中聚焦 `"Modify subscription"`）。
 - **语义对比度与装饰图标**：页头与按钮中的锁图标和对勾图标均通过 `aria-hidden="true"` 隐藏，文字通过 OKLCH 语义令牌在浅色与深色主题下保持清晰对比度。
 
 ## API 参考

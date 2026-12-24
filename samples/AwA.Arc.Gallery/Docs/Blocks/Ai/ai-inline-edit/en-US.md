@@ -63,9 +63,9 @@ var fromRegistry = BlockRegistry.Create("AiInlineEdit");
 ### Built-in workflow and interactive state
 
 - **Header bar**: displays the pen-line glyph, `"AI inline edit"` title, subtitle, and a live diff badge (`"+<N> / -<M> words"`) that switches to a success variant once zero pending hunks remain.
-- **Instruction input and presets**: pairs an `Input` (`Placeholder="Describe how to edit this passage..."`) and **Rewrite** button with three quick presets (`Shorter`, `Clearer`, `Formal`) that regenerate the proposed text and reset hunk decisions.
+- **Instruction input and presets**: pairs an `Input` (`Placeholder="Describe how to edit this passage..."`) and **Rewrite** button (which synthesizes an instruction-aware rewrite for `bullet`/`list`, `short`/`concise`/`brief`, `formal`/`executive`, `casual`/`friendly`, or custom wording) with three quick presets (`Shorter`, `Clearer`, `Formal`). If any hunks have already been reviewed, applying a preset or **Rewrite** carries accepted edits into the base passage (while keeping rejected or undecided hunks at their original text) before computing the new diff and clearing hunk decisions.
 - **Inline `WordDiff` passage**: groups consecutive delete/insert segments from `WordDiff.Compute(before, after)` into reviewable hunks, styling deletions with `.arc-ai-diff-del` (danger-subtle + line-through) and insertions with `.arc-ai-diff-ins` (success-subtle + medium weight). Accepted hunks resolve to their inserted text; rejected hunks revert inline to the original text.
-- **Bulk and per-hunk controls**: shows a `"Changes · <pending> pending of <total>"` section header with **Reject all** and **Accept all** buttons, followed by individual hunk rows showing deleted → inserted fragments and **Reject** / **Accept** buttons (replaced by an **Accepted** / **Rejected** `Badge` once decided).
+- **Bulk and per-hunk controls**: shows a `"Changes · <pending> pending of <total>"` section header with **Reject all** and **Accept all** buttons that apply only to remaining undecided hunks (preserving explicit per-hunk choices already made), followed by individual hunk rows showing deleted → inserted fragments and **Reject** / **Accept** buttons (replaced by an **Accepted** / **Rejected** `Badge` once decided).
 
 ### Composition and shell properties
 
@@ -84,7 +84,7 @@ Tokens referenced by this block and `AwA.Arc.Blocks.Ai`:
 
 ## Accessibility and keyboard
 
-- **Live status announcements**: renders `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce generated preset rewrites (`"Generated “…” rewrite."`), **Reject all**, and **Accept all** updates.
+- **Live status announcements**: renders `BlockAnnouncer` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) to announce generated preset rewrites (`"Generated “…” rewrite."`), **Reject all** (`"Rejected remaining edits."`), and **Accept all** (`"Accepted remaining inline edits."`) updates.
 - **Non-color diff distinction**: deleted words carry both `line-through` styling and danger-subtle backgrounds; inserted words carry `font-medium` and success-subtle backgrounds, plus explicit **Accepted** / **Rejected** text badges per hunk.
 - **Keyboard flow**: `Tab` moves through the instruction `Input`, **Rewrite**, preset pills (`aria-pressed="true|false"`), **Reject all**, **Accept all**, and each hunk's **Reject** / **Accept** buttons.
 

@@ -7,7 +7,7 @@ summary: "Choose seats on a map of a venue or a cabin: sections colored by price
 
 ## When to use
 
-`SeatMap` lets attendees pick seats directly from a tiered seating layout with a center aisle, live price-tier legend, removable seat chips, per-seat booking fees, and an instant 10-minute hold confirmation. Rows `A`–`F` map automatically across three price tiers (`Front Orchestra`, `Main Floor`, and `Mezzanine`), while taken seats are marked unavailable and pre-selected seats (`B3`, `B4` on mount) can be toggled or cleared at any time.
+`SeatMap` lets attendees pick seats directly from a tiered seating layout with a center aisle, live price-tier legend, removable seat chips, per-seat booking fees, and a live 10-minute (`10:00`) hold countdown. By default, rows `A`–`F` map across three price tiers (`Front Orchestra`, `Main Floor`, and `Mezzanine`), taken seats are marked unavailable, and pre-selected seats (`B3`, `B4` on mount) can be toggled or cleared at any time—or you can supply custom `Tiers` and `Seats`.
 
 - **Event and concert ticketing**: let buyers compare row pricing tiers and pick adjacent seats up to an order cap (`MaxSelection`).
 - **Conference keynote or theater reservations**: display available vs. taken seats alongside transparent service-fee calculations before checkout.
@@ -63,13 +63,13 @@ var seatMap = new SeatMap
 ### Anatomy and states
 
 1. **Header bar**: Displays `VenueTitle`, `EventSubtitle`, and an accent `"Interactive Map"` badge.
-2. **Legend and stage**: Shows color swatches with formatted prices for `Front Orchestra` ($165), `Main Floor` ($110), `Mezzanine` ($72), and `Taken`, positioned above a pill-shaped `"Stage"` indicator.
-3. **Seating grid (`A`–`F`, seats `1`–`8`)**: Rows `A`–`B` map to `Front Orchestra`, `C`–`D` to `Main Floor`, and `E`–`F` to `Mezzanine`, with a center aisle spacer between seats `4` and `5`.
+2. **Legend and stage**: Shows color swatches with formatted prices for each `SeatTier` (defaulting to `Front Orchestra` $165, `Main Floor` $110, `Mezzanine` $72) and `Taken`, positioned above a pill-shaped `"Stage"` indicator.
+3. **Seating grid**: Groups `Seats` by `Row` in declaration order (defaulting to rows `A`–`F`, seats `1`–`8` across the three default tiers), inserting a center aisle spacer when a row has 8 or more seats.
 4. **Seat states**:
    - **Available**: Styled with its tier swatch (`aria-pressed="false"`).
    - **Selected**: Highlighted with `bg-foreground text-background scale-105` (`aria-pressed="true"`).
    - **Taken**: Muted with `line-through`, `cursor-not-allowed`, and `disabled="true"`.
-5. **Summary sidebar**: Displays the `Selected seats` count badge (`count / MaxSelection`, turning `BadgeVariant.Warning` at the limit), removable seat chips (`B3 · $165`), seat subtotal, `Venue & booking fees`, tabular `Total`, a `"Reserve seats"` button (which transitions to a `"Held N seat(s) for 10:00."` confirmation banner), and `"Clear selection"`.
+5. **Summary sidebar**: Displays the `Selected seats` count badge (`count / MaxSelection`, turning `BadgeVariant.Warning` at the limit), removable seat chips (`B3 · $165`), seat subtotal, `Venue & booking fees`, tabular `Total`, a `"Reserve seats"` button (which starts a live `10:00` countdown banner `"Held N seat(s) for MM:SS."` via `Root.Clock.Schedule`, resetting if selection changes or expiring with `"Seat hold expired."`), and `"Clear selection"`.
 
 ### Design tokens
 
@@ -85,7 +85,7 @@ Tokens referenced by this block and its package stylesheet:
 ## Accessibility and keyboard
 
 - **Seat labels and pressed state**: Each seat renders as a `<button type="button">` with `aria-pressed` (`"true"` or `"false"`) and a full `aria-label` (for example `"Seat B3, Front Orchestra, Selected"` or `"Seat A3, Front Orchestra, Taken"`). Taken seats also carry `disabled="true"`.
-- **Polite live announcements**: Adding a seat, removing a seat via the grid or summary chip, hitting `MaxSelection`, clearing all seats, or reserving seats writes a status message to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`).
+- **Polite live announcements**: Adding a seat, removing a seat via the grid or summary chip, hitting `MaxSelection`, clearing all seats, reserving seats, or letting the 10-minute hold expire (`"Seat hold expired."`) writes a status message to `BlockAnnouncer` (`role="status"`, `aria-live="polite"`).
 - **Keyboard flow**: `Tab` / `Shift+Tab` moves across enabled seats, removable seat chips in the summary panel, `"Reserve seats"`, and `"Clear selection"`; `Enter` or `Space` toggles or activates the focused button.
 
 ## API reference
@@ -96,6 +96,8 @@ Public properties on `SeatMap` (inherits `AwAUI.UI.Component`):
 | --- | --- | --- | --- |
 | `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | Primary venue or event title rendered in the block header bar. |
 | `EventSubtitle` | `string` | `"Fri, Nov 14 · 7:30 PM · Up to 6 seats per order"` | Schedule and order-limit subtitle shown under `VenueTitle`. |
+| `Tiers` | `IReadOnlyList<SeatTier>?` | `null` | Custom pricing tiers for the legend and seats; falls back to `Front Orchestra` ($165), `Main Floor` ($110), and `Mezzanine` ($72) when `null` or empty. |
+| `Seats` | `IReadOnlyList<SeatItem>?` | `null` | Custom seat definitions grouped by `Row` in declaration order; falls back to 48 seats (`A1`–`F8`) when `null` or empty. |
 | `MaxSelection` | `int` | `6` | Maximum number of seats a user may select simultaneously (clamped to at least `1`). |
 | `ServiceFeePerSeat` | `double` | `12.5` | Per-seat venue and booking fee added to the ticket subtotal in the summary panel. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |

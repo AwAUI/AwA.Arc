@@ -63,8 +63,8 @@ var gate = new ReleaseReadiness
 2. **就绪进度条**：使用 AwA.Arc `Progress` 组件（`Value = requiredPassed`、`Max = Math.Max(1, requiredTotal)`、`ShowLabel = true`、`Label = "{passed} of {total} required gates verified"`），当所有必需项全部通过后自动由 `ProgressTone.Accent` 切换为 `ProgressTone.Success`。
 3. **检查项列表**：
    - **自动门禁**（`Automated = true`）：复选框处于禁用状态并附带 `"Auto"` `Badge`，防止人工误改 CI/构建状态。
-   - **人工必选门禁**（`Automated = false` 且 `Required = true`）：带有 `"Manual · Required"` 轮廓徽章，可勾选并直接决定发布按钮是否解锁。
-   - **可选门禁**（`Required = false`）：带有 `"Optional"` 徽章，支持勾选记录但不计入 `requiredPassed`，也不阻塞发布。
+   - **人工必选门禁**（`Automated = false` 且 `Required = true`）：带有 `"Manual · Required"` 轮廓徽章，在未发布前点击 `Checkbox` 或该检查项的标题/负责人文本区域均可切换通过状态，直接决定发布按钮是否解锁。
+   - **可选门禁**（`Required = false`）：带有 `"Optional"` 徽章，同样支持点击复选框或文本区域记录，但不计入 `requiredPassed`，也不阻塞发布。
    - 每行均标注 `Owner` 并在右侧显示 `"Passed"`（`Success`）或 `"Pending"`（`Warning`）徽章。
 4. **发布结果横幅与页脚**：
    - 发布前，页脚左侧放置 `"Notify #releases on ship"` `Switch`，右侧放置主按钮 `"Ship {ReleaseVersion}"`（`ArcIcons.Zap`，在未全部通过必选项前保持禁用）。
@@ -87,7 +87,7 @@ var gate = new ReleaseReadiness
 
 ## 无障碍与键盘
 
-- 可交互的人工 `Checkbox`、通知 `Switch` 与页脚 `"Ship"` / `"Reset gate"` `Button` 均处于标准 `Tab` 焦点流中；自动化检查项与未解锁的发布按钮通过 `Disabled` 正确禁用。
+- 可交互的人工 `Checkbox`（均以检查项 `Title` 作为 `aria-label`）、通知 `Switch` 与页脚 `"Ship"` / `"Reset gate"` `Button` 均处于标准 `Tab` 焦点流中；自动化检查项与未解锁的发布按钮通过 `Disabled` 正确禁用。
 - 门禁类型与状态均配有明确文本标签（`"Auto"`、`"Manual · Required"`、`"Optional"`、`"Passed"`、`"Pending"`、`"Gated"`、`"Ready to ship"`、`"Shipped"`），不单独依靠颜色传达语义。
 - 内置礼貌实时播报区域 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），发布完成后自动播报 `"{ReleaseVersion} shipped to production"`。
 

@@ -67,14 +67,14 @@ var studio = new PromptStudio
 
 1. **Header toolbar**: contains a version `Select` (`v2.4 (Draft)`, `v2.3 (Live)`), a model `Select` populated from `AiModelCatalog.DefaultModels` grouped by `Provider`, and a primary `"Run"` `Button` (`ArcIcons.Play`).
 2. **Template & variables pane (left column)**:
-   - **Variable chips**: displays `{{customer}}`, `{{issue}}`, and `{{tone}}` in monospace pill badges tinted with `accent`, `success`, and `warning` semantic tokens.
-   - **Template `Textarea`**: a 4-row editor displaying the active version's prompt text and updating live state on edit.
-   - **Saved test cases**: `BlockParts.PillButton` pills (`Webhook 403`, `Billing credit`, `EU residency`) that populate all three variable fields when selected.
-   - **Variable inputs (`grid-cols-1 sm:grid-cols-3`)**: labeled `ControlSize.Small` `Input` fields for `{{customer}}`, `{{issue}}`, and `{{tone}}`.
+   - **Variable chips**: dynamically extracts unique `{{variable}}` placeholders (`[A-Za-z0-9_]+`) from the active template (defaulting to `{{customer}}`, `{{issue}}`, and `{{tone}}` tinted with `accent`, `success`, and `warning` semantic tokens, or `"No variables"` when none are present).
+   - **Template `Textarea`**: a 4-row editor displaying the active version's prompt text and updating detected variables in real time on edit.
+   - **Saved test cases**: `BlockParts.PillButton` pills (`Webhook 403`, `Billing credit`, `EU residency`) that populate the `customer`, `issue`, and `tone` variables when selected.
+   - **Variable inputs (`grid-cols-1 sm:grid-cols-3`)**: dynamically generated labeled `ControlSize.Small` `Input` fields for every variable currently detected in the template.
 3. **Output & baseline pane (right column)**:
-   - **Preview header**: displays `"Output preview"`, the active model's `ShortName`, and a `"Compare v2.3"` toggle pill (`aria-pressed="true|false"`).
-   - **Active output card**: highlights the current version's output (`border-accent/35 bg-surface-raised`) with a `"{versionId} output"` label. Clicking **Run** interpolates `{{customer}}`, `{{issue}}`, and `{{tone}}` and prints the estimated prompt token count (`AiModelCatalog.EstimateTokens`).
-   - **Baseline comparison card**: visible when `"Compare v2.3"` is active, showing the `"v2.3 (Live) baseline"` output beneath the active version card.
+   - **Preview header**: displays `"Output preview"`, the active model's `ShortName`, and a `"Compare v2.3"` toggle pill (`aria-pressed="true|false"`) when viewing `v2.4`, or a `"Baseline (v2.3)"` badge when `v2.3` itself is selected.
+   - **Active output card**: highlights the current version's output (`border-accent/35 bg-surface-raised`) with a `"{versionId} output"` label. Clicking **Run** substitutes every detected `{{variable}}` into the current template and prints the rendered output with estimated prompt token count (`AiModelCatalog.EstimateTokens`).
+   - **Baseline comparison card**: visible when `"Compare v2.3"` is active (disabled automatically on `v2.3`), showing the `"v2.3 (Live) baseline"` output beneath the active version card.
 
 ### Composition and shell properties
 

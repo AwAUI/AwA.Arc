@@ -68,7 +68,7 @@ var map = new OfficesMap
 3. **保留画布地图（`640 × 260` `DrawingSurface`）**：
    - 在 `42 × 18` 陆地点阵掩码（`IsLandMask`）上叠加基于当前 UTC 时间的半透明 `--arc-accent` 日光区域带。
    - 从总部（`Offices[0]`）向其余城市绘制二次贝塞尔连接弧线，并高亮与 `ActiveOfficeId` 相连的弧线。
-   - 在 `22 px` 半径内执行指针坐标命中检测（`HitTestPin`），悬停显示光晕（`OnMapPointerMove`）、点击切换选中（`OnMapPointerDown`），仅通过 `InvalidatePaint()` 局部重绘。
+   - 在 `22 px` 半径内执行指针坐标命中检测（`HitTestPin`），悬停显示光晕（`OnMapPointerMove`）、指针移出画布时清除光晕（`OnMapPointerLeave`）、点击切换选中（`OnMapPointerDown`），仅通过 `InvalidatePaint()` 局部重绘。
 4. **底部城市详情卡片**：展示 `{City}, {Country}`、`"Daylight"`（`7 <= Hour < 19`）或 `"Night"` 状态徽章、`Address`、`TeamFocus`、等宽数字 `Local time` 以及团队人数 `Headcount`。
 
 ### 设计令牌

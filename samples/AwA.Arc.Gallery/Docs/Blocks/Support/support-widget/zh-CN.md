@@ -7,7 +7,7 @@ summary: "嵌入页面角落的自助服务与客服悬浮窗：支持一键折�
 
 ## 何时使用
 
-`SupportWidget` 是一个独立的悬浮帮助卡片（`w-88 max-w-full shadow-floating`），可在展开的帮助面板与紧凑的 `"Help & support"` 按钮之间一键切换。面板底部提供三个标签页：**Home**（个性化 `Greeting` 问候语、带关键字高亮过滤的 `SearchField` 帮助文章检索与热门指南列表）、**Messages**（客户与 `"Arc Support"` 团队的实时对话流与输入框）以及 **History**（带状态 `Badge` 的历史工单列表）。
+`SupportWidget` 是一个独立的悬浮帮助卡片（`w-88 max-w-full shadow-floating`），可在展开的帮助面板与紧凑的 `"Help & support"` 按钮之间一键切换。面板底部提供三个标签页：**Home**（个性化 `Greeting` 问候语、带关键字高亮过滤的 `SearchField` 帮助文章检索，以及点击后可在内联详情视图中阅读分步指南并一键跳转客服对话的热门文章卡片）、**Messages**（客户与 `"Arc Support"` 团队的实时对话流与输入框）以及 **History**（带状态 `Badge` 的历史工单列表）。
 
 - **SaaS 产品与官网角落入口**：让访客无需离开当前页面即可自助检索指南、发起咨询或回看历史工单。
 - **自助分流与快速答疑**：在引导用户发起人工聊天前，优先展示自定义域名、API 密钥轮换与 SAML SSO 等高频文档。
@@ -58,10 +58,10 @@ var supportWidget = new SupportWidget
 ### 结构与状态
 
 1. **折叠态启动按钮（`_open = false`）**：在 `inline-flex` 容器内渲染单个主色调 `ArcButton`，带有 `ArcIcons.MessageCircle` 图标与 `"Help & support"` 文案。
-2. **展开态顶部栏（`_open = true`）**：采用高对比度反转配色（`bg-foreground text-background`），显示 `AvatarGroup`（`"Arc Support"`、`"Priya Nair"`）、`"Typical reply under 3 min"` 响应承诺与 `ArcIcons.X` 折叠按钮。
+2. **展开态顶部栏（`_open = true`）**：采用高对比度反转配色（`bg-foreground text-background`），显示 `AvatarGroup`（`"Arc Support"`、`"Priya Nair"`）、`"Typical reply under 3 min"` 响应承诺与 `ArcIcons.X` 折叠按钮（`type="button"`、`aria-label="Close support widget"`）。
 3. **三个标签页视图**：
-   - **Home**：展示 `Greeting`、`SearchField`（`"Search help articles..."`，支持按标题与摘要实时过滤并通过 `AppBlockHelpers.HighlightText` 高亮匹配关键词）以及可点击选中的热门文章列表。
-   - **Messages**：可滚动对话消息区（`min-h-[190px] max-h-[240px]`），用户消息右对齐呈强调色气泡，客服回复左对齐呈柔化表面色气泡，底部配有 `Input` 输入框与 `ArcIcons.Send` 发送按钮。
+   - **Home**：展示 `Greeting`、`SearchField`（`"Search help articles..."`，支持按标题与摘要实时过滤、通过 `AppBlockHelpers.HighlightText` 高亮匹配关键词，并在按下 `Enter` 提交时直接打开首个匹配指南；无结果时显示 `"No matching guides found."`）以及热门文章卡片。点击任意文章卡片后会进入内联阅读视图，提供 `"Back to guides"` 返回按钮、分步指南正文以及可直达 **Messages** 标签页的 `"Still need help? Ask support"` 按钮。
+   - **Messages**：可滚动对话消息区（`min-h-[190px] max-h-[240px]`），用户消息右对齐呈强调色气泡，客服回复左对齐呈柔化表面色气泡，底部配有支持回车提交（`OnSubmit`）的 `Input` 输入框与 `ArcIcons.Send` 发送按钮（`aria-label="Send message"`）。
    - **History**：在 `"Previous conversations"` 标题下列出历史工单标题、更新时间及 `BadgeVariant.Success` 状态徽章。
 4. **底部导航栏**：三等分网格标签栏（`Home`、`Messages`、`History`），每个标签均为带图标与文本的标准按钮（`type="button"`）。
 
@@ -77,8 +77,8 @@ var supportWidget = new SupportWidget
 
 ## 无障碍与键盘
 
-- **键盘导航**：文章卡片、底部导航标签（`Home`、`Messages`、`History`）、启动/关闭按钮、`SearchField` 与聊天输入框及发送按钮均支持 `Tab` / `Shift+Tab` 顺序聚焦。
-- **纯图标按钮提示**：顶部关闭按钮（`X`）与发送按钮（`Send`）仅包含矢量图标，扩展使用时建议保留清晰上下文或补充 `aria-label`。
+- **键盘导航**：文章卡片、指南详情页操作按钮（`Back to guides`、`Still need help? Ask support`）、底部导航标签（`Home`、`Messages`、`History`）、启动/关闭按钮、`SearchField` 与聊天输入框及发送按钮均支持 `Tab` / `Shift+Tab` 顺序聚焦；在 `SearchField` 按 `Enter` 可直接打开首个匹配指南，在聊天输入框按 `Enter` 可直接发送消息。
+- **完备的图标按钮标签**：顶部关闭按钮（`aria-label="Close support widget"`、`type="button"`）与发送按钮（`aria-label="Send message"`）均内置明确的无障碍名称。
 - **清晰的文本与对比度**：工单状态（`Resolved`）、响应时效提示及对话发送方（`You`、`Arc Support`）均以明确文字呈现，高对比顶部栏保证在浅色与深色主题下同样清晰易读。
 
 ## 响应式

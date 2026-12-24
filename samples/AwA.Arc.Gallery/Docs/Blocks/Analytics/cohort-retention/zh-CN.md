@@ -68,7 +68,7 @@ var retention = new CohortRetention
 ### 热力三角形与留存曲线双视图
 
 - **热力图模式（`heatmap`）**：渲染最小宽度 `560px` 的横向可滚动表格（`Cohort`、`Size` 及 `M0`–`M7` 列）。每个已测量单元格将留存率按 `(pct - 40) / 60` 归一化并钳制在 `0.05..1.0`，通过 `ArcColor.LerpOklab(tokens.SurfaceMuted, tokens.Series1, norm * 0.78)` 生成背景色；当 `norm > 0.55` 时自动切换文字为 `text-background` 以保证对比度。尚未到达的月份显示柔和占位格，选中单元格带有 `ring-2 ring-foreground` 外框。
-- **曲线模式（`curves`）**：为每个队列构建独立的 `LineSeries`（配色来自 `BlockParts.SeriesColor(i)`），通过 AwA.Arc `LineChart`（`Width = 640f`、`Height = 250f`、`ShowDots = true`、`ShowLegend = true`）绘制 `M0`–`M7` 留存曲线。
+- **曲线模式（`curves`）**：为每个队列构建独立的 `LineSeries`（配色来自 `BlockParts.SeriesColor(i)`），通过 AwA.Arc `LineChart`（`Width = 640f`、`Height = 250f`、`ShowDots = true`、`ShowLegend = true`）绘制 `M0`–`M7` 留存曲线；在折线图上悬停或划动月份索引时，会通过 `OnActiveIndexChanged` 将当前月份（钳制在所选队列已测月份范围内）同步到下方的光标读数栏。
 - **光标读数栏**：展示当前选中单元格的 `{Cohort} · M{col}` 徽章、保留一位小数的留存率及具体账户数，并提供 `←` / `→` 按钮在当前队列行内逐月步进。
 
 ### 组合与通用属性

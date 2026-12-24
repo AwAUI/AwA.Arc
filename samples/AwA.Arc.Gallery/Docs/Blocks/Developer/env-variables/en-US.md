@@ -72,7 +72,7 @@ public sealed partial class ProjectEnvPage : Component
 
 - **Header bar**: Shows the `Terminal` icon, `"Environment variables"`, a live count of configured keys across Development, Staging, and Production, and the **Import .env** / **Close .env import** toggle button.
 - **Pending redeploy banner**: Appears automatically in warning tint whenever variables are added, removed, imported, or toggled across environments, offering a **Redeploy now** button that clears the dirty state and triggers a status update.
-- **`.env` paste importer**: An expandable panel containing a monospace `Textarea` (`Paste .env lines (KEY=VALUE)`) and **Import variables** action that parses `KEY=VALUE` lines.
+- **`.env` paste importer**: An expandable panel containing a monospace `Textarea` (`Paste .env lines (KEY=VALUE)`) and **Import variables** action that ignores blank and `#` comment lines, strips leading `export ` prefixes, and parses `KEY=VALUE` entries (marking `Textarea` `Invalid = true` with an inline error if no valid lines are found).
 - **Inline add bar**: Provides `Key` (`NEW_API_KEY`) and `Value` `Input` fields with an **Add** button that normalizes keys to uppercase and marks the matrix dirty.
 - **Variable matrix rows**: Each `EnvEntry` displays the monospace key, masked (`••••••••••••••••`) or revealed value with an `Eye`/`EyeOff` toggle for secret entries, three `Switch` controls (`Dev`, `Staging`, `Prod`), and a delete icon button (`Trash2`).
 
@@ -96,7 +96,7 @@ Tokens referenced by this block and its package stylesheet:
 - Each environment `Switch` carries a visible label (`Dev`, `Staging`, `Prod`) so screen readers announce the exact target environment.
 - Adding, removing, importing, or redeploying updates a polite `BlockAnnouncer` live region (`Added ...`, `Removed ...`, `Imported ... variable(s) from .env`, `Triggered zero-downtime redeploy with updated env snapshot`).
 - Keyboard users can **Tab** through **Import .env**, the inline `Key`/`Value` inputs, each secret reveal button, each environment `Switch`, and delete buttons, toggling controls with **Space** or **Enter**.
-- Provide a descriptive `aria-label` via `Rest` if an icon-only reveal or delete trigger needs extra context in a custom host.
+- Icon-only reveal/hide and delete triggers automatically set descriptive `aria-label` attributes (`"Reveal {KEY}"` / `"Hide {KEY}"` and `"Delete {KEY}"`).
 
 ## API reference
 

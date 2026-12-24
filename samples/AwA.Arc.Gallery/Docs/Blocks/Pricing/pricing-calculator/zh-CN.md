@@ -10,8 +10,8 @@ summary: "按席位计费的定价计算器，结合 1–100 团队席位 Slider
 `PricingCalculator` 会在访客拖动团队规模 `Slider`（`1`–`100` 席位，默认 `14`）及切换 `BillingPeriod`（月付或享 8 折的年付）时实时计算各档位月费。当席位数跨越阈值（`1–8` 席位推荐 `Starter`、`9–30` 推荐 `Growth`、`31–100` 推荐 `Enterprise`）时，`"Recommended"` 强调徽标与卡片高亮样式（`border-accent bg-accent-subtle/25 shadow-raised`）会动态切换至最匹配的档位，同时三张卡片中的 `AnimatedCounter` 同步滚动更新月度总价。
 
 - **按席位计费的 SaaS 定价页**：让潜在客户直接拉动人数滑块，立即看到各档位的月度总价（折前单价分别为 `Starter` $18/席、`Growth` $29/席、`Enterprise` $42/席），免去心算成本。
-- **动态档位引导**：在最契合当前规模的卡片上展示 `"Recommended"` 圆点徽标，其余卡片则在右上角描边徽标中保留折后席位单价。
-- **交互式方案预选**：点击 `"Choose {Tier}"` 可将该卡片标记为 `"Selected ✓"`，方便客户在对比估算价格后确认意向方案。
+- **动态档位引导与席位上限保护**：三张卡片均展示描边形式的席位单价徽标，最契合当前规模的卡片会在其旁额外显示 `"Recommended"` 圆点徽标。当 `seats` 超出某一档位的 `MaxRecommendedSeats`（`Starter` 为 `8`、`Growth` 为 `30`、`Enterprise` 为 `200`）时，该卡片会降暗为 `opacity-70`、禁用按钮并显示 `"{Tier} (max {N} seats)"`，同时自动清除该档位的已选状态。
+- **交互式方案预选**：点击可用方案的 `"Choose {Tier}"` 可将该卡片标记为 `"Selected ✓"`，方便客户在对比估算价格后确认意向方案。
 
 ## 何时不用
 
@@ -61,7 +61,7 @@ var calculator = new PricingCalculator
 
 - **页头栏**：滑块图标以及可自定义的 `Heading` 和 `Subheading`。
 - **控制栏**：左侧为 `"Team seats"` `Slider`（`Min = 1`、`Max = 100`、`Step = 1`）与实时席位徽标；右侧为带 `"Save 20%"` 的 `BillingToggle`。
-- **三张套餐卡片（`grid-cols-1 md:grid-cols-3`）**：对应 `Starter`、`Growth` 与 `Enterprise` 的 `.arc-mkt-card` 卡片。当前推荐档位显示 `"Recommended"` 圆点徽标（`BadgeVariant.Accent`）与主按钮，其余档位显示席位单价徽标（`"${perSeat}/seat"`）与次要按钮；每张卡片均使用 `AnimatedCounter` 配合 `"/ mo ({seats} seats)"` 展示月度总价。
+- **三张套餐卡片（`grid-cols-1 md:grid-cols-3`）**：对应 `Starter`（上限 `8` 席）、`Growth`（上限 `30` 席）与 `Enterprise`（上限 `200` 席）的 `.arc-mkt-card` 卡片。每张卡片均在标题旁展示席位单价描边徽标（`"${perSeat}/seat"`），当前推荐档位额外附加 `"Recommended"` 圆点徽标（`BadgeVariant.Accent`）与主按钮；超出建议上限的卡片会显示 `opacity-70` 并禁用按钮为 `"{Name} (max {MaxRecommendedSeats} seats)"`，若拖动滑块使已选档位超限则自动取消选中。每张卡片均使用 `AnimatedCounter` 配合 `"/ mo ({seats} seats)"` 展示月度总价。
 
 ### 组合与外壳属性
 

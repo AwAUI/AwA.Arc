@@ -56,7 +56,7 @@ new AgentOrchestrator
 
 ### Anatomy and step lifecycle
 
-- **Header bar**: Features the `Share2` icon, `"Agent orchestrator"` title, subtitle, and `Pause`/`Resume` plus `Step`/`Replay` buttons (`tick` cycles from `0` to `4`).
+- **Header bar**: Features the `Share2` icon, `"Agent orchestrator"` title, subtitle, and `Pause`/`Resume` plus `Step`/`Replay` buttons (`tick` cycles from `0` to `4`). When not paused and `tick < 4`, the run auto-advances every `650ms` under **Full** motion and announces `"Orchestration completed (step 4 of 4)."` upon finishing. Clicking `Replay` at step `4` restarts from `0` and unpauses; clicking `Resume` at step `4` restarts from `0` under **Full** motion (or snaps to `4` under **Reduced**/**Off** motion).
 - **Delegation topology**: Displays the lead `Orchestrator` node (`Lead planner`) branching via a parallel delegation indicator to three specialist sub-agent cards in a responsive 3-column grid (`grid-cols-1 sm:grid-cols-3`). Each card displays a semantic status dot, name, status badge (`Waiting`, `Coordinating`, `Streaming`, `Completed`), role, and task summary.
 - **Message log**: Chronologically lists visible `Task` and `Result` dispatches (`From -> To`, summary, and kind badge) filtered up to the current `_tick`.
 - **Detail inspector**: Right-hand panel (`lg:col-span-1`) displaying the selected node's role, name, `Assigned task`, `Current step`, and `Latest output` (showing `"Pending dispatch from lead orchestrator..."` before the node's activation tick).
@@ -69,9 +69,9 @@ Tokens referenced by this block and `AwAUI.Arc.Blocks.Ai`:
 
 ## Motion
 
-- Agent node cards use `.arc-ai-card` transitions (`160ms var(--ease-arc-standard)`) for border, background, and resting shadow highlights when selected or hovered.
+- Under `ArcMotionLevel.Full`, unpaused runs schedule `650ms` automatic step progression through tick `4`. Agent node cards use `.arc-ai-card` transitions (`160ms var(--ease-arc-standard)`) for border, background, and resting shadow highlights when selected or hovered.
 - Stepping or replaying updates visible topology status dots, badges, and log events cleanly without layout flicker.
-- Honors `ArcThemeManager.MotionLevel`: **Reduced** switches card transitions to `120ms` opacity fades, and **Off** snaps all updates immediately.
+- Honors `ArcThemeManager.MotionLevel`: **Reduced** switches card transitions to `120ms` opacity fades, and **Off** snaps all updates immediately; in both **Reduced** and **Off** modes, the auto-tick timer is disabled and `Resume` settles immediately at step `4` (while manual `Step` and `Replay` remain available).
 
 ## Accessibility and keyboard
 

@@ -56,7 +56,7 @@ new AgentOrchestrator
 
 ### 结构与步进生命周期
 
-- **头部栏**：包含图标、`"Agent orchestrator"` 标题、副标题，以及 `Pause`/`Resume` 与 `Step`/`Replay` 控制按钮（`tick` 在 `0` 到 `4` 之间步进）。
+- **头部栏**：包含图标、`"Agent orchestrator"` 标题、副标题，以及 `Pause`/`Resume` 与 `Step`/`Replay` 控制按钮（`tick` 在 `0` 到 `4` 之间步进）。在未暂停且 `tick < 4` 时，**Full** 动效模式下每 `650ms` 自动推进一帧，并在到达第 4 步时播报 `"Orchestration completed (step 4 of 4)."`；处于第 `4` 步时点击 `Replay` 会重置到第 `0` 步并取消暂停，点击 `Resume` 在 **Full** 模式下从第 `0` 步重新播放（在 **Reduced**/**Off** 模式下直接保持或落定到第 `4` 步）。
 - **委派拓扑图**：上方为主智能体 `Orchestrator`（`Lead planner`），通过并行委派连线指示连接到下方三列响应式网格（`grid-cols-1 sm:grid-cols-3`）中的三位子智能体。每个节点展示语义状态圆点、名称、状态徽章（`Waiting`、`Coordinating`、`Streaming`、`Completed`）、角色与任务描述。
 - **消息日志**：按时间顺序展示截至当前步数的 `Task` 与 `Result` 事件，标明发送方、接收方、摘要及类型徽章。
 - **详情检查器**：右侧面板（`lg:col-span-1`）显示所选节点的角色、名称、`Assigned task`、`Current step` 与 `Latest output`（未到达激活步数前提示 `"Pending dispatch from lead orchestrator..."`）。
@@ -69,9 +69,9 @@ new AgentOrchestrator
 
 ## 动效
 
-- 拓扑节点卡片使用 `.arc-ai-card` 过渡（`160ms var(--ease-arc-standard)`），在悬停和选中时平滑更新边框、底色与阴影。
+- 在 `ArcMotionLevel.Full` 下，未暂停的编排会按 `650ms` 周期自动推进至第 `4` 步。拓扑节点卡片使用 `.arc-ai-card` 过渡（`160ms var(--ease-arc-standard)`），在悬停和选中时平滑更新边框、底色与阴影。
 - 步进或重放时，节点状态圆点、徽章与消息日志同步刷新而不造成布局抖动。
-- 遵循 `ArcThemeManager.MotionLevel`：**Reduced** 模式降级为 `120ms` 透明度渐变，**Off** 模式立即生效。
+- 遵循 `ArcThemeManager.MotionLevel`：**Reduced** 模式降级为 `120ms` 透明度渐变，**Off** 模式立即生效；在 **Reduced** 与 **Off** 模式下不启用自动定时器，点击 `Resume` 会直接落定到第 `4` 步（仍可手动点击 `Step` / `Replay` 逐帧查看）。
 
 ## 无障碍与键盘
 

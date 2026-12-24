@@ -7,11 +7,11 @@ summary: "团队席位账单管理卡片，包含 AvatarGroup 成员头像组、
 
 ## 何时使用
 
-`SeatManager` 是工作区账单页面中的团队席位管理区块。它在顶部通过 `AvatarGroup` 与汇总副标题呈现活跃成员、待接受邀请与空余席位，使用 `UsageMeter` 展示席位分配比例，提供 `-` / `+` 步进器在扣款前实时通过 `AnimatedCounter` 滚动预览 `"Prorated charge today"`（按 `delta * PricePerSeatMonthly * ProrationFraction` 计算）与 `"New monthly total"`，并在 `effectiveDelta != 0` 时展开行内 `"Cancel"` / `"Confirm seat update"` 确认栏；同时支持在下方列表中重发（`"Resend"` / `"Sent ✓"`）或撤回（`"Revoke"`）待接受邀请，并附带一键 `"Undo"` 恢复条。
+`SeatManager` 是工作区账单页面中的团队席位管理区块。它在顶部通过 `AvatarGroup` 与汇总副标题呈现活跃成员、待接受邀请与空余席位，使用 `UsageMeter` 展示席位分配比例，提供 `-` / `+` 步进器在扣款前实时通过 `AnimatedCounter` 滚动预览 `"Prorated charge today"`（按 `delta * PricePerSeatMonthly * ProrationFraction` 计算）与 `"New monthly total"`，并在 `effectiveDelta != 0` 时展开行内 `"Cancel"` / `"Confirm seat update"` 确认栏；同时支持在下方列表中单次重发（发送后禁用并显示 `"Sent ✓"`）或撤回（`"Revoke"`）待接受邀请，并附带支持多次连续撤销的后进先出（LIFO）`"Undo"` 恢复条。
 
 - **周期中按比例增减席位**：让管理员在确认变更前清楚看到当期剩余比例折算的当日应付款（`ProrationFraction`）以及下月起的周期总费用。
 - **已占席位下限保护**：当 `targetSeats <= usedSeats` 时，减少席位（`-`）按钮自动禁用，防止将已购买席位减少到低于当前成员与待接受邀请的总数。
-- **可撤销的邀请撤回**：撤回待接受邀请会立即释放一个空余席位，并在列表底部弹出警告样式的 `"Revoked invite for {email}"` 提示栏与 `"Undo"` 恢复按钮，误操作可一键还原。
+- **可逐条撤销的邀请撤回**：撤回待接受邀请会立即释放空余席位并将其压入 LIFO 撤销栈，底部弹出 `"Revoked invite for {email}"`（多次撤回时附带 `"({count} revoked)"`）提示栏与 `"Undo"` 恢复按钮，可逐条还原。
 
 ## 何时不用
 
@@ -62,7 +62,7 @@ var seats = new SeatManager
 - **页头栏**：用户组图标、`"Seat manager"` 标题、实时汇总副标题（`"{active} active members · {pending} pending · {open} open"`）以及右侧的 `AvatarGroup`（`Max = 5`、`Size = ControlSize.Small`）。
 - **席位分配条**：`UsageMeter` 对比 `usedSeats` 与 `targetSeats`（`Unit = "seats"`）。
 - **套餐席位步进与报价卡片**：展示 `"{PricePerSeatMonthly} / seat / month"`、包裹目标席位数的 `-` / `+` 步进按钮、两个 `AnimatedCounter` 金额读数（`Format = "N2"` 的 `"Prorated charge today"` 与 `Format = "N0"` 的 `"New monthly total"`），以及当 `effectiveDelta != 0` 时出现的 `"Cancel"` / `"Confirm seat update"` 确认行。
-- **待接受邀请卡片**：列出每条 `PendingSeatInvite` 的邮箱、角色、相对发送时间（重发后变为 `"Resent just now"`）、`"Resend"` / `"Sent ✓"` 与 `"Revoke"` 按钮，以及撤回后出现的 `"Undo"` 恢复条。
+- **待接受邀请卡片**：列出每条 `PendingSeatInvite` 的邮箱、角色、相对发送时间（重发后变为 `"Resent just now"`）、`"Resend"`（发送后禁用并显示 `"Sent ✓"`）与 `"Revoke"` 按钮，以及撤销栈非空时显示的 LIFO `"Undo"` 恢复条。
 
 ### 组合与外壳属性
 
@@ -82,7 +82,7 @@ var seats = new SeatManager
 ## 无障碍与键盘
 
 - **实时状态播报**：确认更新席位、重发邀请、撤回邀请以及点击撤销恢复均会更新 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）。
-- **键盘导航**：按 `Tab` 可依次聚焦 `-` / `+` 步进按钮、条件显示的 `"Cancel"` / `"Confirm seat update"` 按钮、每条待接受记录的 `"Resend"` 与 `"Revoke"` 按钮，以及可见时的 `"Undo"` 按钮。
+- **键盘导航与步进器无障碍标签**：按 `Tab` 可依次聚焦 `-`（`aria-label="Decrease seats"`）与 `+`（`aria-label="Increase seats"`）步进按钮、条件显示的 `"Cancel"` / `"Confirm seat update"` 按钮、每条待接受记录的 `"Resend"`（已重发后禁用）与 `"Revoke"` 按钮，以及可见时的 `"Undo"` 按钮。
 - **下限禁用保护**：当 `targetSeats <= usedSeats` 时，`-` 按钮自动设为禁用态，防止将已购买席位调低至低于实际占用席位数。
 
 ## API 参考

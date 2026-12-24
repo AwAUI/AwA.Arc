@@ -73,7 +73,7 @@ var palette = new CommandPalette
 
 ### Anatomy
 
-1. **Search header row**: houses a `Search` icon, a `SearchField` (`ControlSize.Small`) with a `"⌘K"` `ShortcutHint`, and live query filtering that resets the active row index to `0` on every keystroke.
+1. **Search header row**: houses a `SearchField` (`ControlSize.Small`) with a `"⌘K"` `ShortcutHint` and live query filtering that resets the active row index to `0` on every keystroke.
 2. **Recent quick pills bar**: visible whenever the query is empty and at least one recent command ID exists in `Commands`; displays up to 4 recently executed entries as clickable `BlockParts.PillButton` chips under a `"Recent"` label.
 3. **Grouped command list**: a scrollable list (`max-h-[340px]`) that groups filtered items by `CommandEntry.Group` in first-seen order. Each row renders an optional `28px` icon badge, the `Label` with `AppBlockHelpers.HighlightText` match spans, an optional `Description`, and trailing `⌘` + `Shortcut` keycaps.
 4. **Empty match state**: when no command matches the trimmed query across `Label`, `Group`, or `Description`, displays a centered search icon, `"No commands match \"...\""`, and a hint suggesting sample keywords.

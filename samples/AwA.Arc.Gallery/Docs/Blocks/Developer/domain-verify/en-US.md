@@ -71,9 +71,9 @@ public sealed partial class CustomDomainPage : Component
 ### Anatomy and verification stages
 
 - **Header bar**: Displays the `Globe` icon, `"Custom domain verification"`, the configured domain subtitle, and a live status `Badge` (`DNS Pending` or `Verified · SSL Issued`).
-- **Domain input bar**: Provides a `Domain name` `Input`, an **Update domain** button that resets the record set for the entered hostname (extracting the subdomain prefix automatically for the `CNAME` row), and a **Verify DNS records** / **Re-check DNS** button that steps verification forward.
+- **Domain input bar**: Provides a `Domain name` `Input` (supporting `Enter` submission via `OnSubmit`), an **Update domain** button that validates the hostname (requiring a non-empty domain containing `.` with no spaces; invalid entries set `Invalid = true` and show `"Enter a valid domain name such as docs.yourdomain.com."`) before resetting the record set, and a **Verify DNS records** / **Re-check DNS** button that steps verification forward or increments a live re-check counter once all records are valid.
 - **DNS record rows**: Each `DnsRecord` displays a record type outline badge (`TXT`, `CNAME`, `A`), host name, arrow separator, expected value, status badge with dot indicator, and a `CopyButton` (`Copy` -> `Copied`). Rows in `Misconfigured` or `Missing` state render an inline warning `FixHint` row below the record.
-- **Verified banner & announcer**: When every record reaches `DnsRecordStatus.Valid`, a success `Alert` confirms TLS 1.3 issuance and a polite `BlockAnnouncer` announces `"Domain verified and SSL certificate issued"`.
+- **Verified banner & announcer**: When every record reaches `DnsRecordStatus.Valid`, a success `Alert` confirms TLS 1.3 issuance (appending `"Re-checked DNS (#N): all 3 records remain healthy."` on subsequent **Re-check DNS** clicks) and a polite `BlockAnnouncer` announces `"Domain verified and SSL certificate issued"` or `"Re-checked DNS (#N): all records valid"`.
 
 ### Composition and shell properties
 
@@ -93,7 +93,7 @@ Tokens referenced by this block and its package stylesheet:
 
 - Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
 - Every record status uses both a labeled `Badge` (`Pending`, `Valid`, `Missing`, `Misconfigured`) and semantic color/icon pairing, never relying on color alone.
-- Completing verification updates a polite `BlockAnnouncer` live region (`"Domain verified and SSL certificate issued"`).
+- Completing verification or clicking **Re-check DNS** updates a polite `BlockAnnouncer` live region (`"Domain verified and SSL certificate issued"` or `"Re-checked DNS (#N): all records valid"`), while invalid domain submissions set `Invalid = true` and render an inline field error.
 - Keyboard users can **Tab** through the domain `Input`, **Update domain**, **Verify DNS records**, and each row's `CopyButton`, activating buttons with **Enter** or **Space**.
 
 ## API reference

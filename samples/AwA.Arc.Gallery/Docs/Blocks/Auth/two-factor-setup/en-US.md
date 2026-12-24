@@ -42,7 +42,8 @@ ArcTheme.Attach(root);
 
 <TwoFactorSetup Issuer="Northwind"
                 AccountEmail="robin@northwind.dev"
-                TotpSecret="JBSW Y3DP EHPK 3PXP" />
+                TotpSecret="JBSW Y3DP EHPK 3PXP"
+                OnDone="@HandleEnrollmentDone" />
 ```
 
 ### C# example
@@ -60,6 +61,7 @@ var twoFactor = new TwoFactorSetup
         "NW42-81KD", "NW73-19MX", "NW29-55QT", "NW91-10PL",
         "NW64-72VN", "NW18-44RW", "NW85-63ZB", "NW50-29HY",
     ],
+    OnDone = () => securityService.CompleteTwoFactorSetup(),
 };
 ```
 
@@ -71,8 +73,8 @@ var twoFactor = new TwoFactorSetup
    - **Authenticator app**: two-column responsive panel (`grid-cols-1 sm:grid-cols-2`) pairing a `156px` `QrCode` (encoding `otpauth://totp/{Issuer}:{AccountEmail}?secret={secretNoSpaces}&issuer={Issuer}`) with the manual `TotpSecret` and a `CopyButton` (copying the space-stripped secret).
    - **SMS message**: `"Mobile phone number"` `Input` (`+1 (415) 555-0192` default) with SMS delivery hint.
    - `"Continue to verify"` advances to step 1.
-3. **Step 1 — Confirm**: `"Verification code"` monospace `Input`, `"Back"` ghost button, `"Fill demo code"` helper button (populates `"654321"`), and `"Verify & enable"` primary button (requires a trimmed 6-character code, otherwise displaying `"Enter a 6-digit confirmation code."`).
-4. **Step 2 — Backup codes**: `AlertTone.Success` banner (`"Two-factor authentication is active"`), responsive `grid-cols-2 sm:grid-cols-4` grid of monospace `RecoveryCodes`, `"I have saved my recovery codes"` `Checkbox`, `"Copy all"` `CopyButton` (joining codes with `\n`), and `"Reconfigure"` reset button.
+3. **Step 1 — Confirm**: `"Verification code"` monospace `Input`, `"Back"` ghost button, `"Fill demo code"` helper button (populates `"654321"`), and `"Verify & enable"` primary button (requires a trimmed 6-digit ASCII numeric code verified via `char.IsAsciiDigit`, otherwise displaying `"Enter a 6-digit confirmation code."`).
+4. **Step 2 — Backup codes**: `AlertTone.Success` banner (`"Two-factor authentication is active"`), responsive `grid-cols-2 sm:grid-cols-4` grid of monospace `RecoveryCodes`, `"I have saved my recovery codes"` `Checkbox`, `"Copy all"` `CopyButton` (joining codes with `\n`), `"Reconfigure"` reset button (returns to step 0 and clears code, saved, and done states), and a `"Done"` primary button (disabled until the recovery-codes checkbox is checked; clicking it invokes `OnDone` and updates the label to `"All set"`).
 
 ### Design tokens
 
@@ -88,7 +90,7 @@ Tokens referenced by this component and its package stylesheet:
 
 - **QR code description**: the rendered `QrCode` sets `AccessibleLabel = "Authenticator app QR code for {AccountEmail}"`, while the manual key block right beside it exposes selectable text and a keyboard-accessible `CopyButton`.
 - **Live announcements**: a `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) announces validation errors (`"Enter a 6-digit confirmation code."`) and completion (`"Two-factor authentication enabled"`).
-- **Keyboard flow**: `Tab` / `Shift+Tab` moves through the `SegmentedControl` method switch, `CopyButton` / phone input, step navigation buttons, confirmation code input, recovery-code checkbox, `"Copy all"`, and `"Reconfigure"`.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves through the `SegmentedControl` method switch, `CopyButton` / phone input, step navigation buttons, confirmation code input, recovery-code checkbox, `"Copy all"`, `"Reconfigure"`, and `"Done"`.
 
 ## API reference
 
@@ -100,6 +102,7 @@ Public properties on `TwoFactorSetup`:
 | `Issuer` | `string` | `"ArcCloud"` | Service issuer name embedded into the `otpauth://totp/{Issuer}:{AccountEmail}` URI. |
 | `TotpSecret` | `string` | `"JBSW Y3DP EHPK 3PXP"` | Base32 manual setup secret shown in monospace (spaces are stripped in the `otpauth://` URI and `CopyButton` payload). |
 | `RecoveryCodes` | `IReadOnlyList<string>` | 8 default codes (`"ARC4-91KD"` … `"ARC5-29HY"`) | Single-use backup recovery codes rendered on the final step and copied by `"Copy all"`. |
+| `OnDone` | `Action?` | `null` | Invoked when `"Done"` is clicked after confirming `"I have saved my recovery codes"`. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 

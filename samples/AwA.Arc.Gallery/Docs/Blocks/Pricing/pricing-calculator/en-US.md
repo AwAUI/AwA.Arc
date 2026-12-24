@@ -10,8 +10,8 @@ summary: "Seat-based pricing calculator combining a 1–100 team Slider, Monthly
 `PricingCalculator` prices seat-based plans live as visitors drag a team-size `Slider` (`1` to `100` seats, defaulting to `14`) and toggle `BillingPeriod` (`Monthly` or `Annual` with a 20% discount). As the seat count crosses tier thresholds (`1–8` seats recommends `Starter`, `9–30` recommends `Growth`, `31–100` recommends `Enterprise`), the `"Recommended"` accent badge and highlighted card styling (`border-accent bg-accent-subtle/25 shadow-raised`) move dynamically to the best-fit plan while every tier's `AnimatedCounter` rolls to the updated monthly total.
 
 - **Per-seat SaaS pricing pages**: let prospective teams dial in their exact headcount and see live monthly totals (`Starter` at $18/seat, `Growth` at $29/seat, `Enterprise` at $42/seat before annual discount) rather than doing mental math.
-- **Dynamic tier guidance**: show a clear `"Recommended"` dot badge on the tier matching the team's size while keeping per-seat pricing visible in outline badges on the remaining tiers.
-- **Interactive plan selection**: clicking `"Choose {Tier}"` marks that card as `"Selected ✓"` so teams can confirm their pick alongside the live estimate.
+- **Dynamic tier guidance and capacity guardrails**: show a `"Recommended"` dot badge beside the per-seat outline badge on the tier matching the team's size, while keeping per-seat pricing visible in outline badges on all three tiers. When `seats` exceeds a tier's `MaxRecommendedSeats` (`8` for `Starter`, `30` for `Growth`, `200` for `Enterprise`), that card dims (`opacity-70`), disables its button (`"{Tier} (max {N} seats)"`), and clears any prior selection of that tier.
+- **Interactive plan selection**: clicking `"Choose {Tier}"` marks an eligible card as `"Selected ✓"` so teams can confirm their pick alongside the live estimate.
 
 ## When not to use
 
@@ -61,7 +61,7 @@ var calculator = new PricingCalculator
 
 - **Header bar**: sliders icon along with customizable `Heading` and `Subheading`.
 - **Controls bar**: pairs the `"Team seats"` `Slider` (`Min = 1`, `Max = 100`, `Step = 1`) and live seat count `Badge` on the left with a `BillingToggle` (`SavingsBadge = "Save 20%"`) on the right.
-- **Three plan cards (`grid-cols-1 md:grid-cols-3`)**: `.arc-mkt-card` tiles for `Starter`, `Growth`, and `Enterprise`. The recommended tier displays a `"Recommended"` dot `Badge` (`BadgeVariant.Accent`) and primary `"Choose {Name}"` button, while non-recommended tiers show their per-seat rate (`"${perSeat}/seat"`) and secondary buttons. Each card renders its monthly total via `AnimatedCounter` next to `"/ mo ({seats} seats)"`.
+- **Three plan cards (`grid-cols-1 md:grid-cols-3`)**: `.arc-mkt-card` tiles for `Starter` (max `8` seats), `Growth` (max `30` seats), and `Enterprise` (max `200` seats). Every card shows an outline per-seat rate badge (`"${perSeat}/seat"`), and the recommended tier adds a `"Recommended"` dot `Badge` (`BadgeVariant.Accent`) and primary button. Cards whose `MaxRecommendedSeats` is exceeded fade to `opacity-70` with a disabled `"{Name} (max {MaxRecommendedSeats} seats)"` button, and moving the slider past a selected tier's cap automatically clears the selection. Each card renders its monthly total via `AnimatedCounter` next to `"/ mo ({seats} seats)"`.
 
 ### Composition and shell properties
 

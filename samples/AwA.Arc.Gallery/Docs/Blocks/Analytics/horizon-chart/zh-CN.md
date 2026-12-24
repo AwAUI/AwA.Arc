@@ -84,7 +84,7 @@ var horizon = new HorizonChart
 
 ## 动效
 
-- 切换折带数、重新排序或拖动日期十字线时，每条 `DrawingSurface` 通过 `PaintVersion = dayIdx * 17 + bands` 即时重绘，步进胶囊按钮应用 `.arc-block-pill` 过渡。
+- 切换折带数、重新排序、更新序列或拖动日期十字线时，每条带 `Key` 的 `DrawingSurface` 通过 `PaintVersion = HashCode.Combine(s.Name, sortBy, dayIdx, bands, s.Deviations.Count)` 即时重绘，步进胶囊按钮应用 `.arc-block-pill` 过渡。
 - 遵循 `ArcThemeManager.MotionLevel`：**Full** 启用控件交互过渡；**Reduced** 收敛为 `120ms` 淡入淡出；**Off** 立即完成更新。
 
 ## 无障碍与键盘

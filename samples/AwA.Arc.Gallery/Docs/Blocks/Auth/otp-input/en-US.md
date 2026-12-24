@@ -7,7 +7,7 @@ summary: "A six-digit verification code flow with individual digit cells, auto-a
 
 ## When to use
 
-`OtpInput` provides a self-contained six-digit one-time passcode verification card inside a `max-w-sm` `BlockParts.Shell`. Six monospace cells grouped `3–3` accept numeric digits, auto-advance focus as each digit is entered, distribute multi-digit pasted codes across all cells, step backward on `Backspace`, validate length before invoking `OnVerify`, and transition into a `"Code verified"` confirmation screen.
+`OtpInput` provides a self-contained six-digit one-time passcode verification card inside a `max-w-sm` `BlockParts.Shell`. Six monospace cells grouped `3–3` accept numeric digits, auto-advance focus as each digit is entered, distribute pasted full or partial codes cleanly, support full keyboard navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`, `Backspace`, `Enter`), validate length before invoking `OnVerify`, and transition into a `"Code verified"` confirmation screen.
 
 - **Email or SMS verification codes**: confirm ownership of `Destination` right after sending a 6-digit code.
 - **Two-factor login challenges**: collect a 6-digit authenticator code in a clean centered card with a `"Resend code"` counter.
@@ -61,9 +61,9 @@ var otp = new OtpInput
 ### Anatomy and input behavior
 
 1. **Header**: `"Enter verification code"` title and `"We sent a 6-digit code to {Destination}."` subtitle.
-2. **Six-digit cell row**: six `size-11` (`44px`) monospace `Input` cells split into two groups of three by an en-dash (`–`). Each cell sets `inputmode="numeric"` and `maxlength="6"`, filtering out non-digit characters on input.
-3. **Auto-advance and multi-digit paste**: entering a single digit into cell `i` (`0..4`) moves focus to cell `i + 1`; pasting or autofilling 2 or more digits spreads the numeric characters across cells `0..5` and clears any active error.
-4. **Actions and validation**: clicking `"Verify code"` with fewer than 6 digits highlights all cells with `border-danger` and displays `"Enter all 6 digits to verify."` in a danger `Alert`. Clicking `"Paste {DemoCode}"` fills the cells with `DemoCode`; clicking `"Resend code"` increments the resend counter (`"Resent ({n})"`).
+2. **Six-digit cell row**: six `size-11` (`44px`, `min-w-0 shrink-0`) monospace `Input` cells split into two groups of three by an en-dash (`–`). Each cell sets `inputmode="numeric"` and `maxlength="7"` (one extra character so typing or pasting into an already-filled cell is never truncated), filtering out non-digit characters on input.
+3. **Auto-advance, replacement, and multi-digit paste**: entering a single digit into cell `i` (`0..4`) moves focus to cell `i + 1` and replaces any existing digit in that cell cleanly. Pasting or autofilling a full 6-digit code (`>= 6` digits) populates all cells from `0..5` regardless of which cell is focused; pasting a partial 2–5 digit sequence fills starting at the focused cell `idx` and moves focus to `min(idx + length, 5)`. Every input edit clears any active error.
+4. **Actions and validation**: pressing `Enter` in any cell or clicking `"Verify code"` with fewer than 6 digits highlights all cells with `border-danger` and displays `"Enter all 6 digits to verify."` in a danger `Alert`. Clicking `"Paste {DemoCode}"` fills the cells with `DemoCode`; clicking `"Resend code"` increments the resend counter (`"Resent ({n})"`).
 5. **Verified state**: once all 6 digits are verified, `OnVerify` is invoked with the 6-digit string and the card transitions to `"Code verified"` with a `"Try another code"` reset button.
 
 ### Design tokens
@@ -85,9 +85,12 @@ Tokens referenced by this component and its package stylesheet:
 
 | Key | Action |
 | --- | --- |
-| `0`–`9` | Enters a digit in the focused cell and advances focus to the next cell (`0`–`4`). |
-| `Backspace` | On an empty cell (`1`–`5`), moves focus back to the preceding digit cell; on a filled cell, deletes its digit. |
-| `Ctrl+V` / `Cmd+V` | Pastes a multi-digit numeric string across the six cells from the start of the code. |
+| `0`–`9` | Enters or replaces a digit in the focused cell and advances focus to the next cell (`0`–`4`). |
+| `Backspace` | On a filled cell, deletes its digit; on an empty cell (`1`–`5`), clears the preceding cell's digit and moves focus back to that cell. |
+| `ArrowLeft` / `ArrowRight` | Moves focus to the previous (`idx - 1`) or next (`idx + 1`) digit cell within `0..5`. |
+| `Home` / `End` | Moves focus directly to the first (`Digit 1`) or last (`Digit 6`) cell. |
+| `Enter` | Submits and validates the current 6-digit code, equivalent to clicking `"Verify code"`. |
+| `Ctrl+V` / `Cmd+V` | Fills all six cells (`0..5`) when pasting 6+ digits from any cell, or fills sequentially from the focused cell when pasting 2–5 digits. |
 | `Tab` / `Shift+Tab` | Navigates across the six digit cells, `"Verify code"`, `"Paste {DemoCode}"`, and `"Resend code"`. |
 
 ## API reference

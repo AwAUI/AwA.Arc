@@ -70,7 +70,7 @@ var block = new CodeBlock
 ### 结构剖析
 
 1. **标题栏**（`data-slot="arc-code-block-header"`）：只要设置了 `FileName`、`Language` 或开启了 `ShowCopyButton` 就会渲染。左侧显示 `FileCode` 图标与自动截断的 `FileName`、胶囊样式的 `Language` 徽标，右侧为复制按钮。
-2. **复制操作**：默认显示 `Copy` 图标与 `"Copy"` 文案；点击触发 `OnCopy` 后切换为成功色调的 `Check` 图标与 `"Copied"` 文案，并在 1,800 ms 后自动恢复。
+2. **复制操作**：默认显示 `Copy` 图标与 `"Copy"` 文案；点击后自动将 `Code` 写入 `Root?.Input.Clipboard`（可用时）并触发 `OnCopy`，随后切换为成功色调的 `Check` 图标与 `"Copied"` 文案，并在 1,800 ms 后自动恢复。
 3. **行号槽**（`ShowLineNumbers`）：固定宽度（`w-10`）、右对齐且使用 `tabular-nums` 等宽数字，并设置 `select-none`，确保拖选复制代码时不会选中行号。
 4. **代码正文**（`data-slot="arc-code-block-body"`）：支持横向滚动的等宽代码行（`text-[13px] leading-6`），悬停时带柔和行高亮。若已配置 `CodeBlockHighlighter.Provider`，词元将按浅/深色 OKLCH 语法角色（`CodeBlockSyntaxColors`）着色，注释以斜体显示。
 
@@ -90,7 +90,7 @@ var block = new CodeBlock
 
 ### 换行与语法高亮细节
 
-- `CodeBlock` 在拆分行与语法着色前会将 `\r\n` 统一规范化为 `\n`，而 `OnCopy` 始终原封不动传回你设置的 `Code` 文本。
+- `CodeBlock` 在拆分行与语法着色前会将 `\r\n` 统一规范化为 `\n`，而写入剪贴板与 `OnCopy` 始终原封不动传入你设置的 `Code` 文本。
 - 当注册了 `CodeBlockHighlighter.Provider` 且 `Language` 非空时，会通过 `CodeBlockHighlighter.CreateSession(language)` 执行分词高亮；未配置高亮器或语言为空时，以清晰的前景色等宽文本渲染。
 
 ### 组合与通用属性
@@ -119,7 +119,7 @@ var block = new CodeBlock
 | 按键 | 操作 |
 | --- | --- |
 | `Tab` / `Shift+Tab` | 将焦点移入或移出标题栏中的复制按钮。 |
-| `Enter` / `Space` | 聚焦复制按钮时触发 `OnCopy` 并传入 `Code`。 |
+| `Enter` / `Space` | 聚焦复制按钮时将 `Code` 写入剪贴板（可用时）并触发 `OnCopy`。 |
 | `Ctrl+C` / `Cmd+C` | 复制在代码正文区手动选中的文本。 |
 
 ## API 参考
@@ -133,7 +133,7 @@ var block = new CodeBlock
 | `Language` | `string?` | `null` | 可选语言徽标及语法高亮语言标识。 |
 | `ShowCopyButton` | `bool` | `true` | 是否在标题栏渲染带 1,800 ms Copied 确认状态的复制按钮。 |
 | `ShowLineNumbers` | `bool` | `true` | 是否显示等宽数字行号槽。 |
-| `OnCopy` | `Action<string>?` | `null` | 用户点击复制按钮时以 `Code` 内容触发的回调。 |
+| `OnCopy` | `Action<string>?` | `null` | 用户点击复制按钮时以 `Code` 内容触发的可选回调（组件同时会自动写入 `Root?.Input.Clipboard`）。 |
 | `Class` | `string?` | `null` | 合并到组件根节点的额外 Tailwind/Arc 工具类。 |
 | `Rest` | `AttributeDictionary?` | `null` | 透传到根渲染元素的未匹配属性字典。 |
 

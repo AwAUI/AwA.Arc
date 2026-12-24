@@ -77,12 +77,12 @@ var header = new PageHeader
 1. **面包屑栏**：以 `ChevronRight` 图标分隔渲染 `Breadcrumbs`，末级路径使用 `text-foreground` 强调；切换到紧凑模式时自动隐藏。
 2. **标题与状态行**：展示 `Title`（展开态 `text-xl`、紧凑态 `text-base`）、`"v2.4 Live"` 成功状态点徽章（`BadgeVariant.Success`）以及最大宽度 `max-w-xl` 的 `Subtitle`（紧凑态隐藏）。
 3. **操作按钮组**：依次排列 `"Compact"` / `"Expand"` 幽灵密度切换按钮、`"Starred"` / `"Star"` 次要切换按钮，以及 `"New issue"` 主操作按钮。
-4. **分段标签栏与尾部插槽**：将每个 `HeaderTab` 渲染为带 `border-b-2` 激活底线的 `<button type="button">`，`Count > 0` 时附加 `AnimatedCounter` 计数胶囊；右侧尾部显示最近操作提示（如 `"Created issue #19"`、`"Starred project"`）或 `AvatarGroup`（`Max = 3`）。
+4. **分段标签栏与尾部插槽**：将每个 `HeaderTab` 渲染为带 `border-b-2` 激活底线的 `<button type="button">`，`Count > 0` 时附加 `AnimatedCounter` 计数胶囊；右侧尾部默认展示 `AvatarGroup`（`Max = 3`），执行星标或新建操作时会临时展示操作提示（如 `"Created issue #19"`、`"Starred project"`、`"Removed star"`），`2.4s` 后自动恢复贡献者头像组。
 
 ### 紧凑模式与实时计数
 
 - 点击 `"Compact"` / `"Expand"` 会隐藏面包屑与 `Subtitle`，将 `Title` 从 `text-xl` 缩小为 `text-base` 并收紧纵向内边距（由 `py-3.5` 收紧至 `py-3`）。
-- 点击 `"New issue"` 会使 `"issues"` 标签计数加 1，自动切换选中 `"issues"` 标签页，并更新尾部状态提示与 `BlockAnnouncer`。
+- 点击 `"New issue"` 会使 `"issues"` 标签计数加 1，自动切换选中 `"issues"` 标签页，并在尾部展示持续 `2400ms` 的临时操作提示（同步通过 `BlockAnnouncer` 播报，组件卸载时自动清理定时器）。
 
 ### 组合与通用属性
 

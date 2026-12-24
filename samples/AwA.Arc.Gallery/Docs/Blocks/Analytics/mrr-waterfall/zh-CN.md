@@ -63,8 +63,8 @@ var waterfall = new MrrWaterfall
 
 1. **页眉栏**：显示 `Title`、`Subtitle` 与两组 `SegmentedControl`：周期切换（`Q2 2026`、`Q1 2026`、`Trailing 12M`）与单位切换（`$ USD`、`% of Start`）。
 2. **摘要 KPI 行**：三张 `KpiTile` 分别呈现 `Starting MRR`、带符号金额与百分比的 `Net movement`，以及 `Ending MRR`。
-3. **瀑布图画布（`DrawingSurface`）**（`540f × 230f`，`style="width: 100%; height: 230px;"`）：计算 7 个步骤的累计区间 `(Low, High)`，绘制水平参考网格线与步骤间的虚线连接线；总计柱使用 `--arc-series-1`，正向增长使用 `--arc-success`，负向流失使用 `--arc-danger`，选中柱叠加 `2px` 的 `--arc-foreground` 描边高亮。
-4. **阶梯步骤选择行**：图表下方 7 个按钮（`grid-cols-2 sm:grid-cols-4 xl:grid-cols-7`）显示每一步名称及当前单位下的数值，支持点击或键盘切换选中项。
+3. **瀑布图画布（`DrawingSurface`）**（`540f × 230f`，`style="width: 100%; height: 230px;"`）：计算 7 个步骤的累计区间 `(Low, High)`，绘制水平参考网格线与步骤间的虚线连接线；总计柱使用 `--arc-series-1`，正向增长使用 `--arc-success`，负向流失使用 `--arc-danger`，选中柱叠加 `2px` 的 `--arc-foreground` 描边高亮。指针直接悬停在画布柱子上会将其不透明度从 `0.72` 提升至 `0.90`，点击画布中的任意柱子同样会选中对应步骤并通过 `BlockAnnouncer` 播报。
+4. **阶梯步骤选择行**：图表下方 7 个按钮（`grid-cols-2 sm:grid-cols-4 xl:grid-cols-7`）显示每一步名称及当前单位下的数值，同步支持点击或键盘切换选中项。
 5. **贡献账户侧边面板**（`w-full lg:w-[290px]`）：展示当前选中步骤对应的全部 `MrrWaterfallAccount` 列表，包含账户名称、套餐与说明摘要，以及按正负着色的金额变化 `Badge`。
 
 ### 组合与通用属性
@@ -79,7 +79,7 @@ var waterfall = new MrrWaterfall
 
 ## 动效
 
-- 步骤选择按钮应用 `.arc-analytics-surface` 过渡类以提供边框与背景状态反馈；`DrawingSurface` 在选中步骤、统计周期或单位切换时通过 `PaintVersion` 即时重绘。
+- 步骤选择按钮应用 `.arc-analytics-surface` 过渡类以提供边框与背景状态反馈；`DrawingSurface` 在选中步骤、悬停柱子、统计周期或单位切换时通过 `PaintVersion` 即时重绘。
 - 遵循 `ArcThemeManager.MotionLevel`：**Full** 启用按钮与表面状态过渡；**Reduced** 收敛为 `120ms` 淡入淡出；**Off** 立即完成更新。
 
 ## 无障碍与键盘

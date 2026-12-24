@@ -7,7 +7,7 @@ summary: "Standalone single-column sign-in card with email/password validation, 
 
 ## When to use
 
-`SignIn` is a compact (`max-w-sm`) single-column authentication card built inside `BlockParts.Shell`. It handles email and password validation, provides a `"Remember me"` checkbox and an inline `"Forgot password?"` reset flow, invokes `OnSignedIn` with the trimmed email on success, and transitions to a `"Signed in"` confirmation card with a `"Sign out"` reset action.
+`SignIn` is a compact (`max-w-sm`) single-column authentication card built inside `BlockParts.Shell`. It handles email and password validation, provides a `"Remember me"` checkbox and an inline `"Forgot password?"` reset flow, invokes `OnSignedIn` with the trimmed email on success, and transitions to a `"Signed in"` confirmation card with a `"Sign out"` reset action that invokes `OnSignedOut`.
 
 - **Dialogs, popovers, and side panels**: embed a lightweight credential form without extra stage padding or split-screen chrome.
 - **Composable auth layouts**: use `SignIn` as the form core inside multi-column layouts (as [Login split](/arc/login-split) does) or inside tab/card switchers (as [Login](/arc/login) does).
@@ -42,7 +42,8 @@ ArcTheme.Attach(root);
 
 <SignIn Title="Sign in to Northwind"
         Subtitle="Enter your work email and password to continue."
-        OnSignedIn="@HandleSignedIn" />
+        OnSignedIn="@HandleSignedIn"
+        OnSignedOut="@HandleSignedOut" />
 ```
 
 ### C# example
@@ -55,6 +56,7 @@ var signIn = new SignIn
     Title = "Sign in to Northwind",
     Subtitle = "Enter your workspace credentials to continue.",
     OnSignedIn = email => sessionService.StartSession(email),
+    OnSignedOut = () => sessionService.EndSession(),
 };
 ```
 
@@ -63,7 +65,7 @@ var signIn = new SignIn
 1. **Form view**: renders `Title`, `Subtitle`, `"Email"` `Input` (`maya@acme.dev` default, `InputType = "email"`), `"Password"` `PasswordField` (`ArcDesign2026!` default), a `"Remember me"` `Checkbox` (`true` by default), a `"Forgot password?"` text button, and a full-width `"Sign in"` primary button.
 2. **Client validation**: clicking `"Sign in"` checks that the trimmed email is non-empty and contains `@` (`"Please enter a valid work email address."`) and that the password has at least 6 characters (`"Password must be at least 6 characters."`), marking invalid fields with `Invalid = true` and showing an `AlertTone.Danger` banner.
 3. **Forgot-password view**: clicking `"Forgot password?"` switches in place to `"Reset your password"`, validates the email address, displays an `AlertTone.Success` `"Reset link sent"` confirmation on submit, and offers `"Back to sign in"`.
-4. **Signed-in view**: once valid credentials are submitted, invokes `OnSignedIn(email)` and shows `"Signed in"`, `"Welcome back, {email}."`, and a `"Sign out"` button.
+4. **Signed-in view**: once valid credentials are submitted, invokes `OnSignedIn(email)` and shows `"Signed in"`, `"Welcome back, {email}."`, and a `"Sign out"` button that resets the signed-in state and invokes `OnSignedOut`.
 
 ### Design tokens
 
@@ -90,6 +92,7 @@ Public properties and callbacks on `SignIn`:
 | `Subtitle` | `string` | `"Enter your workspace credentials to continue."` | Secondary descriptive text displayed beneath `Title`. |
 | `Title` | `string` | `"Sign in to your account"` | Primary heading displayed at the top of the sign-in card. |
 | `OnSignedIn` | `Action<string>?` | `null` | Invoked with the trimmed email string when sign-in validation succeeds. |
+| `OnSignedOut` | `Action?` | `null` | Invoked when the user clicks `"Sign out"` from the signed-in confirmation view. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 

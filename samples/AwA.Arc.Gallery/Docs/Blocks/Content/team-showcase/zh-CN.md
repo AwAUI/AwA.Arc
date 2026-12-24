@@ -84,8 +84,8 @@ var showcase = new TeamShowcase
 ## 无障碍与键盘
 
 - **显式文本与触屏友好**：成员职位、部门、所在城市与展开后的简介均以清晰文本渲染，不依赖鼠标悬停浮层，在触屏与桌面端均可直接点击阅读。
-- **高对比展开态**：已展开卡片除应用强调色边框和淡底色外，还通过分隔线与完整简介段落体现状态变化。
-- **键盘导航**：`Tab` / `Shift+Tab` 可依次遍历顶部的部门筛选 `PillButton`，按 `Enter` 或 `Space` 应用对应部门过滤并同步更新 `"N of M members"` 徽章。
+- **高对比展开态与无障碍状态**：每张成员卡片均渲染为带 `aria-expanded`（`"true"` / `"false"`）与 `focus-visible:ring-2` 的 `<button type="button">`，展开后通过强调色边框、淡底色以及分隔线体现状态变化。
+- **键盘导航**：`Tab` / `Shift+Tab` 可依次遍历顶部的部门筛选 `PillButton` 与每张成员卡片按钮；按 `Enter` 或 `Space` 可应用部门过滤或展开/收起对应成员简介。
 
 ## API 参考
 

@@ -10,7 +10,7 @@ summary: "带迷你趋势线与周期变化徽章的可选 KPI 卡片组，点�
 `KpiDrilldown` 将顶部易于快速扫描的一排 KPI 卡片与下方即时联动的下钻分析区结合在一起。每张卡片呈现格式化核心指标、带符号周期变化徽章以及行内 `Sparkline`；点击任意卡片，下方详情面板便会切换为该指标的 12 期 `LineChart`、可选上一周期对比曲线、光标滑块与维度占比条。
 
 - **财务与增长全景概览**：在顶部保持 `Net MRR`、`Weekly Active Teams`、`Trial → Paid` 与 `Gross Churn` 一览无余，同时在下方聚焦分析其中一项指标的走势与结构贡献。
-- **同期对比检验**：切换 `Prior period` 开关可将 `PriorSeries` 叠加在 `CurrentSeries` 之上，配合 `Cursor` 滑块或 `←` / `→` 按钮逐期查看精确点位差值（`{Period}: {Value} ({Delta} vs prior)`）。
+- **同期对比检验**：切换 `Prior period` 开关可将 `PriorSeries` 叠加在 `CurrentSeries` 之上；直接在 `LineChart` 上悬停或点击数据点，或操作 `Cursor` 滑块与 `←` / `→` 按钮，均可同步读取精确点位差值（`{Period}: {Value} ({Delta} vs prior)`）。
 - **维度归因拆解**：通过右侧 `Dimension breakdown` 面板的 `ProgressBar` 与同比变化，查看 `Enterprise`、`Mid-Market`、`Self-Serve Pro` 或各大区对当前指标的占比贡献。
 
 ## 何时不用
@@ -79,9 +79,9 @@ var drilldown = new KpiDrilldown
 
 ### KPI 卡片栏与详情面板
 
-1. **KPI 卡片网格**：以最多四列布局（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`）排列可选卡片按钮。每张卡片包含指标名称 `Label`、按正负着色的变化率 `Badge`、大号 `FormattedValue` 以及 `92f × 30f` 的 `Sparkline`（带面积填充和终点圆点）。点击后当前卡片高亮为 `border-accent bg-accent-subtle/35 shadow-resting`，并将光标重置到最新一期。
-2. **趋势图区**：显示 `{Label} trend` 标题、当前光标读数、控制是否以 `--arc-text-muted` 叠加 `PriorSeries` 的 `Prior period` 开关、AwA.Arc `LineChart`（`480f × 200f`），以及底部的 `Cursor` 滑块与 `←` / `→` 按钮。
-3. **维度拆解区**：展示每条 `KpiDimensionItem` 的名称、格式化数值（`UnitPrefix + Compact(Value) + UnitSuffix`）、带符号同比变化，以及按 `ShareFraction` 绘制的 `ProgressBar`。
+1. **KPI 卡片网格**：以最多四列布局（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`）排列可选卡片按钮。每张卡片包含指标名称 `Label`、变化率 `Badge`、大号 `FormattedValue` 以及 `92f × 30f` 的 `Sparkline`（带面积填充和终点圆点）。常规指标以 `DeltaPct >= 0` 显示 `Success`（`--arc-series-1` 折线）；对于流失率类指标（`Id` 为 `"churn"` 或 `Label` 包含 `"churn"`），数值越低越好，`DeltaPct <= 0` 会显示为 `Success`。点击后当前卡片高亮为 `border-accent bg-accent-subtle/35 shadow-resting`，并将光标重置到最新一期。
+2. **趋势图区**：显示 `{Label} trend` 标题、当前光标读数、控制是否以 `--arc-text-muted` 叠加 `PriorSeries` 的 `Prior period` 开关、AwA.Arc `LineChart`（`480f × 200f`，通过 `OnActiveIndexChanged` 与图表点位交互实时同步光标），以及底部的 `Cursor` 滑块与 `←` / `→` 按钮。
+3. **维度拆解区**：展示每条 `KpiDimensionItem` 的名称、格式化数值（`UnitPrefix + Compact(Value) + UnitSuffix`）、带符号同比变化（流失率指标同样将负变化标记为 `text-success`），以及按 `ShareFraction` 绘制的 `ProgressBar`。
 
 ### 空数据集兜底
 

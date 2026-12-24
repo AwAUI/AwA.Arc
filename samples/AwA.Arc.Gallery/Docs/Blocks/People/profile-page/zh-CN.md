@@ -7,9 +7,9 @@ summary: "成员个人资料页面区块，包含渐变封面横幅、带在线�
 
 ## 何时使用
 
-`ProfilePage` 在单张卡片中呈现完整的成员个人资料页：顶部是带 `Avatar`（`PresenceStatus.Online`）的渐变封面横幅、姓名、职位与所在地副标题，以及 `"Edit profile"` / `"Save profile"` 切换按钮；下方采用响应式双栏布局，左侧展示简介、KPI 指标或内联编辑表单，右侧通过 `SegmentedControl` 在 `Activity` 时间线与 `Projects` 项目里程碑网格之间切换。
+`ProfilePage` 在单张卡片中呈现完整的成员个人资料页：顶部是带 `Avatar`（`PresenceStatus.Online`）的渐变封面横幅、姓名、职位与所在地副标题，以及 `"Edit profile"` 按钮（编辑模式下切换为 `"Cancel"` 与 `"Save profile"` 按钮）；下方采用响应式双栏布局，左侧展示简介、KPI 指标或草稿态内联编辑表单，右侧通过 `SegmentedControl` 在 `Activity` 时间线与 `Projects` 项目里程碑网格之间切换。
 
-- **应用内个人主页与就地编辑**：无需跳转到独立的设置页面，即可在阅读模式与编辑模式（`Display name`、`Title`、`Location` 与 `Bio` 字段）之间切换，保存后立即在顶部显示成功提示 `Alert`。
+- **应用内个人主页与就地编辑**：无需跳转到独立的设置页面，即可在阅读模式与基于草稿状态的编辑模式（`Display name`、`Title`、`Location` 与 `Bio` 字段）之间切换。修改会暂存在草稿中，直到点击 `"Save profile"`（或在单行输入框按 `Enter`）并通过非空显示名校验后才正式保存且在顶部显示成功 `Alert`；点击 `"Cancel"` 或按 `Escape` 可放弃未保存的草稿。
 - **同事概览页**：在一个紧凑页面中展示同事的个人简介、合并 PR / 评审 / 项目数三项 KPI、近期 `Timeline` 动态以及项目里程碑进度。
 - **作品集或工程履历展示**：通过项目状态徽标（`BadgeVariant.Success`、`BadgeVariant.Secondary`、`BadgeVariant.Warning`）与进度条直观呈现负责的项目。
 
@@ -59,9 +59,9 @@ profile.Rest = new()
 
 ### 结构
 
-- **封面横幅（`arc-app-immersive-bg`）**：`h-28` 高度的顶部区域，在 `--arc-surface-muted` 上叠加径向 `--arc-accent-subtle` 与 `--arc-success-subtle` 渐变；内部包含 `ControlSize.Large` 尺寸的 `Avatar`、姓名、`{role} · {location}` 副标题，以及编辑/保存按钮。
+- **封面横幅（`arc-app-immersive-bg`）**：`h-28` 高度的顶部区域，在 `--arc-surface-muted` 上叠加径向 `--arc-accent-subtle` 与 `--arc-success-subtle` 渐变；内部包含 `ControlSize.Large` 尺寸的 `Avatar`、姓名、`{role} · {location}` 副标题，以及阅读模式下的次要按钮 `"Edit profile"`（编辑模式下切换为幽灵按钮 `"Cancel"` 与主按钮 `"Save profile"`）。
 - **保存成功提示条**：保存编辑内容时，主体双栏上方会展示 `AlertTone.Success` 提示条，并触发 `BlockAnnouncer` 播报。
-- **左侧栏（`lg:col-span-2`）**：阅读模式下展示 `"About"` 简介段落、三个 `BlockParts.KpiTile` 指标（`PRs merged`、`Reviews`、`Projects`）与联系邮箱；编辑模式下切换为带标签的 `Input` 输入框（`Display name`、`Title`、`Location`）和 3 行高度的 `Textarea`（`Bio`）。
+- **左侧栏（`lg:col-span-2`）**：阅读模式下展示 `"About"` 简介段落、三个 `BlockParts.KpiTile` 指标（`PRs merged`、`Reviews`、`Projects`）与联系邮箱；编辑模式下切换为绑定草稿状态的 `Input` 输入框（`Display name`、`Title`、`Location`，支持 `Enter` 提交）和 3 行高度的 `Textarea`（`Bio`）。若将 `Display name` 留空提交，输入框会标记为 `Invalid` 并显示 `"Display name cannot be empty."` 错误提示，同时保持编辑模式。
 - **右侧栏（`lg:col-span-3`）**：由 `SegmentedControl` 控制在 `"activity"`（使用 `Timeline` 展示带 `TimelineTone` 的工作动态）与 `"projects"`（1 至 2 列响应式的项目卡片网格，附带 `Badge` 与 `BlockParts.ProgressBar`）之间切换。
 
 ### 响应式网格
@@ -86,7 +86,7 @@ profile.Rest = new()
 ## 无障碍与键盘
 
 - **实时保存播报**：保存个人资料时会更新 `_savedBanner` 并同步至 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），向屏幕阅读器播报已更新的用户名。
-- **键盘导航**：按 `Tab` 可从 `"Edit profile"` / `"Save profile"` 按钮依次移至表单输入框（处于编辑模式时）与 `SegmentedControl` 选项（可使用 `Left` / `Right` 方向键在 `Activity` 与 `Projects` 间切换）。
+- **键盘导航**：按 `Tab` 可从 `"Edit profile"` 按钮（或编辑时的 `"Cancel"` / `"Save profile"`）依次移至表单输入框与 `SegmentedControl` 选项（可使用 `Left` / `Right` 方向键在 `Activity` 与 `Projects` 间切换）。处于编辑模式时，在 `Display name`、`Title` 或 `Location` 中按 `Enter` 可直接保存，在区块内任意位置按 `Escape` 可取消编辑并丢弃草稿。
 - **语义对比度与焦点**：封面文字与简介详情使用 `--arc-foreground` 与 `--arc-text-secondary` OKLCH 令牌，确保浅色与深色主题下在渐变背景上依然具备清晰对比度。
 
 ## API 参考

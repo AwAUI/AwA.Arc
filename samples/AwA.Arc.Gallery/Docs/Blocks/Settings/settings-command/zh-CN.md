@@ -80,7 +80,7 @@ var settingsCommand = new SettingsCommand
 
 - **礼貌实时播报**：每次切换开关、轮换选项或触发命令按钮时，除底部状态文本外，`BlockAnnouncer`（`role="status"`、`aria-live="polite"`）也会同步播报当前结果。
 - **高对比度命中高亮与空状态提示**：搜索匹配片段在不破坏分类上下文的前提下以主题强调色高亮，无结果时给出清晰的关键词提示。
-- **键盘导航**：`Tab` / `Shift+Tab` 在顶部 `SearchField`（带有 `⌘,` 快捷键徽章提示）与各筛选结果行的 `Switch` / `Button` 之间顺序移动；`Space` 或 `Enter` 激活当前焦点控件。
+- **键盘导航**：焦点位于面板内时按下 `⌘,`（`Meta+,`）或 `Ctrl+,` 可直接聚焦顶部 `SearchField` 输入框。`Tab` / `Shift+Tab` 在顶部 `SearchField`（带有 `⌘,` 快捷键徽章提示）与各筛选结果行的 `Switch` / `Button` 之间顺序移动；`Space` 或 `Enter` 激活当前焦点控件。
 
 ## API 参考
 

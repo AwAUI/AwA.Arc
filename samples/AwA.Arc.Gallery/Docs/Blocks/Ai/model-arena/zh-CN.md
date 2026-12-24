@@ -63,8 +63,8 @@ var arena = new ModelArena
 
 ### 布局与对局流程
 
-1. **顶部标题栏**：包含 `Trophy` 图标徽章、“Model arena”标题与副标题，以及右侧的“Next battle”次要按钮（带 `RefreshCw` 图标），点击可切换到下一组预置题目并重置揭晓状态。
-2. **提示词输入行**：由 `ControlSize.Small` 的 `Input` 与“Run battle”主按钮组成，可查看或修改当前提示词并重新开启本轮投票。
+1. **顶部标题栏**：包含 `Trophy` 图标徽章、“Model arena”标题与副标题，以及右侧的“Next battle”次要按钮（带 `RefreshCw` 图标），点击可切换到下一组预置题目并恢复该提示词已有的投票结果（若尚未投票则保持盲测态）。
+2. **提示词输入行**：由 `ControlSize.Small` 的 `Input` 与“Run battle”主按钮组成。输入一条新的非空提示词后点击可从模型池（`Claude Sonnet 4.5`、`GPT-5.2`、`Gemini 2.5 Pro`、`Claude Opus 4.5`）抽取两个模型生成新的匿名对局；若重复提交当前已激活的同一提示词，则会保留既有投票状态以防止重复刷分。
 3. **双栏候选对比区**：采用 `grid-cols-1 md:grid-cols-2` 响应式网格并排展示 `Model A` 与 `Model B`。投票前显示“Model A / Model B”与“Anonymous”徽章；投票后揭晓真实模型名称、带圆点的提供方徽章，并为胜出方应用 `border-success bg-success-subtle/20` 高亮边框。
 4. **遥测指标页脚**：每张回答卡片底部以等宽数字（`tabular-nums`）显示 `TTFT <ms> ms`、`<tok/s> tok/s` 与 `$<cost>`。
 5. **投票操作条**：提供“A is better”、“B is better”、“Tie”和“Both bad”四个按钮；本轮投票后自动禁用，避免重复计票。
@@ -73,7 +73,7 @@ var arena = new ModelArena
 ### 交互状态
 
 - **盲测态（投票前）**：模型名称与提供方分别显示为 `Model A`、`Model B` 与 `Anonymous`，四个投票按钮均处于可点击状态。
-- **揭晓态（投票后）**：任一投票按钮触发后立即揭晓双方模型与提供方，胜出卡片呈现绿色成功边框，参赛场次与 ELO 分数实时更新（单方胜出时胜方 `+8`、负方 `-6`），投票按钮进入禁用态直到点击“Run battle”或“Next battle”。
+- **揭晓态（投票后）**：任一投票按钮触发后按提示词记录投票结果，立即揭晓双方模型与提供方，胜出卡片呈现绿色成功边框，参赛场次与 ELO 分数实时更新（单方胜出时胜方 `+8`、负方 `-6`），该提示词下的投票按钮保持禁用态，直至通过“Run battle”提交新提示词或通过“Next battle”切换到未投票的轮次。
 
 ### 组合与通用属性
 

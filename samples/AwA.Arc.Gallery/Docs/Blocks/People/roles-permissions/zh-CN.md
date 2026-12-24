@@ -11,7 +11,7 @@ summary: "工作区角色与权限矩阵区块，支持锁定的所有者权限�
 
 - **工作区 RBAC 权限管理**：以清晰直观的网格对比 `Owner`、`Admin`、`Editor` 与 `Viewer` 在工作区、成员管理与账单模块中的授权差异。
 - **受保护的所有者权限**：`Owner` 列标题带有锁图标，且该列所有复选框均设置 `Disabled = true`，防止核心管理权限被误取消。
-- **基于现有角色快速派生自定义角色**：点击 `"Duplicate Editor"` 可将 `Editor` 的授权集合复制为新的 `"Custom N"` 列，同时增加未保存更改计数并向屏幕阅读器播报。
+- **基于现有角色快速派生自定义角色**：点击 `"Duplicate Editor"` 可将 `Editor` 的授权集合复制为新的 `"Custom N"` 列，计入相对已保存基线的待保存变更并向屏幕阅读器播报。
 
 ## 何时不用
 
@@ -63,7 +63,7 @@ matrix.Rest = new()
 - **列标题行**：左侧 `"Permission"` 标签列（`min-w-[200px]`）后接固定宽度（`w-24`）的各角色表头；锁定的角色带有 `ArcIcons.Lock` 图标。
 - **分组权限行**：按 `Workspace`、`Members` 与 `Billing` 分组分隔行组织，每行左侧显示权限名称，每个角色列居中放置一个 `Checkbox`（`Key = "m-{roleId}-{permId}"`）。
 - **横向可滚动容器**：外层包裹 `overflow-x-auto`，即使多次复制新增 `"Custom N"` 角色列，在较窄容器中也能横向滚动浏览。
-- **审阅与状态栏**：当 `_dirtyCount > 0` 时出现在底部，显示 `"{dirty} unsaved permission change(s)"`、`"Discard"` 与 `"Save matrix"`；保存后则在下次编辑前显示绿色的保存确认提示。
+- **审阅与状态栏**：当当前矩阵与最近一次保存的基线存在差异（`CountChanges > 0`）时出现在底部，显示 `"{dirty} unsaved permission change(s)"`、`"Discard"`（回退至上次保存的基线，而非重置回出厂默认）与 `"Save matrix"`（将当前矩阵提交为新的基线）。若将某项权限切回原保存状态，差异计数会自动减少，差异归零时审阅栏自动隐藏。保存或放弃后，底部会显示绿色确认提示直到下次编辑。
 
 ### 组合与外壳属性
 
@@ -82,7 +82,7 @@ matrix.Rest = new()
 
 ## 无障碍与键盘
 
-- **键盘导航**：按 `Tab` 可从 `"Duplicate Editor"` 按钮起，按行序依次聚焦所有未禁用的 `Checkbox`，并在存在未保存更改时继续移至 `"Discard"` 与 `"Save matrix"` 按钮。按 `Space` 键切换当前聚焦的 `Checkbox`。
+- **键盘导航**：按 `Tab` 可从 `"Duplicate Editor"` 按钮起，按行序依次聚焦所有未禁用的 `Checkbox`，并在存在未保存更改时继续移至 `"Discard"` 与 `"Save matrix"` 按钮。按 `Space` 键切换当前聚焦的 `Checkbox`。每个权限单元格均附带 `aria-label`（`"{role.Name}: {perm.Label}"`），使屏幕阅读器能清晰播报所属角色列与权限行。
 - **所有者锁定状态**：`Owner` 列的复选框均设置了 `Disabled = true`，既防止误操作，又通过锁图标提供清晰视觉提示。
 - **实时状态播报**：复制角色、放弃更改与保存矩阵均会更新 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`）。
 

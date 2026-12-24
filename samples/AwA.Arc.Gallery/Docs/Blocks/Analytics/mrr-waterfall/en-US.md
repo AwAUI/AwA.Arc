@@ -63,8 +63,8 @@ var waterfall = new MrrWaterfall
 
 1. **Header bar**: Displays `Title`, `Subtitle`, and two `SegmentedControl` switches: Period (`Q2 2026`, `Q1 2026`, `Trailing 12M`) and Unit (`$ USD`, `% of Start`).
 2. **Summary KPI strip**: Three `KpiTile` cards display `Starting MRR`, `Net movement` (signed currency plus signed percentage delta), and `Ending MRR`.
-3. **Waterfall chart (`DrawingSurface`)** (`540f × 230f`, `style="width: 100%; height: 230px;"`): Computes running cumulative `(Low, High)` intervals across all 7 steps, draws four horizontal guide lines, renders dashed step connectors between consecutive bars, shades total bars in `--arc-series-1`, positive movements in `--arc-success`, and negative movements in `--arc-danger`, and strokes the selected step with `--arc-foreground` (`2px`).
-4. **Step selector strip**: Seven pill-styled buttons directly beneath the chart (`grid-cols-2 sm:grid-cols-4 xl:grid-cols-7`) display each step's label and `$` or `% of Start` value so any bar can be selected by click or keyboard.
+3. **Waterfall chart (`DrawingSurface`)** (`540f × 230f`, `style="width: 100%; height: 230px;"`): Computes running cumulative `(Low, High)` intervals across all 7 steps, draws four horizontal guide lines, renders dashed step connectors between consecutive bars, shades total bars in `--arc-series-1`, positive movements in `--arc-success`, and negative movements in `--arc-danger`, and strokes the selected step with `--arc-foreground` (`2px`). Hovering directly over a column on the canvas highlights it (`0.90` vs `0.72` opacity), and clicking any column selects that step and announces it via `BlockAnnouncer`.
+4. **Step selector strip**: Seven pill-styled buttons directly beneath the chart (`grid-cols-2 sm:grid-cols-4 xl:grid-cols-7`) display each step's label and `$` or `% of Start` value so any bar can also be selected by keyboard or button click.
 5. **Contributing accounts side panel** (`w-full lg:w-[290px]`): Lists every `MrrWaterfallAccount` behind the selected bar, showing account name, plan + note subtitle, and a `Success` or `Danger` delta `Badge`.
 
 ### Composition and shell properties
@@ -79,7 +79,7 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Motion
 
-- Step selector buttons use `.arc-analytics-surface` transitions for border and background feedback, while `DrawingSurface` repaints cleanly whenever the selected step, period, or unit changes (`PaintVersion`).
+- Step selector buttons use `.arc-analytics-surface` transitions for border and background feedback, while `DrawingSurface` repaints cleanly whenever the selected step, hovered step, period, or unit changes (`PaintVersion`).
 - Honors `ArcThemeManager.MotionLevel`: **Full** animates button and surface state changes; **Reduced** limits transitions to `120ms` opacity fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard

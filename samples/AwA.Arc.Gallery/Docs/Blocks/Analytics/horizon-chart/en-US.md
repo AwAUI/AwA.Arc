@@ -84,7 +84,7 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Motion
 
-- Band folding, sort reordering, and crosshair scrubbing repaint each `DrawingSurface` cleanly (`PaintVersion = dayIdx * 17 + bands`), while row containers and pill buttons use `.arc-block-pill` transitions.
+- Band folding, sort reordering, series changes, and crosshair scrubbing repaint each keyed `DrawingSurface` cleanly (`PaintVersion = HashCode.Combine(s.Name, sortBy, dayIdx, bands, s.Deviations.Count)`), while row containers and pill buttons use `.arc-block-pill` transitions.
 - Honors `ArcThemeManager.MotionLevel`: **Full** animates control transitions; **Reduced** simplifies transitions to `120ms` fades; **Off** snaps immediately.
 
 ## Accessibility and keyboard

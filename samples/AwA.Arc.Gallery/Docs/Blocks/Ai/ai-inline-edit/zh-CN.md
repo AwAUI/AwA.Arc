@@ -63,9 +63,9 @@ var fromRegistry = BlockRegistry.Create("AiInlineEdit");
 ### 内置交互流程与状态
 
 - **顶部栏**：显示笔线图标、`"AI inline edit"` 标题、副标题，以及实时变更统计徽标（`"+<N> / -<M> words"`），当全部改动均已处理后自动切换为成功色调。
-- **指令输入框与预设胶囊**：包含改写指令 `Input`、**Rewrite** 主按钮，以及 `Shorter`、`Clearer`、`Formal` 三个预设按钮；切换预设会生成对应改写并重置各处裁决状态。
+- **指令输入框与预设胶囊**：包含改写指令 `Input`、**Rewrite** 主按钮（会根据指令中的 `bullet`/`list`、`short`/`concise`/`brief`、`formal`/`executive`、`casual`/`friendly` 或自定义内容生成对应改写）以及 `Shorter`、`Clearer`、`Formal` 三个预设按钮；若当前已有逐块审阅记录，重新生成改写时会先将已接受的修改保留到基准段落中（拒绝或未决部分保持原文），再重新计算差异并清空裁决映射。
 - **段落内联 `WordDiff`**：基于 `WordDiff.Compute(before, after)` 将相邻的删改合并为可审阅的变更块，删除片段应用 `.arc-ai-diff-del`（危险色浅底+删除线），新增片段应用 `.arc-ai-diff-ins`（成功色浅底+中等字重）；逐块接受或拒绝会立即在原文中收敛显示。
-- **批量与逐块操作区**：展示 `"Changes · <pending> pending of <total>"` 计数与 **Reject all** / **Accept all** 按钮；下方逐行列出每处变更的前后对比及 **Reject** / **Accept** 按钮，裁决后变为 **Accepted** / **Rejected** 徽标。
+- **批量与逐块操作区**：展示 `"Changes · <pending> pending of <total>"` 计数与 **Reject all** / **Accept all** 按钮，二者仅对尚未裁决的剩余变更块生效（保留用户已单独确认或拒绝的区块）；下方逐行列出每处变更的前后对比及 **Reject** / **Accept** 按钮，裁决后变为 **Accepted** / **Rejected** 徽标。
 
 ### 组合与外壳属性
 
@@ -84,7 +84,7 @@ var fromRegistry = BlockRegistry.Create("AiInlineEdit");
 
 ## 无障碍与键盘
 
-- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在生成预设改写、全部拒绝或全部接受后播报反馈。
+- **实时状态播报**：内置 `BlockAnnouncer`（`role="status"`、`aria-live="polite"`、`aria-atomic="true"`），在生成预设改写、拒绝剩余修改（`"Rejected remaining edits."`）或接受剩余修改（`"Accepted remaining inline edits."`）后播报反馈。
 - **非纯色差异区分**：删除文本同时具备删除线与危险色底，新增文本具备加粗与成功色底，每处变更在裁决后还会显示文字徽标（**Accepted** / **Rejected**）。
 - **键盘导航**：`Tab` 依次流经指令输入框、**Rewrite** 按钮、预设胶囊（`aria-pressed="true|false"`）、**Reject all**、**Accept all** 以及每条变更的 **Reject** / **Accept** 按钮。
 

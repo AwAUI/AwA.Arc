@@ -85,6 +85,16 @@ var sidebar = new Sidebar
 };
 ```
 
+### Disabling the `[` shortcut
+
+`IsShortcutEnabled` defaults to `true`, letting `[` fold and unfold the rail globally. Set `IsShortcutEnabled="false"` (`.awaui`) or `IsShortcutEnabled = false` (C#) when embedding multiple sidebars simultaneously or hosting inside an app with custom `[` bindings:
+
+```xml
+<Sidebar IsShortcutEnabled="false"
+         Workspaces="@_workspaces"
+         Sections="@_sections" />
+```
+
 ## Anatomy and states
 
 ### Anatomy
@@ -124,7 +134,7 @@ Tokens referenced by this component and its package stylesheet:
 
 | Key | Action |
 | --- | --- |
-| `[` | Toggles between the `256px` expanded sidebar and `64px` icon rail from anywhere outside inputs, `contenteditable` elements, dialogs, menus, or listboxes. |
+| `[` | Toggles between the `256px` expanded sidebar and `64px` icon rail from anywhere outside inputs, `contenteditable` elements, dialogs, menus, or listboxes when `IsShortcutEnabled` is `true` (default). Set `IsShortcutEnabled="false"` to stop responding to `[`. |
 | `Tab` / `Shift+Tab` | Moves focus between the workspace `Select`, collapse toggle, navigation items, and expanded child routes. |
 | `Enter` / `Space` | Activates the focused item, toggles nested child disclosure if present, and invokes `ItemSelected`. |
 
@@ -136,6 +146,7 @@ Public properties and callbacks on `Sidebar`:
 | --- | --- | --- | --- |
 | `Workspaces` | `IReadOnlyList<SelectOption>` | `3 items` | Workspace entries populated into the top `Select` switcher. |
 | `Sections` | `IReadOnlyList<SidebarSection>` | `2 items` | Navigation sections containing `BlockNavItem` rows and optional nested child pages. |
+| `IsShortcutEnabled` | `bool` | `true` | Enables the `[` keyboard shortcut to collapse or expand the sidebar; set to `false` to ignore `[` when embedding multiple sidebars or preserving custom app bindings. |
 | `ItemSelected` | `Action<string>?` | `null` | Callback invoked with `BlockNavItem.Id` when any top-level or nested item is selected. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root (`w-64` when expanded). |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |

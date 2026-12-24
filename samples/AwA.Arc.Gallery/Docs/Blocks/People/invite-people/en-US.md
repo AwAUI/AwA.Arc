@@ -74,7 +74,7 @@ var inviteBlock = new InvitePeople
 
 ### Validation and seat accounting
 
-Email submission trims the input and verifies it contains `@`. Invalid input keeps the draft intact and announces `"Enter a valid email address to invite."` through `BlockAnnouncer`. Valid invites derive a fallback display name from the email local part when invoked from the email input, prepend to the pending list with `"Just now"`, clear the input, and increment the live seat count.
+Email submission (via **Send invite** or pressing `Enter` in the email `Input`) trims the input and verifies it has a valid local part, `@`, a domain containing `.`, and no spaces, as well as checking that the email does not already have a pending invite. Invalid input marks the email `Input` with `Invalid = true`, displays an inline error (`"Enter a valid email address to invite."` or `"{email} already has a pending invite."`), keeps the draft intact, and announces the error through `BlockAnnouncer`. Valid invites derive a fallback display name from the email local part when invoked from the email input, prepend to the pending list with `"Just now"`, clear the input, and increment the live seat count.
 
 ### Composition and shell properties
 

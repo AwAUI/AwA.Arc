@@ -73,7 +73,7 @@ var palette = new CommandPalette
 
 ### 结构组成
 
-1. **顶部搜索行**：包含 `Search` 图标、`SearchField`（`ControlSize.Small`，带 `"⌘K"` `ShortcutHint`），每次输入都会实时刷新过滤结果并将高亮索引重置为 `0`。
+1. **顶部搜索行**：包含 `SearchField`（`ControlSize.Small`，带 `"⌘K"` `ShortcutHint`），每次输入都会实时刷新过滤结果并将高亮索引重置为 `0`。
 2. **最近使用胶囊栏**：当查询为空且存在匹配的最近命令 ID 时显示，在 `"Recent"` 标签后渲染最多 4 个可点击的 `BlockParts.PillButton` 快捷胶囊。
 3. **分组命令列表**：最大高度 `340px` 的可滚动列表，按 `CommandEntry.Group` 首次出现的顺序分组展示。每行包含可选 `28px` 图标徽章、经 `AppBlockHelpers.HighlightText` 高亮的 `Label`、可选单行 `Description` 以及右侧 `⌘` + `Shortcut` 键帽。
 4. **空匹配状态**：当 `Label`、`Group` 和 `Description` 均未命中查询词时，居中展示搜索图标、`"No commands match \"...\""` 与检索关键词建议。

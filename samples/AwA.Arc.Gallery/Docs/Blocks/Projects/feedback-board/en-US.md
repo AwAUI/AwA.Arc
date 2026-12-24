@@ -58,13 +58,13 @@ var board = new FeedbackBoard
 ### Header, proposal drawer, filter/sort bar, and master-detail split
 
 1. **Header bar**: Uses `BlockParts.HeaderBar` with `ArcIcons.Lightbulb`, displaying `"Feature requests"`, `"Vote on roadmap priorities or propose an improvement"`, and a `"Suggest feature"` / `"Close"` `Button` (`ArcIcons.Plus` / `ArcIcons.X`).
-2. **Collapsible proposal form**: Opening `"Suggest feature"` reveals labeled `Input` fields for `"Feature title"` and `"Details"` plus a `"Submit proposal"` primary `Button`. Submitting a non-empty title prepends a new `FeedbackItem` (`Status = "Planned"`, `Author = "You"`, `Votes = 1`, `TrendScore = 99`), automatically selects and upvotes it, and collapses the form.
+2. **Collapsible proposal form**: Opening `"Suggest feature"` reveals labeled `Input` fields for `"Feature title"` (`OnSubmit` triggers submission; empty submission marks the field `Invalid` and displays `"Enter a feature title before submitting."` until edited) and `"Details"`, plus a `"Submit proposal"` primary `Button`. Submitting a non-empty title prepends a new `FeedbackItem` (`Status = "Planned"`, `Author = "You"`, `Votes = 1`, `TrendScore = 99`), automatically selects and upvotes it, and collapses the form.
 3. **Status filter & sort toolbar**:
    - **Status pills**: `BlockParts.PillButton` tabs for `"All"`, `"Planned"`, `"In Progress"`, and `"Shipped"` with live item counts.
-   - **Sort selector**: An AwA.Arc `Select` (`ControlSize.Small`, `w-36`) offering `"Top voted"` (`top`), `"Trending"` (`trending`), and `"Newest"` (`newest`).
+   - **Sort selector**: An AwA.Arc `Select` (`ControlSize.Small`, `w-36`) offering `"Top voted"` (`top`), `"Trending"` (`trending`), and `"Newest"` (`newest`), breaking ties deterministically by `Id`.
 4. **Master-detail grid (`grid-cols-1 lg:grid-cols-5`)**:
-   - **Request list (`lg:col-span-3`)**: Each row renders a stateful upvote button (`ArcIcons.ChevronUp` + `AnimatedCounter`), request title, status `Badge` (`Shipped` -> `Success`, `In Progress` -> `Secondary`, `Planned` -> `Default`), description, and `"By {Author} · {count} comment(s)"`.
-   - **Detail & discussion panel (`lg:col-span-2`)**: Shows the selected request's status `Badge` (`ShowDot = true`), total vote count (`tabular-nums`), title, description, and an interactive AwA.Arc `CommentThread` where `OnReply` appends new `CommentItem` entries in place. If a filter leaves no matching requests, a dashed placeholder (`"Select a request to view discussion."`) is shown instead.
+   - **Request list (`lg:col-span-3`)**: Each row renders a stateful upvote button (`ArcIcons.ChevronUp` + `AnimatedCounter`), request title, status `Badge` (`Shipped` -> `Success`, `In Progress` -> `Secondary`, `Planned` -> `Default`), description, and `"By {Author} · {count} comment(s)"`. Clicking the upvote button calls `e.StopPropagation()` so voting does not alter row selection.
+   - **Detail & discussion panel (`lg:col-span-2`)**: Shows the selected request's status `Badge` (`ShowDot = true`), total vote count (`tabular-nums`), title, description, and an interactive AwA.Arc `CommentThread` (`Key = "ct-" + selected.Id`)—rendered even when a request has zero existing comments—where `OnReply` appends new `CommentItem` entries in place. If a filter leaves no matching requests, a dashed placeholder (`"Select a request to view discussion."`) is shown instead.
 
 ### Composition and shell properties
 
@@ -84,7 +84,7 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- Status filter chips use `type="button"` and `aria-pressed` (`"true"` / `"false"`), and upvote triggers use `type="button"` with clear focus rings.
+- Status filter chips use `type="button"` and `aria-pressed` (`"true"` / `"false"`), and upvote triggers use `type="button"`, `aria-pressed`, and a dynamic `aria-label` (`"Upvote {Title}"` or `"Remove vote for {Title}"`) with clear focus rings.
 - Status states (`Planned`, `In Progress`, `Shipped`) are always rendered as text labels inside `Badge` elements rather than communicated by color alone.
 - The `Select` sort control, `Input` fields in the suggestion form, and the embedded `CommentThread` reply box remain keyboard-reachable in natural DOM tab order.
 

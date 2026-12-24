@@ -70,9 +70,9 @@ public sealed partial class WebhookConsolePage : Component
 ### 结构与工作流
 
 - **页头栏**：显示 `Zap` 图标、`"Webhooks"` 标题、端点计数摘要（`2 endpoints · Signed with HMAC-SHA256`）及 **Add endpoint** / **Close** 切换按钮。
-- **新增端点与密钥横幅**：展开 **Add endpoint** 后可输入 `Endpoint URL` 并提交 **Create endpoint**；创建成功后上方出现绿色提示条，展示一次性 `whsec_arc_...` 签名密钥、`CopyButton` 以及点击后清除密钥的 **Done** 按钮。
+- **新增端点与密钥横幅**：展开 **Add endpoint** 后可输入 `Endpoint URL`（支持回车触发 `OnSubmit`，校验非空且以 `http://` 或 `https://` 开头，无效时设置 `Invalid = true` 并展示行内错误）并提交 **Create endpoint**；创建成功后上方出现绿色提示条，展示一次性 `whsec_arc_...` 签名密钥、`CopyButton` 以及点击后清除密钥的 **Done** 按钮。
 - **端点选择网格**：双列展示 `WebhookEndpoint` 卡片，包含健康状态 `Badge`（`Healthy` / `Degraded`）、等宽送达率、回调 URL 与订阅事件列表。
-- **投递列表与检查器**：采用 5 列响应式布局（`grid-cols-1 lg:grid-cols-5`），左侧 2 列展示所选端点的 `WebhookDelivery` 列表（状态码徽章、事件名、耗时、相对时间与失败项 **Retry** 按钮），右侧 3 列以双 `JsonViewer` 分别展示 `Request payload` 与 `Response body`。
+- **投递列表与检查器**：采用 5 列响应式布局（`grid-cols-1 lg:grid-cols-5`），左侧 2 列展示所选端点的 `WebhookDelivery` 列表（每行将带 `aria-pressed` 的可选 `<button type="button">` 与失败项 **Retry** 按钮分离以避免按钮嵌套；点击重试会选中该投递并重新计算所属端点的 `DeliveryRatePct` 与 `Healthy` 健康状态），右侧 3 列以双 `JsonViewer` 分别展示 `Request payload` 与 `Response body`。
 
 ### 组合与外壳属性
 
@@ -93,7 +93,7 @@ public sealed partial class WebhookConsolePage : Component
 - 通过 OKLCH 主题令牌在浅色与深色外观下保持语义对比度，并展示清晰的键盘焦点环。
 - 端点健康度与 HTTP 状态码同时展示清晰文本（`Healthy`、`Degraded`、`200`、`502`、`500`）与语义徽章样式，不单纯依赖颜色区分。
 - 创建端点或重试投递成功后，会更新礼貌型 `BlockAnnouncer` 实时播报区域（`"Created webhook endpoint ..."`、`"Retried delivery succeeded with HTTP 200"`）。
-- 键盘用户可通过 **Tab** 依次导航 **Add endpoint**、各端点卡片、投递记录、**Retry** 按钮及 `JsonViewer` 树节点，按 **Enter** 或 **Space** 激活。
+- 键盘用户可通过 **Tab** 依次导航 **Add endpoint**、各端点卡片、带 `aria-pressed` 的投递选择按钮、同级 **Retry** 按钮及 `JsonViewer` 树节点，按 **Enter** 或 **Space** 激活。
 
 ## API 参考
 

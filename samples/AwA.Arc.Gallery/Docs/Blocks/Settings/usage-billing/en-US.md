@@ -64,8 +64,8 @@ var usageBilling = new UsageBilling
    - **Spend so far**: formatted `SpendSoFar` with two decimal places (`$522.40` default).
    - **Projected cycle**: formatted `ProjectedTotal` with two decimal places (`$784.00` default) and `"On budget"` / `"Above cap"` delta status.
    - **Hard spending cap**: formatted monthly cap (`$900` default).
-3. **Daily metered spend panel (`BarChart`)**: displays `"Daily metered spend (USD)"`, the inline limit editor (`"Edit limit ($900)"` swapping to a `w-28` `Input` and `"Save"` button enforcing `>= 100`), and an 8-bar `BarChart` (`Width = 460f`, `Height = 190f`, `ShowGrid = true`, `ShowLabels = true`).
-4. **Per-meter breakdown panel (`UsageMeter`)**: stacks three `UsageMeter` rows for Edge API requests (showing overage above the `1,000,000` allowance), Build minutes, and Managed bandwidth (`FormatBytes = true`).
+3. **Daily metered spend panel (`BarChart`)**: displays `"Daily metered spend (USD)"`, the inline limit editor (`"Edit limit ($900)"` swapping to a `w-28` `Input` with `OnSubmit` support, `"Save"`, and `"Cancel"` buttons; inputs below `$100` or non-numeric stay in edit mode, mark the input `Invalid`, and display `"Enter a spending limit of at least $100."`), and an 8-bar `BarChart` (`Width = 460f`, `Height = 190f`, `ShowGrid = true`, `ShowLabels = true`).
+4. **Per-meter breakdown panel (`UsageMeter`)**: stacks four `UsageMeter` rows—`"Cycle spend vs hard cap"` (`Used = SpendSoFar`, `Total = limit`, `Unit = "USD"`), `"Edge API requests (+$18.40 overage)"`, `"Build minutes"`, and `"Managed bandwidth"` (`FormatBytes = true`).
 5. **Status strip & live announcer**: updating the spending cap displays a `text-success` confirmation strip (`"Updated monthly spending limit to ..."`) and announces it via `BlockAnnouncer`.
 
 ### Design tokens
@@ -80,9 +80,9 @@ Tokens referenced by this block and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- **Live limit announcement**: saving a new monthly spending cap updates `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) with `"Updated monthly spending limit to {amount}"`.
+- **Live limit announcement**: saving a new monthly spending cap updates `BlockAnnouncer` (`role="status"`, `aria-live="polite"`) with `"Updated monthly spending limit to {amount}"`, and announces inline validation errors (`"Enter a spending limit of at least $100."`) if an invalid cap is submitted.
 - **Explicit textual status**: cap status is expressed in both badge tone and readable labels (`"Within limit"` / `"Projected over limit"`, `"On budget"` / `"Above cap"`), and all numbers use tabular alignment (`tabular-nums`).
-- **Keyboard flow**: `Tab` / `Shift+Tab` moves to `"Edit limit ($900)"` (and the inline `Input` / `"Save"` button when editing) as well as the `BarChart`; `Enter` or `Space` activates the focused button.
+- **Keyboard flow**: `Tab` / `Shift+Tab` moves to `"Edit limit ($900)"` (and the inline `Input`, `"Save"`, and `"Cancel"` buttons when editing) as well as the `BarChart`; `Enter` submits the limit `Input`, and `Enter` or `Space` activates the focused button.
 
 ## API reference
 
