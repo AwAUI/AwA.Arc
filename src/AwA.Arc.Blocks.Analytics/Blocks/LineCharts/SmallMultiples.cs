@@ -158,9 +158,10 @@ public sealed partial class SmallMultiples : Component
                 dc.FillCircle(new Point(cx, cy), 1.6f, surfaceCol);
             })
             {
+                Key = "plot-" + g.Name,
                 Width = 220f,
                 Height = 92f,
-                PaintVersion = cursor * 31 + (scaleMode == "shared" ? 1 : 0),
+                PaintVersion = HashCode.Combine(g.Name, sortBy, cursor, scaleMode, g.Values.Count, yMin, yMax),
                 ClipToBounds = true,
                 Style = "width: 100%; height: 92px;",
                 Class = "block select-none",
@@ -168,6 +169,7 @@ public sealed partial class SmallMultiples : Component
 
             panels.Add(new Div
             {
+                Key = g.Name,
                 Class = BlockParts.Cn(
                     "arc-analytics-surface flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5",
                     faded ? "opacity-40" : "opacity-100"),
@@ -189,6 +191,7 @@ public sealed partial class SmallMultiples : Component
                             },
                             new Badge
                             {
+                                Key = "badge-" + g.Name,
                                 Variant = growth >= 15 ? BadgeVariant.Success : (growth < 0 ? BadgeVariant.Danger : BadgeVariant.Default),
                                 Children = [new UIText(BlockParts.FormatSignedPercent(growth))],
                             },

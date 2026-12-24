@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
 using UIText = AwAUI.UI.Text;
@@ -37,30 +38,35 @@ public sealed partial class PromptStudio : Component
     private readonly State<string> _versionId = new("v2.4");
     private readonly State<string> _template = new(s_versions[0].Template);
     private readonly State<string> _modelId = new(AiModelCatalog.DefaultModels[0].Id);
-    private readonly State<string> _varCustomer = new(s_cases[0].Customer);
-    private readonly State<string> _varIssue = new(s_cases[0].Issue);
-    private readonly State<string> _varTone = new(s_cases[0].Tone);
     private readonly State<string> _liveOutput = new(s_versions[0].OutputSample);
     private readonly State<bool> _compareVersions = new(true);
+    private readonly State<int> _revision = new(0);
     private readonly State<string> _announcement = new("");
+    private readonly Dictionary<string, string> _varValues = new(StringComparer.Ordinal)
+    {
+        ["customer"] = s_cases[0].Customer,
+        ["issue"] = s_cases[0].Issue,
+        ["tone"] = s_cases[0].Tone,
+    };
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     protected override Node Build()
     {
+        _ = _revision.Value;
         string versionId = _versionId.Value;
         string template = _template.Value;
         var model = AiModelCatalog.FindOrDefault(null, _modelId.Value);
-        string customer = _varCustomer.Value;
-        string issue = _varIssue.Value;
-        string tone = _varTone.Value;
-        bool compare = _compareVersions.Value;
+        bool canCompare = !string.Equals(versionId, "v2.3", StringComparison.Ordinal);
+        bool compare = canCompare && _compareVersions.Value;
+
+        string GetVar(string name) => _varValues.TryGetValue(name, out var val) ? val : "";
 
         var versionOptions = s_versions.Select(v => new SelectOption(v.Id, v.Label)).ToArray();
         var modelOptions = AiModelCatalog.DefaultModels.Select(m => new SelectOption(m.Id, m.Name, m.Provider)).ToArray();
 
-        string[] detectedVars = ["customer", "issue", "tone"];
+        string[] detectedVars = ExtractVariables(template);
         var varChips = new NodeList();
         string[] chipClasses =
         [
@@ -68,37 +74,60 @@ public sealed partial class PromptStudio : Component
             "border-success/40 bg-success-subtle text-success",
             "border-warning/40 bg-warning-subtle text-warning",
         ];
-        for (int i = 0; i < detectedVars.Length; i++)
+        if (detectedVars.Length == 0)
         {
-            varChips.Add(new Span
+            varChips.Add(new Span { Class = "text-[11px] text-muted", Children = [new UIText("No variables")] });
+        }
+        else
+        {
+            for (int i = 0; i < detectedVars.Length; i++)
             {
-                Class = BlockParts.Cn("inline-flex items-center rounded-pill border px-2 py-0.5 font-mono text-[11px] font-medium", chipClasses[i % chipClasses.Length]),
-                Children = [new UIText("{{" + detectedVars[i] + "}}")],
-            });
+                varChips.Add(new Span
+                {
+                    Key = "chip-" + detectedVars[i],
+                    Class = BlockParts.Cn("inline-flex items-center rounded-pill border px-2 py-0.5 font-mono text-[11px] font-medium", chipClasses[i % chipClasses.Length]),
+                    Children = [new UIText("{{" + detectedVars[i] + "}}")],
+                });
+            }
         }
 
+        string currentCustomer = GetVar("customer");
+        string currentIssue = GetVar("issue");
         var casePills = new NodeList();
         foreach (var tc in s_cases)
         {
             var c = tc;
-            bool active = customer == c.Customer && issue == c.Issue;
+            bool active = currentCustomer == c.Customer && currentIssue == c.Issue;
             casePills.Add(BlockParts.PillButton(c.Name, active, () =>
             {
-                _varCustomer.Value = c.Customer;
-                _varIssue.Value = c.Issue;
-                _varTone.Value = c.Tone;
+                _varValues["customer"] = c.Customer;
+                _varValues["issue"] = c.Issue;
+                _varValues["tone"] = c.Tone;
+                _revision.Value = _revision.Peek() + 1;
                 _announcement.Value = $"Loaded test case {c.Name}.";
             }));
         }
 
         void RunPrompt()
         {
-            string rendered = template
-                .Replace("{{customer}}", customer, StringComparison.Ordinal)
-                .Replace("{{issue}}", issue, StringComparison.Ordinal)
-                .Replace("{{tone}}", tone, StringComparison.Ordinal);
-            _liveOutput.Value = $"[{model.ShortName} · {versionId}] Hi {customer} — regarding {issue}: following our {tone} template, we verified the runbook steps and prepared a concrete action plan. (Prompt: {AiModelCatalog.EstimateTokens(rendered)} tok)";
+            string rendered = template;
+            foreach (string varName in detectedVars)
+            {
+                rendered = rendered.Replace("{{" + varName + "}}", GetVar(varName), StringComparison.Ordinal);
+            }
+            _liveOutput.Value = $"[{model.ShortName} · {versionId}] {rendered} (Prompt: {AiModelCatalog.EstimateTokens(rendered)} tok)";
             _announcement.Value = $"Executed {versionId} with {model.ShortName}.";
+        }
+
+        var varFields = new NodeList(detectedVars.Length);
+        foreach (string varName in detectedVars)
+        {
+            string name = varName;
+            varFields.Add(VarField(name, GetVar(name), v =>
+            {
+                _varValues[name] = v;
+                _revision.Value = _revision.Peek() + 1;
+            }));
         }
 
         var headerControls = new Div
@@ -113,6 +142,10 @@ public sealed partial class PromptStudio : Component
                     ValueChanged = v =>
                     {
                         _versionId.Value = v;
+                        if (string.Equals(v, "v2.3", StringComparison.Ordinal))
+                        {
+                            _compareVersions.Value = false;
+                        }
                         var found = s_versions.FirstOrDefault(x => x.Id == v);
                         if (found is not null)
                         {
@@ -184,12 +217,7 @@ public sealed partial class PromptStudio : Component
                                 new Div
                                 {
                                     Class = "grid grid-cols-1 sm:grid-cols-3 gap-2",
-                                    Children =
-                                    [
-                                        VarField("customer", customer, v => _varCustomer.Value = v),
-                                        VarField("issue", issue, v => _varIssue.Value = v),
-                                        VarField("tone", tone, v => _varTone.Value = v),
-                                    ],
+                                    Children = varFields,
                                 },
                             ],
                         },
@@ -204,7 +232,9 @@ public sealed partial class PromptStudio : Component
                                     Children =
                                     [
                                         AiBlockParts.SectionHeading("Output preview", model.ShortName),
-                                        BlockParts.PillButton("Compare v2.3", compare, () => _compareVersions.Value = !compare),
+                                        canCompare
+                                            ? BlockParts.PillButton("Compare v2.3", compare, () => _compareVersions.Value = !compare)
+                                            : new Badge { Variant = BadgeVariant.Default, Children = [new UIText("Baseline (v2.3)")] },
                                     ],
                                 },
                                 new Div
@@ -238,13 +268,27 @@ public sealed partial class PromptStudio : Component
             ]);
     }
 
+    private static string[] ExtractVariables(string template)
+    {
+        if (string.IsNullOrEmpty(template)) return Array.Empty<string>();
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match match in Regex.Matches(template, @"\{\{([A-Za-z0-9_]+)\}\}"))
+        {
+            string name = match.Groups[1].Value;
+            if (seen.Add(name)) list.Add(name);
+        }
+        return list.ToArray();
+    }
+
     private static Div VarField(string name, string value, Action<string> onChange) => new()
     {
+        Key = "field-" + name,
         Class = "flex flex-col gap-1",
         Children =
         [
             new Span { Class = "font-mono text-[11px] text-muted", Children = [new UIText("{{" + name + "}}")] },
-            new Input { Value = value, ValueChanged = onChange, Size = ControlSize.Small },
+            new Input { Key = "input-" + name, Value = value, ValueChanged = onChange, Size = ControlSize.Small },
         ],
     };
 }

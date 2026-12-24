@@ -47,14 +47,56 @@ public sealed partial class AgentOrchestrator : Component
     private readonly State<int> _tick = new(4);
     private readonly State<bool> _paused = new(false);
     private readonly State<string> _announcement = new("");
+    private IDisposable? _timer;
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override void OnUnmount()
+    {
+        StopTimer();
+    }
+
+    private void StopTimer()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
 
     protected override Node Build()
     {
         int tick = _tick.Value;
         bool paused = _paused.Value;
+        var motion = ArcThemeManager.MotionLevel;
+        bool shouldTick = !paused && tick < 4;
+
+        UseEffect(() =>
+        {
+            StopTimer();
+            if (!shouldTick || motion != ArcMotionLevel.Full || Root?.Clock is not { } clock) return null;
+
+            void ScheduleNext()
+            {
+                _timer = clock.Schedule(TimeSpan.FromMilliseconds(650), () =>
+                {
+                    _timer = null;
+                    if (!IsMounted || _paused.Peek()) return;
+                    int next = _tick.Peek() + 1;
+                    if (next >= 4)
+                    {
+                        _tick.Value = 4;
+                        _announcement.Value = "Orchestration completed (step 4 of 4).";
+                        return;
+                    }
+                    _tick.Value = next;
+                    ScheduleNext();
+                });
+            }
+
+            ScheduleNext();
+            return StopTimer;
+        }, shouldTick, motion);
+
         var selected = s_nodes.FirstOrDefault(n => n.Id == _selectedId.Value) ?? s_nodes[0];
 
         var visibleLogs = s_logs.Where(l => l.Tick <= tick).ToArray();
@@ -213,8 +255,25 @@ public sealed partial class AgentOrchestrator : Component
                     Size = ControlSize.Small,
                     OnClick = _ =>
                     {
-                        _paused.Value = !paused;
-                        _announcement.Value = paused ? "Orchestration resumed." : "Orchestration paused.";
+                        if (paused)
+                        {
+                            _paused.Value = false;
+                            if (tick >= 4)
+                            {
+                                _tick.Value = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full ? 0 : 4;
+                            }
+                            else if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+                            {
+                                _tick.Value = 4;
+                            }
+                            _announcement.Value = "Orchestration resumed.";
+                        }
+                        else
+                        {
+                            StopTimer();
+                            _paused.Value = true;
+                            _announcement.Value = "Orchestration paused.";
+                        }
                     },
                     Children =
                     [
@@ -228,9 +287,18 @@ public sealed partial class AgentOrchestrator : Component
                     Size = ControlSize.Small,
                     OnClick = _ =>
                     {
-                        int next = tick >= 4 ? 0 : tick + 1;
-                        _tick.Value = next;
-                        _announcement.Value = $"Advanced orchestration to step {next} of 4.";
+                        if (tick >= 4)
+                        {
+                            _tick.Value = 0;
+                            _paused.Value = false;
+                            _announcement.Value = "Restarted orchestration at step 0 of 4.";
+                        }
+                        else
+                        {
+                            int next = tick + 1;
+                            _tick.Value = next;
+                            _announcement.Value = $"Advanced orchestration to step {next} of 4.";
+                        }
                     },
                     Children =
                     [

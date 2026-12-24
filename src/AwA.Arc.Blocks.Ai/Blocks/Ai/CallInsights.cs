@@ -38,15 +38,55 @@ public sealed partial class CallInsights : Component
     private readonly State<int> _revision = new(0);
     private readonly State<string> _announcement = new("");
     private readonly HashSet<string> _checkedActions = new(StringComparer.Ordinal) { "act-2" };
+    private IDisposable? _timer;
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override void OnUnmount()
+    {
+        StopTimer();
+    }
+
+    private void StopTimer()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
 
     protected override Node Build()
     {
         _ = _revision.Value;
         double playhead = _playheadMin.Value;
         bool playing = _playing.Value;
+        var motion = ArcThemeManager.MotionLevel;
+
+        UseEffect(() =>
+        {
+            StopTimer();
+            if (!playing || motion != ArcMotionLevel.Full || Root?.Clock is not { } clock) return null;
+
+            void ScheduleNext()
+            {
+                _timer = clock.Schedule(TimeSpan.FromMilliseconds(500), () =>
+                {
+                    _timer = null;
+                    if (!IsMounted || !_playing.Peek()) return;
+                    double next = Math.Min(26.0, _playheadMin.Peek() + 1.0);
+                    _playheadMin.Value = next;
+                    if (next >= 26.0)
+                    {
+                        _playing.Value = false;
+                        _announcement.Value = "Playback completed.";
+                        return;
+                    }
+                    ScheduleNext();
+                });
+            }
+
+            ScheduleNext();
+            return StopTimer;
+        }, playing, motion);
 
         var activeLine = s_lines.OrderBy(l => Math.Abs(l.Minute - playhead)).First();
 
@@ -137,8 +177,27 @@ public sealed partial class CallInsights : Component
                     Size = ControlSize.Small,
                     OnClick = _ =>
                     {
-                        _playing.Value = !playing;
-                        if (!playing) _playheadMin.Value = playhead >= 24 ? 1 : Math.Min(25, playhead + 5);
+                        if (playing)
+                        {
+                            StopTimer();
+                            _playing.Value = false;
+                            _announcement.Value = "Playback paused.";
+                            return;
+                        }
+
+                        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+                        {
+                            // Under Reduced/Off motion, advance directly to the next call moment without a timer loop
+                            var nextMoment = s_lines.FirstOrDefault(l => l.Minute > playhead);
+                            _playheadMin.Value = nextMoment is not null ? nextMoment.Minute : s_lines[0].Minute;
+                            _playing.Value = false;
+                            _announcement.Value = "Jumped to next call moment.";
+                            return;
+                        }
+
+                        if (playhead >= 26.0) _playheadMin.Value = 0.0;
+                        _playing.Value = true;
+                        _announcement.Value = "Playback started.";
                     },
                     Children =
                     [

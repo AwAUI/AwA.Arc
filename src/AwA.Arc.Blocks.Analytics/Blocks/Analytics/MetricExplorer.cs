@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using AwAUI;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -66,7 +67,7 @@ public sealed partial class MetricExplorer : Component
             },
         };
 
-        // Selectable KPI cards strip
+        // Selectable KPI cards strip (real buttons for keyboard accessibility)
         var kpiCards = new NodeList(MetricTabs.Length);
         for (int i = 0; i < MetricTabs.Length; i++)
         {
@@ -75,17 +76,31 @@ public sealed partial class MetricExplorer : Component
             bool active = string.Equals(metric, tab.Value, StringComparison.Ordinal);
             bool isGood = summary.PositiveGood ? summary.DeltaPct >= 0 : summary.DeltaPct <= 0;
 
-            kpiCards.Add(BlockParts.KpiTile(
-                tab.Label,
-                summary.Headline,
-                BlockParts.FormatSignedPercent(summary.DeltaPct) + " vs prior",
-                isGood,
-                active,
-                () =>
+            var cardBtn = new UIButton
+            {
+                Key = tab.Value,
+                Class = BlockParts.Cn(
+                    "flex flex-col gap-1 rounded-panel border px-4 py-3 text-left transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    active ? "border-accent bg-accent-subtle/40" : "border-border bg-surface-raised hover:border-border-strong"),
+                OnClick = _ =>
                 {
                     _metric.Value = tab.Value;
                     _announcement.Value = "Switched metric explorer to " + tab.Label;
-                }));
+                },
+                Children =
+                [
+                    new Div { Class = "text-xs font-medium text-secondary", Children = [new UIText(tab.Label)] },
+                    new Div { Class = "text-xl font-semibold tracking-tight text-foreground tabular-nums", Children = [new UIText(summary.Headline)] },
+                    new Div
+                    {
+                        Class = BlockParts.Cn("text-xs font-medium tabular-nums", isGood ? "text-success" : "text-danger"),
+                        Children = [new UIText(BlockParts.FormatSignedPercent(summary.DeltaPct) + " vs prior")],
+                    },
+                ],
+            };
+            cardBtn.Attributes["type"] = "button";
+            cardBtn.Attributes["aria-pressed"] = active ? "true" : "false";
+            kpiCards.Add(cardBtn);
         }
 
         // Chart series
@@ -209,6 +224,14 @@ public sealed partial class MetricExplorer : Component
                                             ShowArea = true,
                                             ShowDots = true,
                                             ShowLegend = true,
+                                            OnActiveIndexChanged = idx =>
+                                            {
+                                                if (idx.HasValue)
+                                                {
+                                                    int clamped = Math.Clamp(idx.Value, 0, maxIdx);
+                                                    if (_scrubIndex.Peek() != clamped) _scrubIndex.Value = clamped;
+                                                }
+                                            },
                                         },
                                     ],
                                 },

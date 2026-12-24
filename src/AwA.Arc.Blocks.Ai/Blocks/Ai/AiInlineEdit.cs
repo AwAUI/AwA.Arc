@@ -130,6 +130,7 @@ public sealed partial class AiInlineEdit : Component
             bool decided = _hunkDecisions.TryGetValue(captureIdx, out bool isAcc);
             hunkRows.Add(new Div
             {
+                Key = "hunk-" + captureIdx,
                 Class = "flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface px-3 py-2 text-xs flex-wrap",
                 Children =
                 [
@@ -150,6 +151,7 @@ public sealed partial class AiInlineEdit : Component
                     decided
                         ? new Badge
                         {
+                            Key = "hunk-badge-" + captureIdx,
                             Variant = isAcc ? BadgeVariant.Success : BadgeVariant.Default,
                             Children = [new UIText(isAcc ? "Accepted" : "Rejected")],
                         }
@@ -160,6 +162,7 @@ public sealed partial class AiInlineEdit : Component
                             [
                                 new ArcButton
                                 {
+                                    Key = "hunk-rej-" + captureIdx,
                                     Variant = ButtonVariant.Ghost,
                                     Size = ControlSize.Small,
                                     OnClick = _ => { _hunkDecisions[captureIdx] = false; _revision.Value = _revision.Peek() + 1; },
@@ -167,6 +170,7 @@ public sealed partial class AiInlineEdit : Component
                                 },
                                 new ArcButton
                                 {
+                                    Key = "hunk-acc-" + captureIdx,
                                     Variant = ButtonVariant.Secondary,
                                     Size = ControlSize.Small,
                                     OnClick = _ => { _hunkDecisions[captureIdx] = true; _revision.Value = _revision.Peek() + 1; },
@@ -216,9 +220,13 @@ public sealed partial class AiInlineEdit : Component
                                 {
                                     Variant = ButtonVariant.Primary,
                                     Size = ControlSize.Small,
-                                    OnClick = _ => ApplyPreset(
-                                        instruction,
-                                        "When consecutive webhook delivery errors occur, the API gateway pauses outbound dispatch and notifies the workspace owner immediately."),
+                                    OnClick = _ =>
+                                    {
+                                        string promptText = _instruction.Peek().Trim();
+                                        ApplyPreset(
+                                            string.IsNullOrEmpty(promptText) ? "Clearer" : promptText,
+                                            SynthesizeRewrite(promptText));
+                                    },
                                     Children = [BlockParts.Glyph(ArcIcons.Sparkles, "size-3.5 mr-1"), new UIText("Rewrite")],
                                 },
                             ],
@@ -246,8 +254,14 @@ public sealed partial class AiInlineEdit : Component
                                             Size = ControlSize.Small,
                                             OnClick = _ =>
                                             {
-                                                foreach (var h in hunks) _hunkDecisions[h.HunkIndex] = false;
-                                                _announcement.Value = "Rejected all edits.";
+                                                foreach (var h in hunks)
+                                                {
+                                                    if (!_hunkDecisions.ContainsKey(h.HunkIndex))
+                                                    {
+                                                        _hunkDecisions[h.HunkIndex] = false;
+                                                    }
+                                                }
+                                                _announcement.Value = "Rejected remaining edits.";
                                                 _revision.Value = _revision.Peek() + 1;
                                             },
                                             Children = [new UIText("Reject all")],
@@ -258,9 +272,15 @@ public sealed partial class AiInlineEdit : Component
                                             Size = ControlSize.Small,
                                             OnClick = _ =>
                                             {
-                                                _baseText.Value = after;
-                                                _hunkDecisions.Clear();
-                                                _announcement.Value = "Accepted all inline edits.";
+                                                // Preserve explicit per-hunk rejections; only accept undecided hunks
+                                                foreach (var h in hunks)
+                                                {
+                                                    if (!_hunkDecisions.ContainsKey(h.HunkIndex))
+                                                    {
+                                                        _hunkDecisions[h.HunkIndex] = true;
+                                                    }
+                                                }
+                                                _announcement.Value = "Accepted remaining inline edits.";
                                                 _revision.Value = _revision.Peek() + 1;
                                             },
                                             Children = [BlockParts.Glyph(ArcIcons.CheckCheck, "size-3.5 mr-1"), new UIText("Accept all")],
@@ -274,5 +294,40 @@ public sealed partial class AiInlineEdit : Component
                 },
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
+    }
+
+    private static string SynthesizeRewrite(string instruction)
+    {
+        if (instruction.Contains("bullet", StringComparison.OrdinalIgnoreCase)
+            || instruction.Contains("list", StringComparison.OrdinalIgnoreCase))
+        {
+            return "• API gateway detects consecutive webhook delivery failures.\n• Outbound event dispatch pauses automatically before retries exhaust.\n• Workspace owners receive an immediate alert with recovery steps.";
+        }
+
+        if (instruction.Contains("short", StringComparison.OrdinalIgnoreCase)
+            || instruction.Contains("concise", StringComparison.OrdinalIgnoreCase)
+            || instruction.Contains("brief", StringComparison.OrdinalIgnoreCase))
+        {
+            return "On repeated webhook failures, the gateway pauses delivery and notifies the workspace owner.";
+        }
+
+        if (instruction.Contains("formal", StringComparison.OrdinalIgnoreCase)
+            || instruction.Contains("executive", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Upon detecting consecutive webhook delivery errors, the API gateway suspends outbound dispatch and issues an automated incident notification to workspace administrators.";
+        }
+
+        if (instruction.Contains("casual", StringComparison.OrdinalIgnoreCase)
+            || instruction.Contains("friendly", StringComparison.OrdinalIgnoreCase))
+        {
+            return "If webhook deliveries fail a few times in a row, the API gateway automatically hits pause and pings your team right away so nothing breaks.";
+        }
+
+        if (string.IsNullOrWhiteSpace(instruction))
+        {
+            return "When consecutive webhook delivery errors occur, the API gateway pauses outbound dispatch and notifies the workspace owner immediately.";
+        }
+
+        return $"When consecutive webhook delivery errors occur, the API gateway pauses outbound dispatch and alerts the workspace owner ({instruction.Trim()}).";
     }
 }

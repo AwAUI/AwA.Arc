@@ -127,9 +127,10 @@ public sealed partial class HorizonChart : Component
                 DrawHorizonRow(dc, bounds, valsSnap, bands, maxAbs, posColor, negColor, dayIdx, cursorColor);
             })
             {
+                Key = "canvas-" + s.Name,
                 Width = 420f,
                 Height = 36f,
-                PaintVersion = dayIdx * 17 + bands,
+                PaintVersion = HashCode.Combine(s.Name, sortBy, dayIdx, bands, s.Deviations.Count),
                 ClipToBounds = true,
                 Style = "width: 100%; height: 36px;",
                 Class = "block rounded-sm select-none",
@@ -137,6 +138,7 @@ public sealed partial class HorizonChart : Component
 
             rows.Add(new Div
             {
+                Key = s.Name,
                 Class = "grid grid-cols-1 md:grid-cols-[150px_1fr_92px] items-center gap-3 rounded-control border border-border-subtle bg-surface-raised px-3 py-2",
                 Children =
                 [
@@ -157,6 +159,7 @@ public sealed partial class HorizonChart : Component
                         [
                             new Badge
                             {
+                                Key = "badge-" + s.Name,
                                 Variant = curVal > 0 ? BadgeVariant.Secondary : (curVal < -10 ? BadgeVariant.Danger : BadgeVariant.Default),
                                 Children = [new UIText(string.Format(CultureInfo.InvariantCulture, "{0:+0.#;-0.#;0}{1}", curVal, s.Unit))],
                             },

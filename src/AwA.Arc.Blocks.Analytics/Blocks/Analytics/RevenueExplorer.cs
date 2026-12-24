@@ -212,7 +212,7 @@ public sealed partial class RevenueExplorer : Component
         {
             Width = 640f,
             Height = 250f,
-            PaintVersion = HashCode.Combine(idx, showNew, showExp, showChurn, slice.Length),
+            PaintVersion = HashCode.Combine(idx, showNew, showExp, showChurn, showPrior, slice.Length, range),
             ClipToBounds = true,
             Style = "width: 100%; height: 250px;",
             Class = "block select-none",

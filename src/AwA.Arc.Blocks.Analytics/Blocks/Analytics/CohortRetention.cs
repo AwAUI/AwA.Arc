@@ -174,6 +174,16 @@ public sealed partial class CohortRetention : Component
                         ShowArea = false,
                         ShowDots = true,
                         ShowLegend = true,
+                        OnActiveIndexChanged = idx =>
+                        {
+                            if (idx.HasValue)
+                            {
+                                int maxC = Math.Max(0, rows[selRow].Retention.Count - 1);
+                                int clamped = Math.Clamp(idx.Value, 0, maxC);
+                                var cur = _selectedCell.Peek();
+                                if (cur.Col != clamped) _selectedCell.Value = (selRow, clamped);
+                            }
+                        },
                     },
                 ],
             };
