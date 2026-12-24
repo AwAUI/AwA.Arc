@@ -7,20 +7,23 @@ summary: "Animated leaderboard bar race with smooth spring rank reordering, play
 
 ## When to use
 
-`RaceBarChart` — Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+`RaceBarChart` tells the story of who pulled ahead and when across ordered time periods. Each period computes a fresh ranking, interpolating bar lengths continuously while overtaking rows glide past each other on under-damped springs—turning a sequence of static tables into an immediate narrative with play/pause, speed controls, and a continuous period scrubber.
 
-- Use when you need animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
-- **Complex relational analysis**: visualize flows, hierarchies, multilateral links, and multi-axis comparisons with interactive isolation.
-- **Live operational monitoring**: stream rolling metrics or animate rank changes smoothly with play/pause and scrub controls.
-- **High-density tabular analysis**: sort, filter, edit, and export large structured datasets directly inside analytics views.
+- **Cumulative regional adoption or sales totals**: Track which districts or markets pull ahead over 6–12 months (`HighlightId` can emphasize a focal item in bold foreground ink).
+- **Rising and falling leaderboards**: Follow non-cumulative weekly metrics (such as radio show listeners or active contributors) as competitors enter and exit the top `BarCount` cutoff.
+- **Product or repository milestones**: Pair `Groups` (up to 4 colored categories in a legend) with continuous-time playback or external `FrameIndex` buttons (`First` / `Previous` / `Next` / `Last`).
+- **Editorial data stories and annual reviews**: Let readers watch a race play through or scrub manually across discrete quarters.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **A single snapshot ranking at one point in time**: use [Bar chart](/arc/bar-chart) so viewers compare values without waiting.
+- **Exact multi-column lookups**: use [Table](/arc/table) or [Data grid](/arc/data-grid) when users need static numbers across every period at once.
+- **Simultaneous full trajectories for every competitor**: use [Line chart](/arc/line-chart) when comparing slopes across all periods matters more than rank changes.
+- **Parts of one whole evolving over time**: use [Streamgraph](/arc/streamgraph).
 
 ## Usage
 
-Install `AwAUI.Arc.AdvancedCharts` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.AdvancedCharts` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.AdvancedCharts
@@ -33,35 +36,94 @@ AwA.Arc.AdvancedCharts.ArcAdvancedChartsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.AdvancedCharts
+
+<RaceBarChart Label="Rooftop solar installations by district, cumulative"
+              BarCount="8"
+              HighlightId="larkfield"
+              IsAutoPlay="true"
+              IsLooping="true"
+              ShowSpeedControl="true"
+              Groups="@_groups"
+              Items="@_items"
+              Frames="@_frames"
+              FrameChanged="@HandleFrameChanged" />
+```
+
+### Imperative C# usage
+
+```csharp
+var chart = new RaceBarChart
+{
+    Label = "Rooftop solar installations by district, cumulative",
+    BarCount = 8,
+    HighlightId = "larkfield",
+    IsAutoPlay = false,
+    IsLooping = true,
+    FrameDuration = TimeSpan.FromMilliseconds(1200),
+    ShowSpeedControl = true,
+    Groups =
+    [
+        new RaceBarGroup("north", "North coast"),
+        new RaceBarGroup("inland", "Inland"),
+    ],
+    Items =
+    [
+        new RaceBarItem("larkfield", "Larkfield", "inland"),
+        new RaceBarItem("marrow", "Marrow Bay", "north"),
+    ],
+    Frames =
+    [
+        new RaceBarFrame("Jan", new Dictionary<string, double> { ["larkfield"] = 20, ["marrow"] = 120 }),
+        new RaceBarFrame("Feb", new Dictionary<string, double> { ["larkfield"] = 50, ["marrow"] = 260 }),
+    ],
+    ValueFormatter = v => v.ToString("N0"),
+    FrameChanged = e => UpdateLeaderBadge(e.Period, e.Leader),
+};
+```
+
 ## Examples
 
 ### Rising and falling values
 
-Official Arc RisingAndFalling demo: non-cumulative weekly radio show listeners across 10 weeks. Shows climb and fall freely through the top 6 cutoff while looping continuously; without Groups, every bar uses Series1.
+Frames do not have to be cumulative: raw weekly values let items climb and fall freely through the top-`BarCount` cutoff while looping continuously. Without `Groups`, every bar uses `Series1`.
 
 <Demo name="Rising and falling values" />
 
 ### Controlled timeline
 
-Official Arc ControlledTimeline demo: drive FrameIndex from external First / Previous / Next / Last quarter buttons while listening to FrameChanged to track the leader, with exact N0 bar values and compact axis ticks.
+Drive `FrameIndex` externally from First / Previous / Next / Last buttons while listening to `FrameChanged` to track the period leader, paired with custom `ValueFormatter` and `TickFormatter`.
 
 <Demo name="Controlled timeline" />
 
 ### Narrow layout & empty state
 
-Below NarrowWidth (400 px), item labels automatically move inside the bars with luminance-checked dark/white contrast (and step past short bars), the period watermark shrinks one type step, and timeline endpoints hide. When items or frames are empty, EmptyLabel centers cleanly in the stage.
+Below `NarrowWidth` (`400 px`), item labels automatically move inside the bars with luminance-checked dark/white contrast (stepping past short bars), the period watermark shrinks one type step, and timeline endpoints hide. When `Items` or `Frames` are empty, `EmptyLabel` centers cleanly in the stage.
 
 <Demo name="Narrow layout & empty state" />
 
 ## Anatomy and states
 
-Use RaceBarChart when the story is who pulled ahead and when across 4 to 20 ordered periods (cumulative regional totals, rising/falling rankings, product leaderboards). Use BarChart for a single snapshot, LineChart to compare full trajectories simultaneously, Streamgraph for parts of a total over time, and DataGrid for exact lookup.
+### Anatomy
 
-`RaceBarChart` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Category legend**: Appears above the axis when `Groups` is provided (first 4 groups map to `Series1..4`).
+2. **Value axis & dynamic nice ticks**: Critically damped domain scaling with crossfading gridlines and ticks spaced roughly every `TickSpacing` (`84 px`).
+3. **Spring-ranked bars**: `BarHeight` (`28 px`) rows separated by `BarGap` (`6 px`), showing item labels and tabular animated value counters; `HighlightId` emphasizes the focal competitor in bold foreground ink.
+4. **Rolling period watermark**: Large muted period label positioned behind the lower-right bars.
+5. **Playback & timeline scrubber**: Self-drawn continuous period scrubber (`TimelineHeight = 36 px`) paired with a Play/Pause/Replay button and optional `ShowSpeedControl` pill (`0.5×` / `1×` / `1.5×` / `2×`).
+6. **Spotlight tooltip**: Hovering or stepping through rows dims non-active bars and floats a 3-row tooltip showing item name, period, formatted value, and rank.
+
+### Imperative playback & data rules
+
+- Use `Play()`, `Pause()`, and `Replay()` for imperative playback control, or bind `FrameIndex` and `IsPlaying`.
+- Equal values preserve the order of `Items` so ties never flicker and scrubbing backward reproduces the exact same ranking. Non-finite values count as `0`, and negative values draw an empty bar.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`).
 
 ### Design tokens
 
@@ -69,37 +131,34 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+### Best practices
+
+- Keep `BarCount` (`MaxBars`) between 5 and 12 bars so viewers can follow rank swaps without visual overload.
+- Use short, uniform `Period` / `PeriodLabel` strings (such as `"Mar"` or `"Q2 2026"`) because they render as a large background watermark.
+- Keep `FrameDuration` (`StepIntervalMs`) at or above `600–1000 ms` so tabular counters and rank overtakes stay readable.
+
 ## Motion
 
-- Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
-- Official Arc animated leaderboard bar chart race (`AwA.Arc.RaceBarChart` 1:1 port): continuous-time playback between periods, per-bar under-damped spring rank overtakes, smooth entering/exiting past the top-N cutoff, critically damped X-axis domain & crossfading nice ticks, large faded rolling period watermark behind the bars, crisp tabular value counters & category color legend, responsive narrow inside-bar labels with automatic luminance contrast, hover/keyboard row spotlight & floating 3-row tooltip, play/pause/replay/speed controls, self-drawn continuous period scrubber timeline, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with ZERO per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Per-bar spring overtakes**: Bar lengths interpolate continuously between periods while vertical rank changes animate on under-damped springs, preserving velocity when `FrameIndex` changes mid-flight.
+- **Critically damped domain & scrubber**: The x-axis domain, tick crossfades, and scrubber thumb glide smoothly on `UIClock`-driven `DrawingSurface` paints with zero per-frame DOM rebuilds.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays continuous interpolation and spring overtakes; **Reduced** steps period-by-period without continuous autoplay on reveal; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Official Arc animated leaderboard bar chart race (`AwA.Arc.RaceBarChart` 1:1 port): continuous-time playback between periods, per-bar under-damped spring rank overtakes, smooth entering/exiting past the top-N cutoff, critically damped X-axis domain & crossfading nice ticks, large faded rolling period watermark behind the bars, crisp tabular value counters & category color legend, responsive narrow inside-bar labels with automatic luminance contrast, hover/keyboard row spotlight & floating 3-row tooltip, play/pause/replay/speed controls, self-drawn continuous period scrubber timeline, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with ZERO per-frame DOM rebuilds.
-- **Semantic roles**: `group`.
-- **ARIA attributes**: `aria-description`, `aria-label`, `aria-roledescription`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: The chart surface exposes `role="group"` with `aria-label` (`AccessibleName`), `aria-description`, and live text updates (`LiveText`).
+- **Timeline slider**: The scrubber exposes `aria-roledescription`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, and `aria-valuetext` (`TimelineValueText`).
+- Every bar prints both its name and formatted value, ensuring rank and magnitude never rely on color alone.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Responsive**: Official Arc animated leaderboard bar chart race (`AwA.Arc.RaceBarChart` 1:1 port): continuous-time playback between periods, per-bar under-damped spring rank overtakes, smooth entering/exiting past the top-N cutoff, critically damped X-axis domain & crossfading nice ticks, large faded rolling period watermark behind the bars, crisp tabular value counters & category color legend, responsive narrow inside-bar labels with automatic luminance contrast, hover/keyboard row spotlight & floating 3-row tooltip, play/pause/replay/speed controls, self-drawn continuous period scrubber timeline, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with ZERO per-frame DOM rebuilds.
-- **Performance**: Official Arc animated leaderboard bar chart race (`AwA.Arc.RaceBarChart` 1:1 port): continuous-time playback between periods, per-bar under-damped spring rank overtakes, smooth entering/exiting past the top-N cutoff, critically damped X-axis domain & crossfading nice ticks, large faded rolling period watermark behind the bars, crisp tabular value counters & category color legend, responsive narrow inside-bar labels with automatic luminance contrast, hover/keyboard row spotlight & floating 3-row tooltip, play/pause/replay/speed controls, self-drawn continuous period scrubber timeline, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with ZERO per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Moves focus between the chart plot, playback button, speed control (when enabled), and timeline scrubber. |
+| `Space` or `Enter` | Plays or pauses playback (replays from frame `0` when on the last period). |
+| `ArrowLeft` / `ArrowRight` | Steps backward or forward by one period and pauses active playback. |
+| `ArrowUp` / `ArrowDown` | Moves the reading spotlight up or down through ranked bars and opens the tooltip. |
+| `Home` / `End` | Jumps to the first or last period frame. |
+| `Escape` | Clears the active bar spotlight and tooltip. |
 
 ## API reference
 
@@ -107,67 +166,67 @@ Public properties and callbacks on `RaceBarChart`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoPlay` | `bool` | `false` | Starts playing automatically under Full motion (legacy alias for IsAutoPlay). |
-| `AxisHeight` | `double` | `26` | Controls the axis height setting. |
-| `BarCount` | `int?` | `null` | How many bars are shown (official Arc property; wins over MaxBars when set). |
-| `BarGap` | `double` | `6` | Controls the bar gap setting. |
-| `BarHeight` | `double` | `28` | Controls the bar height setting. |
-| `BarRadius` | `double` | `6` | Controls the bar radius setting. |
-| `DefaultFrameIndex` | `int` | `0` | Initial period index for uncontrolled usage (default 0). |
-| `Description` | `string?` | `null` | Optional subtitle/description rendered below Title. |
-| `EmptyLabel` | `string` | `"No data yet"` | Centered placeholder message shown when Items or Frames are empty. |
-| `FrameDuration` | `TimeSpan?` | `null` | Duration of one period while playing (official Arc property; wins over StepIntervalMs when set). |
-| `FrameIndex` | `int?` | `null` | Controlled period index; changing it glides smoothly through intermediate values. |
-| `Frameless` | `bool` | `false` | When true, omits the default card surface/border/padding frame for seamless embedding. |
-| `HighlightId` | `string?` | `null` | Item id whose name and value are emphasized in bold foreground ink. |
-| `IsAutoPlay` | `bool?` | `null` | Official Arc alias for AutoPlay; wins over AutoPlay when set. |
-| `IsLooping` | `bool?` | `null` | Official Arc alias for Loop; wins over Loop when set. |
+| `AutoPlay` | `bool` | `false` | Legacy alias for `IsAutoPlay`. |
+| `AxisHeight` | `double` | `26` | Reserved height in pixels for the top value axis and tick labels. |
+| `BarCount` | `int?` | `null` | Maximum number of ranked bars displayed (takes precedence over `MaxBars`). |
+| `BarGap` | `double` | `6` | Vertical gap in pixels between neighbouring bars. |
+| `BarHeight` | `double` | `28` | Height in pixels of each ranked bar. |
+| `BarRadius` | `double` | `6` | Corner radius in pixels of each bar. |
+| `DefaultFrameIndex` | `int` | `0` | Initial period index for uncontrolled usage. |
+| `Description` | `string?` | `null` | Optional subtitle rendered below `Title`. |
+| `EmptyLabel` | `string` | `"No data yet"` | Centered placeholder message shown when `Items` or `Frames` are empty. |
+| `FrameDuration` | `TimeSpan?` | `null` | Duration of one period during playback (takes precedence over `StepIntervalMs`). |
+| `FrameIndex` | `int?` | `null` | Controlled period index; updating it glides smoothly through intermediate values. |
+| `Frameless` | `bool` | `false` | Omits the default card surface, border, and padding for seamless embedding. |
+| `HighlightId` | `string?` | `null` | Item id whose label and value are emphasized in bold foreground ink. |
+| `IsAutoPlay` | `bool?` | `null` | Starts playback automatically under `Full` motion (takes precedence over `AutoPlay`). |
+| `IsLooping` | `bool?` | `null` | Restarts from the first period after reaching the last (takes precedence over `Loop`). |
 | `IsPlaying` | `bool?` | `null` | Controlled playback flag; starting on the last period replays from the first. |
 | `Label` | `string?` | `null` | Accessible chart name describing what is being ranked. |
-| `Loop` | `bool` | `false` | Restarts from the first period after a brief hold on the last (legacy alias for IsLooping). |
-| `MaxBars` | `int` | `8` | How many bars are shown (legacy alias for BarCount, default 8). |
-| `NameColumnWidth` | `double` | `132` | Controls the name column width setting. |
-| `NarrowWidth` | `double` | `400` | Controls the narrow width setting. |
-| `ShowSpeedControl` | `bool` | `false` | When true, displays a compact playback speed pill (0.5× / 1× / 1.5× / 2×) beside the timeline. |
-| `SpeedMultiplier` | `double` | `1` | Playback speed multiplier (default 1.0; clamped to [0.25, 4.0]). |
-| `StepIntervalMs` | `int` | `1400` | Milliseconds per period while playing (legacy alias for FrameDuration, default 1400). |
-| `TickSpacing` | `double` | `84` | Controls the tick spacing setting. |
-| `TimelineHeight` | `double` | `36` | Controls the timeline height setting. |
+| `Loop` | `bool` | `false` | Legacy alias for `IsLooping`. |
+| `MaxBars` | `int` | `8` | Legacy alias for `BarCount`. |
+| `NameColumnWidth` | `double` | `132` | Reserved width in pixels for left-aligned item labels in wide layouts. |
+| `NarrowWidth` | `double` | `400` | Width threshold in pixels below which inside-bar labels and compact chrome activate. |
+| `ShowSpeedControl` | `bool` | `false` | Displays a compact playback speed pill (`0.5×` / `1×` / `1.5×` / `2×`) beside the timeline. |
+| `SpeedMultiplier` | `double` | `1` | Playback speed multiplier (clamped to `[0.25, 4.0]`). |
+| `StepIntervalMs` | `int` | `1400` | Milliseconds per period while playing (legacy alias for `FrameDuration`). |
+| `TickSpacing` | `double` | `84` | Target horizontal pixel spacing between nice axis ticks. |
+| `TimelineHeight` | `double` | `36` | Height in pixels of the interactive scrubber timeline band. |
 | `Title` | `string?` | `null` | Optional visible title rendered above the chart. |
 | `Unit` | `string?` | `null` | Optional unit suffix appended when no custom formatter is set. |
-| `Frames` | `IReadOnlyList<RaceBarFrame>` | `[]` | Ordered periods with PeriodLabel and values per item id. |
-| `Groups` | `IReadOnlyList<RaceBarGroup>?` | `null` | Optional categories: first 4 take Series1..Series4 hues and show a legend. |
-| `Items` | `IReadOnlyList<RaceBarItem>?` | `null` | Competitors (one per bar). When null, derived from Frames entries. |
-| `FormatTick` | `Func<double, string>?` | `null` | Formats X-axis ticks (legacy alias for TickFormatter). |
-| `FormatValue` | `Func<double, string>?` | `null` | Formats bar values and tooltip readouts (legacy alias for ValueFormatter). |
-| `FrameChanged` | `Action<RaceBarFrameChangedEventArgs>?` | `null` | Raised whenever the period changes via playback, stepping, scrubbing, or controlled FrameIndex. |
+| `Frames` | `IReadOnlyList<RaceBarFrame>` | `[]` | Ordered periods with `Period` / `PeriodLabel` and values per item id. |
+| `Groups` | `IReadOnlyList<RaceBarGroup>?` | `null` | Optional categories: first 4 map to `Series1..4` hues and render a legend. |
+| `Items` | `IReadOnlyList<RaceBarItem>?` | `null` | Competitors (one per bar); auto-derived from `Frames` when `null`. |
+| `FormatTick` | `Func<double, string>?` | `null` | Legacy alias for `TickFormatter`. |
+| `FormatValue` | `Func<double, string>?` | `null` | Legacy alias for `ValueFormatter`. |
+| `FrameChanged` | `Action<RaceBarFrameChangedEventArgs>?` | `null` | Raised whenever the period changes via playback, stepping, scrubbing, or `FrameIndex`. |
 | `OnFrameIndexChanged` | `Action<int>?` | `null` | Convenience callback raised with the new period index. |
 | `OnPlayingChanged` | `Action<bool>?` | `null` | Convenience callback raised with the new playing state. |
 | `PlayingChanged` | `Action<RaceBarPlayingChangedEventArgs>?` | `null` | Raised when playback starts or stops. |
-| `TickFormatter` | `Func<double, string>?` | `null` | Formats X-axis ticks (official Arc property; falls back to value formatter). |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Formats bar values and tooltip readouts (official Arc property; default compact numbers). |
+| `TickFormatter` | `Func<double, string>?` | `null` | Formats x-axis ticks (falls back to `ValueFormatter`). |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Formats bar values and tooltip readouts (defaults to compact numbers). |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `AccessibleName` | `string` | `not extracted` | Read-only accessible name state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `CurrentDomain` | `double` | `not extracted` | Read-only current domain state exposed by the component. |
-| `CurrentFrameIndex` | `int` | `not extracted` | Read-only current frame index state exposed by the component. |
-| `CurrentIsPlaying` | `bool` | `not extracted` | Read-only current is playing state exposed by the component. |
-| `CurrentPeriod` | `string` | `not extracted` | Read-only current period state exposed by the component. |
-| `CurrentPosition` | `double` | `not extracted` | Read-only current position state exposed by the component. |
-| `CurrentThumb` | `double` | `not extracted` | Read-only current thumb state exposed by the component. |
-| `CurrentTickStep` | `double` | `not extracted` | Read-only current tick step state exposed by the component. |
-| `IsAnimating` | `bool` | `not extracted` | Read-only is animating state exposed by the component. |
-| `IsNarrow` | `bool` | `not extracted` | Read-only is narrow state exposed by the component. |
-| `IsSettled` | `bool` | `not extracted` | Read-only is settled state exposed by the component. |
-| `IsTooltipOpen` | `bool` | `not extracted` | Read-only is tooltip open state exposed by the component. |
-| `LegendCount` | `int` | `not extracted` | Read-only legend count state exposed by the component. |
-| `LiveText` | `string` | `not extracted` | Read-only live text state exposed by the component. |
-| `ReadingItemId` | `string?` | `not extracted` | Read-only reading item id state exposed by the component. |
-| `TickValues` | `IReadOnlyList<double>` | `not extracted` | Read-only tick values state exposed by the component. |
-| `TimelineValueText` | `string` | `not extracted` | Read-only timeline value text state exposed by the component. |
-| `TooltipLines` | `IReadOnlyList<string>` | `not extracted` | Read-only tooltip lines state exposed by the component. |
-| `TooltipPresence` | `double` | `not extracted` | Read-only tooltip presence state exposed by the component. |
+| `AccessibleName` | `string` | `""` | Read-only resolved accessible name for the chart region. |
+| `BuildCount` | `int` | `0` | Read-only count of `Build()` invocations for diagnostics. |
+| `CurrentDomain` | `double` | `0` | Read-only current interpolated upper x-axis domain value. |
+| `CurrentFrameIndex` | `int` | `0` | Read-only index of the currently active period frame. |
+| `CurrentIsPlaying` | `bool` | `false` | Read-only effective playing state. |
+| `CurrentPeriod` | `string` | `""` | Read-only period label currently displayed. |
+| `CurrentPosition` | `double` | `0` | Read-only continuous fractional frame position during playback or scrubbing. |
+| `CurrentThumb` | `double` | `0` | Read-only spring-smoothed scrubber thumb position (`0..1`). |
+| `CurrentTickStep` | `double` | `0` | Read-only active nice-tick step interval along the x axis. |
+| `IsAnimating` | `bool` | `false` | Read-only flag indicating whether the `UIClock` animation loop is active. |
+| `IsNarrow` | `bool` | `false` | Read-only flag indicating whether width is at or below `NarrowWidth`. |
+| `IsSettled` | `bool` | `true` | Read-only flag indicating whether all bar springs and playback have settled. |
+| `IsTooltipOpen` | `bool` | `false` | Read-only flag indicating whether the row spotlight tooltip is visible. |
+| `LegendCount` | `int` | `0` | Read-only count of legend items rendered when `Groups` is set. |
+| `LiveText` | `string` | `""` | Read-only live-region announcement text for period and spotlight updates. |
+| `ReadingItemId` | `string?` | `null` | Read-only id of the currently hovered or keyboard-focused bar, or `null`. |
+| `TickValues` | `IReadOnlyList<double>` | `[]` | Read-only array of currently displayed nice-tick axis values. |
+| `TimelineValueText` | `string` | `""` | Read-only accessible `aria-valuetext` string for the timeline scrubber. |
+| `TooltipLines` | `IReadOnlyList<string>` | `[]` | Read-only text lines currently displayed in the floating tooltip. |
+| `TooltipPresence` | `double` | `0` | Read-only normalized tooltip fade/presence progress (`0..1`). |
 
 ## Supporting types
 
@@ -175,60 +234,59 @@ Public properties and callbacks on `RaceBarChart`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identity, matched against entry/value ids in every frame. |
-| `Label` | `string` | `—` | The name drawn beside or inside the bar. |
-| `Value` | `double` | `—` | The value in this period. Negative values draw an empty bar; values that are not finite count as zero. |
-| `Color` | `Color?` | `—` | Optional explicit override color for this competitor. |
-| `Group` | `string?` | `—` | Id of the RaceBarGroup whose hue the bar takes, or null. |
+| `Id` | `string` | `—` | Stable competitor identifier matched across frames. |
+| `Label` | `string` | `—` | Display name drawn beside or inside the bar. |
+| `Value` | `double` | `0` | Value in this period (negative values draw an empty bar; non-finite values count as `0`). |
+| `Color` | `Color?` | `null` | Optional explicit color override for this entry. |
+| `Group` | `string?` | `null` | Optional `RaceBarGroup.Id` determining bar color and legend membership. |
 
 ### `RaceBarFrame` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PeriodLabel` | `string` | `—` | Text data supplied by the consuming application. |
-| `Entries` | `IReadOnlyList<RaceBarEntry>` | `—` | Collection data supplied by the consuming application. |
-| `Period` | `string` | `—` | The name of the period now shown. |
+| `PeriodLabel` | `string` | `—` | Display name of the time period (e.g. `"Mar"` or `"Q2 2026"`). |
+| `Entries` | `IReadOnlyList<RaceBarEntry>` | `[]` | Competitor values for this period (also constructible from `IDictionary<string, double>`). |
+| `Period` | `string` | `—` | Canonical period label alias matching `PeriodLabel`. |
 
 ### `RaceBarFrameChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PreviousIndex` | `int` | `—` | The period shown before this change. |
-| `Index` | `int` | `—` | The period now shown. |
-| `Period` | `string` | `—` | The name of the period now shown. |
-| `Leader` | `RaceBarItem?` | `—` | The item ranked first in that period, or null without items. |
+| `PreviousIndex` | `int` | `0` | Zero-based index of the period shown before this change. |
+| `Index` | `int` | `0` | Zero-based index of the period now shown. |
+| `Period` | `string` | `—` | Label of the period now shown. |
+| `Leader` | `RaceBarItem?` | `null` | Competitor ranked first in the current period, or `null` when empty. |
 
 ### `RaceBarGroup` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identity, matched against entry/value ids in every frame. |
-| `Label` | `string` | `—` | The name drawn beside or inside the bar. |
-| `Color` | `Color?` | `—` | Optional explicit override color for this competitor. |
+| `Id` | `string` | `—` | Unique group identifier referenced by `RaceBarItem.Group`. |
+| `Label` | `string` | `—` | Display label shown in the chart legend. |
+| `Color` | `Color?` | `null` | Optional explicit color overriding the default `Series1..4` palette. |
 
 ### `RaceBarItem` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identity, matched against entry/value ids in every frame. |
-| `Label` | `string` | `—` | The name drawn beside or inside the bar. |
-| `Group` | `string?` | `—` | Id of the RaceBarGroup whose hue the bar takes, or null. |
-| `Color` | `Color?` | `—` | Optional explicit override color for this competitor. |
+| `Id` | `string` | `—` | Stable competitor identity matched against entry ids in every frame. |
+| `Label` | `string` | `—` | Display name drawn beside or inside the bar. |
+| `Group` | `string?` | `null` | Optional `RaceBarGroup.Id` determining bar hue, or `null`. |
+| `Color` | `Color?` | `null` | Optional explicit override color for this competitor. |
 
 ### `RaceBarPlayingChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `IsPlaying` | `bool` | `—` | Whether the timeline is now playing. |
-| `Index` | `int` | `—` | The period now shown. |
+| `IsPlaying` | `bool` | `false` | `true` when playback started; `false` when paused or completed. |
+| `Index` | `int` | `0` | Period index at the moment playback state changed. |
 
 ## Related
 
-- [Sunburst](/arc/sunburst-chart): Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
-- [Sankey flow](/arc/sankey-flow): Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
-- [Funnel chart](/arc/funnel-chart): Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
-- [Radar chart](/arc/radar-chart): Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
-- [Realtime stream](/arc/realtime-stream): Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+- [Bar chart](/arc/bar-chart): Static ranking comparison at a single point in time.
+- [Line chart](/arc/line-chart): Simultaneous multi-series trajectories across continuous periods.
+- [Streamgraph](/arc/streamgraph): Stacked area volumes evolving across time.
+- [Data grid](/arc/data-grid): Exact tabular inspection of every period and competitor value.
 
 ## Source
 

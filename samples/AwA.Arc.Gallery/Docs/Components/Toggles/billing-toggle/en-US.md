@@ -7,16 +7,18 @@ summary: "Monthly vs. annual pricing switcher with an inline savings badge."
 
 ## When to use
 
-`BillingToggle` — Monthly vs. annual pricing switcher with an inline savings badge.
+`BillingToggle` is a segmented pill switcher dedicated to choosing between monthly and annual billing cadences, usually placed above pricing cards or inside a workspace billing panel. Pair it with [Billing price](/arc/billing-price) so every plan card rolls smoothly to the new amount and reveals the pre-discount rate when annual billing is selected.
 
-- Use when you need monthly vs. annual pricing switcher with an inline savings badge.
-- **Instant settings switches**: toggle preferences, feature flags, and view modes where the change takes effect immediately.
-- **Mutually exclusive choices**: pick one billing cycle, plan tier, or layout mode with clear visual selection state.
-- **Compact ratings and filters**: capture quick qualitative feedback or enum bitmask flags with minimal vertical space.
+- **Pricing page cadence header**: Let prospective customers toggle between monthly and annual billing while highlighting the annual discount with an inline `"Save 20%"` pill.
+- **Workspace plan upgrade or renewal**: Give account admins an immediate preview of monthly vs. annual billing totals before confirming a subscription change.
+- **Checkout term summary**: Allow buyers to compare recurring monthly charges against annual savings right inside a checkout review card.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Switching non-pricing views or filters**: Use [Segmented control](/arc/segmented-control) for view modes, time ranges, or status tabs that have no billing or discount semantics.
+- **More than two choices or options needing descriptions**: Use [Radio group](/arc/radio-group) or [Radio cards](/arc/radio-cards) when options require multi-line explanations or more than two billing tiers.
+- **A single boolean setting**: Use [Switch](/arc/switch) for immediate on/off toggles such as `"Auto-renew subscription"`.
+- **Long lists of currencies or billing intervals**: Use [Select](/arc/select) or [Combobox](/arc/combobox) when users choose from many items.
 
 ## Usage
 
@@ -40,6 +42,8 @@ ArcTheme.Attach(root);
 
 <BillingToggle Period="@_period.Value"
                PeriodChanged="p => _period.Value = p"
+               MonthlyLabel="Monthly"
+               AnnualLabel="Annual"
                SavingsBadge="Save 20%" />
 
 @code {
@@ -47,27 +51,72 @@ ArcTheme.Attach(root);
 }
 ```
 
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+
+var period = new State<BillingPeriod>(BillingPeriod.Annual);
+
+new BillingToggle
+{
+    Period = period.Value,
+    PeriodChanged = p => period.Value = p,
+    MonthlyLabel = "Monthly",
+    AnnualLabel = "Annual",
+    SavingsBadge = "Save 20%",
+};
+```
+
+### Pairing with `BillingPrice`
+
+Update `BillingPrice` inside the same `PeriodChanged` callback (or derive both from the same `State<BillingPeriod>`) so the amount, `WasAmount`, and `Period` suffix always update in lockstep.
+
+### Content guidelines
+
+- **Keep cadence labels concise**: Use single words like `"Monthly"` and `"Annual"` (or localized equivalents) rather than full phrases like `"Pay per month"` so the pill stays balanced.
+- **Make savings concrete**: Use short badges such as `"Save 20%"` or `"2 months free"`; set `SavingsBadge` to `null` or `""` when no annual discount applies.
+
 ## Anatomy and states
+
+### Anatomy
+
+1. **Pill track**: `rounded-pill` container (`border-border bg-surface-muted p-[3px]`) holding the two option buttons in a single inline row.
+2. **Sliding thumb (`arc-billing-thumb`)**: Elevated pill (`bg-surface-raised border-border-subtle/80 shadow-thumb`) positioned via `ArcLayoutWatch` measurements beneath the active option.
+3. **Cadence options (`arc-billing-option`)**: Two `Role.Radio` buttons (`min-h-[34px] px-3.5`) displaying `MonthlyLabel` and `AnnualLabel`.
+4. **Savings badge (`arc-billing-savings`)**: Optional pill chip rendered beside `AnnualLabel`; shifts from muted (`bg-foreground/[0.06] text-secondary`) to accent success (`bg-success-subtle text-success`) when `BillingPeriod.Annual` is active.
+
+### Controlled and uncontrolled state
+
+- Pass `Period` + `PeriodChanged` to own the `BillingPeriod` externally.
+- Omit `Period` and set `DefaultPeriod` (defaults to `BillingPeriod.Monthly`) for self-managed state.
 
 ### Interaction states
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
+- **Disabled** (`Disabled`): Sets `Disabled` on both underlying radio buttons, dims opacity (`disabled:opacity-45`), and ignores pointer/keyboard activation.
+- **Focus visible**: Displays a `2px` focus ring (`focus-visible:ring-2 focus-visible:ring-focus-ring`) around the focused option button.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, and `Rest` forwards unmatched attributes (including a custom `aria-label`).
 
 ### Design tokens
 
 Tokens referenced by this component and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-surface-muted`, `--arc-surface-raised`, `--arc-surface`, `--arc-border`, `--arc-border-subtle`, `--arc-foreground`, `--arc-secondary`, `--arc-muted`, `--arc-success`, `--arc-success-subtle`, `--arc-focus-ring`
+
+## Motion
+
+- **Measured thumb glide**: `BillingToggle` measures the active option bounds on layout and slides the raised `arc-billing-thumb` horizontally across the pill track.
+- **Badge color transition**: Selecting `BillingPeriod.Annual` smoothly transitions the savings pill background and text over `240ms` into the theme's success tint.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel`: **Full** plays smooth thumb and color transitions, **Reduced** minimizes motion, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `radiogroup`.
-- **ARIA attributes**: `aria-checked`, `aria-hidden`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: Root exposes `role="radiogroup"` with default `aria-label="Billing period"` (override via `Rest`), and each option button renders with `Role.Radio`.
+- **ARIA attributes**: Options maintain `aria-checked="true"|"false"` and `data-state="active"|"inactive"`, while the decorative sliding thumb carries `aria-hidden="true"`.
+- **Keyboard interaction**: Use `Tab` / `Shift+Tab` to move focus between the Monthly and Annual radio buttons and `Space` or `Enter` to activate the focused option.
 
 ## API reference
 
@@ -77,10 +126,10 @@ Public properties and callbacks on `BillingToggle`:
 | --- | --- | --- | --- |
 | `AnnualLabel` | `string` | `"Annual"` | Label text for the annual option. |
 | `DefaultPeriod` | `BillingPeriod` | `Monthly` | Initial billing cadence when uncontrolled. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
+| `Disabled` | `bool` | `false` | Disables user interaction and dims both options. |
 | `MonthlyLabel` | `string` | `"Monthly"` | Label text for the monthly option. |
-| `Period` | `BillingPeriod?` | `null` | Controlled cadence (BillingPeriod.Monthly or BillingPeriod.Annual). |
-| `SavingsBadge` | `string?` | `"Save 20%"` | Optional green pill rendered next to the annual label. |
+| `Period` | `BillingPeriod?` | `null` | Controlled cadence (`BillingPeriod.Monthly` or `BillingPeriod.Annual`). |
+| `SavingsBadge` | `string?` | `"Save 20%"` | Optional green pill rendered next to the annual label; omit or set to `null` to hide. |
 | `PeriodChanged` | `Action<BillingPeriod>?` | `null` | Callback invoked when the user switches billing cadence. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -91,16 +140,16 @@ Public properties and callbacks on `BillingToggle`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Monthly` | `0` |  |
-| `Annual` | `1` |  |
+| `Monthly` | `0` | Standard month-to-month billing cadence. |
+| `Annual` | `1` | Yearly billing cadence, highlighting `SavingsBadge` when present. |
 
 ## Related
 
-- [Switch](/arc/switch): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
-- [Checkbox](/arc/checkbox): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
+- [Billing price](/arc/billing-price): Rolling price display with struck-through previous amount and period swap.
+- [Segmented control](/arc/segmented-control): Compact pill/rounded mode selector with an elevated active thumb.
 - [Radio group](/arc/radio-group): Mutually exclusive option list with crisp accent indicator dots.
 - [Radio cards](/arc/radio-cards): Rich selectable option cards with titles, descriptions, badges and active accent rings.
-- [Segmented control](/arc/segmented-control): Compact pill/rounded mode selector with an elevated active thumb.
+- [Switch](/arc/switch): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
 
 ## Source
 

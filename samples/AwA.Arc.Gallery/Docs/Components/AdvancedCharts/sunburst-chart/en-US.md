@@ -7,20 +7,24 @@ summary: "Hierarchical multi-ring radial sunburst chart with spring sweep, drill
 
 ## When to use
 
-`SunburstChart` — Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
+`SunburstChart` divides a total across 2 to 4 hierarchical levels simultaneously. Each concentric ring represents one depth level of the tree, and each annular sector's angular span is its share of the node at the center. Readers can inspect both top-level branches and nested sub-parts on one circle, spotlight ancestor trails on hover, and click any branch or legend row to drill down smoothly on a shared spring with a breadcrumb trail back out.
 
-- Use when you need hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
-- **Complex relational analysis**: visualize flows, hierarchies, multilateral links, and multi-axis comparisons with interactive isolation.
-- **Live operational monitoring**: stream rolling metrics or animate rank changes smoothly with play/pause and scrub controls.
-- **High-density tabular analysis**: sort, filter, edit, and export large structured datasets directly inside analytics views.
+- **Annual budget and cost breakdowns**: Place departments on the inner ring, cost categories on the second ring, and line items or vendors on the third (`Annual cost breakdown`).
+- **Storage and quota trees**: Show folders within folders where the center odometer rolls to the focused directory's total (`Custom depth, inline nodes & empty state`).
+- **Library loans, inventory, or ticket taxonomies**: Pair `FocusedId` and `FocusedIdChanged` with external branch buttons (`Controlled focus`) so navigation stays synchronized across breadcrumbs, segments, center ring, and legend.
+- **Cloud spend by account, service, and region**: Highlight multi-level shares while keeping exact totals accessible in the interactive legend.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Exact comparison of close numeric values**: Viewers judge linear bar lengths more accurately than angles; use [Bar chart](/arc/bar-chart).
+- **A single level of parts**: When there is no nested hierarchy to drill into, use [Donut chart](/arc/donut-chart).
+- **Many small leaf nodes that all require visible labels**: Rectangles accommodate text better than thin arcs; use [Treemap](/arc/treemap).
+- **Changes over continuous time**: use [Line chart](/arc/line-chart) or [Streamgraph](/arc/streamgraph).
+- **Line-by-line exploration of a deep tree**: use [Tree view](/arc/tree-view) or [Data grid](/arc/data-grid).
 
 ## Usage
 
-Install `AwAUI.Arc.AdvancedCharts` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.AdvancedCharts` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.AdvancedCharts
@@ -33,29 +37,75 @@ AwA.Arc.AdvancedCharts.ArcAdvancedChartsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.AdvancedCharts
+
+<SunburstChart Label="Annual costs"
+               Root="@_costRoot"
+               FocusedId="@_focusedId"
+               Depth="3"
+               HoleRatio="0.30"
+               ShowLegend="true"
+               ShowTooltip="true"
+               FocusedIdChanged="@HandleFocusChanged" />
+```
+
+### Imperative C# usage
+
+```csharp
+var chart = new SunburstChart
+{
+    Label = "Annual costs",
+    Depth = 3,
+    ValueFormatter = v => $"${v:#,0}K",
+    Root = new SunburstNode("all", "All costs", children:
+    [
+        new SunburstNode("people", "People", children:
+        [
+            new SunburstNode("crew", "Crew", 2060),
+            new SunburstNode("shore", "Shore staff", 430),
+        ]),
+        new SunburstNode("fleet", "Fleet", 2975),
+    ]),
+    FocusedIdChanged = e => UpdateBreadcrumbStatus(e.Id, e.ChangeSource),
+};
+```
+
 ## Examples
 
 ### Controlled focus
 
-Official Arc ControlledFocus demo: bind FocusedId and listen to FocusedIdChanged to jump between branches from external buttons while staying synced with segment, centre, breadcrumb, and legend clicks.
+Bind `FocusedId` and listen to `FocusedIdChanged` to jump between branches from external buttons while staying synchronized with segment, center-ring, breadcrumb, and legend interactions (`SunburstFocusChangeSource`).
 
 <Demo name="Controlled focus" />
 
 ### Custom depth, inline nodes & empty state
 
-Official Arc CustomDepth demo: Depth=2 shows two rings at a time and grows them to fill the circle when drilling deeper; IsLegendVisible=false gives full width to the ring. When total is zero, the chart renders a muted empty ring centered on EmptyLabel.
+Set `Depth = 2` to display two concentric rings at a time (expanding them to fill the circle as you drill deeper), use `Items` with `Label` for flat inline trees without an explicit `Root`, and hide the legend with `IsLegendVisible = false`. When the total value is zero, `SunburstChart` renders a calm empty ring centered on `EmptyLabel`.
 
 <Demo name="Custom depth, inline nodes & empty state" />
 
 ## Anatomy and states
 
-Use SunburstChart when a total divides across 2 to 4 hierarchical levels and both top-level groups and nested sub-parts matter on one circle (budget breakdowns, storage trees, cloud spend). Use DonutChart for a single level, Treemap when many small leaves all need visible labels, and BarChart when close values must be compared precisely.
+### Anatomy
 
-`SunburstChart` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Interactive breadcrumb (`role="navigation"`)**: Displays the path from `Root` (or `RootLabel`) down to the current center node (`aria-current` on the active crumb); clicking any earlier crumb zooms smoothly back out.
+2. **Concentric annular rings (`Depth`, `SegmentGap`, `SegmentCorner`)**: Up to `Depth` levels below the center node, tinted sequentially in OKLab lightness steps from each top-level branch's series hue.
+3. **Center zoom-out disc (`HoleRatio`)**: Displays the current center node's label and rolling-digit total (`ValueFormatter`); clicking or tapping zooms out one level toward the root.
+4. **Auto-oriented arc labels**: Tangent or radial labels drawn inside segments wide enough to fit cleanly; smaller slices stay accessible in the tooltip and legend.
+5. **Synchronized child legend (`ShowLegend` / `IsLegendVisible`)**: Lists the direct children of the current center node with formatted values and percentage shares, supporting hover spotlighting and click drill-down.
+6. **Floating 3-row tooltip (`ShowTooltip`)**: Displays the hovered or focused segment's path, formatted value, and share of its parent.
+
+### Controlled focus & data rules
+
+- Setting `FocusedId` to `null` targets the root; targeting a leaf node focuses its parent (since leaves have no children to expand); unknown ids fall back to the root.
+- Give every `SunburstNode` a unique, stable `Id` so replacing `Root` morphs surviving nodes smoothly to their new angles. Negative or non-finite leaf values count as `0`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`).
 
 ### Design tokens
 
@@ -63,39 +113,34 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+### Best practices
+
+- Keep visible `Depth` to 2–4 rings so radial segments stay wide enough to click and label cleanly.
+- Provide `ValueFormatter` (or `FormatValue`) with explicit units—digits inside the formatted string roll smoothly in the center odometer while surrounding text stays stationary.
+- Leave `ShowLegend = true` when branches have many narrow leaves whose arc labels hide automatically.
+
 ## Motion
 
-- Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
-- Official Arc hierarchical multi-ring radial SunburstChart: exact angular partition tree, OKLab parent-to-child tint ramp, parallel-gapped rounded annular sectors, auto-oriented Tangent/Radial labels hidden cleanly when narrow, hover ancestor-trail spotlighting, click-to-drill-down smooth angular+radial spring zoom on a shared SunburstSpringArray, interactive breadcrumb trail, center zoom-out ring + rolling digits odometer, floating 3-row tooltip, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Angular + radial spring zoom**: Every annular sector interpolates angles and ring radii on a shared spring array (`0.62 s` zoom, `0.9 s` initial clockwise reveal), preserving velocity if a drill-down is interrupted mid-flight.
+- **Rolling odometer & ancestor spotlighting**: Center totals roll digits while hovering fades non-ancestor branches smoothly on `UIClock`-driven `DrawingSurface` paints with zero per-frame DOM rebuilds.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring sweeps, zooms, and rolling totals; **Reduced** jumps arcs with quick label crossfades; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Official Arc hierarchical multi-ring radial SunburstChart: exact angular partition tree, OKLab parent-to-child tint ramp, parallel-gapped rounded annular sectors, auto-oriented Tangent/Radial labels hidden cleanly when narrow, hover ancestor-trail spotlighting, click-to-drill-down smooth angular+radial spring zoom on a shared SunburstSpringArray, interactive breadcrumb trail, center zoom-out ring + rolling digits odometer, floating 3-row tooltip, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **Semantic roles**: `img`, `navigation`.
-- **ARIA attributes**: `aria-current`, `aria-label`, `aria-roledescription`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: The ring canvas uses `role="img"` with `aria-label` and `aria-roledescription` backed by live `Reading` announcements (`"People, Crew, $2,060K, 82.7% of People"`); the breadcrumb bar uses `role="navigation"` with `aria-current` on the active node.
+- **Non-color cues**: Arc labels, center totals, breadcrumbs, and legend rows convey the exact same hierarchy and percentages without relying on hue alone.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `Backspace` | Deletes the preceding character, token, or chip. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Responsive**: Official Arc hierarchical multi-ring radial SunburstChart: exact angular partition tree, OKLab parent-to-child tint ramp, parallel-gapped rounded annular sectors, auto-oriented Tangent/Radial labels hidden cleanly when narrow, hover ancestor-trail spotlighting, click-to-drill-down smooth angular+radial spring zoom on a shared SunburstSpringArray, interactive breadcrumb trail, center zoom-out ring + rolling digits odometer, floating 3-row tooltip, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **Performance**: Official Arc hierarchical multi-ring radial SunburstChart: exact angular partition tree, OKLab parent-to-child tint ramp, parallel-gapped rounded annular sectors, auto-oriented Tangent/Radial labels hidden cleanly when narrow, hover ancestor-trail spotlighting, click-to-drill-down smooth angular+radial spring zoom on a shared SunburstSpringArray, interactive breadcrumb trail, center zoom-out ring + rolling digits odometer, floating 3-row tooltip, full keyboard navigation, and Reduced/Off motion compliance — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
+| `Tab` | Moves focus between breadcrumb links, the sunburst rings (focusing the first segment), and legend rows. |
+| `ArrowLeft` / `ArrowRight` | Steps to the previous or next sibling segment (wrapping around the ring). |
+| `Home` / `End` | Jumps to the first or last sibling segment in the current ring. |
+| `ArrowDown` | Moves inward to the first child segment (drilling down if deeper than `Depth`). |
+| `ArrowUp` | Moves outward to the parent segment, or zooms out one level from the innermost ring. |
+| `Enter` or `Space` | Drills into the focused branch segment (focusing its first child), or activates a breadcrumb/legend item. |
+| `Escape` or `Backspace` | Zooms out one level toward the root; at the root, clears the active segment highlight. |
 
 ## API reference
 
@@ -104,44 +149,44 @@ Public properties and callbacks on `SunburstChart`:
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `DefaultFocusedId` | `string?` | `null` | Initial focused node id for uncontrolled usage. |
-| `Depth` | `int` | `3` | Maximum number of concentric rings visible at once (at least 1). |
-| `Description` | `string?` | `null` | Optional subtitle/description rendered below Title. |
-| `EmptyLabel` | `string` | `"No data yet"` | Message centered inside the empty ring when the total value is zero. |
-| `FocusedId` | `string?` | `null` | Controlled centre node id (null = root; leaf resolves to parent; unknown resolves to root). |
-| `Frameless` | `bool` | `false` | When true, omits the default card border/background/shadow so the chart embeds seamlessly. |
-| `HoleRatio` | `double` | `0.30` | Centre hole radius as a fraction of the outer ring radius. |
-| `IsLegendVisible` | `bool?` | `null` | Official Arc alias for ShowLegend. |
-| `Label` | `string?` | `null` | Accessible chart name and first breadcrumb label when using inline Items. |
-| `Root` | `SunburstNode?` | `null` | Root of the hierarchy tree; its Label names the first breadcrumb. Wins over Items. |
-| `RootLabel` | `string` | `"All teams"` | Fallback root breadcrumb label when Root and Label are not set (default "All teams"). |
+| `Depth` | `int` | `3` | Maximum number of concentric rings visible at once (minimum `1`). |
+| `Description` | `string?` | `null` | Optional subtitle rendered below `Title`. |
+| `EmptyLabel` | `string` | `"No data yet"` | Message centered inside the empty ring when total value is zero. |
+| `FocusedId` | `string?` | `null` | Controlled center node id (`null` = root; leaf resolves to parent; unknown resolves to root). |
+| `Frameless` | `bool` | `false` | Omits the default card border, background, and shadow for seamless embedding. |
+| `HoleRatio` | `double` | `0.30` | Center hole radius as a fraction of the outer ring radius. |
+| `IsLegendVisible` | `bool?` | `null` | Official Arc alias for `ShowLegend`. |
+| `Label` | `string?` | `null` | Accessible chart name and first breadcrumb label when using inline `Items`. |
+| `Root` | `SunburstNode?` | `null` | Root of the hierarchy tree; its `Label` names the first breadcrumb (wins over `Items`). |
+| `RootLabel` | `string` | `"All teams"` | Fallback root breadcrumb label when `Root` and `Label` are not set. |
 | `SegmentCorner` | `double` | `3.0` | Corner fillet radius in pixels for every annular sector. |
-| `SegmentGap` | `double` | `2.0` | Parallel pixel gap between neighbouring segments radially and angularly. |
-| `ShowLegend` | `bool` | `true` | Whether the synchronized legend of the centre's children is shown (default true). Overridden by IsLegendVisible. |
-| `ShowTooltip` | `bool` | `true` | Shows the floating 3-row tooltip when hovering or focusing segments (default true). |
-| `Size` | `float` | `340` | Ring diameter in logical pixels (clamped to [120, 640]). |
+| `SegmentGap` | `double` | `2.0` | Parallel pixel gap separating neighbouring segments radially and angularly. |
+| `ShowLegend` | `bool` | `true` | Shows the synchronized legend of the center node's children (overridden by `IsLegendVisible`). |
+| `ShowTooltip` | `bool` | `true` | Shows the floating 3-row tooltip when hovering or focusing segments. |
+| `Size` | `float` | `340` | Ring diameter in logical pixels (clamped to `[120, 640]`). |
 | `Title` | `string?` | `null` | Optional visible title rendered above the chart. |
-| `Unit` | `string?` | `null` | Optional unit label (retained for backwards compatibility). |
-| `Items` | `IReadOnlyList<SunburstNode>` | `[]` | Top-level nodes wrapped under a synthetic root named by Label/RootLabel when Root is null. |
-| `FocusedIdChanged` | `Action<SunburstFocusedIdChangedEventArgs>?` | `null` | Raised on every centre change with Id, PreviousId, Node, and ChangeSource. |
-| `FormatValue` | `Func<double, string>?` | `null` | Formats values in the centre, legend, tooltip, and accessible reading (legacy name). |
-| `OnFocusedIdChanged` | `Action<string, SunburstNode>?` | `null` | Convenience callback raised when the centre changes: (focusedIdOrNull, centerNode). |
-| `OnNodeClick` | `Action<SunburstNode>?` | `null` | Callback raised when a segment or legend row is clicked. |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Official Arc alias for FormatValue. |
+| `Unit` | `string?` | `null` | Optional unit label retained for compatibility. |
+| `Items` | `IReadOnlyList<SunburstNode>` | `[]` | Top-level nodes wrapped under a synthetic root named by `Label`/`RootLabel` when `Root` is `null`. |
+| `FocusedIdChanged` | `Action<SunburstFocusedIdChangedEventArgs>?` | `null` | Raised on every center change with `Id`, `PreviousId`, `Node`, and `ChangeSource`. |
+| `FormatValue` | `Func<double, string>?` | `null` | Legacy value formatter for center, legend, tooltip, and reading. |
+| `OnFocusedIdChanged` | `Action<string?, SunburstNode>?` | `null` | Convenience callback raised with `(focusedIdOrNull, centerNode)` on focus change. |
+| `OnNodeClick` | `Action<SunburstNode>?` | `null` | Raised when a segment or legend row is clicked. |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Official Arc alias for `FormatValue`. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveNodeId` | `string?` | `not extracted` | Read-only active node id state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `CenterPoint` | `Point` | `not extracted` | Read-only center point state exposed by the component. |
-| `CurrentCenterNode` | `SunburstNode` | `not extracted` | Read-only current center node state exposed by the component. |
-| `CurrentFocusedId` | `string?` | `not extracted` | Read-only current focused id state exposed by the component. |
-| `DimValue` | `double` | `not extracted` | Read-only dim value state exposed by the component. |
-| `IsAnimating` | `bool` | `not extracted` | Read-only is animating state exposed by the component. |
-| `IsTooltipOpen` | `bool` | `not extracted` | Read-only is tooltip open state exposed by the component. |
-| `LabelFadeValue` | `double` | `not extracted` | Read-only label fade value state exposed by the component. |
-| `Reading` | `string` | `not extracted` | Read-only reading state exposed by the component. |
-| `RingRadius` | `double` | `not extracted` | Read-only ring radius state exposed by the component. |
-| `TooltipLines` | `IReadOnlyList<string>` | `not extracted` | Read-only tooltip lines state exposed by the component. |
-| `TooltipPresence` | `double` | `not extracted` | Read-only tooltip presence state exposed by the component. |
+| `ActiveNodeId` | `string?` | `null` | Read-only id of the currently hovered or keyboard-focused segment. |
+| `BuildCount` | `int` | `0` | Read-only count of `Build()` invocations for diagnostics. |
+| `CenterPoint` | `Point` | `default` | Read-only center coordinate of the sunburst rings in logical pixels. |
+| `CurrentCenterNode` | `SunburstNode` | `—` | Read-only `SunburstNode` currently anchored at the center. |
+| `CurrentFocusedId` | `string?` | `null` | Read-only id of the currently focused center node (`null` at root). |
+| `DimValue` | `double` | `0` | Read-only normalized dimming progress (`0..1`) for spotlighting ancestor chains. |
+| `IsAnimating` | `bool` | `false` | Read-only flag indicating whether reveal, zoom, or tooltip springs are running. |
+| `IsTooltipOpen` | `bool` | `false` | Read-only flag indicating whether the floating tooltip is open. |
+| `LabelFadeValue` | `double` | `1` | Read-only normalized arc label opacity during zoom transitions. |
+| `Reading` | `string` | `""` | Read-only accessible readout string for the active segment or center node. |
+| `RingRadius` | `double` | `0` | Read-only computed outer ring radius in logical pixels. |
+| `TooltipLines` | `IReadOnlyList<string>` | `[]` | Read-only text lines currently displayed in the floating tooltip. |
+| `TooltipPresence` | `double` | `0` | Read-only normalized tooltip fade/presence progress (`0..1`). |
 
 ## Supporting types
 
@@ -149,38 +194,38 @@ Public properties and callbacks on `SunburstChart`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Code` | `0` | FocusedId was set from code or a binding. |
-| `Segment` | `1` | A segment was clicked or tapped, or the keyboard moved through the rings. |
-| `Breadcrumb` | `2` | A breadcrumb was chosen. |
-| `Legend` | `3` | A legend row was chosen. |
-| `Center` | `4` | The centre was clicked or tapped, or Escape or Backspace zoomed out. |
+| `Code` | `0` | `FocusedId` was updated from code or a declarative binding. |
+| `Segment` | `1` | A branch segment was clicked, tapped, or navigated via keyboard. |
+| `Breadcrumb` | `2` | A breadcrumb item was clicked or activated. |
+| `Legend` | `3` | A child legend row was clicked or activated. |
+| `Center` | `4` | The center ring was clicked/tapped, or `Escape`/`Backspace` zoomed out. |
 
 ### `SunburstFocusedIdChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Id of the node now at the centre (the root's own id at the root). |
-| `PreviousId` | `string` | `—` | Id of the node that was at the centre. |
-| `Node` | `SunburstNode` | `—` | The node now at the centre. |
-| `ChangeSource` | `SunburstFocusChangeSource` | `—` | What moved the centre. |
+| `Id` | `string` | `—` | Identifier of the node now at the center (the root's own id when at root). |
+| `PreviousId` | `string` | `—` | Identifier of the node previously at the center. |
+| `Node` | `SunburstNode` | `—` | The `SunburstNode` instance now at the center. |
+| `ChangeSource` | `SunburstFocusChangeSource` | `Code` | Input source that triggered the center change. |
 
 ### `SunburstNode` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Id of the node now at the centre (the root's own id at the root). |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
-| `Children` | `IReadOnlyList<SunburstNode>?` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique node identifier used for spring morphing and `FocusedId`. |
+| `Label` | `string` | `—` | Display label shown in arc labels, breadcrumbs, legend, and tooltip. |
+| `Value` | `double` | `0` | Leaf value (branch totals are automatically summed from `Children`). |
+| `Color` | `Color?` | `null` | Optional explicit color overriding automatic branch tinting. |
+| `Children` | `IReadOnlyList<SunburstNode>?` | `null` | Nested child nodes; leaves omit `Children` or pass `null`. |
 
 ## Related
 
-- [Sankey flow](/arc/sankey-flow): Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
-- [Funnel chart](/arc/funnel-chart): Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
-- [Radar chart](/arc/radar-chart): Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
-- [Realtime stream](/arc/realtime-stream): Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
-- [Race bar chart](/arc/race-bar-chart): Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+- [Treemap](/arc/treemap): Space-filling nested rectangles when many small leaves need visible labels.
+- [Donut chart](/arc/donut-chart): Single-level circular part-to-whole breakdown.
+- [Sankey flow](/arc/sankey-flow): Multi-stage flow diagram with branching and merging paths.
+- [Tree view](/arc/tree-view): Expandable hierarchical list for browsing deep node trees item by item.
+- [Data grid](/arc/data-grid): Tabular inspection of every hierarchical record and exact value.
 
 ## Source
 

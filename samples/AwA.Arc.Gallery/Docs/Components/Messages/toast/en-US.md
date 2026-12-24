@@ -7,20 +7,24 @@ summary: "FIFO reactive notification queue with auto-dismiss clock, tones and in
 
 ## When to use
 
-`ToastStack` — FIFO reactive notification queue with auto-dismiss clock, tones and inline action buttons.
+`ToastStack` renders a depth-stacked, viewport-anchored queue of floating notifications driven by a reactive `ToastStore`. Newest entries sit at the front while older entries tuck behind cleanly; hovering or focusing the stack fans all visible cards out and pauses their `UIClock`-driven auto-dismiss timers.
 
-- Use for transient status feedback that does not require immediate action.
-- **Inline status communication**: highlight warnings, tips, maintenance notices, or validation summaries inside the page flow.
-- **Transient action feedback**: confirm saves, copies, and background completions automatically without stealing focus.
-- **Global announcements and consent**: present release highlights or privacy preferences clearly without obscuring primary workflows.
+- **Background job completions**: report `"Export ready"` or `"Sync failed"` from async services or toolbar callbacks without interrupting what the user is typing.
+- **Reversible actions with inline undo**: trigger `"Conversation archived"` with an `"Undo"` button (`ActionLabel` / `OnAction`) that restores the item and shows a follow-up confirmation.
+- **In-place loading updates**: pass an explicit `Id` to `ToastStore.Show(new ToastOptions { Id = "upload", Tone = ToastTone.Loading, DurationMs = 0 })` and call `Show` again with the same `Id` when the upload succeeds or fails.
+- **Multi-source app notifications**: funnel success, warning, info, and error results into one consistent corner or centered edge via a shared `ToastStore`.
 
 ## When not to use
 
-- Use alert for persistent contextual status, dialog for required acknowledgement, and undo-toast when a destructive action needs an undo affordance.
+- **A single standalone card outside a global queue**: use [Toast](/arc/toast-card) directly in inline previews or custom hosts.
+- **Persistent messages that must stay until resolved** (such as a failed payment or quota warning): use [Alert](/arc/alert), because stacked toasts auto-dismiss and older ones tuck behind newer cards.
+- **Blocking decisions that require immediate user confirmation**: use [Dialog](/arc/dialog).
+- **Site-wide top banners for release news or maintenance**: use [Announcement bar](/arc/announcement-bar).
+- **Dedicated undo toast component**: see [Undo toast](/arc/undo-toast) when you want a specialized undo confirmation pill.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,6 +37,8 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+Mount a single `<ToastStack>` near your application root, pass a shared `ToastStore`, and call `Show`, `Dismiss`, or `Clear` from any feature or callback.
+
 ### Declarative `.awaui` usage
 
 ```xml
@@ -44,7 +50,7 @@ ArcTheme.Attach(root);
     <Button Variant="@ButtonVariant.Primary" @onclick="NotifyUndo">With Undo</Button>
 </div>
 
-<ToastStack Store="@_toasts" Position="@ToastPosition.BottomRight" />
+<ToastStack Store="@_toasts" Position="@ToastPosition.BottomRight" VisibleToasts="3" />
 
 @code {
     readonly ToastStore _toasts = new();
@@ -62,98 +68,150 @@ ArcTheme.Attach(root);
 }
 ```
 
+### C# composition & in-place updates
+
+```csharp
+var toasts = new ToastStore();
+
+// Mount once near your root:
+new ToastStack
+{
+    Store = toasts,
+    Position = ToastPosition.BottomRight,
+    VisibleToasts = 3,
+};
+
+// Show a persistent loading toast and update it in place with the same Id:
+string id = toasts.Show(new ToastOptions
+{
+    Id = "csv-export",
+    Title = "Exporting invoices",
+    Description = "Preparing 412 records...",
+    Tone = ToastTone.Loading,
+    DurationMs = 0, // <= 0 disables auto-dismiss until updated
+});
+
+// Later, when export completes:
+toasts.Show(new ToastOptions
+{
+    Id = id,
+    Title = "Export ready",
+    Description = "412 invoices, 1.8 MB.",
+    Tone = ToastTone.Success,
+    ActionLabel = "Download",
+    DurationMs = 5000,
+    OnAction = () => OpenExportFile(),
+});
+```
+
 ## Anatomy and states
 
-Mount a single ToastStack at your application root and pass its ToastStore down to features or callbacks.
+1. **Portal region** (`data-slot="arc-toast-stack"`): mounted inside a `Portal` (`OverlayZOrder.Toast`) with `Role.Region` (`aria-label="Notifications"`), `w-[360px] max-w-[calc(100vw-2rem)]`, and anchored to `Position` (`TopRight`, `BottomRight`, `TopCenter`, or `BottomCenter`).
+2. **Depth-stacked cards** (`data-slot="arc-toast"`): at rest, the newest toast sits at `depth = 0` (`bg-surface-raised shadow-floating`) while up to `VisibleToasts - 1` older cards tuck behind it (`14px` vertical step, `-0.05` scale per layer, `bg-surface-muted shadow-raised`).
+3. **Expanded fan-out**: hovering or moving keyboard focus into the stack sets `data-expanded="true"` and `data-paused="true"`, fanning all queued cards out with a `10px` gap based on measured heights and pausing all active `UIClock` timers until pointer and focus leave.
+4. **Card content**: `18px` semantic glyph (or animated `ArcSpinner` for `ToastTone.Loading`), `Title`, optional `Description`, optional inline `ActionLabel` pill button (clicking invokes `OnAction` and dismisses that entry), and optional `Dismissible` close button (`"Dismiss notification"`).
+5. **Swipe-to-dismiss**: dragging a dismissible card horizontally (`>= 88px` distance or flick velocity `>= 420 px/s` with `>= 24px` travel) dismisses it immediately without triggering DOM rebuilds during the drag.
 
-### Variants and sizes
+### Content guidelines and best practices
 
-- **`ToastTone`**: `Default`, `Success`, `Warning`, `Danger`, `Info`, `Loading`
+- Keep `Title` to a short past-tense statement (`"Release published"`, `"Draft saved"`) and reserve `Description` for counts, destinations, or next steps.
+- Always update or dismiss `ToastTone.Loading` toasts (`DurationMs <= 0`) when the async operation settles so loading spinners never remain stuck on screen.
+- Choose `ToastTone` semantically: `Default` for neutral saves, `Info` for updates, `Success` for completions, `Warning` for approaching limits, `Danger` for failures, and `Loading` for active background tasks.
+- Avoid firing a new toast on every poll tick or keystroke; batch updates or replace the same toast by passing a stable `Id`.
 
-### Composition and shell properties
+### Composition and design tokens
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`Class` merges additional Tailwind/Arc classes onto the fixed stack container. Time-based auto-dismissal runs on AwAUI's `UIClock`, keeping timing deterministic across desktop, headless tests, and browser frames.
 
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+Tokens referenced by this component: `--arc-accent`, `--arc-border`, `--arc-border-strong`, `--arc-danger`, `--arc-focus-ring`, `--arc-foreground`, `--arc-secondary`, `--arc-success`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`, `--arc-warning`.
 
 ## Motion
 
-- Renders Arc P28 depth-stacked floating toast cards from a ToastStore: collapses behind the front toast (14px offset, -0.05 scale per layer) at rest, smoothly fans out on hover/focus on Arc's Morph spring, and pauses auto-dismiss timers while hovered or focused.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Honors `ArcThemeManager.MotionLevel`: cards enter with `animate-arc-toast-in`, tuck behind the front toast (`14px` offset and `-0.05` scale per depth), and fan out smoothly on hover/focus; horizontal swipe gestures track pointer velocity directly on the element style layer.
 
 ## Accessibility and keyboard
 
-- Renders Arc P28 depth-stacked floating toast cards from a ToastStore: collapses behind the front toast (14px offset, -0.05 scale per layer) at rest, smoothly fans out on hover/focus on Arc's Morph spring, and pauses auto-dismiss timers while hovered or focused.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Renders Arc P28 depth-stacked floating toast cards from a ToastStore: collapses behind the front toast (14px offset, -0.05 scale per layer) at rest, smoothly fans out on hover/focus on Arc's Morph spring, and pauses auto-dismiss timers while hovered or focused.
-- **Performance**: Renders Arc P28 depth-stacked floating toast cards from a ToastStore: collapses behind the front toast (14px offset, -0.05 scale per layer) at rest, smoothly fans out on hover/focus on Arc's Morph spring, and pauses auto-dismiss timers while hovered or focused.
+- **ARIA roles**: the stack container renders with `Role.Region` (`aria-label="Notifications"`). Individual cards automatically select `Role.Alert` for `ToastTone.Warning` and `ToastTone.Danger`, and `Role.Status` for `Default`, `Info`, `Success`, and `Loading`.
+- **Keyboard**: `Tab` / `Shift+Tab` moves focus into the stack's action and close buttons, automatically expanding the stack and pausing all auto-dismiss timers while focus remains inside; `Enter` or `Space` activates the focused action or close button.
 
 ## API reference
 
-Public properties and callbacks on `ToastStack`:
+Public properties on `ToastStack`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Position` | `ToastPosition` | `BottomRight` | Viewport anchor: TopRight, BottomRight, TopCenter, or BottomCenter. |
-| `Store` | `ToastStore?` | `null` | Reactive store managing active toast entries and dismissal. |
-| `VisibleToasts` | `int` | `3` | Number of visible stacked layers when collapsed; hover or focus fans out all entries and pauses timers. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the stack container. |
+| `Store` | `ToastStore?` | `null` | Reactive store managing active `ToastEntry` items and dismissal. |
+| `Position` | `ToastPosition` | `ToastPosition.BottomRight` | Viewport anchor corner or center edge. |
+| `VisibleToasts` | `int` | `3` | Maximum number of stacked layers visible when collapsed; hover or focus fans out all entries. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the stack container. |
 
 ## Supporting types
+
+### `ToastStore` (class)
+
+| Member | Signature / Type | Description |
+| --- | --- | --- |
+| `Entries` | `ToastEntry[]` | Reactive snapshot of active toast entries (reading inside `Build()` subscribes to updates). |
+| `Peek()` | `IReadOnlyList<ToastEntry>` | Returns current toast entries without registering a reactive dependency. |
+| `Show(ToastOptions)` | `string` | Enqueues a new toast (or replaces an existing entry with the same `Id`) and returns its `Id`. |
+| `Show(string, string?, ToastTone, int)` | `string` | Convenience overload accepting `title`, optional `description`, `tone` (`Default`), and `durationMs` (`5000`). |
+| `Dismiss(string)` | `void` | Removes the toast matching the given `Id` if present. |
+| `Clear()` | `void` | Clears all active toast entries from the store. |
+
+### `ToastOptions` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string?` | `null` | Optional explicit identifier; auto-generated when omitted, or reused to update an active toast in place. |
+| `Title` | `string?` | `null` | Primary toast heading text. |
+| `Description` | `string?` | `null` | Optional supporting description beneath the title. |
+| `Tone` | `ToastTone` | `ToastTone.Default` | Semantic visual tone and default icon. |
+| `ActionLabel` | `string?` | `null` | Optional inline action button label rendered inside the card. |
+| `OnAction` | `Action?` | `null` | Callback invoked when the inline action button is clicked (also dismisses the toast). |
+| `DurationMs` | `int` | `5000` | Auto-dismiss delay in milliseconds; values `<= 0` disable auto-dismiss. |
+| `Dismissible` | `bool` | `true` | Controls whether a close button and swipe-to-dismiss are enabled. |
 
 ### `ToastEntry` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Optional explicit identifier; generated automatically when omitted. |
+| `Id` | `string` | `—` | Resolved unique identifier of the toast entry. |
 | `Title` | `string?` | `—` | Primary toast heading. |
 | `Description` | `string?` | `—` | Optional supporting description. |
-| `Tone` | `ToastTone` | `—` | Visual tone of the toast. |
+| `Tone` | `ToastTone` | `—` | Semantic tone applied to the icon and ARIA role. |
 | `ActionLabel` | `string?` | `—` | Optional inline action button label. |
 | `OnAction` | `Action?` | `—` | Callback invoked when the inline action button is clicked. |
-| `DurationMs` | `int` | `—` | Auto-dismiss timeout in milliseconds. Values <= 0 disable auto-dismiss. |
-| `Dismissible` | `bool` | `—` | Whether a close button is rendered on the toast. |
-| `CreatedAt` | `DateTimeOffset` | `—` | Structured data supplied by the consuming application. |
+| `DurationMs` | `int` | `—` | Configured auto-dismiss timeout in milliseconds (`<= 0` disables timer). |
+| `Dismissible` | `bool` | `—` | Whether the close button and swipe-to-dismiss gesture are active. |
+| `CreatedAt` | `DateTimeOffset` | `—` | UTC timestamp recorded when the entry was created or replaced. |
 
 ### `ToastPosition` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `TopRight` | `0` |  |
-| `BottomRight` | `1` |  |
-| `TopCenter` | `2` |  |
-| `BottomCenter` | `3` |  |
-
-### `ToastStore` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Entries` | `ToastEntry[]` | `—` | Collection data supplied by the consuming application. |
+| `TopRight` | `0` | Anchors the stack `24px` from the top-right corner of the viewport. |
+| `BottomRight` | `1` | Anchors the stack `24px` from the bottom-right corner of the viewport (default). |
+| `TopCenter` | `2` | Horizontally centers the stack `24px` from the top edge of the viewport. |
+| `BottomCenter` | `3` | Horizontally centers the stack `24px` from the bottom edge of the viewport. |
 
 ### `ToastTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Default` | `0` |  |
-| `Success` | `1` |  |
-| `Warning` | `2` |  |
-| `Danger` | `3` |  |
-| `Info` | `4` |  |
-| `Loading` | `5` |  |
+| `Default` | `0` | Neutral toast without a default icon (`Role.Status`). |
+| `Success` | `1` | Confirmation toast with a `CircleCheck` icon in `text-success`. |
+| `Warning` | `2` | Cautionary toast with a `TriangleAlert` icon in `text-warning` (`Role.Alert`). |
+| `Danger` | `3` | Error toast with a `CircleAlert` icon in `text-danger` (`Role.Alert`). |
+| `Info` | `4` | Informational toast with an `Info` icon in `text-accent`. |
+| `Loading` | `5` | In-progress toast rendering an animated `ArcSpinner` (`LoaderCircle`). |
 
 ## Related
 
-- [Alert](/arc/alert): Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones.
 - [Toast](/arc/toast-card): Standalone presentational and dismissible Arc toast notification card.
-- [Announcement bar](/arc/announcement-bar): Top-level release banner with accent pill badge, CTA link and dismiss control.
-- [Cookie consent](/arc/cookie-consent): Privacy consent banner with Accept all, Reject optional and granular category toggles.
+- [Alert](/arc/alert): Semantic inline status banner for persistent notices inside page content.
+- [Announcement bar](/arc/announcement-bar): Top-level release banner with accent badge, CTA link, and dismiss control.
+- [Cookie consent](/arc/cookie-consent): Privacy consent banner with Accept all, Reject optional, and category toggles.
+- [Undo toast](/arc/undo-toast): Specialized undo confirmation bar with countdown indicator.
 
 ## Source
 

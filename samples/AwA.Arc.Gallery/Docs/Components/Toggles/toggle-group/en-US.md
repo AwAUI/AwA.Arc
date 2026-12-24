@@ -7,16 +7,20 @@ summary: "Flat toggle row supporting single-selection gliding fill and multi-sel
 
 ## When to use
 
-`ToggleGroup` — Flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
+`ToggleGroup` groups closely related toggle buttons in a flat bordered surface row. In `ToggleGroupMode.Single`, an accent-tinted indicator (`arc-toggle-group-indicator`) glides smoothly behind the active choice; in `ToggleGroupMode.Multiple`, each button toggles independently and adjacent active neighbors fuse their inner corners into a continuous highlight band.
 
-- Use when you need flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
-- **Instant settings switches**: toggle preferences, feature flags, and view modes where the change takes effect immediately.
-- **Mutually exclusive choices**: pick one billing cycle, plan tier, or layout mode with clear visual selection state.
-- **Compact ratings and filters**: capture quick qualitative feedback or enum bitmask flags with minimal vertical space.
+- **Rich text formatting toolbars**: Combine Bold, Italic, Underline, and Strikethrough buttons with `Mode="ToggleGroupMode.Multiple"` so neighboring pressed styles join seamlessly.
+- **View or alignment controls**: Switch between List, Grid, and Board layouts—or Start, Center, and End alignment—in `Single` mode with a gliding highlight fill.
+- **Compact toolbar sizes**: Use `ControlSize.Small` (`28px` height) inside dense editor headers and `ControlSize.Large` (`40px` height) for primary tool strips.
+- **Per-option gating**: Disable individual choices via `ToggleGroupOption.IsEnabled = false` (such as `"Board (Pro)"`) while keeping the rest of the row interactive.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Page-level view switchers with an elevated thumb**: Use [Segmented control](/arc/segmented-control) when switching between major views above content rather than formatting or tool toggles.
+- **Tabbing between content panels**: Use [Tabs](/arc/tabs) when each option reveals a separate panel of content.
+- **A single boolean setting**: Use [Switch](/arc/switch) for an immediate on/off preference or [Checkbox](/arc/checkbox) for form checkboxes.
+- **Options needing descriptions**: Use [Radio group](/arc/radio-group) or [Radio cards](/arc/radio-cards) when choices require explanatory copy.
+- **Wrapping multi-line filter tags**: Use [Chip group](/arc/chip-group) when many filter pills need to wrap across multiple lines.
 
 ## Usage
 
@@ -33,62 +37,117 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<ToggleGroup Label="Text formatting"
+             Mode="ToggleGroupMode.Multiple"
+             SelectedValues="@_styles.Value"
+             SelectedValuesChanged="v => _styles.Value = v"
+             Options="_formattingOptions" />
+
+@code {
+    readonly State<IReadOnlyList<string>> _styles = new(["bold", "italic"]);
+    readonly ToggleGroupOption[] _formattingOptions =
+    [
+        new("bold", Icon: ArcIcons.Bold, AriaLabel: "Bold"),
+        new("italic", Icon: ArcIcons.Italic, AriaLabel: "Italic"),
+        new("underline", Icon: ArcIcons.Underline, AriaLabel: "Underline"),
+    ];
+}
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+
+var alignment = new State<string>("list");
+
+new ToggleGroup
+{
+    Label = "Layout",
+    Mode = ToggleGroupMode.Single,
+    Value = alignment.Value,
+    ValueChanged = v => alignment.Value = v,
+    Options =
+    [
+        new ToggleGroupOption("list", "List", ArcIcons.List),
+        new ToggleGroupOption("grid", "Grid", ArcIcons.LayoutGrid),
+        new ToggleGroupOption("board", "Board (Pro)", ArcIcons.Columns2, IsEnabled: false),
+    ],
+};
+```
+
+### Icon-only accessibility
+
+When a `ToggleGroupOption` omits `Label` and renders only an `Icon`, always supply `AriaLabel` (for example, `new("bold", Icon: ArcIcons.Bold, AriaLabel: "Bold")`) so screen readers announce the button meaningfully instead of falling back to the raw `Value`.
+
 ## Examples
 
 ### Text formatting & live preview
 
-Multiple mode joins adjacent active toggles into a continuous highlight band — ideal for rich text formatting bars.
+`ToggleGroupMode.Multiple` joins adjacent active toggles into a continuous `bg-accent-subtle` highlight band—ideal for rich text formatting toolbars.
 
 <Demo name="Text formatting & live preview" />
 
 ### Sizes & disabled options
 
-Compare Small, Medium, and Large heights, or disable individual options without locking the whole group.
+Compare `Small`, `Medium`, and `Large` button heights, or disable individual options (`IsEnabled: false`) without locking the entire group.
 
 <Demo name="Sizes & disabled options" />
 
 ## Anatomy and states
 
-Use ToggleGroup in toolbars for view switching or text formatting. For tabbing between separate panels, use SegmentedControl or Tabs.
+### Anatomy
+
+1. **Row container (`arc-toggle-group`)**: Inline flex bar (`rounded-control border border-border bg-surface p-0.5 shadow-resting`) using `gap-0.5` in `Single` mode and `gap-0` in `Multiple` mode so adjacent pressed pills touch cleanly.
+2. **Gliding highlight (`arc-toggle-group-indicator`)**: Rendered in `Single` mode (`bg-accent-subtle`) and positioned behind the active button via `ArcLayoutWatch` measurements.
+3. **Toggle buttons (`arc-toggle-group-item`)**: Interactive buttons rendering an optional leading `SvgDocument` icon (`ArcParts.Glyph`) and optional `Label`.
 
 ### Variants and sizes
 
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+- **`ControlSize.Small`**: `h-7 px-2.5 text-xs gap-1.5` (`28px` tall) with `14px` (`size-3.5`) icons.
+- **`ControlSize.Medium`** (default): `h-9 px-3 text-sm gap-1.5` (`36px` tall) with `16px` (`size-4`) icons.
+- **`ControlSize.Large`**: `h-10 px-3.5 text-sm gap-2` (`40px` tall) with `16px` (`size-4`) icons.
 
 ### Interaction states
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
+- **Single vs. Multiple**: In `Single` mode, clicking an already pressed option keeps it selected; use `Value` / `DefaultValue` / `ValueChanged` (or `SelectedValues`). In `Multiple` mode, each option toggles independently and adjacent active buttons square off their inner corners (`rounded-none`, `rounded-l-none`, or `rounded-r-none`).
+- **Disabled (`Disabled` or `option.IsEnabled == false`)**: Dims disabled options (`disabled:opacity-40 disabled:pointer-events-none`) and skips them during keyboard arrow navigation.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`ToggleGroup` accepts `Class` (merged onto the `arc-toggle-group` root container) and `Rest` (forwarding unmatched attributes to the root element).
 
 ### Design tokens
 
 Tokens referenced by this component and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-radius-control`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-subtle`, `--arc-surface`, `--arc-surface-muted`, `--arc-border`, `--arc-foreground`, `--arc-secondary`, `--arc-radius-control`, `--arc-focus-ring`
 
 ## Motion
 
-- Flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
-- In Single mode, one active fill glides smoothly between options; in Multiple mode, each option toggles independently and adjacent pressed neighbors fuse their corners cleanly.
+- **Single-mode gliding fill**: `arc-toggle-group-indicator` animates `transform` and `width` over `220ms` using `ease-arc-morph` whenever the active single selection changes, updating via `SetStyleOverrides` without unnecessary rebuilds.
+- **Multiple-mode fused pills**: Adjacent active options immediately fuse their shared corners into a continuous highlight band while text and icon colors transition cleanly.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel`: **Full** plays the `220ms` morph glide, **Reduced** minimizes spatial movement, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `group`.
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic role**: Root exposes `role="group"` with `aria-label` populated from `Label` when set.
+- **ARIA attributes**: Each toggle button maintains `aria-pressed="true"|"false"` and `data-state="on"|"off"`, using `opt.AriaLabel ?? opt.Label ?? opt.Value` for its accessible name; the gliding indicator is marked `aria-hidden="true"`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `ArrowRight` | Moves focus to the next enabled option (wraps to the first enabled option). |
+| `ArrowLeft` | Moves focus to the previous enabled option (wraps to the last enabled option). |
+| `Home` | Moves focus to the first enabled option in the row. |
+| `End` | Moves focus to the last enabled option in the row. |
+| `Space` / `Enter` | Toggles or selects the currently focused option. |
 
 ## API reference
 
@@ -96,15 +155,15 @@ Public properties and callbacks on `ToggleGroup`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultValue` | `string?` | `null` | Default selected value when uncontrolled in Single mode. |
-| `Disabled` | `bool` | `false` | Disables interaction across all options. |
-| `Label` | `string?` | `null` | Accessible name of the group (e.g. "Alignment" or "Text formatting"). |
-| `Mode` | `ToggleGroupMode` | `Single` | Single (gliding highlight) or Multiple (fused active pills). |
-| `Size` | `ControlSize` | `Medium` | Small, Medium, or Large height. |
-| `Value` | `string?` | `null` | Controlled selected value (convenience for Single mode). |
+| `DefaultValue` | `string?` | `null` | Default selected value when uncontrolled in `Single` mode. |
+| `Disabled` | `bool` | `false` | Disables interaction across all options in the group. |
+| `Label` | `string?` | `null` | Accessible name of the group (e.g., `"Alignment"` or `"Text formatting"`). |
+| `Mode` | `ToggleGroupMode` | `Single` | `Single` (gliding highlight) or `Multiple` (fused active pills). |
+| `Size` | `ControlSize` | `Medium` | Button height preset (`Small`, `Medium`, or `Large`). |
+| `Value` | `string?` | `null` | Controlled selected value (convenience for `Single` mode). |
 | `DefaultSelectedValues` | `IReadOnlyList<string>?` | `null` | Initial selected values when uncontrolled. |
 | `Options` | `IReadOnlyList<ToggleGroupOption>` | `[]` | Toggle buttons rendered in the row. |
-| `SelectedValues` | `IReadOnlyList<string>?` | `null` | Controlled list of selected values (for Multiple or Single mode). |
+| `SelectedValues` | `IReadOnlyList<string>?` | `null` | Controlled list of selected values (for `Multiple` or `Single` mode). |
 | `SelectedValuesChanged` | `Action<IReadOnlyList<string>>?` | `null` | Callback invoked when the set of selected values changes. |
 | `ValueChanged` | `Action<string>?` | `null` | Callback invoked when the single selected value changes. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
@@ -116,9 +175,9 @@ Public properties and callbacks on `ToggleGroup`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact `28px` (`h-7`) buttons with `14px` icons. |
+| `Medium` | `1` | Default `36px` (`h-9`) buttons with `16px` icons. |
+| `Large` | `2` | Tall `40px` (`h-10`) buttons with `16px` icons. |
 
 ### `ToggleGroupMode` (enum)
 
@@ -131,19 +190,19 @@ Public properties and callbacks on `ToggleGroup`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Controlled selected value (convenience for Single mode). |
-| `Label` | `string?` | `—` | Accessible name of the group (e.g. "Alignment" or "Text formatting"). |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `AriaLabel` | `string?` | `—` | Text data supplied by the consuming application. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Value` | `string` | `—` | Unique identifier value for the toggle option. |
+| `Label` | `string?` | `null` | Optional visible text label rendered inside the button. |
+| `Icon` | `SvgDocument?` | `null` | Optional leading icon rendered via `ArcParts.Glyph`. |
+| `AriaLabel` | `string?` | `null` | Accessible label used for icon-only options or custom screen-reader phrasing. |
+| `IsEnabled` | `bool` | `true` | Whether this individual option can be focused and toggled. |
 
 ## Related
 
+- [Segmented control](/arc/segmented-control): Compact pill/rounded mode selector with an elevated active thumb.
 - [Switch](/arc/switch): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
 - [Checkbox](/arc/checkbox): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
 - [Radio group](/arc/radio-group): Mutually exclusive option list with crisp accent indicator dots.
-- [Radio cards](/arc/radio-cards): Rich selectable option cards with titles, descriptions, badges and active accent rings.
-- [Segmented control](/arc/segmented-control): Compact pill/rounded mode selector with an elevated active thumb.
+- [Chip group](/arc/chip-group): Wrapping multi-line filter chip bar for larger tag sets.
 
 ## Source
 

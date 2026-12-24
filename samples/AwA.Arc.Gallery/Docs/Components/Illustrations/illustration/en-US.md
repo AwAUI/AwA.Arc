@@ -7,19 +7,21 @@ summary: "Reusable retained DrawingSurface host for animated Arc architectural i
 
 ## When to use
 
-`Illustration` — Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+`Illustration` is the shared framed host and retained scene-graph engine behind Arc's animated architectural diagrams ([Data flow](/arc/data-flow), [Multi-region failover](/arc/multi-region-failover), [Payment flow](/arc/payment-flow), and [Vector search](/arc/vector-search)). Use it directly whenever you want to draw a bespoke animated diagram via `OnPaint` while reusing Arc's `UIClock` scheduling, two-layer retained `DrawingSurface` caching, playback controls, keyboard shortcuts, and automatic reduced-motion poster handling.
 
-- Use when you need reusable retained DrawingSurface host for animated Arc architectural illustrations.
-- **Technical landing pages and empty states**: explain architecture, routing, or data pipelines visually using theme-reactive motion.
-- **Interactive docs walkthroughs**: let readers inspect state transitions and packet flows directly inside documentation.
+- **Bespoke architecture diagrams**: draw custom edge PoP → gateway → cache → primary store topologies using `OnPaint` and theme-reactive `IllustrationPalette` tokens.
+- **Documentation hero frames and empty states**: embed lightweight vector animations that adapt automatically to Light/Dark appearances and DPI changes without rebuilding UI nodes per frame.
+- **Deterministic animation testing**: drive frames explicitly in tests or steppers via `Advance(double seconds)`, `Restart()`, `Play()`, and `Pause()`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Built-in domain stories**: prefer [Data flow](/arc/data-flow), [Multi-region failover](/arc/multi-region-failover), [Payment flow](/arc/payment-flow), or [Vector search](/arc/vector-search) instead of redrawing those scenes manually.
+- **Real quantitative metrics or charts**: use [Line chart](/arc/line-chart), [Bar chart](/arc/bar-chart), or [Gauge](/arc/gauge) when displaying live user or system measurements.
+- **Static spot graphics or raster media**: a standard `Card` or image element is simpler when no continuous vector clock or step script is needed.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and extra controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -32,99 +34,121 @@ AwA.Arc.ArcExtrasControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+Without an `OnPaint` callback, `Illustration` renders a minimalist two-source → rotating core → two-destination pipeline. Supply `OnPaint` to take over stage rendering with `(DrawingContext dc, Rect bounds, float phase, IllustrationPalette palette)`.
+
+```xml
+@using AwA.Arc
+
+<Illustration Title="Custom Pipeline Illustration"
+              Badge="60fps retained"
+              Caption="Raw packets enter as hollow dots, transform in the core, and fan out as solid accent squares."
+              DefaultPlaying="true"
+              ShowControls="true"
+              IsCaptionVisible="true"
+              Speed="1" />
+```
+
+```csharp
+var diagram = new Illustration
+{
+    Title = "Edge Request Lifecycle",
+    Badge = "Custom OnPaint",
+    Caption = "Edge PoP → API Gateway → Redis Cache → Primary Store.",
+    CanvasHeight = 200f,
+    OnPaint = (dc, bounds, phase, pal) =>
+    {
+        float cy = bounds.Center.Y;
+        var p0 = new Point(bounds.X + 40f, cy);
+        var p1 = new Point(bounds.Right - 40f, cy);
+        dc.DrawLine(p0, p1, pal.BorderStrong, new Stroke(1.5f, StrokeCap.Round));
+
+        float px = p0.X + (p1.X - p0.X) * phase;
+        dc.FillRoundRect(new RoundRect(new Rect(px - 4.5f, cy - 4.5f, 9f, 9f), 2.2f), pal.Accent);
+    },
+};
+```
 
 ### Custom OnPaint scene
 
-Supply an OnPaint delegate to draw any bespoke architectural diagram with live phase [0..1) and active IllustrationPalette tokens.
+The `OnPaint` delegate receives the active `DrawingContext`, the canvas `Rect` bounds, a normalized `phase` in `[0, 1)`, and an `IllustrationPalette` snapshot derived from `ArcThemeManager.Tokens`. Because `Illustration` repaints only the `DrawingSurface` on each tick, `BuildCount` remains constant across animation frames.
 
 <Demo name="Custom OnPaint scene" />
 
 ### Reduced motion poster frame
 
-Under Reduced or Off motion, Illustration immediately stops its clock and renders a calm static poster frame.
+When `ArcThemeManager.MotionLevel` is `Reduced` or `Off`—or when `MotionLevelOverride` is set per instance—`Illustration` stops its `UIClock` timer immediately, sets `IsPoster = true`, hides playback buttons (`play`, `speed`, `replay`), and renders a calm static snapshot.
 
 <Demo name="Reduced motion poster frame" />
 
-## Anatomy and states
+### Anatomy and playback controls
 
-Use Illustration directly for custom architectural diagrams, or pick one of the four official Arc scenes: DataFlow, MultiRegionFailover, PaymentFlow, or VectorSearch.
-
-`Illustration` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Header bar** (when using the standard host chrome): optional `Title`, optional `Badge` pill, and speed (`0.5×` / `1×` / `2×`) + replay buttons when `ShowControls` and `IsPlaybackButtonVisible` are true.
+2. **Retained `DrawingSurface` stage**: renders the dotted 16 px backdrop (`ShowDottedBackdrop`), cached static `DisplayList` layer (when subclassing with the scene graph), and zero-allocation motion layer.
+3. **Footer bar**: `IsCaptionVisible` draws `CurrentCaption` (crossfading smoothly on step transitions) alongside the round Play/Pause toggle button (`IsPlaybackButtonVisible`).
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`Illustration` supports `Class` (merged onto the outer card), `Rest` (forwarded unmatched attributes), and `Ref`. Playback can be controlled declaratively (`IsPlaying`, `Paused`, `DefaultPlaying`, `Speed`) or imperatively (`Play()`, `Pause()`, `TogglePlay()`, `SetSpeed(double)`, `Restart()`, `Advance(double)`).
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Reusable retained DrawingSurface host for animated Arc architectural illustrations.
-- Shared framed host and retained scene-graph engine for animated Arc technical illustrations (DataFlow, MultiRegionFailover, PaymentFlow, VectorSearch).
-- Can also be used directly with OnPaint for custom animated architecture diagrams.
-- Renders onto a retained two-layer DrawingSurface (cached static DisplayList + zero-allocation motion layer) with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Two-layer retained rendering**: static geometry is recorded once into a `DisplayList` (`StaticLayerRebuildCount` increments only on theme, scale, or text changes), while moving packets, busy rings, and `OnPaint` scenes paint directly onto the motion layer at 60 fps (`16ms` interval on `UIClock`).
+- **Deterministic clock**: `Advance(double seconds)` lets tests and host controllers step exact durations without real-time wall-clock jitter.
+- **Honor `ArcThemeManager.MotionLevel`**: `Full` runs `UIClock` continuously while mounted and playing; `Reduced` and `Off` switch directly to the static poster frame (`_livePhase = 0` or subclass poster state) and cancel timers.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-description`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Root container sets `role="region"`, `tabindex="0"`, `aria-label` (via `Label`, defaulting to `"System illustration"`), and `aria-description` bound to `CurrentCaption`.
+- Interactive header/footer controls (`Cycle playback speed`, `Restart illustration`, `Play illustration` / `Pause illustration`) include explicit `aria-label` attributes and `focus-visible` focus rings.
+- **Keyboard interaction**:
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Performance**: Renders onto a retained two-layer DrawingSurface (cached static DisplayList + zero-allocation motion layer) with zero per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Moves focus to or from the illustration region and its control buttons. |
+| `Enter` / `Space` | Toggles playback (`Play` / `Pause`) when the illustration region is focused, or activates a focused control button. |
+| `R` | Restarts the scene from phase/step `0`. |
 
 ## API reference
 
-Public properties and callbacks on `Illustration`:
+Public properties, events, and methods on `Illustration`:
 
-| Property | Type | Default | Description |
+| Property / Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `Theme Accent` | Optional accent color override for animated trails and marks. |
-| `Badge` | `string?` | `null` | Optional badge pill rendered next to the title. |
-| `CanvasHeight` | `float` | `220` | Canvas height in logical pixels (default 220 for base host; auto-scaled for built-in scenes unless explicitly set). |
-| `CanvasWidth` | `float` | `560` | Canvas width in logical pixels (default 560). |
-| `Caption` | `string?` | `null` | The caption of the step. |
-| `DefaultPlaying` | `bool` | `true` | Initial uncontrolled playback state (default true). |
-| `IsCaptionVisible` | `bool` | `true` | Shows the caption line under the diagram (default true, matching AwA.Arc). |
-| `IsPlaybackButtonVisible` | `bool` | `true` | Shows the play / pause button (default true, matching AwA.Arc). |
+| `Title` | `string?` | `null` | Optional header title displayed above the canvas. |
+| `Badge` | `string?` | `null` | Optional badge pill rendered next to `Title`. |
+| `Caption` | `string?` | `null` | Optional static caption override replacing step captions. |
+| `Label` | `string?` | `"System illustration"` | Accessible region name (`aria-label`) for screen readers. |
+| `CanvasWidth` | `float` | `560` | Logical canvas width (`>= 260`). |
+| `CanvasHeight` | `float` | `220` | Logical canvas height (`>= 140`; auto-scaled for built-in scenes unless set). |
+| `DefaultPlaying` | `bool` | `true` | Initial uncontrolled playback state. |
 | `IsPlaying` | `bool?` | `null` | Controlled playback state. |
-| `Label` | `string?` | `Per-scene` | Accessible region description for screen readers. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (Full, Reduced, or Off). |
-| `Paused` | `bool?` | `null` | Official Arc alias for pausing playback (`paused`). |
-| `ShowControls` | `bool` | `true` | Shows playback controls (play/pause, replay, speed) when true (default true). |
-| `Speed` | `double` | `1` | Playback speed multiplier (clamped to 0.25–4, default 1). |
-| `Title` | `string?` | `null` | Header title displayed above the illustration canvas (optional). |
+| `Paused` | `bool?` | `null` | Controlled pause alias (`true` pauses playback). |
+| `Speed` | `double` | `1` | Playback speed multiplier clamped to `0.25`–`4.0`. |
+| `ShowControls` | `bool` | `true` | Shows playback controls (play/pause, replay, speed). |
+| `IsCaptionVisible` | `bool` | `true` | Shows the caption line below the canvas. |
+| `IsPlaybackButtonVisible` | `bool` | `true` | Shows the play/pause button and speed/replay buttons. |
+| `AccentColor` | `Color?` | `Theme Accent` | Optional accent color override passed to scenes. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance override (`Full`, `Reduced`, or `Off`). |
+| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | Custom vector scene paint callback `(dc, bounds, phase, palette)`. |
 | `IsPlayingChanged` | `Action<bool>?` | `null` | Invoked when playback pauses or resumes. |
-| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | Custom retained DrawingSurface paint callback. |
-| `OnStepChanged` | `Action<int, string>?` | `null` | Callback invoked when the story moves to another step. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the outer card. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `BuildCount` | `int` | `not extracted` | Total number of times Build executed (must stay constant across animation frames). |
-| `CurrentCaption` | `string` | `not extracted` | Read-only current caption state exposed by the component. |
-| `CurrentlyPlaying` | `bool` | `not extracted` | Read-only currently playing state exposed by the component. |
-| `HoveredNodeId` | `string?` | `not extracted` | Read-only hovered node id state exposed by the component. |
-| `IsAnimating` | `bool` | `not extracted` | Read-only is animating state exposed by the component. |
-| `IsPoster` | `bool` | `not extracted` | Read-only is poster state exposed by the component. |
-| `PacketCount` | `int` | `not extracted` | Packets currently alive in the fixed 64-slot pool. |
-| `PaintCount` | `int` | `not extracted` | Total number of times the stage DrawingSurface painted. |
-| `SceneNodeCount` | `int` | `not extracted` | Nodes in the scene graph (including hidden anchors). |
-| `StaticLayerRebuildCount` | `int` | `not extracted` | Total number of times the cached static layer DisplayList was re-recorded. |
-| `Step` | `int` | `not extracted` | The step now shown (0-based). |
-| `StepCount` | `int` | `not extracted` | Read-only step count state exposed by the component. |
+| `OnStepChanged` | `Action<int, string>?` | `null` | Callback invoked when the active step changes. |
+| `StepChanged` | `event EventHandler<IllustrationStepChangedEventArgs>?` | `—` | Event raised when the story advances to another step. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc classes merged onto the outer card. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the root element. |
+| `Step` / `StepCount` | `int` | `0 / 1` | Current 0-based step and total steps in the loop. |
+| `CurrentCaption` | `string` | `read-only` | Active caption text (`Caption` override or live step caption). |
+| `IsPoster` / `CurrentlyPlaying` / `IsAnimating` | `bool` | `read-only` | Poster mode, effective playing state, and active clock status. |
+| `HoveredNodeId` | `string?` | `read-only` | Identifier of the currently hovered scene node, or `null`. |
+| `BuildCount` / `PaintCount` / `StaticLayerRebuildCount` | `int` | `read-only` | Diagnostic counters for DOM builds, stage paints, and static `DisplayList` rebuilds. |
+| `SceneNodeCount` / `PacketCount` | `int` | `read-only` | Node count and active packet slots in the fixed 64-slot pool. |
+| `Play()` / `Pause()` / `TogglePlay()` | `methods` | `—` | Imperatively control playback state. |
+| `SetSpeed(double)` / `Restart()` / `Advance(double)` | `methods` | `—` | Set speed, rewind to step 0, or advance deterministically by seconds. |
 
 ## Supporting types
 
@@ -132,34 +156,35 @@ Public properties and callbacks on `Illustration`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring physics, `UIClock` playback, and transitions. |
+| `Reduced` | `1` | Reduced motion: stops animation timers and displays the static poster frame. |
+| `Off` | `2` | Motion disabled: snaps immediately to the static poster frame with controls hidden. |
 
 ### `IllustrationPalette` (struct)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Background` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Surface` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `SurfaceMuted` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Border` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `BorderStrong` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Ink` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Secondary` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Muted` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Accent` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `AccentSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Success` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `SuccessSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Warning` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `WarningSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Danger` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `DangerSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series1` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series2` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series3` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series4` | `Color` | `—` | Structured data supplied by the consuming application. |
+| `Background` | `Color` | `—` | Page canvas background token (`ArcDesignTokens.Background`). |
+| `Surface` | `Color` | `—` | Card and node surface token (`ArcDesignTokens.Surface`). |
+| `SurfaceMuted` | `Color` | `—` | Subtle muted surface fill (`ArcDesignTokens.SurfaceMuted`). |
+| `Border` | `Color` | `—` | Standard hairlines and dividers (`ArcDesignTokens.Border`). |
+| `BorderStrong` | `Color` | `—` | Emphasized connector and card strokes (`ArcDesignTokens.BorderStrong`). |
+| `Ink` | `Color` | `—` | Primary foreground text and crisp vector ink (`ArcDesignTokens.Foreground`). |
+| `Secondary` | `Color` | `—` | Secondary labels and icon strokes (`ArcDesignTokens.TextSecondary`). |
+| `Muted` | `Color` | `—` | Muted annotations and captions (`ArcDesignTokens.TextMuted`). |
+| `Accent` | `Color` | `—` | Active theme accent color (`ArcDesignTokens.Accent`). |
+| `AccentSubtle` | `Color` | `—` | Soft tinted accent backdrop (`ArcDesignTokens.AccentSubtle`). |
+| `Success` / `SuccessSubtle` | `Color` | `—` | Positive approval/healthy tone and subtle fill. |
+| `Warning` / `WarningSubtle` | `Color` | `—` | Degraded/caution tone and subtle fill. |
+| `Danger` / `DangerSubtle` | `Color` | `—` | Error/decline tone and subtle fill. |
+| `Series1` / `Series2` / `Series3` / `Series4` | `Color` | `—` | Categorical series palette colors from active theme tokens. |
+
+### `IllustrationStepChangedEventArgs` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Step` | `int` | `—` | Zero-based index of the active step. |
+| `Caption` | `string` | `—` | Caption text associated with the new step. |
 
 ## Related
 

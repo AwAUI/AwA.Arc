@@ -1,26 +1,30 @@
 ---
 title: "Select"
-summary: "Popover option picker with outline/ghost trigger chrome, descriptions and check indicators."
+summary: "Popover option picker with outline or ghost trigger chrome, optional icons and descriptions, and full keyboard navigation."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`Select` — Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
+`Select` is the default single-value dropdown control for a short, fixed list of choices such as a billing cycle, a currency, a sort order, or a deployment region. Its trigger keeps the chosen label visible alongside an optional icon and rotating chevron, opening a popover menu anchored directly below the field.
 
-- Use for choosing one option from a compact list.
-- Use when the option set is too large or visually repetitive for radio cards.
-- **Constrained option lists**: choose from known categories, roles, statuses, or hierarchical taxonomies without free-text typos.
-- **Multi-value filtering**: combine tags, teams, or attributes in a compact single-line trigger or dual-pane shuttle control.
+- **Billing cycle and currency settings** where finance admins pick from a compact, fixed set of currencies or payment intervals.
+- **Sort order in a table or list toolbar** using `Variant="FieldVariant.Ghost"` so the trigger blends cleanly into header chrome.
+- **Subscription plans and workspace regions** where each `SelectOption` can include a short `Description` and leading `Icon`.
+- **Priority or severity pickers** in ticket editors where 3–8 stable options need fast keyboard selection without a search box.
 
 ## When not to use
 
-- Use radio-group or radio-cards for a small set that benefits from always-visible choices, multi-select for multiple values, and combobox-style search controls when filtering is central.
+- **Long catalogs where typing is faster than scrolling**: use [Combobox](/arc/combobox) for live filtering across labels and descriptions.
+- **Choosing multiple values**: use [Multi select](/arc/multi-select) to display selected items as chips.
+- **2–4 always-visible mutually exclusive choices**: use [Segmented control](/arc/segmented-control) or [Radio group](/arc/radio-group).
+- **Rich comparison cards with multi-line pricing or details**: use [Radio cards](/arc/radio-cards).
+- **Menu commands that run actions instead of storing a value**: use [Dropdown menu](/arc/dropdown-menu).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,16 +37,20 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-### Declarative `.awaui` usage
+### Declarative `.awaui`
 
 ```xml
 @using AwA.Arc
 
 <FormItem Label="Region" Description="Where your workspace data is stored.">
-    <Select Options="_regions" Placeholder="Select a region" />
+    <Select Options="_regions"
+            Value="@_region.Value"
+            ValueChanged="v => _region.Value = v"
+            Placeholder="Select a region..." />
 </FormItem>
 
 @code {
+    readonly State<string> _region = new("na");
     readonly SelectOption[] _regions =
     [
         new("na", "North America", "12 ms · Primary cluster", ArcIcons.Globe),
@@ -52,57 +60,64 @@ ArcTheme.Attach(root);
 }
 ```
 
-## Examples
+### Programmatic C#
+
+```csharp
+var sortSelect = new Select
+{
+    Options =
+    [
+        new("newest", "Newest first"),
+        new("oldest", "Oldest first"),
+        new("az", "Name, A to Z"),
+        new("custom", "Custom rank (Pro only)", IsEnabled: false),
+    ],
+    DefaultValue = "newest",
+    Size = ControlSize.Small,
+    Variant = FieldVariant.Ghost,
+    ValueChanged = sort => ApplySortOrder(sort),
+};
+```
+
+### Anatomy
+
+1. **Trigger button**: A `role="combobox"` button styled by `FieldVariant` and `ControlSize`, rendering the selected option's optional `Icon` and `Label` (or muted `Placeholder`) plus a rotating `ChevronDown` icon.
+2. **Popover menu**: A `rounded-[20px]` raised surface (`p-[5px]`, `min-w-[max(12rem,var(--aw-popper-anchor-width,0px))]`) anchored 4 px beneath the trigger.
+3. **Scrollable option rows**: Up to `max-h-64` listbox (`role="listbox"`) with an `ArcListHighlight` glider and `min-h-[36px]` option buttons showing `Icon`, `Label`, optional `Description`, and a trailing check icon on the selected value.
 
 ### Variant
 
-Borderless Ghost triggers sit quietly inside table headers and filter toolbars until hovered or opened.
+`Variant` defaults to `FieldVariant.Outline` (bordered `bg-surface` trigger for forms and inspectors). Set `Variant = FieldVariant.Ghost` to hide the resting border and background fill—ideal for table headers, inline sentences, and compact toolbars—while preserving hover/open background highlights and keyboard focus rings.
 
 <Demo name="Variant" />
 
 ### Sizes & Disabled
 
-Small, Medium, and Large heights alongside a locked disabled Select and disabled option rows.
+`Size` accepts `ControlSize.Small` (`--arc-control-sm`), `ControlSize.Medium` (`--arc-control-md`, default), and `ControlSize.Large` (`--arc-control-lg`). Setting `Disabled = true` dims the trigger to 50% opacity, blocks pointer/keyboard activation, and closes any open menu. Individual `SelectOption` records can also set `IsEnabled: false` to stay visible at 45% opacity while being skipped by keyboard navigation.
 
 <Demo name="Sizes & Disabled" />
 
-## Anatomy and states
+## Motion
 
-### Variants and sizes
-
-- **`ControlSize`**: `Small`, `Medium`, `Large`
-
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-lg`, `--arc-control-md`, `--arc-control-sm`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+- The popover opens and closes with `animate-arc-menu-in` and `animate-arc-menu-out`, while the trigger chevron rotates (`arc-chevron`) to indicate open state.
+- Moving across option rows glides the `ArcListHighlight` indicator smoothly from item to item.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays menu transitions, chevron rotation, and glider movement, **Reduced** falls back to short fades, and **Off** updates immediately.
 
 ## Accessibility and keyboard
 
-- Arc dropdown select control backed by PopoverPrimitive with keyboard and click selection.
-- **ARIA attributes**: `aria-expanded`, `aria-haspopup`, `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The trigger exposes `role="combobox"`, `aria-haspopup="listbox"`, `aria-expanded`, and `data-state`.
+- The dropdown list exposes `role="listbox"`, and each option exposes `role="option"`, `aria-selected`, and `data-highlighted`.
+- When using `FieldVariant.Ghost` without an external `<FormItem>` label, pass a descriptive `aria-label` via `Rest`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `ArrowDown` / `ArrowUp` (trigger) | Opens the dropdown menu with the current selection (or first enabled option) highlighted. |
+| `ArrowDown` / `ArrowUp` (open) | Moves the highlight to the next or previous enabled option, wrapping around ends. |
+| `Home` / `End` (open) | Jumps to the first or last enabled option in the list. |
+| `Enter` / `Space` (open) | Commits the highlighted enabled option, closes the menu, and returns focus to the trigger. |
+| `Escape` (open) | Closes the menu without changing the selected value. |
 
 ## API reference
 
@@ -110,15 +125,15 @@ Public properties and callbacks on `Select`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultValue` | `string` | `""` | Initial selected value when uncontrolled. |
-| `Disabled` | `bool` | `false` | Disables opening the dropdown and dims the trigger. |
-| `Placeholder` | `string?` | `"Select an option..."` | Muted trigger hint shown when no option is selected. |
-| `Size` | `ControlSize` | `Medium` | Trigger height and typography scale. |
+| `Options` | `IReadOnlyList<SelectOption>` | `[]` | Option descriptors with `Value`, `Label`, `Description`, `Icon`, and `IsEnabled`. |
 | `Value` | `string?` | `null` | Controlled selected option value. |
-| `Variant` | `FieldVariant` | `Outline` | Trigger chrome: Outline or Ghost. |
-| `Options` | `IReadOnlyList<SelectOption>` | `[]` | Option records with Value, Label, Description, Icon, and IsEnabled. |
-| `ValueChanged` | `Action<string>?` | `null` | Callback fired when the user picks an option. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `DefaultValue` | `string` | `""` | Initial selected value when uncontrolled. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked when the user picks an option. |
+| `Placeholder` | `string?` | `"Select an option..."` | Muted hint shown in the trigger when no value is selected. |
+| `Size` | `ControlSize` | `ControlSize.Medium` | Trigger height and typography preset (`Small`, `Medium`, `Large`). |
+| `Variant` | `FieldVariant` | `FieldVariant.Outline` | Trigger chrome style (`Outline` or `Ghost`). |
+| `Disabled` | `bool` | `false` | Disables opening the dropdown and dims the trigger. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the trigger. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -127,34 +142,34 @@ Public properties and callbacks on `Select`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact trigger height (`--arc-control-sm`) for dense toolbars. |
+| `Medium` | `1` | Standard form trigger height (`--arc-control-md`). |
+| `Large` | `2` | Prominent trigger height (`--arc-control-lg`). |
 
 ### `FieldVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Outline` | `0` |  |
-| `Ghost` | `1` |  |
+| `Outline` | `0` | Standard bordered surface trigger for forms and settings panels. |
+| `Ghost` | `1` | Borderless transparent trigger at rest for toolbars and table headers. |
 
 ### `SelectOption` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Value` | `string` | `—` | Unique identifier committed to `Value` when selected. |
+| `Label` | `string` | `—` | Primary display label shown in the trigger and dropdown list. |
+| `Description` | `string?` | `null` | Optional secondary description rendered beneath `Label` in the dropdown. |
+| `Icon` | `SvgDocument?` | `null` | Optional leading icon displayed in the trigger and option row. |
+| `IsEnabled` | `bool` | `true` | Enables or disables selecting this option. |
 
 ## Related
 
-- [Combobox](/arc/combobox): Searchable dropdown picker with live filtering and keyboard selection.
-- [Chip group](/arc/chip-group): Single or multi-select Arc pill filter chips with active accent fill.
-- [Multi select](/arc/multi-select): Single-line multi-select with removable chips, +N overflow folding and optional live search.
-- [Tree select](/arc/tree-select): Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
-- [Cascader](/arc/cascader): Multi-column level-by-level hierarchical picker with path display and clear button.
+- [Combobox](/arc/combobox): Searchable dropdown picker with live filtering for longer lists.
+- [Multi select](/arc/multi-select): Single-line multi-select with removable chips and `+N` overflow folding.
+- [Morph select](/arc/morph-select): Compact grouped option picker with trailing metadata and automatic search.
+- [Segmented control](/arc/segmented-control): Inline pill switcher for 2–4 always-visible options.
+- [Dropdown menu](/arc/dropdown-menu): Contextual action menu for commands rather than form values.
 
 ## Source
 

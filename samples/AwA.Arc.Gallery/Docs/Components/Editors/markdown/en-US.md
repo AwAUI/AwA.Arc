@@ -1,26 +1,29 @@
 ---
 title: "Markdown"
-summary: "Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math."
+summary: "Streaming Markdown viewer backed by StreamMark with GFM, unified diff, 89-language Monarch syntax highlighting, native SVG Mermaid diagrams, and RaTeX math."
 ---
 
 <Demo name="Streaming Reveal Playground" />
 
 ## When to use
 
-`Markdown` — Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
+`Markdown` renders formatted Markdown prose, tables, alerts, unified diffs, fenced code, Mermaid diagrams, and LaTeX math directly onto AwAUI's native drawing and text surfaces through `StreamMark`. It supports both static documents (`Text`) and incremental token-by-token AI replies (`Stream` or `Append` / `Complete`) with configurable reveal animations and pacing.
 
-- Use to render streaming or static Markdown with GFM, code highlighting, diagrams, and math support.
-- **Technical authoring and code review**: view or edit source code, diffs, formulas, or streaming Markdown with syntax highlighting.
-- **Structured metadata and uploads**: inspect typed properties, upload attachments, or capture freehand signatures inline.
-- **Conversational AI workspaces**: stream rich assistant replies alongside tool outputs, citations, and inline actions.
+- **Streaming AI assistant replies**: call `Append(chunk)` as tokens arrive and `Complete()` when done, pairing `StreamReveal` (`Fade`, `SoftEdge`, `Decode`, `PixelTrail`, `BlurIn`, or `Rise`) and `ShowStreamCaret` without re-parsing completed blocks.
+- **Release notes, changelogs, and in-app help**: pass static `Text` with headings, task lists (`IsTaskInteractionEnabled`), tables, GitHub-style alerts, and syntax-colored code blocks that automatically fold long listings.
+- **Technical documentation with diagrams and math**: supply `MermaidPlugin` and `RaTeXPlugin` inside `Services` to render native SVG flowcharts and mathematical equations with zero SkiaSharp dependency.
+- **Host-integrated document readers**: use `GetOutline()`, `ScrollToAnchor(...)`, `Find(...)`, and `CopySelectionAsync(...)` to wire a table of contents, search bar, or copy button around the viewer.
 
 ## When not to use
 
-- Use rich-text-editor for editing rich documents and code-editor for editing source code.
+- **Full WYSIWYG rich-text editing**: use [Rich text editor](/arc/rich-text-editor).
+- **Lightweight read-only display of `RichTextDocument`, HTML, or JSON with zero streaming/diagram plugins**: use [Rich text viewer](/arc/rich-text-viewer).
+- **A single syntax-highlighted code snippet with a copy header**: use [Code block](/arc/code-block), or [Code editor](/arc/code-editor) when the user edits source code.
+- **Interactive sortable/filterable tabular records**: use [Table](/arc/table) or [Data grid](/arc/data-grid) instead of a Markdown table.
 
 ## Usage
 
-Install `AwAUI.Arc.Markdown` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Markdown` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Markdown
@@ -33,28 +36,90 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+@using StreamMark.AwAUI.Extensions
+@using StreamMark.Mermaid
+@using StreamMark.RaTeX
+
+<Markdown Text="@_releaseNotes"
+          FontSize="14"
+          BlockSpacing="12"
+          UseMonarchHighlighting="true"
+          OpensLinks="true"
+          Services="@_markdownServices"
+          OnLinkClicked="@HandleLinkClick" />
+```
+
+### Imperative C# usage with streaming reveal
+
+```csharp
+using AwA.Arc;
+using StreamMark.AwAUI.Rendering;
+using StreamMark.Core.Pacing;
+
+var stream = new MarkdownStream(
+    reveal: StreamRevealOptions.SoftEdge(
+        edgeChars: 18,
+        tint: 0.85,
+        hueDegrees: 140,
+        unit: StreamRevealUnit.Letter,
+        charsPerSecond: 110));
+
+var viewer = new Markdown
+{
+    Stream = stream,
+    ShowStreamCaret = true,
+};
+
+stream.Push("# Streaming Reply\n\n");
+stream.Push("Each token reveals smoothly on AwAUI's native `DrawingContext`.");
+stream.Complete();
+```
 
 ### Full Markdown Preview
 
-Self-drawn streaming Markdown powered by StreamMark with GFM tables, alerts, unified diff blocks, Monarch syntax coloring, native SVG Mermaid diagrams, and KaTeX/RaTeX math rendering.
+Enable `MermaidPlugin` and `RaTeXPlugin` via `Services` alongside `Markdown.DefaultServices` (or `UseMonarchHighlighting = true`) to render GFM tables, alerts, unified diffs, 89-language Monarch syntax coloring, native SVG Mermaid diagrams, and RaTeX math formulas in one surface.
 
 <Demo name="Full Markdown Preview" />
 
-## Anatomy and states
+### Streaming (`Append` / `Complete` vs. `Stream`)
 
-### Composition and shell properties
+For convenience on the UI thread, call `markdown.Append(chunk)` as chunks arrive and `markdown.Complete()` at the end. `Markdown` creates and paces an internal `MarkdownStream` automatically, setting `IsStreaming` to `true` until the paced reveal finishes. For background worker feeds, construct your own `MarkdownStream`, bind it to `Stream`, and push chunks from the worker with `stream.Push(...)`.
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+- `StreamReveal`: configures reveal effect (`Fade`, `SoftEdge`, `Decode`, `PixelTrail`, `BlurIn`, `Rise`), pacing unit (`Letter`, `Word`, `Phrase`), and `CharsPerSecond`.
+- `IsPaced`: when `false`, renders appended chunks immediately in one batch without token pacing.
+- `RevealFadeDuration` and `RevealFadeInReducedMotion`: customize fade timing or disable reveal fades under reduced motion.
+- `RefreshMarkdown(string?)`: updates static `Text` while preserving reading scroll anchor when possible.
+
+### Host navigation, search, and selection
+
+Once `IsDocumentReady` is `true` (notified via `OnDocumentReady` / `DocumentReady`), the host can drive reading chrome through public methods:
+
+- **Outline & anchors**: `GetOutline()`, `ScrollToPoint(TextPoint)`, `ScrollToBlock(int)`, `ScrollToAnchor(string?)`, `CaptureAnchor()`, and `RestoreAnchor(ReadingAnchor)`.
+- **Search**: `Find(query, matchCase)`, `FindNext()`, `FindPrevious()`, `FindAt(index)`, and `ClearSearch()` alongside `MatchCount`, `CurrentMatchIndex`, and `OnSearchChanged`.
+- **Selection**: `SelectAll()`, `GetSelectedText()`, `GetSelectedMarkdown()`, `CopySelectionAsync(asMarkdown)`, `HasSelection`, and `OnSelectionChanged`.
+
+### Links and interactive tasks
+
+- `OpensLinks` (default `true`): opens safe external URLs via the host launcher; handle `OnLinkClicked` / `LinkClicked` and mark handled to route links inside your app.
+- `IsTaskInteractionEnabled`: makes `- [ ]` / `- [x]` task list checkboxes interactive and raises `OnTaskToggleRequested` / `TaskToggleRequested`.
+
+### Design tokens
+
+`Markdown` maps StreamMark theme styles (`MarkdownArcStyle`) directly to active `ArcThemeManager.Tokens` so headings, quotes, inline code, fenced blocks, alerts, and selections follow Light and Dark modes automatically.
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Streaming text pacing and reveal effects (`Fade`, `SoftEdge`, `Decode`, `PixelTrail`, `BlurIn`, `Rise`) honor `ArcThemeManager.MotionLevel`: **Full** plays the configured reveal duration (`260 ms` default fade), **Reduced** shortens fades (`140 ms` or disabled when `RevealFadeInReducedMotion = false`), and **Off** renders new text immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Text selection and copy**: rendered text remains selectable and copyable via `SelectAll()` and `CopySelectionAsync()`, preserving underlying characters for assistive technologies even inside syntax-highlighted code blocks.
+- **Links and focus**: links are underlined and styled with accent tokens rather than relying on color alone.
+- **Streaming status**: expose `IsStreaming` as a live status indicator outside the viewer so screen-reader users know when an assistant reply finishes.
 
 ## API reference
 
@@ -62,48 +127,48 @@ Public properties and callbacks on `Markdown`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BlockSpacing` | `double` | `12` | Controls the block spacing setting. |
-| `FontSize` | `double` | `14` | Controls the font size setting. |
-| `ImageBaseUri` | `string?` | `null` | Text value controlling the component's image base uri content. |
-| `ImageMaxSize` | `Size?` | `null` | Controls the image max size setting. |
-| `InlineStyle` | `string?` | `null` | Text value controlling the component's inline style content. |
-| `IsPaced` | `bool` | `true` | Controls whether the component is in the paced state. |
-| `IsTaskInteractionEnabled` | `bool` | `false` | Controls whether the component is in the task interaction enabled state. |
-| `LineHeight` | `double` | `NaN` | Controls the line height setting. |
-| `OpensLinks` | `bool` | `true` | Opens safe clicked URLs via the host launcher. |
-| `RevealFadeDuration` | `TimeSpan?` | `null` | Controls the reveal fade duration setting. |
-| `RevealFadeInReducedMotion` | `bool` | `true` | Controls the reveal fade in reduced motion behavior or state. |
-| `Services` | `MarkdownServices?` | `null` | Optional plugins (MermaidPlugin, RaTeXPlugin, MarkdownHighlightPlugin) and link/image policies. |
-| `ShowStreamCaret` | `bool` | `true` | Shows or hides the breathing stream caret at the active tail. |
+| `BlockSpacing` | `double` | `12` | Vertical spacing in pixels between sibling Markdown blocks. |
+| `FontSize` | `double` | `14` | Base body font size in logical pixels. |
+| `ImageBaseUri` | `string?` | `null` | Base URI used to resolve relative image paths. |
+| `ImageMaxSize` | `Size?` | `null` | Maximum display size constraint for embedded images. |
+| `InlineStyle` | `string?` | `null` | Optional inline CSS style string applied to the viewer root. |
+| `IsPaced` | `bool` | `true` | Enables token pacing for `Append()` streams. |
+| `IsTaskInteractionEnabled` | `bool` | `false` | Allows toggling GFM task list checkboxes interactively. |
+| `LineHeight` | `double` | `NaN` | Explicit line height override (`NaN` computes automatically from `Leading` and `FontSize`). |
+| `OpensLinks` | `bool` | `true` | Opens safe clicked URLs via the host launcher when unhandled. |
+| `RevealFadeDuration` | `TimeSpan?` | `null` | Optional fade duration override for incremental `Append()` chunks. |
+| `RevealFadeInReducedMotion` | `bool` | `true` | Controls whether reveal fades remain active under reduced motion. |
+| `Services` | `MarkdownServices?` | `null` | StreamMark plugins (`MermaidPlugin`, `RaTeXPlugin`, `MarkdownHighlightPlugin`) and link/image policies. |
+| `ShowStreamCaret` | `bool` | `true` | Shows or hides the breathing stream caret at the active streaming tail. |
 | `Stream` | `MarkdownStream?` | `null` | Live incremental stream with pacing and reveal effects. |
-| `StreamReveal` | `StreamRevealOptions?` | `null` | Configures reveal effect (Fade, SoftEdge, Decode, PixelTrail, BlurIn, Rise), pacing unit (Letter, Word, Phrase), and speed for Append() streams. |
-| `StyleOverride` | `MarkdownStyle?` | `null` | Controls the style override setting. |
-| `Text` | `string?` | `""` | Markdown content to render. |
+| `StreamReveal` | `StreamRevealOptions?` | `null` | Configures reveal effect, pacing unit (`Letter`, `Word`, `Phrase`), and speed for `Append()` streams. |
+| `StyleOverride` | `MarkdownStyle?` | `null` | Optional custom StreamMark style override. |
+| `Text` | `string?` | `""` | Static Markdown source content to render. |
 | `UseMonarchHighlighting` | `bool` | `true` | Enables built-in 89-language Monarch syntax coloring for fenced code blocks. |
-| `FontFamily` | `IReadOnlyList<string>?` | `null` | Collection or structured font family data consumed by the component. |
-| `MonospaceFontFamily` | `IReadOnlyList<string>?` | `null` | Collection or structured monospace font family data consumed by the component. |
-| `Leading` | `double` | `1.6` | Content slot for leading. |
-| `OnDocumentReady` | `Action?` | `null` | Invoked when the document ready event occurs; inspect the delegate signature for its event payload. |
-| `OnLinkClicked` | `Action<LinkClickedEventArgs>?` | `null` | Invoked when the link clicked event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<Markdown>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnSearchChanged` | `Action?` | `null` | Invoked after search changes; inspect the delegate signature for the updated value or event payload. |
-| `OnSelectionChanged` | `Action?` | `null` | Invoked after selection changes; inspect the delegate signature for the updated value or event payload. |
-| `OnTaskToggleRequested` | `Action<TaskToggleRequestedEventArgs>?` | `null` | Invoked when the task toggle requested event occurs; inspect the delegate signature for its event payload. |
+| `FontFamily` | `IReadOnlyList<string>?` | `null` | Custom body font family fallback list. |
+| `MonospaceFontFamily` | `IReadOnlyList<string>?` | `null` | Custom monospace font family fallback list for code spans and blocks. |
+| `Leading` | `double` | `1.6` | Line-height multiplier used when `LineHeight` is `NaN`. |
+| `OnDocumentReady` | `Action?` | `null` | Invoked when the parsed document snapshot is ready for outline/search/scroll queries. |
+| `OnLinkClicked` | `Action<LinkClickedEventArgs>?` | `null` | Invoked when a link inside the document is clicked. |
+| `OnReady` | `Action<Markdown>?` | `null` | Invoked once after mounting with the `Markdown` component instance. |
+| `OnSearchChanged` | `Action?` | `null` | Invoked when `Find` match counts or active match index change. |
+| `OnSelectionChanged` | `Action?` | `null` | Invoked when text selection changes inside the document. |
+| `OnTaskToggleRequested` | `Action<TaskToggleRequestedEventArgs>?` | `null` | Invoked when a user toggles a task-list checkbox while `IsTaskInteractionEnabled` is true. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `CurrentMatchIndex` | `int` | `not extracted` | Read-only current match index state exposed by the component. |
-| `HasSelection` | `bool` | `not extracted` | Read-only has selection state exposed by the component. |
-| `IsDocumentReady` | `bool` | `not extracted` | Read-only is document ready state exposed by the component. |
-| `IsStreaming` | `bool` | `not extracted` | Read-only is streaming state exposed by the component. |
-| `MatchCount` | `int` | `not extracted` | Read-only match count state exposed by the component. |
-| `View` | `MarkdownView?` | `not extracted` | Read-only view state exposed by the component. |
+| `CurrentMatchIndex` | `int` | `read-only` | Zero-based index of the active search match (`-1` when none). |
+| `HasSelection` | `bool` | `read-only` | True when text is currently selected inside the viewer. |
+| `IsDocumentReady` | `bool` | `read-only` | True once the current `Text` or `Stream` snapshot has finished parsing and layout. |
+| `IsStreaming` | `bool` | `read-only` | True while an active stream or paced reveal backlog is still running. |
+| `MatchCount` | `int` | `read-only` | Total number of matches for the current search query. |
+| `View` | `MarkdownView?` | `read-only` | Underlying StreamMark `MarkdownView` instance. |
 
 ## Related
 
-- [Chat thread](/arc/chat-thread): Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
-- [Code editor](/arc/code-editor): Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
-- [Diff editor](/arc/diff-editor): Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
-- [Token text editor](/arc/token-text-editor): Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
-- [Attachment panel](/arc/attachment-panel): Multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.
+- [Chat thread](/arc/chat-thread): Conversational feed embedding streaming `Markdown` bubbles with reactions and composer.
+- [Rich text viewer](/arc/rich-text-viewer): Lightweight read-only viewer for `RichTextDocument`, Markdown, HTML, and JSON.
+- [Code block](/arc/code-block): Standalone syntax-highlighted code block with copy button.
+- [Code editor](/arc/code-editor): Full Monaco-architecture code editor with 89 Monarch languages.
+- [Scroll area](/arc/scroll-area): Scroll container for hosting long rendered Markdown documents.
 
 ## Source
 

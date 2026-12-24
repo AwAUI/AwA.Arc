@@ -7,16 +7,20 @@ summary: "Rich selectable option cards with titles, descriptions, badges and act
 
 ## When to use
 
-`RadioCards` — Rich selectable option cards with titles, descriptions, badges and active accent rings.
+`RadioCards` presents mutually exclusive choices as structured bordered cards when a plain radio label is not enough to make the decision. Each `RadioCardOption` can carry an icon, title, pill badge, and multi-line description inside a responsive CSS grid, making options easy to scan and compare side by side.
 
-- Use when you need rich selectable option cards with titles, descriptions, badges and active accent rings.
-- **Instant settings switches**: toggle preferences, feature flags, and view modes where the change takes effect immediately.
-- **Mutually exclusive choices**: pick one billing cycle, plan tier, or layout mode with clear visual selection state.
-- **Compact ratings and filters**: capture quick qualitative feedback or enum bitmask flags with minimal vertical space.
+- **Subscription tier selection**: Compare Starter, Pro, and Enterprise plans with icons, `"Popular"` badges, and feature summaries.
+- **Shipping and fulfillment methods**: Let checkout users compare Standard, Express, and Overnight delivery speeds and caveats in structured cards.
+- **Deployment region or model tier pickers**: Present compute regions or AI model tiers where each choice needs a badge (`"Low latency"`) and capability summary.
+- **Gated or unavailable options**: Keep an Enterprise or higher-tier card visible with `IsEnabled: false` on its `RadioCardOption` so users know the option exists without being able to select it.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Compact text-only radio choices**: Use [Radio group](/arc/radio-group) when options only need a short label and optional single-line note.
+- **View or mode switching above content**: Use [Segmented control](/arc/segmented-control) for inline tabs that immediately swap a chart, list, or panel view.
+- **Multi-select add-ons**: Use [Checkbox](/arc/checkbox) when users can enable more than one option simultaneously.
+- **Long lists of choices (>6 items)**: Use [Select](/arc/select) or [Combobox](/arc/combobox) instead of rendering dozens of full cards.
+- **Monthly vs. annual billing switches**: Use [Billing toggle](/arc/billing-toggle) for cadence switches paired with [Billing price](/arc/billing-price).
 
 ## Usage
 
@@ -54,28 +58,71 @@ ArcTheme.Attach(root);
 }
 ```
 
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+
+var plan = new State<string>("pro");
+
+new RadioCards
+{
+    Columns = 3,
+    Value = plan.Value,
+    ValueChanged = v => plan.Value = v,
+    Options =
+    [
+        new RadioCardOption("starter", "Starter", "Core primitives, OKLCH palette, and light/dark appearance.", Icon: ArcIcons.Zap),
+        new RadioCardOption("pro", "Pro", "All 67 Arc components, interactive charts, and corner presets.", Badge: "Popular", Icon: ArcIcons.Sparkles),
+        new RadioCardOption("enterprise", "Enterprise", "Custom design-token pipelines and priority engineering support.", Icon: ArcIcons.ShieldCheck, IsEnabled: false),
+    ],
+};
+```
+
+### Content guidelines
+
+- **Title**: Keep titles concise (`"Starter"`, `"Pro"`, `"Express"`) so they stay on one line beside the badge and radio indicator.
+- **Badge**: Reserve `Badge` for one short qualifier such as `"Popular"` or `"Recommended"`.
+- **Description**: Keep descriptions to one or two short sentences so cards across the same row maintain balanced heights.
+
 ## Anatomy and states
+
+### Anatomy
+
+1. **Grid container (`arc-radio-cards`)**: Responsive CSS Grid (`grid w-full gap-3`) using `grid-cols-1` through `grid-cols-4` (or `grid-template-columns: repeat(n, minmax(0, 1fr))` when `Columns > 4`).
+2. **Card button (`arc-radio-card`)**: `Role.Radio` button with `rounded-[20px] border border-border bg-surface p-4` and `arc-press-97` press feedback.
+3. **Header row**: Left-aligned `16px` optional `Icon`, truncated `Title`, and optional pill `Badge`, paired with a right-aligned `18px` circular radio indicator.
+4. **Radio dot**: Fills with `border-control-on bg-control-on` when selected and pops a `6px` inner `bg-control-glyph` dot via `animate-arc-dot-pop`.
+5. **Description**: Optional `13px` secondary text block (`text-secondary leading-snug`) rendered below the header row.
 
 ### Interaction states
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
+- **Selected (`data-state="checked"`)**: Highlights the card with `border-control-on bg-control-on-subtle ring-1 ring-control-on` and fills the indicator dot.
+- **Unselected (`data-state="unchecked"`)**: Strengthens the border on hover (`hover:border-border-strong`) and subtly tints on active press (`active:bg-surface-muted`).
+- **Disabled (`Disabled` or `option.IsEnabled == false`)**: Dims the card (`opacity-50 cursor-not-allowed`), sets `data-disabled`, and blocks click activation.
+- **Controlled / Uncontrolled**: Pass `Value` + `ValueChanged` (or `OnValueChange`) for controlled selection, or `DefaultValue` for self-managed state.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the grid root, and `Rest` forwards unmatched attributes (such as `aria-label`) to the `radiogroup` container.
 
 ### Design tokens
 
 Tokens referenced by this component and its package stylesheet:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-control-on`, `--arc-control-on-subtle`, `--arc-control-glyph`, `--arc-surface`, `--arc-surface-muted`, `--arc-border`, `--arc-border-strong`, `--arc-foreground`, `--arc-secondary`, `--arc-focus-ring`, `--arc-background`
+
+## Motion
+
+- **Indicator dot pop**: Selecting a card animates the inner `6px` radio dot with `animate-arc-dot-pop`.
+- **Tactile press**: `arc-press-97` compresses the pressed card slightly on pointer down and springs back on release.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel`: **Full** plays the dot pop and press feedback, **Reduced** minimizes motion, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `radiogroup`.
-- **ARIA attributes**: `aria-checked`, `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: Root exposes `role="radiogroup"`; each card renders as a `Role.Radio` `<button>`.
+- **ARIA attributes**: Each card exposes `aria-checked="true"|"false"` and `data-state="checked"|"unchecked"`; the visual radio dot carries `aria-hidden="true"`. Set an accessible group label via `Rest` (for example `aria-label="Subscription plan"`) when no visible heading labels the group.
+- **Keyboard interaction**: Move focus across cards with `Tab` / `Shift+Tab` (renders `focus-visible:ring-2 focus-visible:ring-focus-ring`) and select the focused card with `Space` or `Enter`.
 
 ## API reference
 
@@ -83,12 +130,12 @@ Public properties and callbacks on `RadioCards`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Columns` | `int` | `2` | Number of grid columns used to lay out the cards. |
+| `Columns` | `int` | `2` | Number of grid columns used to lay out the cards (clamped to `>= 1`). |
 | `DefaultValue` | `string` | `""` | Initial active card value when uncontrolled. |
 | `Disabled` | `bool` | `false` | Disables all cards in the group. |
 | `Value` | `string?` | `null` | Controlled active card value. |
-| `Options` | `IReadOnlyList<RadioCardOption>?` | `null` | Card option records (Value, Title, Description, Badge, Icon, IsEnabled). |
-| `OnValueChange` | `Action<string>?` | `null` | Invoked after value changes; inspect the delegate signature for the updated value or event payload. |
+| `Options` | `IReadOnlyList<RadioCardOption>?` | `null` | Card option records (`Value`, `Title`, `Description`, `Badge`, `Icon`, `IsEnabled`). |
+| `OnValueChange` | `Action<string>?` | `null` | Alias callback invoked after the active card value changes. |
 | `ValueChanged` | `Action<string>?` | `null` | Invoked when a different card is selected. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -99,18 +146,18 @@ Public properties and callbacks on `RadioCards`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `Badge` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Value` | `string` | `—` | Unique identifier value returned when this card is selected. |
+| `Title` | `string` | `—` | Primary card heading displayed in the header row. |
+| `Description` | `string?` | `null` | Optional secondary description text displayed below the header. |
+| `Badge` | `string?` | `null` | Optional pill badge displayed next to the title (e.g. `"Popular"`). |
+| `Icon` | `SvgDocument?` | `null` | Optional `16px` icon rendered at the start of the header row. |
+| `IsEnabled` | `bool` | `true` | Whether this individual card can be selected. |
 
 ## Related
 
-- [Switch](/arc/switch): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
-- [Checkbox](/arc/checkbox): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
 - [Radio group](/arc/radio-group): Mutually exclusive option list with crisp accent indicator dots.
+- [Billing toggle](/arc/billing-toggle): Monthly vs. annual pricing switcher with an inline savings badge.
+- [Checkbox](/arc/checkbox): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
 - [Segmented control](/arc/segmented-control): Compact pill/rounded mode selector with an elevated active thumb.
 - [Toggle group](/arc/toggle-group): Flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
 

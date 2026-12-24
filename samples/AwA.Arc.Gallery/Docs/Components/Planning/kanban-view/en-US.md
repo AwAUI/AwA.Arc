@@ -1,25 +1,28 @@
 ---
 title: "Kanban view"
-summary: "Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots."
+summary: "Controlled multi-column and swimlane Kanban board featuring soft/hard WIP limits, custom card templates, pointer and keyboard drag/reorder, and AOT-safe JSON layout persistence."
 ---
 
 <Demo name="Kanban board with WIP limits" />
 
 ## When to use
 
-`KanbanView` — Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
+`KanbanView` renders a structured column-and-swimlane workflow board with explicit work-in-progress (WIP) enforcement, custom card rendering (`RenderCard`), pointer drag-and-drop, accessible keyboard pick-and-drop (`Space` + Arrow keys or `Alt+Arrow`), and source-generated JSON layout persistence (`KanbanLayoutSerializer`).
 
-- Use when you need swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
-- **Project delivery tracking**: coordinate WBS schedules, milestones, dependencies, Kanban lanes, and recurring calendar events.
-- **Executive BI and spatial insights**: slice multidimensional data, arrange dashboard widgets, map locations, or inspect org hierarchies.
+- **Engineering sprint & delivery boards**: enforce `KanbanWipMode.Hard` on active development columns to block overloaded transitions and `KanbanWipMode.Soft` on review stages to surface warning borders and toast alerts.
+- **Cross-team or priority-tiered swimlanes**: partition columns horizontally with `Swimlanes` (`KanbanSwimlaneDef`) so urgent incidents, backend tasks, and frontend work can be collapsed or tracked independently.
+- **Domain-specific card layouts**: use `KanbanCard.Create<T>(..., payload)` and `RenderCard` to render strongly typed issue priorities, avatars, or SLA timers without boxing gymnastics.
+- **Persisted board order & collapsed state**: capture column order, per-swimlane card order, and collapsed lane states via `SerializeLayoutJson()` and restore them via `ApplyLayoutJson()`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Pre-populated project sprint demo block with built-in filters**: use [Kanban board](/arc/kanban-board) or [Project board](/arc/project-board) when you want a ready-made composite block with preset filters rather than a controlled `AwAUI.Arc.Planning` primitive.
+- **AI agent status lanes (`Queued`, `Running`, `Needs you`, `Done`)**: use [Agent tasks](/arc/agent-tasks) for agent monitoring and unblocking inspectors.
+- **Time-scaled dependency planning**: use [Gantt chart](/arc/gantt-chart) when tasks span calendar start/end dates with WBS rollups and critical-path links.
 
 ## Usage
 
-Install `AwAUI.Arc.Planning` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Planning` and register Arc theme tokens and planning controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Planning
@@ -32,11 +35,95 @@ AwA.Arc.Planning.ArcPlanningControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Planning
+
+<KanbanView Columns="@_columns"
+            Swimlanes="@_swimlanes"
+            Cards="@_cards"
+            OnCardMove="@HandleCardMove"
+            OnWipLimitExceeded="@HandleWipExceeded" />
+
+@code {
+    readonly KanbanColumnDef[] _columns =
+    [
+        new("todo", "To Do", WipMode: KanbanWipMode.None),
+        new("doing", "In Progress", WipLimit: 2, WipMode: KanbanWipMode.Hard),
+        new("review", "Review", WipLimit: 1, WipMode: KanbanWipMode.Soft),
+        new("done", "Done"),
+    ];
+
+    readonly KanbanSwimlaneDef[] _swimlanes =
+    [
+        new("platform", "Platform"),
+        new("ui", "Design System"),
+    ];
+
+    readonly KanbanCard[] _cards =
+    [
+        new("c1", "todo", "Audit AOT warnings", SwimlaneId: "platform", Order: 0),
+        new("c2", "doing", "Ship Gallery pages", SwimlaneId: "ui", Order: 0),
+        new("c3", "review", "Verify localization", SwimlaneId: "ui", Order: 0),
+    ];
+
+    void HandleCardMove(KanbanCardMoveEvent e) { }
+    void HandleWipExceeded(KanbanWipViolationEvent e) { }
+}
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Planning;
+using AwAUI.UI;
+
+public sealed record SprintIssue(string Key, string Assignee, int Points);
+
+var board = new KanbanView
+{
+    Columns =
+    [
+        new("backlog", "Backlog"),
+        new("active", "Active", WipLimit: 3, WipMode: KanbanWipMode.Hard),
+        new("done", "Done"),
+    ],
+    Cards =
+    [
+        KanbanCard.Create("i1", "active", "Implement WIP guard", new SprintIssue("ARC-104", "Alice", 3)),
+    ],
+    RenderCard = ctx =>
+    {
+        var issue = ctx.Card.GetPayload<SprintIssue>();
+        return new Div
+        {
+            Class = "flex flex-col gap-1",
+            Children =
+            [
+                new Text($"{issue?.Key} · {ctx.Card.Title}") { Class = "text-xs font-semibold text-foreground" },
+                new Text($"{issue?.Assignee} ({issue?.Points} pts)") { Class = "text-[11px] text-secondary" },
+            ],
+        };
+    },
+    OnLayoutChange = snap => SaveLayout(KanbanLayoutSerializer.Serialize(snap)),
+};
+```
+
 ## Anatomy and states
+
+`KanbanView` organizes columns and optional swimlane partitions inside an `arc-kanban-view` container:
+
+1. **Swimlane headers (`[data-slot="arc-kanban-swimlane-toggle"]`)**: when `Swimlanes` is provided, each lane renders a collapsible row header above its column strip.
+2. **Column shells (`[data-slot="arc-kanban-column"]`)**: display the column title, current/limit count `Badge` (`count/limit` or `count`), and collapse toggle button (shrinking collapsed columns to `w-14`).
+3. **Card items (`[data-slot="arc-kanban-card"]`)**: render either the custom `RenderCard(KanbanCardContext)` node or the default title + `Subtitle` + `Tags` badge stack.
 
 ### Interaction states
 
-- **Read-only** (`ReadOnly`): keeps values selectable and visible while blocking edits.
+- **Soft WIP exceeded**: when a cross-column move pushes a `KanbanWipMode.Soft` column above `WipLimit`, the move succeeds, the column border turns `--arc-warning`, the count badge switches to `BadgeVariant.Warning`, and `OnWipLimitExceeded` fires with `WasBlocked = false`.
+- **Hard WIP blocked**: when a cross-column move targets a `KanbanWipMode.Hard` column already at or above `WipLimit`, the move is rejected, `BlockedColumnId` marks the column with `--arc-danger` border/tint, `OnWipLimitExceeded` fires with `WasBlocked = true`, and `OnCardMove` emits `BlockedByWipLimit = true`.
+- **Grabbed / Dragging**: keyboard-grabbed cards highlight with `FocusRing` and `shadow-floating` while setting `aria-grabbed="true"`; pointer-dragged cards dim to `opacity-60` and highlight hovered target columns (`border-accent`).
+- **Read-only (`ReadOnly`)**: disables card dragging, `TryMoveCard`, and keyboard moves while allowing card selection and focus navigation.
 
 ### Composition and shell properties
 
@@ -44,164 +131,165 @@ All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc 
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by `KanbanView` and `AwAUI.Arc.Planning`:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-danger`, `--arc-danger-subtle`, `--arc-focus-ring`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`, `--arc-surface-muted`, `--arc-warning`
+
+## Motion
+
+- Cards transition border, background, shadow, and opacity over `140ms var(--ease-arc-standard)` via `.arc-plan-card` in `arc-planning.css`.
+- Honors `ArcThemeManager.MotionLevel`: **Reduced** and **Off** disable `.arc-plan-card` transitions via `[data-arc-motion=reduced]` / `[data-arc-motion=off]`, snapping grab, hover, and WIP highlight states immediately.
 
 ## Accessibility and keyboard
 
-- Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
-- Controlled multi-column Kanban board supporting custom RenderCard templates, swimlanes, intra-column and cross-column pointer drag, Soft AND Hard WIP limits, direct keyboard move/reorder (`Space` pick/drop and `Alt+Arrow`), and AOT-safe JSON order/layout persistence.
-- **Semantic roles**: `list`, `listitem`, `region`.
-- **ARIA attributes**: `aria-grabbed`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: the board exposes `role="region"` (`aria-label` from `AriaLabel`), each column exposes `role="list"` (`aria-label="{col.Title}"`), and each card exposes `role="listitem"`, `aria-grabbed="true|false"`, and `aria-label="{card.Title}"`.
+- **Live announcements**: grabbing, dropping, cancelling, moving cards, and hitting Soft/Hard WIP limits announce full descriptions through `[data-slot="arc-planning-announcer"]` (`role="status"`, `aria-live="polite"`).
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
+| `ArrowUp` / `ArrowDown` | Moves focus between cards inside the current column/swimlane (when not grabbed). |
+| `Space` | Picks up the focused card into keyboard grab mode, or drops a grabbed card in its new position. |
+| `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` (while grabbed) | Moves the grabbed card across columns or reorders it vertically inside the current cell. |
+| `Enter` (while grabbed) | Confirms and drops the grabbed card at its current position. |
+| `Escape` (while grabbed) | Cancels the move and restores the card to its original column, swimlane, and index. |
+| `Alt+ArrowLeft` / `Alt+ArrowRight` / `Alt+ArrowUp` / `Alt+ArrowDown` | Immediately moves or reorders the focused card without entering grab mode. |
 
 ## Responsive and performance notes
 
-- **Responsive**: Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
-- **Responsive**: Controlled multi-column Kanban board supporting custom RenderCard templates, swimlanes, intra-column and cross-column pointer drag, Soft AND Hard WIP limits, direct keyboard move/reorder (`Space` pick/drop and `Alt+Arrow`), and AOT-safe JSON order/layout persistence.
-- **Performance**: Controlled multi-column Kanban board supporting custom RenderCard templates, swimlanes, intra-column and cross-column pointer drag, Soft AND Hard WIP limits, direct keyboard move/reorder (`Space` pick/drop and `Alt+Arrow`), and AOT-safe JSON order/layout persistence.
+- **Responsive**: columns maintain `min-w-[220px]` (`w-64` expanded, `w-14` collapsed) inside an `overflow-x-auto` board container so multi-column layouts remain legible on narrower screens without crushing card text.
+- **Performance**: `KanbanLayoutSerializer` uses source-generated `PlanningJsonContext` for zero-reflection NativeAOT serialization of column order, swimlane card order, and collapsed state.
 
 ## API reference
 
-Public properties and callbacks on `KanbanView`:
+Public properties, read-only state, and callbacks on `KanbanView`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AriaLabel` | `string` | `"Kanban board"` | Accessible name exposed to assistive technology when visible text is insufficient. |
-| `ReadOnly` | `bool` | `false` | Prevents editing while preserving normal readability and selection behavior. |
-| `SelectedCardId` | `string?` | `null` | Text value controlling the component's selected card id content. |
-| `Cards` | `IReadOnlyList<KanbanCard>?` | `null` | Ordered cards placed by column and swimlane. |
-| `Columns` | `IReadOnlyList<KanbanColumnDef>?` | `null` | Column definitions with optional soft/hard WIP limits. |
-| `Swimlanes` | `IReadOnlyList<KanbanSwimlaneDef>?` | `null` | Optional horizontal swimlane partitions. |
-| `OnCardMove` | `Action<KanbanCardMoveEvent>?` | `null` | Invoked when the card move event occurs; inspect the delegate signature for its event payload. |
-| `OnCardSelect` | `Action<KanbanCard>?` | `null` | Invoked when the card select event occurs; inspect the delegate signature for its event payload. |
-| `OnLayoutChange` | `Action<KanbanBoardLayoutSnapshot>?` | `null` | Invoked after layout changes; inspect the delegate signature for the updated value or event payload. |
-| `OnWipLimitExceeded` | `Action<KanbanWipViolationEvent>?` | `null` | Invoked when the wip limit exceeded event occurs; inspect the delegate signature for its event payload. |
-| `RenderCard` | `Func<KanbanCardContext, Node>?` | `null` | Optional custom card template. |
+| `Columns` | `IReadOnlyList<KanbanColumnDef>?` | `null` | Column definitions including optional WIP limits and enforcement modes. |
+| `Swimlanes` | `IReadOnlyList<KanbanSwimlaneDef>?` | `null` | Optional horizontal swimlane partitions rendered across columns. |
+| `Cards` | `IReadOnlyList<KanbanCard>?` | `null` | Ordered cards placed by `ColumnId`, `SwimlaneId`, and `Order`. |
+| `RenderCard` | `Func<KanbanCardContext, Node>?` | `null` | Optional custom card template builder receiving card, column, and interaction state. |
+| `SelectedCardId` | `string?` | `null` | Externally controlled selected card identifier. |
+| `ReadOnly` | `bool` | `false` | Disables pointer and keyboard card moves while preserving selection and collapse toggles. |
+| `AriaLabel` | `string` | `"Kanban board"` | Accessible name exposed on the board `region`. |
+| `OnCardMove` | `Action<KanbanCardMoveEvent>?` | `null` | Raised on card moves and reorders (including blocked Hard WIP attempts). |
+| `OnWipLimitExceeded` | `Action<KanbanWipViolationEvent>?` | `null` | Raised when moving into a column meets or exceeds its Soft or Hard `WipLimit`. |
+| `OnCardSelect` | `Action<KanbanCard?>?` | `null` | Raised when a card receives focus or pointer selection. |
+| `OnLayoutChange` | `Action<KanbanBoardLayoutSnapshot>?` | `null` | Raised with a new layout snapshot after moves or column/swimlane collapse toggles. |
+| `CurrentCards` | `IReadOnlyList<KanbanCard>` | `—` | Read-only current ordered list of cards managed by the board. |
+| `FocusedCardId` | `string?` | `—` | Read-only identifier of the currently focused card. |
+| `GrabbedCardId` | `string?` | `—` | Read-only identifier of the card currently picked up in keyboard grab mode. |
+| `BlockedColumnId` | `string?` | `—` | Read-only identifier of the column that most recently blocked a move due to a Hard WIP limit. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `BlockedColumnId` | `string?` | `not extracted` | Read-only blocked column id state exposed by the component. |
-| `CurrentCards` | `IReadOnlyList<KanbanCard>` | `not extracted` | Read-only current cards state exposed by the component. |
-| `FocusedCardId` | `string?` | `not extracted` | Read-only focused card id state exposed by the component. |
-| `GrabbedCardId` | `string?` | `not extracted` | Read-only grabbed card id state exposed by the component. |
 
 ## Supporting types
-
-### `KanbanBoardLayoutSnapshot` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Version` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Columns` | `List<KanbanColumnLayoutSnapshot>` | `—` | Collection data supplied by the consuming application. |
-| `CollapsedSwimlanes` | `List<string>?` | `—` | Collection data supplied by the consuming application. |
-
-### `KanbanCard` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `ColumnId` | `string` | `—` | Text data supplied by the consuming application. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `SwimlaneId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Subtitle` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Tags` | `IReadOnlyList<string>?` | `—` | Collection data supplied by the consuming application. |
-| `AccentColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
-| `Order` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Payload` | `object?` | `—` | Structured data supplied by the consuming application. |
-
-### `KanbanCardContext` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Card` | `KanbanCard` | `—` | Structured data supplied by the consuming application. |
-| `Column` | `KanbanColumnDef` | `—` | Structured data supplied by the consuming application. |
-| `SwimlaneId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `IndexInCell` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `IsSelected` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `IsGrabbed` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `IsDragging` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-
-### `KanbanCardMoveEvent` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `CardId` | `string` | `—` | Text data supplied by the consuming application. |
-| `FromColumnId` | `string` | `—` | Text data supplied by the consuming application. |
-| `ToColumnId` | `string` | `—` | Text data supplied by the consuming application. |
-| `FromSwimlaneId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ToSwimlaneId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `FromIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `ToIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `BlockedByWipLimit` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-
-### `KanbanColumnDef` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `WipLimit` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `WipMode` | `KanbanWipMode` | `—` | Structured data supplied by the consuming application. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
-| `Collapsed` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-
-### `KanbanColumnLayoutSnapshot` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `ColumnId` | `string` | `—` | Text data supplied by the consuming application. |
-| `Collapsed` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `CardOrderBySwimlane` | `Dictionary<string, List<string>>` | `—` | Collection data supplied by the consuming application. |
-
-### `KanbanSwimlaneDef` (record)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Collapsed` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
 
 ### `KanbanWipMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` |  |
-| `Soft` | `1` |  |
-| `Hard` | `2` |  |
+| `None` | `0` | Disables WIP limit enforcement and warnings on the column. |
+| `Soft` | `1` | Allows moves past `WipLimit` while highlighting the column and firing `OnWipLimitExceeded`. |
+| `Hard` | `2` | Blocks cross-column moves once `WipLimit` is reached and flags `BlockedColumnId`. |
+
+### `KanbanColumnDef` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Unique column identifier. |
+| `Title` | `string` | `—` | Display header title of the column. |
+| `WipLimit` | `int?` | `null` | Maximum card count allowed before triggering Soft or Hard WIP handling. |
+| `WipMode` | `KanbanWipMode` | `KanbanWipMode.Soft` | Policy applied when `WipLimit` is reached or exceeded. |
+| `Color` | `Color?` | `null` | Optional accent color associated with the column. |
+| `Collapsed` | `bool` | `false` | Initial collapsed state of the column. |
+
+### `KanbanSwimlaneDef` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Unique swimlane identifier. |
+| `Title` | `string` | `—` | Swimlane header label. |
+| `Collapsed` | `bool` | `false` | Initial collapsed state of the swimlane row. |
+
+### `KanbanCard` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `—` | Unique card identifier. |
+| `ColumnId` | `string` | `—` | Identifier of the column hosting this card. |
+| `Title` | `string` | `—` | Primary card title shown in the default template and `aria-label`. |
+| `SwimlaneId` | `string?` | `null` | Optional swimlane identifier (`null` for single-lane boards). |
+| `Subtitle` | `string?` | `null` | Secondary line displayed below `Title` in the default template. |
+| `Tags` | `IReadOnlyList<string>?` | `null` | Tag badges rendered at the bottom of the default card body. |
+| `AccentColor` | `Color?` | `null` | Optional accent color metadata for custom card templates. |
+| `Order` | `int` | `0` | Sort index within its column/swimlane cell. |
+| `Payload` | `object?` | `null` | Optional strongly typed domain object retrieved via `GetPayload<T>()`. |
+
+### `KanbanCardContext` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Card` | `KanbanCard` | `—` | Card model being rendered. |
+| `Column` | `KanbanColumnDef` | `—` | Host column definition. |
+| `SwimlaneId` | `string?` | `—` | Swimlane ID of the current cell, or `null`. |
+| `IndexInCell` | `int` | `—` | Zero-based position of the card inside its column/swimlane cell. |
+| `IsSelected` | `bool` | `—` | Whether the card is currently selected or focused. |
+| `IsGrabbed` | `bool` | `—` | Whether the card is picked up in keyboard grab mode. |
+| `IsDragging` | `bool` | `—` | Whether the card is actively being dragged by pointer. |
+
+### `KanbanCardMoveEvent` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `CardId` | `string` | `—` | Identifier of the card that moved or attempted to move. |
+| `FromColumnId` | `string` | `—` | Source column ID. |
+| `ToColumnId` | `string` | `—` | Target column ID. |
+| `FromSwimlaneId` | `string?` | `—` | Source swimlane ID, if any. |
+| `ToSwimlaneId` | `string?` | `—` | Target swimlane ID, if any. |
+| `FromIndex` | `int` | `—` | Original zero-based cell index. |
+| `ToIndex` | `int` | `—` | Final zero-based cell index (unchanged if blocked). |
+| `BlockedByWipLimit` | `bool` | `—` | `true` when a Hard WIP limit rejected the move. |
 
 ### `KanbanWipViolationEvent` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ColumnId` | `string` | `—` | Text data supplied by the consuming application. |
-| `CurrentCount` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Limit` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Mode` | `KanbanWipMode` | `—` | Structured data supplied by the consuming application. |
-| `CardId` | `string` | `—` | Text data supplied by the consuming application. |
-| `WasBlocked` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `ColumnId` | `string` | `—` | Target column ID that reached or exceeded its limit. |
+| `CurrentCount` | `int` | `—` | Card count in the target column prior to the move. |
+| `Limit` | `int` | `—` | Configured `WipLimit` for the column. |
+| `Mode` | `KanbanWipMode` | `—` | Enforcement mode (`Soft` or `Hard`). |
+| `CardId` | `string` | `—` | Card attempting to enter the column. |
+| `WasBlocked` | `bool` | `—` | `true` when `Mode == KanbanWipMode.Hard` prevented the move. |
+
+### `KanbanBoardLayoutSnapshot` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Version` | `int` | `1` | Schema version written by `KanbanLayoutSerializer` (`CurrentVersion = 1`). |
+| `Columns` | `List<KanbanColumnLayoutSnapshot>` | `—` | Ordered column layout and card-order snapshots. |
+| `CollapsedSwimlanes` | `List<string>?` | `null` | Identifiers of collapsed swimlanes, if any. |
+
+### `KanbanColumnLayoutSnapshot` (record)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `ColumnId` | `string` | `—` | Column identifier. |
+| `Collapsed` | `bool` | `—` | Whether the column is collapsed. |
+| `CardOrderBySwimlane` | `Dictionary<string, List<string>>` | `—` | Ordered card IDs keyed by swimlane ID (or `"__default__"` when unlaned). |
 
 ## Related
 
-- [Gantt chart](/arc/gantt-chart): Virtualized WBS Gantt chart with zoom scales, drag move/resize/progress, milestones, dependencies, critical path, baselines and working calendars.
-- [Scheduler](/arc/scheduler): Six-view calendar scheduler (Day, WorkWeek, Week, Month, Agenda, ResourceTimeline) with RRULE recurrence, conflict detection and overlap clustering.
-- [Pivot grid](/arc/pivot-grid): Multi-dimension pivot table with field zone configurator, subtotals/grand totals, Top N filter, drill-down and async remote OLAP source support.
-- [Dashboard host](/arc/dashboard-host): Draggable/resizable dashboard host with global filter bus, per-widget refresh/stale indicators, error boundary isolation and JSON layout persistence.
-- [Org chart](/arc/org-chart): Hierarchical organization chart with custom node templates, pan/zoom/fit, cycle-guarded reparenting, search highlighting and SVG export.
+- [Kanban board](/arc/kanban-board): Pre-composed Kanban block with built-in filtering and sample workflows.
+- [Project board](/arc/project-board): Ready-made team project board block.
+- [Gantt chart](/arc/gantt-chart): Virtualized WBS Gantt chart with dependencies and critical path analysis.
+- [Scheduler](/arc/scheduler): Six-view calendar scheduler with RRULE recurrence and conflict detection.
+- [Dashboard host](/arc/dashboard-host): Draggable/resizable dashboard host with global filter bus.
 
 ## Source
 
 - `src/AwA.Arc.Planning/Kanban/KanbanView.cs`
+- `src/AwA.Arc.Planning/Kanban/KanbanModels.cs`
 - NuGet package: `AwAUI.Arc.Planning`

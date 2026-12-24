@@ -1,26 +1,29 @@
 ---
 title: "Workflow canvas"
-summary: "Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo."
+summary: "Interactive node-graph workflow editor with typed ports, Bézier/orthogonal/straight edges, animated running flows, minimap, zoom controls, layered auto-layout, marquee selection, clipboard and undo/redo."
 ---
 
 <Demo name="AI Agent Orchestration Pipeline" />
 
 ## When to use
 
-`WorkflowCanvas` — Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+`WorkflowCanvas` provides a pannable, zoomable node-graph canvas for authoring and inspecting multi-step automations, data pipelines, and AI agent orchestration DAGs. Built with retained `DrawingSurface` vector grid and edge layers plus interactive `WorkflowNodeCard` nodes, it supports live port-to-port connection drafting, cycle/type validation, snap-to-grid dragging, marquee selection, clipboard serialization, and transaction-grouped undo/redo.
 
-- Use when you need interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
-- **IDE and desktop workbenches**: compose dockable panes, command ribbons, node-graph editors, or spreadsheet-grade grids.
-- **Agent-driven UI surfaces**: render declarative protocol payloads with two-way data bindings and typed action dispatch.
-- **Long-form block authoring**: edit rich documents with code blocks, tables, and live Markdown/HTML round-tripping.
+- **AI agent and automation builders**: let users wire triggers, LLM steps, tool calls, and conditional branches with named `WorkflowPort`s and cycle/type enforcement.
+- **Live pipeline monitoring and run replay**: animate data flow along active edges (`AnimateRunningEdges`) and reflect step execution via `WorkflowNodeState` (`Idle`, `Running`, `Succeeded`, `Failed`, `Skipped`, `Warning`).
+- **Large DAG inspection**: pair `WorkflowCanvas` with `WorkflowZoomControls` and `WorkflowMinimap` in `Overlay` to navigate hundreds of nodes smoothly.
+- **Auto-arranged schemas**: run `WorkflowAutoLayout` (`LeftToRight` or `TopToBottom`) when rendering dynamically generated workflows without manual coordinates.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **A short linear checklist or sequential wizard**: use [Stepper](/arc/stepper) when steps follow one fixed path with no branching graph.
+- **Chronological event logs**: use [Timeline](/arc/timeline) or [Agent timeline](/arc/agent-timeline) for time-ordered activity feeds.
+- **An agent's editable task list**: use [Agent plan](/arc/agent-plan) when steps are best read and checked off as prose items.
+- **Proportional quantity flows across stages**: use [Sankey flow](/arc/sankey-flow) for analytical volume distribution diagrams.
 
 ## Usage
 
-Install `AwAUI.Arc.Workflow` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Workflow` and register Arc theme tokens and workflow controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Workflow
@@ -33,13 +36,79 @@ AwA.Arc.Workflow.ArcWorkflowControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+Bind a `WorkflowGraph` to `<WorkflowCanvas />` and compose `WorkflowZoomControls` or `WorkflowMinimap` inside `Overlay`:
+
+```xml
+@using AwA.Arc.Workflow
+
+<div class="relative h-[500px] w-full overflow-hidden rounded-panel border border-border">
+    <WorkflowCanvas Graph="@_graph"
+                    EdgeStyle="@WorkflowEdgeStyle.Bezier"
+                    GridStyle="@WorkflowGridStyle.Dots"
+                    LayoutDirection="@WorkflowLayoutDirection.LeftToRight"
+                    SnapToGrid="true"
+                    OnEdgeConnected="@HandleEdgeConnected"
+                    OnSelectionChanged="@HandleSelectionChanged">
+        <Overlay>
+            <WorkflowZoomControls />
+            <WorkflowMinimap />
+        </Overlay>
+    </WorkflowCanvas>
+</div>
+```
+
+### Programmatic C# usage
+
+Construct `WorkflowGraph`, add `WorkflowNode`s with typed `WorkflowPort`s, connect edges with cycle/type checking, and attach overlay widgets pointing at the canvas `Target`:
+
+```csharp
+using AwA.Arc.Workflow;
+
+var graph = new WorkflowGraph
+{
+    AllowCycles = false,
+    EnforcePortDataTypes = true,
+};
+
+var trigger = new WorkflowNode { Id = "trigger", Title = "Webhook Trigger", Kind = "trigger", X = 40, Y = 120 };
+var agent = new WorkflowNode { Id = "agent", Title = "Planner Agent", Kind = "action", State = WorkflowNodeState.Running, X = 300, Y = 120 };
+graph.AddNode(trigger);
+graph.AddNode(agent);
+graph.TryConnect(trigger.Id, null, agent.Id, null, out _);
+
+var canvas = new WorkflowCanvas
+{
+    Graph = graph,
+    GridStyle = WorkflowGridStyle.Dots,
+    EdgeStyle = WorkflowEdgeStyle.Bezier,
+    LayoutDirection = WorkflowLayoutDirection.LeftToRight,
+};
+canvas.Overlay =
+[
+    new WorkflowZoomControls { Target = canvas },
+    new WorkflowMinimap { Target = canvas },
+];
+```
+
+### Interaction, drafting, and transaction history
+
+- **Pan, zoom, and marquee selection**: drag empty canvas to pan (or set `MarqueeOnDrag="true"` / hold `Shift` + drag for marquee box selection), scroll/pinch to zoom between `MinZoom` (`0.25`) and `MaxZoom` (`2.5`), or call `FitToView()`, `ZoomIn()`, and `ZoomOut()`.
+- **Port-to-port drafting & validation**: dragging from a port snaps within screen tolerance to compatible target ports (`WorkflowGraph.CanConnect`), validating `EnforcePortDataTypes` and `AllowCycles`, then invokes `OnEdgeConnected`.
+- **Undo/redo & clipboard**: `WorkflowGraph.History` records interactive moves, connections, deletes, and pastes up to `MaxEntries` (`100` by default). Use `Undo()`, `Redo()`, `CopySelection()`, `PasteSelection()`, and `DuplicateSelection()`, or pass a shared `WorkflowClipboard`.
+- **Locking & custom node content**: set `IsLocked="true"` (or `WorkflowNode.IsLocked`) to prevent editing while keeping selection and viewport navigation enabled, and supply `NodeContentRenderer` to inject custom AwAUI controls inside `WorkflowNodeCard`.
+
 ## Anatomy and states
 
-`WorkflowCanvas` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Vector grid layer** (`DrawingSurface`): draws `Dots`, `Lines`, or `None` scaled smoothly with `Zoom` and `GridSize`.
+2. **Edge & arrowhead layer** (`DrawingSurface`): renders `Bezier`, `Orthogonal`, or `Straight` edges with directional arrowheads, midpoint `Label` badges, live draft connection previews, marquee rectangles, and animated flow pulses on running or `IsAnimated` edges.
+3. **World node layer**: positions `WorkflowNodeCard` instances in world coordinates with named input/output ports (`ShowPortLabels`), execution state badges (`Idle`, `Running`, `Succeeded`, `Failed`, `Skipped`, `Warning`), and optional custom `NodeContentRenderer` bodies.
+4. **Overlay layer** (`Overlay`): hosts corner controls such as `WorkflowZoomControls` and `WorkflowMinimap` subscribed to `SceneChanged`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root viewport, and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
@@ -49,25 +118,29 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Interactive multi-layer workflow graph canvas supporting pan & zoom, coordinate transforms, native DrawingSurface vector grid and edge layers with directional arrowheads, animated running edge highlights, live port-to-port connection drafting, node dragging with snap-to-grid, marquee box selection, undo/redo, clipboard operations, and keyboard shortcuts.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+`WorkflowCanvas` drives animated flow indicators along `Running` or `IsAnimated` edges at ~30 fps when `AnimateRunningEdges` is `true`, and snaps node drags cleanly onto `GridSize` increments when `SnapToGrid` is enabled. Honors `ArcThemeManager.MotionLevel`: **Full** plays flow pulses and transitions, **Reduced** softens transitions without spatial motion, and **Off** renders static states immediately.
 
 ## Accessibility and keyboard
 
-- Interactive multi-layer workflow graph canvas supporting pan & zoom, coordinate transforms, native DrawingSurface vector grid and edge layers with directional arrowheads, animated running edge highlights, live port-to-port connection drafting, node dragging with snap-to-grid, marquee box selection, undo/redo, clipboard operations, and keyboard shortcuts.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Node cards and edges expose clear selection borders and semantic state badges in addition to color so execution states remain legible without relying on color alone.
+- Provide a descriptive `aria-label` via `Rest` describing the workflow purpose.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Backspace` | Deletes the preceding character, token, or chip. |
-| `Delete` | Removes the selected item or deletes the following character. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
+| `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undoes or redoes the latest graph transaction (use `⌘` on macOS). |
+| `Ctrl+C` / `Ctrl+V` / `Ctrl+D` | Copies, pastes, or duplicates selected nodes and their internal edges. |
+| `Ctrl+A` | Selects all nodes and edges in `Graph`. |
+| `Ctrl+0` | Fits the entire workflow into the current viewport (`FitToView`). |
+| `+` / `-` | Zooms in or out by `ZoomStep` when `IsPanZoomEnabled` is `true`. |
+| `Delete` / `Backspace` | Deletes selected unlocked nodes and selected edges. |
+| `Escape` | Cancels an in-progress drag/connection/marquee interaction, or clears the current selection. |
 
 ## Responsive and performance notes
 
-- **Responsive**: Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+- **Retained canvas layers**: grid dots/lines and all edges draw onto dedicated `DrawingSurface` layers with batched `Point` and `LineSegment` buffers, keeping pan and zoom fluid for large workflows.
+- **Coordinate helpers**: use `WorldToScreen`, `ScreenToWorld`, and `GetVisibleWorldRect` when synchronizing external toolbars or drop handlers with canvas coordinates.
 
 ## API reference
 
@@ -75,23 +148,23 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AnimateRunningEdges` | `bool` | `true` | When true (default), animates flow indicators along running or IsAnimated edges. |
-| `Clipboard` | `WorkflowClipboard?` | `null` | Clipboard instance used by copy/paste/duplicate shortcuts (defaults to Shared). |
-| `EdgeStyle` | `WorkflowEdgeStyle` | `Bezier` | Edge path routing style: Bezier, Orthogonal or Straight. |
-| `Graph` | `WorkflowGraph?` | `null` | Mutable graph model with typed ports, cycle checks, clipboard and transaction history. |
+| `AnimateRunningEdges` | `bool` | `true` | Animates flow indicators along `Running` or `IsAnimated` edges. |
+| `Clipboard` | `WorkflowClipboard?` | `null` | Clipboard instance used by copy/paste/duplicate shortcuts (defaults to `WorkflowClipboard.Shared`). |
+| `EdgeStyle` | `WorkflowEdgeStyle` | `WorkflowEdgeStyle.Bezier` | Default edge path routing style (`Bezier`, `Orthogonal`, or `Straight`). |
+| `Graph` | `WorkflowGraph?` | `null` | Mutable graph model with typed ports, cycle checks, clipboard, and transaction history. |
 | `GridSize` | `double` | `20` | Spacing of the background grid and snap-to-grid increment in world units. |
-| `GridStyle` | `WorkflowGridStyle` | `Dots` | Background grid pattern: Dots, Lines or None. |
-| `IsLocked` | `bool` | `false` | When true, prevents interactive editing (dragging, connecting, deleting, pasting). |
-| `IsPanZoomEnabled` | `bool` | `true` | When true (default), allows panning and zooming with pointer and wheel. |
-| `LayoutDirection` | `WorkflowLayoutDirection` | `WorkflowLayoutDirection.LeftToRight` | Primary flow direction used for implicit ports and AutoArrange. |
-| `MarqueeOnDrag` | `bool` | `false` | When true, left-dragging on empty canvas starts marquee selection instead of panning (Shift always toggles). |
-| `MaxZoom` | `double` | `2.5` | Maximum allowed zoom factor (default 2.5). |
-| `MinZoom` | `double` | `0.25` | Minimum allowed zoom factor (default 0.25). |
-| `ShowPortLabels` | `bool` | `false` | When true, displays floating text badges next to named ports on node cards. |
-| `SnapToGrid` | `bool` | `false` | When true, dragged nodes and auto-arranged nodes snap to multiples of GridSize. |
-| `ZoomStep` | `double` | `0.15` | Multiplicative zoom increment used by ZoomIn and ZoomOut. |
-| `Overlay` | `NodeList?` | `null` | Optional extra child overlay nodes (for example WorkflowMinimap or WorkflowZoomControls). |
-| `NodeContentRenderer` | `Func<WorkflowNode, Node>?` | `null` | Optional custom content renderer injected inside each WorkflowNodeCard. |
+| `GridStyle` | `WorkflowGridStyle` | `WorkflowGridStyle.Dots` | Background grid pattern (`Dots`, `Lines`, or `None`). |
+| `IsLocked` | `bool` | `false` | Prevents interactive editing (dragging, connecting, deleting, pasting). |
+| `IsPanZoomEnabled` | `bool` | `true` | Allows panning and zooming with pointer and wheel. |
+| `LayoutDirection` | `WorkflowLayoutDirection` | `WorkflowLayoutDirection.LeftToRight` | Primary flow direction used for implicit ports and `AutoArrange`. |
+| `MarqueeOnDrag` | `bool` | `false` | When `true`, left-dragging on empty canvas starts marquee selection instead of panning (`Shift` always toggles). |
+| `MaxZoom` | `double` | `2.5` | Maximum allowed zoom factor. |
+| `MinZoom` | `double` | `0.25` | Minimum allowed zoom factor. |
+| `ShowPortLabels` | `bool` | `false` | Displays floating text badges next to named ports on node cards. |
+| `SnapToGrid` | `bool` | `false` | Snaps dragged and auto-arranged nodes to multiples of `GridSize`. |
+| `ZoomStep` | `double` | `0.15` | Multiplicative zoom increment used by `ZoomIn` and `ZoomOut`. |
+| `Overlay` | `NodeList?` | `null` | Optional overlay nodes (such as `WorkflowMinimap` or `WorkflowZoomControls`). |
+| `NodeContentRenderer` | `Func<WorkflowNode, Node?>?` | `null` | Optional custom content renderer injected inside each `WorkflowNodeCard`. |
 | `OnEdgeClick` | `Action<WorkflowEdge>?` | `null` | Invoked when an edge is clicked. |
 | `OnEdgeConnected` | `Action<WorkflowEdge>?` | `null` | Invoked when a new edge is created interactively by dragging between ports. |
 | `OnNodeClick` | `Action<WorkflowNode>?` | `null` | Invoked when a node card is clicked. |
@@ -100,12 +173,12 @@ Public properties and callbacks on `WorkflowCanvas`:
 | `OnViewportChanged` | `Action<double, Point>?` | `null` | Invoked whenever zoom or pan changes. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `EffectiveLocked` | `bool` | `not extracted` | Read-only effective locked state exposed by the component. |
-| `Offset` | `Point` | `not extracted` | Read-only offset state exposed by the component. |
-| `PanX` | `double` | `not extracted` | Read-only pan x state exposed by the component. |
-| `PanY` | `double` | `not extracted` | Read-only pan y state exposed by the component. |
-| `ViewportSize` | `Size` | `not extracted` | Current viewport size in logical screen pixels (falls back to 800x500 before first layout). |
-| `Zoom` | `double` | `not extracted` | Read-only zoom state exposed by the component. |
+| `EffectiveLocked` | `bool` | `false` | Read-only effective interactive lock state combining `IsLocked` and `ToggleLock()`. |
+| `Offset` | `Point` | `(0, 0)` | Read-only screen offset of world origin `(0, 0)` as a `Point`. |
+| `PanX` | `double` | `0` | Read-only horizontal screen translation of world origin. |
+| `PanY` | `double` | `0` | Read-only vertical screen translation of world origin. |
+| `ViewportSize` | `Size` | `800×500` | Current viewport size in logical screen pixels (falls back to `800×500` before first layout). |
+| `Zoom` | `double` | `1.0` | Read-only current zoom factor clamped within `[MinZoom, MaxZoom]`. |
 
 ## Supporting types
 
@@ -113,31 +186,31 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Current` | `WorkflowClipboardData?` | `—` | Structured data supplied by the consuming application. |
-| `HasData` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Current` | `WorkflowClipboardData?` | `—` | Most recently copied or cut graph fragment payload. |
+| `HasData` | `bool` | `—` | True when `Current` holds non-empty nodes or edges ready to paste. |
 
 ### `WorkflowClipboardData` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Format` | `string` | `—` | Text data supplied by the consuming application. |
-| `Version` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Nodes` | `List<WorkflowNodeDto>` | `—` | Collection data supplied by the consuming application. |
-| `Edges` | `List<WorkflowEdgeDto>` | `—` | Collection data supplied by the consuming application. |
-| `IsEmpty` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Format` | `string` | `—` | Serialization format identifier for clipboard payloads. |
+| `Version` | `int` | `—` | Schema version number of the serialized payload. |
+| `Nodes` | `List<WorkflowNodeDto>` | `—` | Serialized node snapshots copied to the clipboard. |
+| `Edges` | `List<WorkflowEdgeDto>` | `—` | Serialized edge snapshots connecting copied nodes. |
+| `IsEmpty` | `bool` | `—` | True when `Nodes` contains no entries. |
 
 ### `WorkflowEdge` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Unique identifier within the WorkflowGraph. |
-| `SourceNodeId` | `string` | `—` | Identifier of the upstream source WorkflowNode. |
+| `Id` | `string` | `—` | Unique identifier within the `WorkflowGraph`. |
+| `SourceNodeId` | `string` | `—` | Identifier of the upstream source `WorkflowNode`. |
 | `SourcePortId` | `string?` | `—` | Optional output port identifier on the source node. |
-| `TargetNodeId` | `string` | `—` | Identifier of the downstream target WorkflowNode. |
+| `TargetNodeId` | `string` | `—` | Identifier of the downstream target `WorkflowNode`. |
 | `TargetPortId` | `string?` | `—` | Optional input port identifier on the target node. |
 | `Label` | `string?` | `—` | Optional text label displayed near the midpoint of the edge. |
-| `Style` | `WorkflowEdgeStyle?` | `—` | Optional per-edge routing style override (when null, inherits EdgeStyle). |
-| `IsAnimated` | `bool` | `—` | When true, displays animated flow pulses along the edge. |
+| `Style` | `WorkflowEdgeStyle?` | `—` | Optional per-edge routing style override (when `null`, inherits `EdgeStyle`). |
+| `IsAnimated` | `bool` | `—` | When `true`, displays animated flow pulses along the edge. |
 | `IsSelected` | `bool` | `—` | Whether this edge is currently selected. |
 | `State` | `WorkflowNodeState` | `—` | Execution or validation state of this edge. |
 
@@ -145,21 +218,21 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `SourceNodeId` | `string` | `—` | Text data supplied by the consuming application. |
-| `SourcePortId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `TargetNodeId` | `string` | `—` | Text data supplied by the consuming application. |
-| `TargetPortId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Label` | `string?` | `—` | Display label shown in the UI. |
-| `Style` | `WorkflowEdgeStyle?` | `—` | Structured data supplied by the consuming application. |
-| `IsAnimated` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `State` | `WorkflowNodeState` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Serializable edge identifier. |
+| `SourceNodeId` | `string` | `—` | Serialized source node identifier. |
+| `SourcePortId` | `string?` | `—` | Serialized optional source port identifier. |
+| `TargetNodeId` | `string` | `—` | Serialized target node identifier. |
+| `TargetPortId` | `string?` | `—` | Serialized optional target port identifier. |
+| `Label` | `string?` | `—` | Serialized midpoint edge label. |
+| `Style` | `WorkflowEdgeStyle?` | `—` | Serialized per-edge routing style override. |
+| `IsAnimated` | `bool` | `—` | Serialized flow-pulse animation flag. |
+| `State` | `WorkflowNodeState` | `—` | Serialized execution state of the edge. |
 
 ### `WorkflowEdgeStyle` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Bezier` | `0` | Smooth cubic Bezier curve leaving and entering along port normals. |
+| `Bezier` | `0` | Smooth cubic Bézier curve leaving and entering along port normals. |
 | `Orthogonal` | `1` | Right-angle orthogonal step routing with subtle rounded corners. |
 | `Straight` | `2` | Direct straight segment between endpoints. |
 
@@ -167,12 +240,12 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Nodes` | `IReadOnlyList<WorkflowNode>` | `—` | Collection data supplied by the consuming application. |
-| `Edges` | `IReadOnlyList<WorkflowEdge>` | `—` | Collection data supplied by the consuming application. |
+| `Nodes` | `IReadOnlyList<WorkflowNode>` | `—` | Ordered collection of nodes in the workflow graph. |
+| `Edges` | `IReadOnlyList<WorkflowEdge>` | `—` | Ordered collection of directed edges in the workflow graph. |
 | `History` | `WorkflowHistory` | `—` | Undo/redo history bound to this graph. |
-| `AllowCycles` | `bool` | `—` | When false (default), CanConnect rejects edges that would introduce a cycle. |
-| `EnforcePortDataTypes` | `bool` | `—` | When true (default), CanConnect validates port DataType compatibility. |
-| `IconRegistry` | `Func<string, SvgDocument>?` | `—` | Optional lookup hook mapping serialized IconKey strings back to live SvgDocument instances during JSON import and paste. |
+| `AllowCycles` | `bool` | `false` | When `false` (default), `CanConnect` rejects edges that would introduce a cycle. |
+| `EnforcePortDataTypes` | `bool` | `true` | When `true` (default), `CanConnect` validates port `DataType` compatibility. |
+| `IconRegistry` | `Func<string, SvgDocument>?` | `null` | Lookup hook mapping serialized `IconKey` strings back to live `SvgDocument` instances during JSON import and paste. |
 | `Version` | `int` | `—` | Monotonically incremented on every structural, geometric, or selection change. |
 | `SelectedNodes` | `IReadOnlyList<WorkflowNode>` | `—` | Returns all currently selected nodes. |
 | `SelectedEdges` | `IReadOnlyList<WorkflowEdge>` | `—` | Returns all currently selected edges. |
@@ -189,15 +262,15 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `IsEnabled` | `bool` | `—` | Whether edits are recorded (default true). |
-| `MaxEntries` | `int` | `—` | Maximum number of undo entries retained (default 100). |
-| `CanUndo` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `CanRedo` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `UndoCount` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `RedoCount` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `IsInTransaction` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `NextUndoLabel` | `string?` | `—` | Text data supplied by the consuming application. |
-| `NextRedoLabel` | `string?` | `—` | Text data supplied by the consuming application. |
+| `IsEnabled` | `bool` | `true` | Whether edits are recorded into the undo stack. |
+| `MaxEntries` | `int` | `100` | Maximum number of undo entries retained. |
+| `CanUndo` | `bool` | `—` | True when at least one undo entry is available. |
+| `CanRedo` | `bool` | `—` | True when at least one redo entry is available. |
+| `UndoCount` | `int` | `—` | Number of available undo steps in the history stack. |
+| `RedoCount` | `int` | `—` | Number of available redo steps in the history stack. |
+| `IsInTransaction` | `bool` | `—` | True while a grouped edit transaction is open. |
+| `NextUndoLabel` | `string?` | `—` | Descriptive label for the next undoable transaction. |
+| `NextRedoLabel` | `string?` | `—` | Descriptive label for the next redoable transaction. |
 
 ### `WorkflowLayoutDirection` (enum)
 
@@ -210,11 +283,11 @@ Public properties and callbacks on `WorkflowCanvas`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Unique identifier within the WorkflowGraph. |
+| `Id` | `string` | `—` | Unique identifier within the `WorkflowGraph`. |
 | `Title` | `string` | `—` | Primary heading displayed on the node card. |
-| `Subtitle` | `string?` | `—` | Secondary description or status detail shown below Title. |
+| `Subtitle` | `string?` | `—` | Secondary description or status detail shown below `Title`. |
 | `Kind` | `string?` | `—` | Semantic node kind (for example `"trigger"`, `"action"`, `"condition"`). |
-| `Category` | `string?` | `—` | Optional display category / group tag. |
+| `Category` | `string?` | `—` | Optional display category or group tag. |
 | `Icon` | `SvgDocument?` | `—` | Optional vector glyph rendered in the node header. |
 | `IconKey` | `string?` | `—` | Optional serializable icon identifier preserved across JSON export/import. |
 | `X` | `double` | `—` | Left coordinate in world space. |
@@ -225,48 +298,48 @@ Public properties and callbacks on `WorkflowCanvas`:
 | `Ports` | `List<WorkflowPort>` | `—` | Input and output ports attached to this node. |
 | `Data` | `object?` | `—` | Arbitrary in-process payload associated with the node (not serialized to JSON). |
 | `Metadata` | `Dictionary<string, string>` | `—` | Serializable string key/value metadata preserved across copy/paste and JSON export/import. |
-| `IsLocked` | `bool` | `—` | When true, interactive dragging and deletion of this node are prevented. |
+| `IsLocked` | `bool` | `—` | When `true`, interactive dragging and deletion of this node are prevented. |
 | `IsSelected` | `bool` | `—` | Whether this node is currently selected. |
-| `Bounds` | `Rect` | `—` | Structured data supplied by the consuming application. |
-| `Center` | `Point` | `—` | Structured data supplied by the consuming application. |
+| `Bounds` | `Rect` | `—` | World-space bounding rectangle derived from `X`, `Y`, `Width`, and `Height`. |
+| `Center` | `Point` | `—` | World-space center point of the node card. |
 
 ### `WorkflowNodeDto` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Subtitle` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Kind` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Category` | `string?` | `—` | Text data supplied by the consuming application. |
-| `IconKey` | `string?` | `—` | Text data supplied by the consuming application. |
-| `X` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Y` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Width` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Height` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `State` | `WorkflowNodeState` | `—` | Structured data supplied by the consuming application. |
-| `IsLocked` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Ports` | `List<WorkflowPortDto>?` | `—` | Collection data supplied by the consuming application. |
-| `Metadata` | `Dictionary<string, string>?` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Serializable unique node identifier. |
+| `Title` | `string` | `—` | Serializable primary node heading. |
+| `Subtitle` | `string?` | `—` | Serialized optional node subtitle. |
+| `Kind` | `string?` | `—` | Serialized semantic node kind. |
+| `Category` | `string?` | `—` | Serialized display category tag. |
+| `IconKey` | `string?` | `—` | Serialized icon lookup key resolved via `WorkflowGraph.IconRegistry`. |
+| `X` | `double` | `—` | Serialized world X position. |
+| `Y` | `double` | `—` | Serialized world Y position. |
+| `Width` | `double` | `—` | Serialized card width in world units. |
+| `Height` | `double` | `—` | Serialized card height in world units. |
+| `State` | `WorkflowNodeState` | `—` | Serialized node execution state. |
+| `IsLocked` | `bool` | `—` | Serialized per-node lock flag. |
+| `Ports` | `List<WorkflowPortDto>?` | `—` | Serialized list of node ports. |
+| `Metadata` | `Dictionary<string, string>?` | `—` | Serialized string metadata dictionary. |
 
 ### `WorkflowNodeState` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` |  |
-| `Running` | `1` |  |
-| `Succeeded` | `2` |  |
-| `Failed` | `3` |  |
-| `Skipped` | `4` |  |
-| `Warning` | `5` |  |
+| `Idle` | `0` | Default resting state before a workflow run starts. |
+| `Running` | `1` | Step is actively executing and triggers animated flow pulses. |
+| `Succeeded` | `2` | Step completed successfully. |
+| `Failed` | `3` | Step terminated with an error and displays danger styling. |
+| `Skipped` | `4` | Step was bypassed by an untaken branch. |
+| `Warning` | `5` | Step completed or paused with a non-fatal warning. |
 
 ## Related
 
-- [Dock layout](/arc/dock-layout): IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
-- [Ribbon](/arc/ribbon): Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.
-- [Rich text editor](/arc/rich-text-editor): Structured block-based rich text editor with formatting toolbar, syntax-highlighted code blocks, tables, task lists and Markdown/HTML round-trip.
-- [DataGrid (Spreadsheet)](/arc/spreadsheet-grid): Virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.
-- [A2UI surface](/arc/a2ui-surface): Agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.
+- [Stepper](/arc/stepper): Straight linear sequence of steps without branching edges.
+- [Agent plan](/arc/agent-plan): Editable checklist view of an AI agent's execution plan.
+- [Agent timeline](/arc/agent-timeline): Chronological multi-agent run trace along a single time axis.
+- [Sankey flow](/arc/sankey-flow): Proportional quantity flow chart across stages.
+- [Dock layout](/arc/dock-layout): IDE-grade docking workbench often hosting `WorkflowCanvas` editors.
 
 ## Source
 

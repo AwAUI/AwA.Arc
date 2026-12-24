@@ -7,20 +7,24 @@ summary: "Circular bilateral flow matrix diagram with quadratic-Bézier ribbons,
 
 ## When to use
 
-`ChordDiagram` — Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
+`ChordDiagram` maps mutual, two-way relationships inside a single closed set of groups. Each group occupies an outer arc proportional to its total outbound flow, and every connected pair shares one curved quadratic-Bézier ribbon whose width at each end reflects flow in that direction. Because every group sits on one ring, asymmetries and reciprocal loops stand out immediately.
 
-- Use when you need circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
-- **Complex relational analysis**: visualize flows, hierarchies, multilateral links, and multi-axis comparisons with interactive isolation.
-- **Live operational monitoring**: stream rolling metrics or animate rank changes smoothly with play/pause and scrub controls.
-- **High-density tabular analysis**: sort, filter, edit, and export large structured datasets directly inside analytics views.
+- **Cross-team handoffs and escalations**: Track work passing between Product, Design, Engineering, Platform, and Support across quarters (`Q1 · Redesign` to `Q2 · Launch`) while matching arcs and ribbons morph on a shared spring.
+- **Microservice RPC and event traffic**: Inspect bilateral call volume between services (`ChordRibbonColorMode.Gradient` highlights source-to-target blending) to spot tight coupling and dominant callers.
+- **Regional trade, migration, or capital flows**: Compare reciprocal exchanges across 4 to 12 regions or currencies where both outbound and inbound magnitudes matter.
+- **Tier or plan switching**: Visualize customers moving between plans within one reporting window.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **One-way progression across distinct stages**, such as acquisition → onboarding → conversion: use [Sankey flow](/arc/sankey-flow).
+- **Hierarchical parent-child proportions**: use [Sunburst](/arc/sunburst-chart) or [Treemap](/arc/treemap).
+- **More than ~12 to 15 groups**: Thin outer arcs and crowded ribbons become hard to scan; aggregate smaller entities or present the matrix in [Data grid](/arc/data-grid).
+- **Exact side-by-side numeric comparison**: Curved arc spans are harder to judge precisely than bars; use [Bar chart](/arc/bar-chart).
+- **Continuous trends across many time steps**: use [Line chart](/arc/line-chart) or [Streamgraph](/arc/streamgraph).
 
 ## Usage
 
-Install `AwAUI.Arc.AdvancedCharts` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.AdvancedCharts` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.AdvancedCharts
@@ -33,29 +37,86 @@ AwA.Arc.AdvancedCharts.ArcAdvancedChartsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.AdvancedCharts
+
+<ChordDiagram Label="Product team handoffs"
+              RingSize="340"
+              Categories="@_categories"
+              Groups="@_groups"
+              Matrix="@_matrix"
+              ActiveGroupId="@_selectedGroupId"
+              RibbonColorMode="ChordRibbonColorMode.Dominant"
+              ShowLegend="true"
+              ActiveGroupChanged="@HandleActiveGroupChanged" />
+```
+
+### Imperative C# usage
+
+```csharp
+var diagram = new ChordDiagram
+{
+    Label = "Product team handoffs",
+    RingSize = 340,
+    PadAngle = 0.04,
+    RibbonColorMode = ChordRibbonColorMode.Dominant,
+    Categories =
+    [
+        new ChordCategory("product", "Product"),
+        new ChordCategory("engineering", "Engineering"),
+    ],
+    Groups =
+    [
+        new ChordGroup("design", "Design", "product"),
+        new ChordGroup("frontend", "Frontend", "engineering"),
+        new ChordGroup("backend", "Backend", "engineering"),
+    ],
+    Matrix =
+    [
+        [0, 58, 10],
+        [34, 0, 38],
+        [6, 44, 0],
+    ],
+    ValueFormatter = v => $"{v:N0} handoffs",
+    ActiveGroupChanged = e => UpdateSelection(e.GroupId, e.ChangeSource),
+};
+```
+
 ## Examples
 
 ### Microservice RPC traffic (gradient ribbons)
 
-Enable ChordRibbonColorMode.Gradient to smoothly blend each bilateral ribbon from its source service hue to its target service hue, with wider arc padding to emphasize cluster separation.
+Enable `ChordRibbonColorMode.Gradient` to smoothly blend each bilateral ribbon from its source service hue to its target service hue, paired with wider `PadAngle` spacing to emphasize cluster separation.
 
 <Demo name="Microservice RPC traffic (gradient ribbons)" />
 
 ### Regional trade & empty state
 
-Without categories, groups cycle through Series1..4 hues automatically. When every flow is zero, ChordDiagram renders a calm empty ring centered on EmptyLabel and hides the legend.
+Without `Categories`, groups cycle automatically through `Series1..4` hues. When every entry in `Matrix` is zero (or `Groups` is empty), `ChordDiagram` renders a calm empty ring centered on `EmptyLabel` and hides the legend.
 
 <Demo name="Regional trade & empty state" />
 
 ## Anatomy and states
 
-Use ChordDiagram to map mutual, two-way flows inside a closed set of 4 to 12 groups (team handoffs, microservice RPC traffic, regional trade, account switching). For one-way progression across stages use SankeyFlow; for nested hierarchies use SunburstChart.
+### Anatomy
 
-`ChordDiagram` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Outer group arcs**: Rounded ring segments (`ArcThickness`, `ArcCornerRadius`, separated by `PadAngle`) whose spans reflect each group's outbound total.
+2. **Bilateral chord ribbons**: Non-crossing reverse-cyclic quadratic Bézier ribbons inset inside the ring (`RibbonInset`), colored by the dominant sender (`ChordRibbonColorMode.Dominant`) or as a source-to-target blend (`ChordRibbonColorMode.Gradient`).
+3. **Tangential outer arc labels**: Drawn `LabelGap` pixels outside arcs wide enough to accommodate text cleanly; shorter arcs remain readable in the interactive legend and tooltip.
+4. **Gliding in-ring tooltip**: Floats inside the ring on a snappy spring, reporting outbound, inbound, and share for a group, or both directed values and combined total for a ribbon.
+5. **Interactive legend (`IsLegendVisible` / `ShowLegend`)**: Lists each group's outbound total (with an optional category strip for up to four `Categories`), synchronized with hover isolation and click locking.
+
+### Isolation, morphing & imperative control
+
+- Hovering an arc, ribbon, or legend row dims unrelated chords; clicking locks isolation in `ActiveGroupId` (or via `SetActiveGroup(id, source)`). Clicking the locked group again or clicking empty interior space clears isolation.
+- Give every `ChordGroup` a stable `Id` across periods so changing `Matrix` morphs matching arcs and ribbons on a single velocity-preserving spring.
+- Call `PlayReveal(animate)` to replay the two-stage entrance choreography, and read `Model`, `Summary`, `FlowTable`, `CurrentActiveGroupId`, `IsMotionRunning`, `IsMorphing`, `TooltipLines`, and `BuildCount` for inspection or automation.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`).
 
 ### Design tokens
 
@@ -63,37 +124,36 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+### Best practices
+
+- Keep `Groups` to 4–12 items; when you have more entities, roll long-tail groups into an `"Other"` entry so ribbons remain legible.
+- Always supply a square N×N `Matrix` where `Matrix[i][j]` is the flow from `Groups[i]` to `Groups[j]` (diagonal self-flows are ignored).
+- Provide `ValueFormatter` (or `FormatValue`) with clear units (for example `"58 handoffs"` or `"48k/min"`), because it drives tooltips, legend totals, `Summary`, and `FlowTable`.
+- Use `Frameless = true` when embedding `ChordDiagram` inside an existing dashboard card or analytics panel.
+
 ## Motion
 
-- Official Arc circular Chord Diagram: visualizes bilateral matrix flows around a rounded segmented ring with non-crossing reverse-cyclic quadratic Bézier ribbons, tangential outer arc labels, velocity-preserving dataset morphing, hover/keyboard spotlighting, gliding in-ring tooltip, and synchronized interactive legend — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Two-stage reveal**: Outer arcs sweep clockwise first, followed `140 ms` later by ribbons pouring into the ring.
+- **Velocity-preserving morph**: Updating `Matrix` or `Groups` morphs every matching arc and ribbon on a single spring without losing momentum across rapid toggles.
+- **Zero per-frame DOM rebuilds**: All geometry, dimming, and gliding tooltips render natively on `DrawingSurface` driven by AwAUI's `UIClock`.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays reveal sweeps, morph springs, and tooltip glides; **Reduced** and **Off** settle layout and isolation changes immediately.
 
 ## Accessibility and keyboard
 
-- Official Arc circular Chord Diagram: visualizes bilateral matrix flows around a rounded segmented ring with non-crossing reverse-cyclic quadratic Bézier ribbons, tangential outer arc labels, velocity-preserving dataset morphing, hover/keyboard spotlighting, gliding in-ring tooltip, and synchronized interactive legend — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **Semantic roles**: `img`.
-- **ARIA attributes**: `aria-label`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: The ring exposes `role="img"` with `aria-label` from `Label` (or `Title`), accompanied by `Summary` and `FlowTable` for screen-reader inspection.
+- **Legend controls**: Each legend row is a focusable toggle button exposing `aria-pressed` and formatted outbound volume.
+- **Non-color cues**: Isolation pairs opacity dimming with crisp focus rings and tooltip readouts so highlighted flows never rely on hue alone.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Responsive**: Official Arc circular Chord Diagram: visualizes bilateral matrix flows around a rounded segmented ring with non-crossing reverse-cyclic quadratic Bézier ribbons, tangential outer arc labels, velocity-preserving dataset morphing, hover/keyboard spotlighting, gliding in-ring tooltip, and synchronized interactive legend — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **Performance**: Official Arc circular Chord Diagram: visualizes bilateral matrix flows around a rounded segmented ring with non-crossing reverse-cyclic quadratic Bézier ribbons, tangential outer arc labels, velocity-preserving dataset morphing, hover/keyboard spotlighting, gliding in-ring tooltip, and synchronized interactive legend — rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
+| `Tab` | Focuses the diagram ring (highlighting the locked or first active group), then moves through legend rows. |
+| `ArrowLeft` / `ArrowRight` | Steps to the previous or next group clockwise around the ring and spotlights its chords. |
+| `Home` / `End` | Jumps to the first or last group on the ring. |
+| `ArrowUp` / `ArrowDown` | Steps through the focused group's connected ribbons ordered largest total flow first. |
+| `Enter` or `Space` | Locks or clears isolation (`ActiveGroupId`) on the focused group or legend row. |
+| `Escape` | Steps back from a ribbon to its group, or clears active isolation. |
 
 ## API reference
 
@@ -101,51 +161,51 @@ Public properties and callbacks on `ChordDiagram`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ActiveGroupId` | `string?` | `null` | Controlled isolated group id; null clears isolation. Uncontrolled when omitted. |
+| `ActiveGroupId` | `string?` | `null` | Controlled isolated group id; `null` clears isolation. Uncontrolled when omitted. |
 | `ArcCornerRadius` | `double` | `3` | Corner fillet radius of each outer group arc in logical pixels. |
 | `ArcThickness` | `double` | `14` | Radial thickness of each outer group arc in logical pixels. |
 | `DefaultActiveGroupId` | `string?` | `null` | Initial isolated group id for uncontrolled usage. |
-| `Description` | `string?` | `null` | Optional subtitle/description rendered below Title. |
+| `Description` | `string?` | `null` | Optional subtitle rendered below `Title`. |
 | `EmptyLabel` | `string` | `"No flows yet"` | Message centered inside the muted ring when every flow is zero. |
-| `Frameless` | `bool` | `false` | When true, omits the default card border/background/shadow so the diagram embeds seamlessly inside custom layouts. |
-| `IsLegendVisible` | `bool?` | `null` | Official Arc alias for ShowLegend. |
-| `Label` | `string?` | `null` | Accessible chart name for assistive technology (falls back to Title or "Chord diagram"). |
-| `LabelGap` | `double` | `8` | Radial gap between the outer edge of the ring and tangential arc labels in pixels (default 8). |
+| `Frameless` | `bool` | `false` | Omits the default card border, background, and shadow for seamless embedding. |
+| `IsLegendVisible` | `bool?` | `null` | Official Arc alias for `ShowLegend`. |
+| `Label` | `string?` | `null` | Accessible chart name for assistive technology (falls back to `Title` or `"Chord diagram"`). |
+| `LabelGap` | `double` | `8` | Radial gap between the outer edge of the ring and tangential arc labels in pixels. |
 | `PadAngle` | `double` | `0.04` | Angular gap in radians between neighbouring outer group arcs. |
-| `RibbonColorMode` | `ChordRibbonColorMode` | `Dominant` | Dominant (official Arc sender hue) or Gradient (smooth source-to-target linear gradient). |
+| `RibbonColorMode` | `ChordRibbonColorMode` | `Dominant` | `Dominant` (sender hue) or `Gradient` (source-to-target linear gradient). |
 | `RibbonInset` | `double` | `3` | Radial gap between the inner edge of the outer ring and the chord ribbons. |
-| `RingSize` | `double?` | `null` | Official Arc alias for Size (ring diameter in logical pixels). |
-| `ShowLegend` | `bool` | `true` | Shows the interactive group legend (default true). Overridden by IsLegendVisible when set. |
-| `Size` | `float` | `340` | Ring diameter in logical pixels (default 340). Overridden by RingSize when set. |
+| `RingSize` | `double?` | `null` | Official Arc alias for `Size` (ring diameter in logical pixels). |
+| `ShowLegend` | `bool` | `true` | Shows the interactive group legend; overridden by `IsLegendVisible` when set. |
+| `Size` | `float` | `340` | Ring diameter in logical pixels; overridden by `RingSize` when set. |
 | `Title` | `string?` | `null` | Optional visible title rendered above the diagram. |
-| `Categories` | `IReadOnlyList<ChordCategory>?` | `null` | Optional categories mapping related groups to shared Series1..4 hues and rendering a category strip. |
-| `Groups` | `IReadOnlyList<ChordGroup>` | `[]` | Groups arranged clockwise around the outer ring. Stable Ids preserve spring morphing across datasets. |
-| `Matrix` | `IReadOnlyList<IReadOnlyList<double>>` | `[]` | Square N×N matrix where Matrix[i][j] is directed flow from Groups[i] to Groups[j]. Diagonal is ignored. |
-| `ActiveGroupChanged` | `Action<ChordActiveGroupChangedEventArgs>?` | `null` | Official Arc event callback raised with full ChordActiveGroupChangedEventArgs. |
+| `Categories` | `IReadOnlyList<ChordCategory>?` | `null` | Optional categories mapping related groups to shared `Series1..4` hues and rendering a category strip. |
+| `Groups` | `IReadOnlyList<ChordGroup>` | `[]` | Groups arranged clockwise around the outer ring. Stable ids preserve spring morphing across datasets. |
+| `Matrix` | `IReadOnlyList<IReadOnlyList<double>>` | `[]` | Square N×N matrix where `Matrix[i][j]` is directed flow from `Groups[i]` to `Groups[j]`. Diagonal is ignored. |
+| `ActiveGroupChanged` | `Action<ChordActiveGroupChangedEventArgs>?` | `null` | Event callback raised with full `ChordActiveGroupChangedEventArgs` when isolation changes. |
 | `FormatValue` | `Func<double, string>?` | `null` | Formats flows and totals in tooltips, legend rows, and accessibility readings. |
-| `OnActiveGroupChanged` | `Action<string, ChordGroup>?` | `null` | Raised when isolation changes (legacy callback signature). |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Official Arc alias for FormatValue. |
+| `OnActiveGroupChanged` | `Action<string?, ChordGroup?>?` | `null` | Legacy callback raised with `(groupId, group)` when isolation changes. |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Official Arc alias for `FormatValue`. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `CurrentActiveGroupId` | `string?` | `not extracted` | Read-only current active group id state exposed by the component. |
-| `DimValue` | `double` | `not extracted` | Read-only dim value state exposed by the component. |
-| `EffectiveHighlightedGroup` | `int` | `not extracted` | Read-only effective highlighted group state exposed by the component. |
-| `EffectiveLockedGroupIndex` | `int` | `not extracted` | Read-only effective locked group index state exposed by the component. |
-| `FlowTable` | `string` | `not extracted` | Read-only flow table state exposed by the component. |
-| `HoveredGroup` | `int` | `not extracted` | Read-only hovered group state exposed by the component. |
-| `HoveredRibbon` | `int` | `not extracted` | Read-only hovered ribbon state exposed by the component. |
-| `IsMorphing` | `bool` | `not extracted` | Read-only is morphing state exposed by the component. |
-| `IsMotionRunning` | `bool` | `not extracted` | Read-only is motion running state exposed by the component. |
-| `IsTooltipOpen` | `bool` | `not extracted` | Read-only is tooltip open state exposed by the component. |
-| `KeyGroup` | `int` | `not extracted` | Read-only key group state exposed by the component. |
-| `KeyRibbon` | `int` | `not extracted` | Read-only key ribbon state exposed by the component. |
-| `Model` | `ChordLayoutModel` | `not extracted` | Read-only model state exposed by the component. |
-| `RibbonRevealValue` | `double` | `not extracted` | Read-only ribbon reveal value state exposed by the component. |
-| `RingRevealValue` | `double` | `not extracted` | Read-only ring reveal value state exposed by the component. |
-| `Summary` | `string` | `not extracted` | Accessible summary of groups, ribbons, total volume, and inbound/outbound totals. |
-| `TooltipLines` | `IReadOnlyList<string>` | `not extracted` | Read-only tooltip lines state exposed by the component. |
-| `TooltipRect` | `Rect` | `not extracted` | Read-only tooltip rect state exposed by the component. |
+| `BuildCount` | `int` | `0` | Read-only count of `Build()` invocations for diagnostics. |
+| `CurrentActiveGroupId` | `string?` | `null` | Read-only id of the currently isolated group, or `null`. |
+| `DimValue` | `double` | `0` | Read-only normalized dimming progress (`0..1`) for unrelated chords. |
+| `EffectiveHighlightedGroup` | `int` | `-1` | Read-only index of the currently highlighted group (hover, focus, or locked). |
+| `EffectiveLockedGroupIndex` | `int` | `-1` | Read-only index of the locked isolated group (`-1` when none). |
+| `FlowTable` | `string` | `""` | Read-only tab-separated flow matrix string for assistive inspection. |
+| `HoveredGroup` | `int` | `-1` | Read-only index of the currently hovered outer arc (`-1` when none). |
+| `HoveredRibbon` | `int` | `-1` | Read-only index of the currently hovered chord ribbon (`-1` when none). |
+| `IsMorphing` | `bool` | `false` | Read-only flag indicating whether arc, ribbon, or reveal springs are animating. |
+| `IsMotionRunning` | `bool` | `false` | Read-only flag indicating whether the `UIClock` animation loop is active. |
+| `IsTooltipOpen` | `bool` | `false` | Read-only flag indicating whether the in-ring tooltip is visible. |
+| `KeyGroup` | `int` | `-1` | Read-only keyboard-focused group index. |
+| `KeyRibbon` | `int` | `-1` | Read-only keyboard-focused ribbon index. |
+| `Model` | `ChordLayoutModel` | `Empty` | Read-only computed geometric layout model for groups and ribbons. |
+| `RibbonRevealValue` | `double` | `1` | Read-only normalized ribbon reveal progress (`0..1`). |
+| `RingRevealValue` | `double` | `1` | Read-only normalized outer ring reveal progress (`0..1`). |
+| `Summary` | `string` | `""` | Read-only accessible summary of groups, ribbons, total volume, and inbound/outbound totals. |
+| `TooltipLines` | `IReadOnlyList<string>` | `[]` | Read-only lines currently displayed in the floating tooltip. |
+| `TooltipRect` | `Rect` | `default` | Read-only bounding rectangle of the in-ring tooltip. |
 
 ## Supporting types
 
@@ -153,87 +213,87 @@ Public properties and callbacks on `ChordDiagram`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Code` | `0` | ActiveGroupId was set from code or a binding. |
+| `Code` | `0` | `ActiveGroupId` or `SetActiveGroup` changed isolation from code or a binding. |
 | `Arc` | `1` | An outer ring arc was clicked or tapped. |
 | `Ribbon` | `2` | A chord ribbon was clicked or tapped. |
-| `Legend` | `3` | A legend row was clicked, tapped, or invoked. |
-| `Keyboard` | `4` | The keyboard locked or released isolation. |
+| `Legend` | `3` | A legend row was clicked, tapped, or activated. |
+| `Keyboard` | `4` | Keyboard navigation locked or cleared isolation. |
 
 ### `ChordActiveGroupChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `GroupId` | `string?` | `—` | Id of the isolated group, or null when isolation was cleared. |
-| `PreviousGroupId` | `string?` | `—` | Id of the previously isolated group, or null. |
-| `Group` | `ChordGroup?` | `—` | The isolated group, or null when isolation was cleared or the id does not match a group. |
-| `ChangeSource` | `ChordActiveGroupChangeSource` | `—` | What changed the isolated group. |
+| `GroupId` | `string?` | `null` | Id of the isolated group, or `null` when isolation was cleared. |
+| `PreviousGroupId` | `string?` | `null` | Id of the previously isolated group, or `null`. |
+| `Group` | `ChordGroup?` | `null` | The isolated `ChordGroup`, or `null` when cleared or unmatched. |
+| `ChangeSource` | `ChordActiveGroupChangeSource` | `Code` | Input source that triggered the isolation change. |
 
 ### `ChordCategory` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable category identifier referenced by `ChordGroup.Category`. |
+| `Label` | `string` | `—` | Display label shown in the legend category strip. |
+| `Color` | `Color?` | `null` | Optional explicit color overriding the default `Series1..4` hue. |
 
 ### `ChordGroup` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Category` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable group identifier preserving arc morphing across matrix updates. |
+| `Label` | `string` | `—` | Display label rendered tangentially along the outer arc and in the legend. |
+| `Category` | `string?` | `null` | Optional `ChordCategory.Id` grouping related entities under a shared hue. |
+| `Color` | `Color?` | `null` | Optional explicit color override for this group's arc and dominant ribbons. |
 
 ### `ChordLayoutModel` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Groups` | `IReadOnlyList<ChordModelGroup>` | `—` | Collection data supplied by the consuming application. |
-| `Categories` | `IReadOnlyList<ChordCategory>` | `—` | Collection data supplied by the consuming application. |
-| `Ribbons` | `IReadOnlyList<ChordModelRibbon>` | `—` | Collection data supplied by the consuming application. |
-| `Total` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `HasCategories` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `IsEmpty` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Groups` | `IReadOnlyList<ChordModelGroup>` | `[]` | Resolved outer arc geometries and inbound/outbound flow totals. |
+| `Categories` | `IReadOnlyList<ChordCategory>` | `[]` | Resolved category entries present in the model. |
+| `Ribbons` | `IReadOnlyList<ChordModelRibbon>` | `[]` | Resolved bilateral ribbons sorted for non-crossing layout. |
+| `Total` | `double` | `0` | Sum of all directed off-diagonal matrix flows. |
+| `HasCategories` | `bool` | `false` | `true` when at least one group belongs to a defined category. |
+| `IsEmpty` | `bool` | `true` | `true` when there are no groups or all matrix flows are zero. |
 
 ### `ChordModelGroup` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Index` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Source` | `ChordGroup` | `—` | Structured data supplied by the consuming application. |
-| `CategoryId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `CategoryIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Sent` | `double` | `—` | Total outbound flow (row sum of the matrix, excluding the diagonal). |
-| `Received` | `double` | `—` | Total inbound flow (column sum of the matrix, excluding the diagonal). |
-| `SentShare` | `double` | `—` | Share of all flows that leave this group (0 to 1). |
-| `ReceivedShare` | `double` | `—` | Share of all flows that arrive at this group (0 to 1). |
-| `StartAngle` | `double` | `—` | Start angle in clockwise radians from 12 o'clock. |
-| `EndAngle` | `double` | `—` | End angle in clockwise radians from 12 o'clock. |
-| `MidAngle` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `SweepAngle` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `RibbonIndices` | `int[]` | `—` | Connected ribbon indices ordered largest total flow first, then outbound descending, then partner index. |
+| `Index` | `int` | `0` | Zero-based clockwise index around the outer ring. |
+| `Id` | `string` | `—` | Group identifier matching `ChordGroup.Id`. |
+| `Label` | `string` | `—` | Display label matching `ChordGroup.Label`. |
+| `Source` | `ChordGroup` | `—` | Original `ChordGroup` record. |
+| `CategoryId` | `string?` | `null` | Resolved category identifier, or `null`. |
+| `CategoryIndex` | `int` | `-1` | Resolved category index (`-1` when uncategorized). |
+| `Sent` | `double` | `0` | Total outbound flow (row sum excluding diagonal). |
+| `Received` | `double` | `0` | Total inbound flow (column sum excluding diagonal). |
+| `SentShare` | `double` | `0` | Fraction of total flow leaving this group (`0..1`). |
+| `ReceivedShare` | `double` | `0` | Fraction of total flow arriving at this group (`0..1`). |
+| `StartAngle` | `double` | `0` | Start angle in clockwise radians from 12 o'clock. |
+| `EndAngle` | `double` | `0` | End angle in clockwise radians from 12 o'clock. |
+| `MidAngle` | `double` | `0` | Midpoint angle of the outer arc in radians. |
+| `SweepAngle` | `double` | `0` | Angular span (`EndAngle - StartAngle`) in radians. |
+| `RibbonIndices` | `int[]` | `[]` | Connected ribbon indices sorted by largest total flow first. |
 
 ### `ChordModelRibbon` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Index` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Key` | `string` | `—` | Order-independent canonical pair key for matching across datasets. |
-| `GroupA` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `GroupB` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `GroupAId` | `string` | `—` | Text data supplied by the consuming application. |
-| `GroupBId` | `string` | `—` | Text data supplied by the consuming application. |
-| `ValueAB` | `double` | `—` | Directed flow from GroupA to GroupB. |
-| `ValueBA` | `double` | `—` | Directed flow from GroupB to GroupA. |
-| `Total` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `DominantGroup` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `SourceStartAngle` | `double` | `—` | Sub-arc start on GroupA in clockwise radians from 12 o'clock. |
-| `SourceEndAngle` | `double` | `—` | Sub-arc end on GroupA in clockwise radians from 12 o'clock. |
-| `TargetStartAngle` | `double` | `—` | Sub-arc start on GroupB in clockwise radians from 12 o'clock. |
-| `TargetEndAngle` | `double` | `—` | Sub-arc end on GroupB in clockwise radians from 12 o'clock. |
+| `Index` | `int` | `0` | Zero-based index in `ChordLayoutModel.Ribbons`. |
+| `Key` | `string` | `—` | Order-independent canonical pair key used for cross-dataset morphing. |
+| `GroupA` | `int` | `0` | Index of the first endpoint group. |
+| `GroupB` | `int` | `0` | Index of the second endpoint group. |
+| `GroupAId` | `string` | `—` | Identifier of `GroupA`. |
+| `GroupBId` | `string` | `—` | Identifier of `GroupB`. |
+| `ValueAB` | `double` | `0` | Directed flow from `GroupA` to `GroupB`. |
+| `ValueBA` | `double` | `0` | Directed flow from `GroupB` to `GroupA`. |
+| `Total` | `double` | `0` | Combined bilateral flow (`ValueAB + ValueBA`). |
+| `DominantGroup` | `int` | `0` | Index of the endpoint with larger outbound flow along this ribbon. |
+| `SourceStartAngle` | `double` | `0` | Sub-arc start angle on `GroupA` in clockwise radians from 12 o'clock. |
+| `SourceEndAngle` | `double` | `0` | Sub-arc end angle on `GroupA` in clockwise radians from 12 o'clock. |
+| `TargetStartAngle` | `double` | `0` | Sub-arc start angle on `GroupB` in clockwise radians from 12 o'clock. |
+| `TargetEndAngle` | `double` | `0` | Sub-arc end angle on `GroupB` in clockwise radians from 12 o'clock. |
 
 ### `ChordRibbonColorMode` (enum)
 
@@ -244,11 +304,10 @@ Public properties and callbacks on `ChordDiagram`:
 
 ## Related
 
-- [Sunburst](/arc/sunburst-chart): Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
-- [Sankey flow](/arc/sankey-flow): Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
-- [Funnel chart](/arc/funnel-chart): Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
-- [Radar chart](/arc/radar-chart): Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
-- [Realtime stream](/arc/realtime-stream): Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+- [Sankey flow](/arc/sankey-flow): Directional multi-stage flow ribbons from sources to outcomes.
+- [Sunburst](/arc/sunburst-chart): Hierarchical concentric ring chart with drill-down focus.
+- [Radar chart](/arc/radar-chart): Multi-axis polygonal spider chart for comparing profiles across dimensions.
+- [Data grid](/arc/data-grid): Sortable and filterable table for inspecting exact many-to-many flow matrices.
 
 ## Source
 

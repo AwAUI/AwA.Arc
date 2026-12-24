@@ -1,25 +1,28 @@
 ---
 title: "Mobile text fields"
-summary: "5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu."
+summary: "Five touch-friendly mobile input controls: TextField, TextArea, Searchbar, PinInput, and TextEditMenu."
 ---
 
 <Demo name="Mobile Text Inputs (5 controls)" />
 
 ## When to use
 
-`Mobile.TextFields` — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+The `Mobile.TextFields` family delivers five `44 px+` touch-sized text entry and editing controls tailored for mobile forms and `390 px` screens: `TextField` (single-line input with leading/trailing slots, clear button, helper, and error alerts), `TextArea` (multi-line editor with optional `MaxLength` clamping and live character count), `Searchbar` (rounded search pill with clear and cancel actions), `PinInput` (`44 × 48` digit cells with multi-digit paste distribution and completion haptics), and `TextEditMenu` (floating Cut / Copy / Paste / Select All callout bar with native platform presenter bridge).
 
-- Use this family overview to choose among the individual Mobile text fields controls listed in Children items.
-- **Touch-first mobile layouts**: build 44 px minimum tap-target flows framed cleanly for iOS and Android ergonomics.
-- **Native mobile navigation**: combine navbars, tabbars, stacks, side drawers, sheets, and wheel pickers with smooth gestures.
+- **Mobile login, profile, and checkout forms**: use `TextField` with `InputType` (`"email"`, `"tel"`, `"password"`), `Clearable = true`, `HelperText`, and `ErrorText` (`role="alert"`).
+- **Longer notes, feedback, and release comments**: use `TextArea` with `Rows`, `MaxLength`, and `ShowCount = true` to prevent over-typing and surface `count / max` in `tabular-nums`.
+- **Top-of-list mobile filtering**: use `Searchbar` (`ShowCancelButton = true`, `Clearable = true`, `OnSubmit`) inside a `Page` header or `ListGroup` screen.
+- **2FA / OTP verification screens**: use `PinInput` (`Length = 6`, optional `Masked = true`, `OnComplete`) for automatic digit focus advance, Backspace retreat, and full-code paste splitting.
+- **Floating text selection callouts**: present `TextEditMenu` anchored at `(X, Y)` or plug into native iOS/Android selection menus via `TextEditMenuPresenter.Platform`.
 
 ## When not to use
 
-- Do not instantiate this family overview as a component; choose one of its child mobile controls.
+- **Desktop-sized form inputs, multi-line textareas, or search boxes**: use [Input](/arc/input), [Textarea](/arc/textarea), [Search field](/arc/search-field), or [OTP input](/arc/otp-input) from `AwAUI.Arc`.
+- **Option pickers or date wheels**: use [Mobile selection](/arc/mobile-selection) (`Picker`, `WheelPicker`, `DateWheelPicker`).
 
 ## Usage
 
-Install `AwAUI.Arc.Mobile` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Mobile` and register Arc theme tokens and mobile controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Mobile
@@ -28,128 +31,229 @@ dotnet add package AwAUI.Arc.Mobile
 ```csharp
 ArcTheme.Register();
 AwA.Arc.Mobile.ArcMobileControls.Register();
+// Optional native edit callout bridge (e.g. UIEditMenuInteraction):
+// TextEditMenuPresenter.Platform = myPlatformEditMenu;
 // On your UIRoot mount:
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` usage
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Mobile
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<div class="flex flex-col gap-4">
+    <Searchbar DefaultValue="Arc mobile" ShowCancelButton="true" OnSubmit="q => Search(q)" />
+
+    <TextField Label="Work Email"
+               InputType="email"
+               DefaultValue="ada@awaui.com"
+               Clearable="true"
+               HelperText="Used for workspace security alerts" />
+
+    <TextArea Label="Release Notes"
+              Rows="4"
+              MaxLength="120"
+              ShowCount="true" />
+
+    <PinInput Length="6" OnComplete="code => VerifyCode(code)" />
+</div>
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Mobile;
+using MobileTextArea = AwA.Arc.Mobile.TextArea;
+
+var email = new TextField
+{
+    Label = "Work Email",
+    InputType = "email",
+    Clearable = true,
+    HelperText = "Used for workspace security alerts",
+    ValueChanged = v => UpdateEmail(v),
+};
+
+var notes = new MobileTextArea
+{
+    Label = "Release Notes",
+    Rows = 4,
+    MaxLength = 120,
+    ShowCount = true,
+};
+
+var pin = new PinInput
+{
+    Length = 6,
+    OnComplete = code => VerifyOtp(code),
+};
+
+var editMenu = new TextEditMenu
+{
+    Open = _menuOpen.Value,
+    OpenChanged = v => _menuOpen.Value = v,
+    X = 28,
+    Y = 230,
+    OnAction = action => HandleEditAction(action),
+};
+```
+
+### Anatomy and behavior highlights
+
+- **`TextField`**: wraps a `min-h-[44px]` `UIInput` (`16 px` font size to avoid mobile browser auto-zoom) inside a `rounded-[14px]` box with optional `Leading` / `Trailing` slots, a `44 × 44` `Clearable` button that clears text and refocuses the input, and `HelperText` or `role="alert"` `ErrorText`. Tapping padding inside the box focuses the input automatically.
+- **`TextArea`**: sets minimum height from `Math.Max(44, rows * 24 + 20)`, enforces `MaxLength` in `OnInput` as well as via `maxlength`, and renders `count / max` (`text-danger` when reaching limit).
+- **`Searchbar`**: renders a `min-h-[44px]` `role="search"` pill with `ArcIcons.Search`, `InputType="search"`, `44 × 44` clear button, `Escape`-to-clear shortcut, and optional `CancelLabel` button (`OnCancel` clears value and fires callback).
+- **`PinInput`**: clamps `Length` between `1` and `12`, strips non-ASCII digits (`ExtractDigits`), distributes pasted multi-digit strings across cells starting from `0` (when `>= length`) or current cell, auto-advances focus, retreats on `Backspace`, navigates via `ArrowLeft` / `ArrowRight`, and fires `HapticKind.Success` (or `Error` if `Invalid = true`) + `OnComplete` when filled.
+- **`TextEditMenu`**: renders a `role="menu"` floating pill at `(X, Y)` with `44 px+` `role="menuitem"` buttons filtered by `CanCut`, `CanCopy`, `CanPaste`, and `CanSelectAll`. Embedding inside a `MobilePhoneFrame` can override `fixed` via `Class="absolute z-30"`.
+
+## Motion
+
+- **Focus & validation color transitions**: `TextField`, `TextArea`, `Searchbar`, and `PinInput` animate border and fill color smoothly (`transition-colors`) on focus, fill, and validation state changes.
+- **Tactile button cues**: clear buttons, `Searchbar` cancel button, and `TextEditMenu` items apply `.arc-mobile-press` scale feedback respecting `ArcThemeManager.MotionLevel`.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Error & invalid semantics**: `TextField` and `TextArea` mark invalid inputs with `aria-invalid="true"` and expose `ErrorText` with `role="alert"`; `PinInput` applies `aria-invalid="true"` to cells when `Invalid = true`.
+- **Clear & digit labels**: `TextField` clear button sets `aria-label="Clear text"`; `Searchbar` sets `aria-label="Clear search"` and uses `Placeholder` as `aria-label` on the search input; `PinInput` labels its group `"PIN code"` and every cell `"Digit i of N"` with `inputmode="numeric"`.
+- **Menu roles**: `TextEditMenu` exposes `role="menu"` with `role="menuitem"` entries and closes on `Escape`.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+| Key | Control | Action |
+| --- | --- | --- |
+| `Tab` / `Shift+Tab` | All | Moves focus across text fields, clear/cancel buttons, PIN cells, and edit menu items. |
+| `Enter` | `TextField`, `Searchbar` | Fires `OnSubmit`. |
+| `Escape` | `Searchbar`, `TextEditMenu` | Clears non-empty `Searchbar` text; closes `TextEditMenu`. |
+| `Backspace` | `PinInput` | Deletes the current or previous digit and moves focus backward. |
+| `ArrowLeft` / `ArrowRight` | `PinInput` | Moves focus to the previous or next PIN digit cell. |
 
 ## API reference
 
-This mobile showcase page documents the following touch-native controls in `AwAUI.Arc.Mobile`:
-
-### `Mobile text field`
-
-5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+### `TextField`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Clearable` | `bool` | `false` | Controls the clearable behavior or state. |
-| `DefaultValue` | `string` | `""` | Initial value used before the host application or user changes it. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `ErrorText` | `string?` | `null` | Text value controlling the component's error text content. |
-| `HelperText` | `string?` | `null` | Text value controlling the component's helper text content. |
-| `Id` | `string?` | `null` | Stable identifier used by the component or host application. |
-| `InputType` | `string?` | `null` | Text value controlling the component's input type content. |
-| `Label` | `string?` | `null` | Visible label text rendered by the control. |
-| `Placeholder` | `string?` | `null` | Placeholder text displayed while the input value is empty. |
-| `ReadOnly` | `bool` | `false` | Prevents editing while preserving normal readability and selection behavior. |
-| `Value` | `string?` | `null` | Current value controlled by the component. |
-| `Leading` | `Node?` | `null` | Content slot for leading. |
-| `Trailing` | `Node?` | `null` | Content slot for trailing. |
-| `OnSubmit` | `Action<SubmitEvent>?` | `null` | Invoked when the user submits the current value. |
-| `ValueChanged` | `Action<string>?` | `null` | Invoked after value changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Ref` | `Ref<Element>?` | `null` | Element reference used to measure, focus, or otherwise access the rendered root. |
+| `Label` | `string?` | `null` | Optional field label above the input box. |
+| `Value` | `string?` | `null` | Controlled text value. |
+| `DefaultValue` | `string` | `""` | Initial text value when uncontrolled. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked on text input or clear. |
+| `Placeholder` | `string?` | `null` | Placeholder text shown when empty. |
+| `HelperText` | `string?` | `null` | Helper caption shown below the box when `ErrorText` is empty. |
+| `ErrorText` | `string?` | `null` | Validation message (`role="alert"`) applying danger border styling. |
+| `Clearable` | `bool` | `false` | Displays a `44 × 44` clear button while non-empty and editable. |
+| `Leading` | `Node?` | `null` | Optional leading icon or prefix inside the input box. |
+| `Trailing` | `Node?` | `null` | Optional trailing suffix or badge inside the input box. |
+| `InputType` | `string?` | `null` | HTML/platform input type hint (e.g., `"email"`, `"tel"`, `"password"`). |
+| `Disabled` | `bool` | `false` | Disables editing, clear button, and focus. |
+| `ReadOnly` | `bool` | `false` | Prevents editing and hides the clear button while keeping text selectable. |
+| `Id` | `string?` | `null` | Optional ID forwarded to the underlying `<input>` element. |
+| `OnSubmit` | `Action<SubmitEvent>?` | `null` | Callback invoked when submitting from the keyboard. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the field wrapper. |
+| `Ref` | `Ref<Element>?` | `null` | Element reference exposing the underlying `<input>` element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
-### `Mobile text area`
-
-5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+### `AwA.Arc.Mobile.TextArea`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultValue` | `string` | `""` | Initial value used before the host application or user changes it. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `ErrorText` | `string?` | `null` | Text value controlling the component's error text content. |
-| `Id` | `string?` | `null` | Stable identifier used by the component or host application. |
-| `Label` | `string?` | `null` | Visible label text rendered by the control. |
-| `MaxLength` | `int?` | `null` | Controls the max length setting. |
-| `Placeholder` | `string?` | `null` | Placeholder text displayed while the input value is empty. |
-| `ReadOnly` | `bool` | `false` | Prevents editing while preserving normal readability and selection behavior. |
-| `Rows` | `int` | `4` | Controls the rows setting. |
-| `ShowCount` | `bool` | `false` | Controls whether the count is visible. |
-| `Value` | `string?` | `null` | Current value controlled by the component. |
-| `ValueChanged` | `Action<string>?` | `null` | Invoked after value changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Ref` | `Ref<Element>?` | `null` | Element reference used to measure, focus, or otherwise access the rendered root. |
+| `Label` | `string?` | `null` | Optional label above the text area. |
+| `Value` | `string?` | `null` | Controlled multi-line text value. |
+| `DefaultValue` | `string` | `""` | Initial text value when uncontrolled. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked when text changes (clamped to `MaxLength` when set). |
+| `Placeholder` | `string?` | `null` | Placeholder text shown when empty. |
+| `Rows` | `int` | `4` | Visible row count controlling minimum height (`Max(44, Rows * 24 + 20)` px). |
+| `MaxLength` | `int?` | `null` | Optional character limit enforced on input and displayed in `ShowCount`. |
+| `ShowCount` | `bool` | `false` | Displays live `length` or `length / MaxLength` counter below the box. |
+| `ErrorText` | `string?` | `null` | Validation error message (`role="alert"`) with danger border styling. |
+| `Disabled` | `bool` | `false` | Disables editing and applies `50%` opacity. |
+| `ReadOnly` | `bool` | `false` | Prevents text modification while remaining readable. |
+| `Id` | `string?` | `null` | Optional ID forwarded to the underlying `<textarea>` element. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the wrapper. |
+| `Ref` | `Ref<Element>?` | `null` | Element reference exposing the underlying `<textarea>` element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
-### `Mobile searchbar`
-
-5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+### `Searchbar`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CancelLabel` | `string` | `"Cancel"` | Text used for the cancel label. |
-| `Clearable` | `bool` | `true` | Controls the clearable behavior or state. |
-| `DefaultValue` | `string` | `""` | Initial value used before the host application or user changes it. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `Placeholder` | `string` | `"Search"` | Placeholder text displayed while the input value is empty. |
-| `ShowCancelButton` | `bool` | `false` | Controls whether the cancel button is visible. |
-| `Value` | `string?` | `null` | Current value controlled by the component. |
-| `OnCancel` | `Action?` | `null` | Invoked when the cancel event occurs; inspect the delegate signature for its event payload. |
-| `OnSubmit` | `Action<string>?` | `null` | Invoked when the user submits the current value. |
-| `ValueChanged` | `Action<string>?` | `null` | Invoked after value changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Ref` | `Ref<Element>?` | `null` | Element reference used to measure, focus, or otherwise access the rendered root. |
+| `Value` | `string?` | `null` | Controlled search query string. |
+| `DefaultValue` | `string` | `""` | Initial query string when uncontrolled. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked as the user types or clears the query. |
+| `OnSubmit` | `Action<string>?` | `null` | Callback invoked with the current query on Enter / submit. |
+| `Placeholder` | `string` | `"Search"` | Placeholder and `aria-label` for the search input. |
+| `ShowCancelButton` | `bool` | `false` | Displays a `44 px` Cancel button beside the search pill. |
+| `CancelLabel` | `string` | `"Cancel"` | Text label for the Cancel button. |
+| `OnCancel` | `Action?` | `null` | Callback invoked after clearing the query via the Cancel button. |
+| `Clearable` | `bool` | `true` | Shows a `44 × 44` clear button when the query is non-empty. |
+| `Disabled` | `bool` | `false` | Disables search input, clear button, and Cancel button. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the searchbar container. |
+| `Ref` | `Ref<Element>?` | `null` | Element reference exposing the underlying search `<input>` element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
-### `Mobile PIN input`
-
-5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+### `PinInput`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultValue` | `string` | `""` | Initial value used before the host application or user changes it. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `Invalid` | `bool` | `false` | Controls the invalid behavior or state. |
-| `Length` | `int` | `6` | Controls the length setting. |
-| `Masked` | `bool` | `false` | Controls the masked behavior or state. |
-| `Value` | `string?` | `null` | Current value controlled by the component. |
-| `OnComplete` | `Action<string>?` | `null` | Invoked when the complete event occurs; inspect the delegate signature for its event payload. |
-| `ValueChanged` | `Action<string>?` | `null` | Invoked after value changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Length` | `int` | `6` | Number of numeric digit cells (clamped between `1` and `12`). |
+| `Value` | `string?` | `null` | Controlled numeric PIN string (sanitized to ASCII digits). |
+| `DefaultValue` | `string` | `""` | Initial PIN string when uncontrolled. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked as digits are entered, pasted, or deleted. |
+| `OnComplete` | `Action<string>?` | `null` | Callback invoked with the full code when `Value.Length == Length`. |
+| `Masked` | `bool` | `false` | Uses `InputType="password"` on each digit cell to mask characters. |
+| `Disabled` | `bool` | `false` | Disables all digit cells. |
+| `Invalid` | `bool` | `false` | Applies danger borders, `aria-invalid="true"`, and `HapticKind.Error` on completion. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the group root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
-### `Mobile text edit menu`
-
-5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+### `TextEditMenu`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CanCopy` | `bool` | `true` | Controls the can copy behavior or state. |
-| `CanCut` | `bool` | `true` | Controls the can cut behavior or state. |
-| `CanPaste` | `bool` | `true` | Controls the can paste behavior or state. |
-| `CanSelectAll` | `bool` | `true` | Controls the can select all behavior or state. |
-| `DefaultOpen` | `bool` | `false` | Initial open state used before user interaction changes it. |
-| `Open` | `bool?` | `null` | Controlled open state; combine with the corresponding change callback to keep state synchronized. |
-| `X` | `double` | `0` | Controls the x setting. |
-| `Y` | `double` | `0` | Controls the y setting. |
-| `OnAction` | `Action<TextEditMenuAction>?` | `null` | Invoked when the control's primary action is triggered. |
-| `OpenChanged` | `Action<bool>?` | `null` | Invoked when the open state changes; the callback receives the new state when exposed by the delegate signature. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Open` | `bool?` | `null` | Controlled visibility state. |
+| `DefaultOpen` | `bool` | `false` | Initial visibility state when uncontrolled. |
+| `OpenChanged` | `Action<bool>?` | `null` | Callback invoked when visibility changes. |
+| `X` | `double` | `0` | Horizontal `left` coordinate in pixels. |
+| `Y` | `double` | `0` | Vertical `top` coordinate in pixels. |
+| `CanCut` | `bool` | `true` | Includes the `Cut` action item when `true`. |
+| `CanCopy` | `bool` | `true` | Includes the `Copy` action item when `true`. |
+| `CanPaste` | `bool` | `true` | Includes the `Paste` action item when `true`. |
+| `CanSelectAll` | `bool` | `true` | Includes the `Select All` action item when `true`. |
+| `OnAction` | `Action<TextEditMenuAction>?` | `null` | Callback invoked with the selected `TextEditMenuAction` before closing. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the menu pill. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+## Supporting types
+
+### `TextEditMenuAction` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Cut` | `0` | Cuts the active text selection (`"Cut"`). |
+| `Copy` | `1` | Copies the active text selection (`"Copy"`). |
+| `Paste` | `2` | Pastes clipboard text at the caret (`"Paste"`). |
+| `SelectAll` | `3` | Selects all text inside the active field (`"Select All"`). |
+
+### `ITextEditMenuPlatform` & `TextEditMenuPresenter`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TextEditMenuPresenter.Platform` | `ITextEditMenuPlatform?` | Optional native platform bridge (for example iOS `UIEditMenuInteraction`) checked by `TryShowPlatform` / `HidePlatform`. |
+| `ITextEditMenuPlatform.TryShow(Element, double, double)` | `bool` | Attempts to present the native edit menu anchored at `(x, y)` and returns `true` if handled. |
+| `ITextEditMenuPlatform.Hide(Element)` | `void` | Hides any native edit menu currently presented for the target element. |
+
+## Related
+
+- [Touch actions](/arc/mobile-actions): `Button` and `IconButton` actions paired with mobile form fields.
+- [Selection & wheels](/arc/mobile-selection): `Picker`, `Switch`, `Checkbox`, and `WheelPicker` controls for non-text form inputs.
+- [Shell & navigation](/arc/mobile-shell): `Page.KeyboardSource` (`KeyboardInsetSource`) keeps inputs above the soft keyboard.
+- [Input](/arc/input) / [OTP input](/arc/otp-input): General `AwAUI.Arc` text and verification code primitives.
+
+## Source
+
+- `src/AwA.Arc.Mobile/TextFields/TextField.cs`
+- `src/AwA.Arc.Mobile/TextFields/TextArea.cs`
+- `src/AwA.Arc.Mobile/TextFields/Searchbar.cs`
+- `src/AwA.Arc.Mobile/TextFields/PinInput.cs`
+- `src/AwA.Arc.Mobile/TextFields/TextEditMenu.cs`
+- NuGet package: `AwAUI.Arc.Mobile`

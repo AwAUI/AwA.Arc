@@ -1,26 +1,29 @@
 ---
 title: "Split button"
-summary: "Pairs a primary action with a secondary chevron menu for alternate commands."
+summary: "Pairs a primary action button with an adjacent chevron menu trigger for closely related alternate commands."
 ---
 
 <Demo name="Merge strategies" />
 
 ## When to use
 
-`SplitButton` — Pairs a primary action with a secondary chevron menu for alternate commands.
+`SplitButton` combines one default action on the left with a stationary chevron menu trigger on the right inside a single pill or rounded frame. Clicking the primary half invokes `OnPrimaryClick` directly, while clicking the chevron opens a `Popover` menu listing `SplitButtonItem` alternatives with optional icons and `IsDanger` styling. Updating `Label` or `Icon` morphs the primary half smoothly via `TextMorph` and `ArcSpringWidth`.
 
-- Use when you need pairs a primary action with a secondary chevron menu for alternate commands.
-- **Form and dialog commits**: pair a primary action with a secondary cancel action at a consistent height so the footer reads cleanly.
-- **Toolbar and row commands**: trigger quick operations inside tables, cards, and headers with compact `Small` sizing and clear labels.
-- **Short asynchronous work**: keep user focus anchored while feedback transitions in place without shifting surrounding layout.
+- **Merging pull requests**: make "Create a merge commit" or "Squash and merge" the one-click primary half, with "Rebase and merge" and destructive "Close without merging" (`IsDanger: true`) inside the menu.
+- **Exporting reports**: keep the team's default format ("Export as CSV") immediately clickable while offering JSON and PDF one click away in the chevron popover.
+- **Sending invoices or deploying builds**: pair "Send invoice" with "Send reminder", "Save as draft", and "Void invoice", or pair "Deploy to production" with "Deploy to staging".
+- **Updating the default in place**: swap `Label` and `Icon` when a user picks a new preferred strategy from `Items` so the primary half reflects their latest choice.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Equal options with no clear default** (such as Share via Email, Slack, or Link): use [Dropdown menu](/arc/dropdown-menu), which has one trigger and no primary action half.
+- **A single standalone action with no alternates**: use [Button](/arc/button).
+- **Several related actions placed side by side with equal weight**: use [Button group](/arc/button-group).
+- **A choice that stays selected across renders**, such as a view mode or time window: use [Segmented control](/arc/segmented-control) or [Select](/arc/select).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -38,43 +41,73 @@ ArcTheme.Attach(root);
 ```xml
 @using AwA.Arc
 
-<SplitButton Label="Squash and merge"
-             Icon="ArcIcons.GitBranch"
-             OnPrimaryClick="_ => SquashAndMerge()"
-             Items="_mergeItems" />
+<SplitButton Label="@_strategy.Value"
+             Icon="ArcIcons.GitMerge"
+             Variant="ButtonVariant.Primary"
+             Size="ControlSize.Medium"
+             OnPrimaryClick="_ => RunMerge(_strategy.Peek())"
+             Items="@_mergeItems" />
 
 @code {
-    readonly SplitButtonItem[] _mergeItems =
-    [
-        new("Create a merge commit", MergeCommit, ArcIcons.GitBranch),
-        new("Rebase and merge", RebaseAndMerge, ArcIcons.GitCompareArrows),
-        new("Close without merging", ClosePr, ArcIcons.Trash2, IsDanger: true),
-    ];
+    readonly State<string> _strategy = new("Squash and merge");
+
+    readonly SplitButtonItem[] _mergeItems;
+
+    public MyComponent()
+    {
+        _mergeItems =
+        [
+            new("Create a merge commit", () => _strategy.Value = "Create a merge commit", ArcIcons.GitCommitHorizontal),
+            new("Rebase and merge", () => _strategy.Value = "Rebase and merge", ArcIcons.GitBranch),
+            new("Close without merging", () => ClosePr(), ArcIcons.Trash2, IsDanger: true),
+        ];
+    }
+
+    void RunMerge(string mode) { }
+    void ClosePr() { }
 }
+```
+
+### Programmatic C# usage
+
+```csharp
+var exportSplit = new SplitButton
+{
+    Label = "Export CSV",
+    Icon = ArcIcons.Download,
+    Variant = ButtonVariant.Secondary,
+    Size = ControlSize.Small,
+    OnPrimaryClick = _ => Export("csv"),
+    Items =
+    [
+        new SplitButtonItem("Export JSON", () => Export("json"), ArcIcons.FileCode),
+        new SplitButtonItem("Export PDF", () => Export("pdf"), ArcIcons.FileText),
+    ],
+};
 ```
 
 ## Examples
 
 ### Secondary & Disabled
 
-Use Secondary for supporting toolbars or set Disabled = true when the command is unavailable.
+Use `ButtonVariant.Secondary` (with `rounded-pill` framing) for supporting toolbars, or set `Disabled="true"` to lock both the primary half and chevron trigger.
 
 <Demo name="Secondary & Disabled" />
 
 ## Anatomy and states
 
-### Variants and sizes
+### Anatomy
 
-- **`ButtonVariant`**: `Primary`, `Secondary`, `Ghost`, `Danger`, `Text`
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+1. **Outer group frame (`role="group"`)**: wraps both halves (`rounded-control` with `bg-foreground` for `Primary`, `rounded-pill` with `border-border bg-surface` for `Secondary`, and `rounded-control border-border bg-surface` for `Danger`).
+2. **Primary half (`data-split-part="primary"`)**: renders optional `Icon` inside `ArcBlurSwap`, `Label` inside `TextMorph`, and `ArcSpringWidth` (`ArcSpring.Morph`). Pressing scales the whole split pill via `data-primary-pressed="true"`.
+3. **Chevron trigger (`data-split-part="trigger"`)**: stationary `38px` width at `Medium` (`32px` at `Small`, `42px` at `Large`) displaying `ArcIcons.ChevronDown` (`rotate-180` when open); never scales on press because it anchors the popover.
+4. **Menu popover (`role="menu"`)**: `Popover.Content` anchored `4px` below the trigger (`Side.Bottom`, `PopperAlign.End`, `CollisionPadding = 12`) rendering `SplitButtonItem` buttons (`role="menuitem"`) with `IsDanger` styling (`text-danger hover:bg-danger-subtle`).
 
-### Interaction states
+### Variants, sizes, and disabled state
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+- **`ButtonVariant`**: `Primary` (default filled foreground), `Secondary` (outlined pill for toolbars), `Danger`, `Ghost`, and `Text`.
+- **`ControlSize`**: `Small`, `Medium` (default), and `Large` — adjusts height and chevron trigger width (`32px`, `38px`, `42px`).
+- **Disabled & empty items**: `Disabled="true"` dims the whole control to `52%` opacity and keeps the popover closed; if `Items` is `null` or empty, the chevron trigger is automatically disabled.
 
 ### Design tokens
 
@@ -84,14 +117,17 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Arc split button: whole-pill press scale on primary press (120ms in, 580ms CSS spring release), stationary chevron menu anchor with spring rotation, P4 TextMorph + P5 ArcSpringWidth label, and staggered P19 menu items.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Whole-pill primary press**: pressing the primary button sets `data-primary-pressed="true"` on the outer group so the entire pill scales together (`120ms` in, `580ms` CSS spring release), while pressing the chevron trigger leaves the anchor stationary.
+- **Label & icon morphing**: updating `Label` or `Icon` animates character differences via `TextMorph` (`TextMorphMatching.PrefixSuffix`), crossfades icons via `ArcBlurSwap`, and adjusts width smoothly with `ArcSpringWidth` (`ArcSpring.Morph`).
+- **Staggered menu entrance**: under `ArcMotionLevel.Full`, opening the popover rotates the chevron `180deg` and staggers the first five `menuitem` entries (`0ms`, `35ms`, `70ms`, `105ms`, `140ms`) via `animate-arc-menu-item-in`.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays all springs and menu staggers, **Reduced** uses short crossfades without spatial movement, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `menu`.
-- **ARIA attributes**: `aria-expanded`, `aria-haspopup`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Outer container carries `role="group"`, `data-variant`, and `data-state` (`open` / `closed`).
+- The chevron button sets `aria-haspopup="menu"`, `aria-expanded` (`"true"` / `"false"`), and `aria-label` (`"{Label} more actions"` or `"More actions"` when `Label` is empty).
+- The dropdown surface uses `role="menu"` and each item uses `role="menuitem"`, closing automatically when an enabled item is clicked or when `Escape` / outside click dismisses the popover.
+- Both halves remain independently reachable via `Tab` / `Shift+Tab` and activate via `Enter` or `Space`.
 
 ## API reference
 
@@ -99,53 +135,53 @@ Public properties and callbacks on `SplitButton`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `Icon` | `SvgDocument?` | `null` | Optional leading Lucide glyph inside the primary button. |
-| `Label` | `string` | `""` | Text displayed on the primary button half. |
-| `Size` | `ControlSize` | `Medium` | Control height scale for the split button. |
-| `Variant` | `ButtonVariant` | `Primary` | Visual style shared across both button halves. |
-| `Items` | `IReadOnlyList<SplitButtonItem>?` | `null` | Secondary menu actions displayed in the chevron popover. |
-| `OnPrimaryClick` | `Action<PointerEvent>?` | `null` | Handler invoked when the primary button half is clicked. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Disabled` | `bool` | `false` | Disables both the primary action and chevron menu trigger and dims opacity to `52%`. |
+| `Icon` | `SvgDocument?` | `null` | Optional leading icon displayed before `Label` inside the primary button half. |
+| `Items` | `IReadOnlyList<SplitButtonItem>?` | `null` | Secondary menu items rendered inside the chevron popover; disables the chevron when `null` or empty. |
+| `Label` | `string` | `""` | Primary button text (morphs smoothly when updated). |
+| `Size` | `ControlSize` | `ControlSize.Medium` | Height and chevron width scale (`Small`, `Medium`, `Large`). |
+| `Variant` | `ButtonVariant` | `ButtonVariant.Primary` | Visual style shared across both button halves (`Primary`, `Secondary`, `Danger`, `Ghost`, `Text`). |
+| `OnPrimaryClick` | `Action<PointerEvent>?` | `null` | Callback invoked when the primary button half is activated. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the outer group element. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered outer group element. |
 
 ## Supporting types
-
-### `ButtonVariant` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Primary` | `0` |  |
-| `Secondary` | `1` |  |
-| `Ghost` | `2` |  |
-| `Danger` | `3` |  |
-| `Text` | `4` |  |
-
-### `ControlSize` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
 
 ### `SplitButtonItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `OnClick` | `Action?` | `—` | Callback invoked when the item is activated. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `IsDanger` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Disabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Label` | `string` | `—` | Menu item text displayed in the dropdown list. |
+| `OnClick` | `Action?` | `null` | Callback invoked when the menu item is selected (after closing the menu). |
+| `Icon` | `SvgDocument?` | `null` | Optional `16px` leading icon inside the menu row. |
+| `IsDanger` | `bool` | `false` | Styles the row with danger ink and subtle danger hover fill for destructive actions. |
+| `Disabled` | `bool` | `false` | Disables selection for this menu row and dims its opacity. |
+
+### `ButtonVariant` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Primary` | `0` | Solid foreground-filled pill for the primary call to action on a page or dialog. |
+| `Secondary` | `1` | Outlined rounded pill (`rounded-pill`) suited to dense toolbars and table headers. |
+| `Ghost` | `2` | Transparent borderless styling for low-emphasis inline split triggers. |
+| `Danger` | `3` | Bordered surface with danger ink across the primary trigger. |
+| `Text` | `4` | Unpadded inline trigger styling. |
+
+### `ControlSize` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Small` | `0` | `36px` control height with a `32px` chevron trigger half. |
+| `Medium` | `1` | `44px` default control height with a `38px` chevron trigger half. |
+| `Large` | `2` | `50px` control height with a `42px` chevron trigger half. |
 
 ## Related
 
-- [Button](/arc/button): Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state.
-- [Action button](/arc/action-button): Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
-- [Action swap](/arc/action-swap): Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
-- [Confirm morph](/arc/confirm-morph): In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
-- [Cart fly](/arc/cart-fly): Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits.
+- [Dropdown menu](/arc/dropdown-menu): Menu trigger when all options have equal weight and there is no primary half.
+- [Button](/arc/button): Single standalone action without secondary alternatives.
+- [Button group](/arc/button-group): Related actions placed side by side with equal emphasis.
+- [Segmented control](/arc/segmented-control): Persistent selection across mutually exclusive options.
+- [Select](/arc/select): Form selector holding a chosen value rather than firing commands.
 
 ## Source
 

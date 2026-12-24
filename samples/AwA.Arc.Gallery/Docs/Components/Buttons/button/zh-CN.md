@@ -1,32 +1,30 @@
 ---
 title: "按钮"
-summary: "页面、表单、对话框或工具栏中单个操作的默认按钮：Primary、Secondary、Ghost、Danger 与 Text 五种层级，三种尺寸，加载时保持宽度不变。"
+summary: "页面、表单、对话框或工具栏中单一操作的默认按钮：提供五种视觉层级、三种尺寸与保宽加载态。"
 ---
 
 <Demo name="Playground" />
 
 ## 何时使用
 
-`Button` 是页面、表单、对话框或工具栏上单一操作的默认控件。它提供五种视觉层级、三种高度、保持宽度的加载状态，以及带弹性宽度变化与模糊文字切换的动态标签。
+`Button` 是页面、表单、对话框或工具栏中触发单一操作的基础控件。它提供五种视觉权重（`Primary`、`Secondary`、`Ghost`、`Danger`、`Text`）、三种高度规格（`Small`、`Medium`、`Large`）、非对称按压弹性缩放、保持原宽度的 `IsLoading` 加载指示器，以及纯文本标签更新时的原地平滑变形。
 
-- **在 CRM 中保存客户记录**：表单底部放置一个 `Primary` “保存更改”按钮，左侧配 `Secondary` “取消”按钮。每个区域只保留一个主操作，帮助用户一眼定位下一步。
-- **在账单控制台创建发票**：“创建发票”作为对话框底部主操作，“存为草稿”作为次要操作。两者使用统一的 `Medium` 高度保持底栏对齐。
-- **在设置页添加支付方式**：“添加卡片”使用 `Primary`，“查看历史”使用低强调的 `Ghost`，不会与主操作争抢视觉焦点。
-- **在分析仪表板导出报表**：生成期间开启 `IsLoading`。按钮保留原标签宽度，居中显示加载指示器并忽略重复点击，焦点不会丢失。
-- **在项目设置中删除项目**：使用 `Danger` 样式提前发出警告；若操作不可撤销，应配合确认弹窗或 `ConfirmMorph` 使用。
+- **保存表单或客户记录**：在表单底部将单个 `Primary` 按钮（“保存更改”）放在最右侧，旁边配一个同为 `Medium` 高度的 `Secondary`“取消”按钮，让主次操作一目了然。
+- **对话框与弹窗页脚**：用 `Primary` 承载“创建发票”，搭配 `Secondary`“存为草稿”，再用低强调的 `Ghost` 按钮放置“查看历史”等辅助跳转。
+- **短时异步请求**：在“导出报表”等按钮上启用 `IsLoading="true"`，等待期间隐藏文字但保留宽度并居中显示加载环，既避免底部布局抖动，又阻止重复提交。
+- **破坏性操作**：对“删除项目”或“移除卡片”使用 `Variant="Danger"`，并在布局上与 `Primary` 按钮保持间隔，避免误触。
 
 ## 何时不用
 
-- **提交后需要在按钮原地显示“已保存/已发送”结果**：使用 [Action button](/arc/action-button)。
-- **需要维持“关注 / 已关注”这类持久状态**：使用 [Action swap](/arc/action-swap)。
-- **破坏性操作需要刻意按住才能触发**：使用 [Hold to confirm](/arc/hold-to-confirm) 或 [Confirm morph](/arc/confirm-morph)。
-- **主操作旁有两到五个相近备选命令**：使用 [Split button](/arc/split-button)。
-- **多个操作作用于同一对象且希望合并边框**：使用 [Button group](/arc/button-group)。
-- **表示会持续保持的选项（如视图模式）**：使用 [Segmented control](/arc/segmented-control)。
+- **需要在按钮自身显示“已保存”“已发送”等结果文案的异步提交**：请使用 [操作按钮](/arc/action-button)，它内置空闲、加载、成功与失败状态流转及自动复位。
+- **一个默认操作附带多个相近的备选方式**：请使用 [分割按钮](/arc/split-button)，把默认操作放在主半区，其余选项收进下拉菜单。
+- **需要刻意长按或原地二次确认的破坏性操作**：请使用 [确认变形](/arc/confirm-morph) 或 [长按确认](/arc/hold-to-confirm)，防止误点击导致数据丢失。
+- **需要保持选中状态的选择项（如视图模式或时间周期）**：请使用 [分段控制器](/arc/segmented-control)；按钮只负责执行一次操作，不保存选中状态。
+- **同一对象上的多个相关操作需要拼接成一组**：请使用 [按钮组](/arc/button-group)，无需手动拼接边框与间距。
 
 ## 用法
 
-安装 `AwAUI.Arc`，并在应用启动时注册主题与控件：
+安装 `AwAUI.Arc` 并在应用启动时注册 Arc 主题令牌与控件：
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -35,7 +33,7 @@ dotnet add package AwAUI.Arc
 ```csharp
 ArcTheme.Register();
 AwA.Arc.ArcControls.Register();
-// 在根组件挂载时：
+// 在 UIRoot 挂载时调用：
 ArcTheme.Attach(root);
 ```
 
@@ -44,22 +42,25 @@ ArcTheme.Attach(root);
 ```xml
 @using AwA.Arc
 
-<Button Variant="ButtonVariant.Primary" OnClick="@(_ => Save())">
-    保存更改
-</Button>
+<div class="flex flex-wrap items-center gap-2">
+    <Button Variant="ButtonVariant.Ghost" OnClick="_ => Cancel()">取消</Button>
+    <Button Variant="ButtonVariant.Secondary" OnClick="_ => SaveDraft()">存为草稿</Button>
+    <Button Variant="ButtonVariant.Primary"
+            Size="ControlSize.Medium"
+            IsLoading="@_saving.Value"
+            OnClick="_ => SaveAsync()">保存更改</Button>
+</div>
 ```
 
-### C# 用法
+### 命令式 C# 用法
 
 ```csharp
-using AwA.Arc;
-using AwAUI.UI;
-
-new Button
+var saveButton = new Button
 {
     Variant = ButtonVariant.Primary,
     Size = ControlSize.Medium,
-    OnClick = _ => Save(),
+    IsLoading = isSaving,
+    OnClick = _ => HandleSave(),
     Children = [new Text("保存更改")],
 };
 ```
@@ -68,59 +69,75 @@ new Button
 
 ### 变体
 
-五种视觉层级：`Primary` 用于唯一主操作，`Secondary` 用于并列备选，`Ghost` 用于工具栏低强调操作，`Danger` 用于破坏性命令，`Text` 用于行内纯文字/图标触发。
+五种视觉权重：`Primary` 用于唯一的主操作，`Secondary` 用于并列次要操作，`Ghost` 用于工具栏低强调操作，`Danger` 用于危险命令，`Text` 用于无内边距的行内触发。
 
 <Demo name="Variants" />
 
 ### 尺寸
 
-三种控件高度：`Small`（36 px）、`Medium`（44 px，默认）和 `Large`（50 px）。在紧凑密度模式下会自动缩放为 28 / 34 / 40 px。
+三种控制高度：`Small`（`36px`，`--arc-control-sm`）、`Medium`（`44px`，`--arc-control-md`，默认）与 `Large`（`50px`，`--arc-control-lg`）。
 
 <Demo name="Sizes" />
 
 ### 加载与标签变形
 
-点击保存后切入居中加载圆环并保持原宽度不变，完成后切换为“已保存”再自动复位。
+点击启用 `IsLoading` 后在保持按钮原宽度的同时居中展示 `ArcSpinner`；更新纯文本内容时通过 `ArcSpringWidth` 平滑过渡宽度。
 
 <Demo name="Loading morph" />
 
-### 禁用态
+### 禁用状态
 
-禁用后降低对比度并阻止指针与键盘激活，同时保留占位几何形状。
+禁用态在 `Primary`、`Secondary`、`Ghost` 与 `Danger` 变体下均降低对比度并阻止激活，同时保持几何尺寸不变。
 
 <Demo name="Disabled" />
 
-## 结构与样式
+## 结构与状态
 
-### 变体与尺寸
+### 变体说明
 
-- **`ButtonVariant`**：`Primary`（默认）、`Secondary`、`Ghost`、`Danger`、`Text`
-- **`ControlSize`**：`Small`、`Medium`（默认）、`Large`
+| 变体 | 填充与边框 | 文字颜色 | 适用场景 |
+| --- | --- | --- | --- |
+| `Primary` | 前景色填充与边框 | 背景色 | 表面上唯一的主要行动号召（“保存更改”“创建发票”） |
+| `Secondary` | 表面色填充搭配标准边框 | 前景色 | 主按钮旁的次要备选操作（“取消”“存为草稿”） |
+| `Ghost` | 透明无边框，悬停浅底色 | 次要文字，悬停转前景色 | 卡片、页头与工具栏中的低强调或图标操作 |
+| `Danger` | 表面色填充搭配边框，悬停转危险边框 | 危险色 | 破坏性操作（“删除项目”“移除卡片”） |
+| `Text` | 无填充、无边框、无内边距与最小高度 | 次要文字，悬停转前景色 | 结构化行内的纯文字或纯图标触发器 |
 
-### 交互状态
+### 尺寸规格
 
-- **Disabled**（`Disabled = true`）：禁用激活并降低不透明度，保持按钮外框占位稳定。
-- **Loading**（`IsLoading = true`）：隐藏文字但保留宽度，居中旋转加载指示器并吞掉重复点击，同步设置 `aria-busy` 与 `aria-disabled`。
-- **Press Scale**（`IsPressScaleEnabled = true`）：按压时播放非对称弹性缩放，松开后以 `ArcSpring` 回弹。
+- **`Small`**：最小高度 `--arc-control-sm`（`36px`），水平内边距 `--arc-btn-px-sm`，`13px` 字号，`14px` 图标/加载环。
+- **`Medium`**（默认）：最小高度 `--arc-control-md`（`44px`），水平内边距 `--arc-btn-px-md`，`14px`（`text-sm`）字号，`16px` 图标/加载环。
+- **`Large`**：最小高度 `--arc-control-lg`（`50px`），水平内边距 `--arc-btn-px-lg`，`15px` 字号，`18px` 图标/加载环。
+- 注意：`ButtonVariant.Text` 会将内边距与最小高度重置为 `0`，使按钮紧贴内容大小。
+
+### 交互状态与 `AsChild`
+
+- **加载中（`IsLoading`）**：将标签槽淡出（`opacity-0`）但保留原有占位宽度，居中叠加 `ArcSpinner`，设置 `cursor-progress`、`aria-busy="true"` 与 `aria-disabled="true"`，并拦截 `OnClick` 而不移除键盘焦点。
+- **禁用（`Disabled`）**：设置原生禁用属性（`cursor-not-allowed`）、降低视觉对比度并移出 `Tab` 焦点顺序。
+- **插槽合并（`AsChild`）**：设为 `true`（或作为 `SlottableComponent` 子节点传入）时，将 `Button` 的变体样式、属性与 `OnClick` 直接合并到唯一子元素上，不再额外包裹 `<button>`。
 
 ### 组合与通用属性
 
-支持 AwAUI 通用属性：`Class` 合并工具类、`Rest` 透传属性、`Ref` 获取根 `Element`、`AsChild` 将子元素直接作为交互根节点，`Children` 接收 `NodeList`。
+`Class` 通过 `ArcParts.Cn` 合并 Tailwind/Arc 工具类，`Rest` 透传未匹配属性，`Ref` 暴露已挂载的 `Element`，`Children` 接收任意 `NodeList` 内容。
 
-### 设计 Token
+### 设计令牌
+
+本组件及其样式表引用以下设计令牌：
 
 `--arc-background`、`--arc-border`、`--arc-border-strong`、`--arc-border-subtle`、`--arc-btn-px-lg`、`--arc-btn-px-md`、`--arc-btn-px-sm`、`--arc-control-lg`、`--arc-control-md`、`--arc-control-sm`、`--arc-danger-disabled`、`--arc-foreground`、`--arc-scrim`、`--arc-surface`
 
 ## 动效
 
-- 按压缩放采用非对称 P1 弹簧（120 ms 按下，Snappy 回弹）；标签变化使用 P2 `BlurSwap` 与 P5 弹性宽度过渡。
-- 严格遵循 `ArcThemeManager.MotionLevel`：`Full` 完整播放弹簧与宽度变化，`Reduced` 退化为短交叉淡入，`Off` 立即切换无动画。
+- **自适应按压缩放**：布局后自动测量宽度并设置 `data-width-tier`（`<= 48px` 的图标按钮为 `narrow`，`> 220px` 为 `wide`），在 `IsPressScaleEnabled` 为 `true` 且非加载态时播放非对称按压/回弹动画。用作弹层或菜单触发器时建议将 `IsPressScaleEnabled` 设为 `false`。
+- **标签变形**：单文本子节点自动包裹在 `ArcSpringWidth`（`ArcSpring.Morph`）中，文案切换时平滑过渡宽度并交叉淡化。
+- **加载退出过渡**：关闭 `IsLoading` 时会先播放 `150ms` 退出动画（`Full` 下为 `animate-arc-spinner-out`，`Reduced` 下为 `animate-arc-fade-out`），随后卸载遮罩层。
+- 遵循 `ArcThemeManager.MotionLevel`：**Full** 播放完整弹簧与过渡动效，**Reduced** 退化为短时交叉淡化并移除位移缩放，**Off** 立即切换至目标状态。
 
 ## 无障碍与键盘
 
-- 暴露 `aria-busy`、`aria-disabled`、`aria-hidden` 属性。
-- 纯图标按钮没有可见文本，务必通过 `Rest` 或 `Attributes` 设置描述性 `aria-label`（例如 `"关闭对话框"`）。
-- `IsLoading` 期间保持焦点不丢失，避免屏幕阅读器跳焦；同时吞掉重复激活。
+- 渲染为原生 `<button type="button">`（除非启用 `AsChild`），支持 `Tab` / `Shift+Tab` 聚焦、`focus-visible:ring-2` 键盘焦点环以及 `Enter` / `Space` 激活。
+- `IsLoading` 为 `true` 时设置 `aria-busy="true"` 与 `aria-disabled="true"`，并为装饰性加载遮罩添加 `aria-hidden="true"`。
+- 当按钮仅显示图标而无可见文字时，请通过 `Rest` 提供清晰的 `aria-label`（例如 `aria-label="关闭"`）。
 
 ## API 参考
 
@@ -128,17 +145,17 @@ new Button
 
 | 属性 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | 禁用交互并降低按钮不透明度。 |
-| `IsLoading` | `bool` | `false` | 显示居中加载圆环，保持标签宽度并拦截点击。 |
-| `IsPressScaleEnabled` | `bool` | `true` | 是否启用 Arc 按压弹性缩放动效。 |
-| `Size` | `ControlSize` | `Medium` | 控件高度与内边距：`Small`、`Medium` 或 `Large`。 |
-| `Variant` | `ButtonVariant` | `Primary` | 视觉层级：`Primary`、`Secondary`、`Ghost`、`Danger` 或 `Text`。 |
-| `OnClick` | `Action<PointerEvent>?` | `null` | 点击激活回调。 |
-| `AsChild` | `bool` | `false` | 使用子元素作为交互根节点而非额外包裹容器。 |
-| `Children` | `NodeList?` | `null` | 按钮内部内容。 |
-| `Class` | `string?` | `null` | 合并到根节点的 Tailwind/Arc 工具类。 |
-| `Ref` | `Ref<Element>?` | `null` | 根 `Element` 引用。 |
-| `Rest` | `AttributeDictionary?` | `null` | 透传给根节点的未匹配属性。 |
+| `AsChild` | `bool` | `false` | 将按钮样式、属性与 `OnClick` 直接合并到唯一子元素上，不再生成外层 `<button>`。 |
+| `Disabled` | `bool` | `false` | 禁用指针与键盘交互并应用禁用态对比度样式。 |
+| `IsLoading` | `bool` | `false` | 在保持按钮宽度的前提下居中显示 `ArcSpinner` 并拦截点击事件。 |
+| `IsPressScaleEnabled` | `bool` | `true` | 启用 Arc 触感按压弹性缩放动画（作为弹出菜单锚点时建议关闭）。 |
+| `Size` | `ControlSize` | `ControlSize.Medium` | 控件高度与水平内边距规格（`Small`、`Medium`、`Large`）。 |
+| `Variant` | `ButtonVariant` | `ButtonVariant.Primary` | 视觉权重（`Primary`、`Secondary`、`Ghost`、`Danger`、`Text`）。 |
+| `OnClick` | `Action<PointerEvent>?` | `null` | 点击激活回调（`IsLoading` 为 `true` 时会被吞掉）。 |
+| `Children` | `NodeList?` | `null` | 按钮内部渲染的文本、图标或自定义子元素。 |
+| `Class` | `string?` | `null` | 合并到组件根元素的额外 Tailwind/Arc 工具类。 |
+| `Ref` | `Ref<Element>?` | `null` | 获取底层已挂载根元素的引用。 |
+| `Rest` | `AttributeDictionary?` | `null` | 透传到底层根元素的未匹配属性字典。 |
 
 ## 配套类型
 
@@ -146,26 +163,28 @@ new Button
 
 | 成员 | 值 | 说明 |
 | --- | --- | --- |
-| `Primary` | `0` | 默认主操作，前景色填充。 |
-| `Secondary` | `1` | 带边框次要操作。 |
-| `Ghost` | `2` | 透明无边框低强调操作。 |
-| `Danger` | `3` | 危险警告操作。 |
-| `Text` | `4` | 无内边距/背景的纯内容触发器。 |
+| `Primary` | `0` | 高对比度前景色填充，用于当前界面的主要操作。 |
+| `Secondary` | `1` | 带边框的表面样式，用于主按钮旁的次要备选操作。 |
+| `Ghost` | `2` | 透明背景配悬停浅底色，用于低强调的工具栏与页头操作。 |
+| `Danger` | `3` | 带危险色文字与悬停边框的表面样式，用于破坏性操作。 |
+| `Text` | `4` | 无边框无内边距的行内触发器，尺寸紧贴自身内容。 |
 
 ### `ControlSize`（枚举）
 
 | 成员 | 值 | 说明 |
 | --- | --- | --- |
-| `Small` | `0` | 36 px（紧凑模式 28 px）。 |
-| `Medium` | `1` | 44 px（紧凑模式 34 px，默认）。 |
-| `Large` | `2` | 50 px（紧凑模式 40 px）。 |
+| `Small` | `0` | 36 px 最小高度，适合紧凑工具栏与表格行内操作。 |
+| `Medium` | `1` | 44 px 默认高度，适合表单、对话框与卡片。 |
+| `Large` | `2` | 50 px 醒目高度，适合登录页或关键引导操作。 |
 
 ## 相关组件
 
-- [Action button](/arc/action-button)：带空闲/加载/成功/错误状态流转的异步动作按钮。
-- [Action swap](/arc/action-swap)：多状态变形胶囊按钮。
-- [Confirm morph](/arc/confirm-morph)：原位破坏性二次确认按钮。
-- [Button group](/arc/button-group)：将多个相关按钮无缝拼合为一组。
+- [操作按钮](/arc/action-button)：在按钮自身经历空闲、加载、成功与失败状态的单次异步提交按钮。
+- [状态切换按钮](/arc/action-swap)：多状态变形胶囊（关注 / 已关注、发送 / 已发送），支持弹簧宽度与异步折叠加载环。
+- [按钮组](/arc/button-group)：将相关按钮沿水平或垂直接缝拼接在一起并共享滑动悬停高亮。
+- [分割按钮](/arc/split-button)：主操作搭配下拉菜单，收纳相近的备选命令。
+- [确认变形](/arc/confirm-morph)：支持点击、长按与倒计时模式的原地确认胶囊。
+- [复制按钮](/arc/copy-button)：复制文本到剪贴板并在原地变形为对勾确认。
 
 ## 源码
 

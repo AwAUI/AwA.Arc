@@ -1,26 +1,29 @@
 ---
 title: "Lens range"
-summary: "Dual-thumb dock-magnified tick range slider with fusing bubbles and presets."
+summary: "Dual-thumb dock-magnified tick range slider with magnetic reference stops, trailing springs, and fusing value bubbles."
 ---
 
 <Demo name="Annual salary" />
 
 ## When to use
 
-`LensRange` — Dual-thumb dock-magnified tick range slider with fusing bubbles and presets.
+`LensRange` selects a lower and upper numeric bound along a fine tick scale where domain landmarks matter. As each thumb moves, nearby ticks swell and part smoothly like a dock fisheye lens, optional `Presets` exert gentle magnetic pull into exact benchmark values, and floating value bubbles trail each thumb on springs—fusing cleanly into one combined pill whenever the two bounds draw close.
 
-- Use when you need dual-thumb dock-magnified tick range slider with fusing bubbles and presets.
-- **Continuous numeric ranges**: tune opacity, zoom, audio volume, or animation parameters with immediate visual feedback.
-- **Filtering by bounds**: narrow dashboards, prices, or metric distributions using dual-thumb range handles.
-- **Precision scrubbing**: inspect dense timelines or scale ticks with tactile spring response.
+- **Salary and compensation band filters**: pair `Presets` such as `"Entry"`, `"Median"`, and `"Top quarter"` so recruiters can snap to benchmarks or adjust continuously between them.
+- **Budget, loan, and pricing tiers**: keep exact endpoints readable above the thumbs at all times without label collisions.
+- **Quiet hours, temperature, or tolerance windows**: handle narrow ranges effortlessly thanks to automatic bubble fusion when thumb pills meet.
+- **Threshold and capacity bands**: highlight in-range ticks with `AccentColor` (or `ControlOn`) to separate active intervals from the surrounding scale.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Ranges backed by a real dataset distribution**: use [Range histogram slider](/arc/range-histogram-slider) so users see where records cluster behind the track.
+- **Single-value selection**: use [Slider](/arc/slider), [Elastic slider](/arc/elastic-slider), or [Ruler slider](/arc/ruler-slider).
+- **Exact keyboard-entered numeric bounds**: use [Number field](/arc/number-field).
+- **Panning a fixed-width window over a time-series chart**: use [Window range](/arc/window-range).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,100 +36,133 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+
+<LensRange Label="Annual salary"
+           Minimum="30000"
+           Maximum="180000"
+           Step="2500"
+           RangeStart="@_minSalary.Value"
+           RangeEnd="@_maxSalary.Value"
+           MinStepsBetweenThumbs="2"
+           Presets="_presets"
+           ValueFormatter="v => $\"€{v / 1000.0:0.#}k\""
+           OnValueChanged="(lo, hi) => { _minSalary.Value = lo; _maxSalary.Value = hi; }" />
+
+@code {
+    readonly State<double> _minSalary = new(55_000);
+    readonly State<double> _maxSalary = new(125_000);
+    readonly LensRangePreset[] _presets =
+    [
+        new(45_000, "Entry"),
+        new(85_000, "Median"),
+        new(135_000, "Top quarter"),
+    ];
+}
+```
+
+### Programmatic C#
+
+```csharp
+var quietHours = new LensRange
+{
+    Label = "Quiet hours",
+    Minimum = 0,
+    Maximum = 24,
+    Step = 1,
+    DefaultStart = 9,
+    DefaultEnd = 18,
+    MagnetRadius = 16,
+    ValueFormatter = h => $"{h:00}:00",
+    Presets =
+    [
+        new LensRangePreset(6, "Dawn"),
+        new LensRangePreset(12, "Noon"),
+        new LensRangePreset(18, "Dusk"),
+    ],
+    OnValueCommitted = (start, end) => SaveQuietHours(start, end),
+};
+```
+
+### Anatomy
+
+1. **Label** (`Label`): Visible heading above the scale (`text-sm font-medium`); setting it to `null` or `""` collapses the header row (`data-headerless="true"`).
+2. **Floating value bubbles**: High-contrast pills trailing each thumb on damped springs with pointer tails and tabular numbers.
+3. **Dock-magnified tick scale**: Evenly spaced minor and major ticks rendered on `DrawingSurface` (~7 px spacing when `TickCount` is not explicitly set). Ticks inside `[RangeStart, RangeEnd]` adopt `AccentColor` (or `ControlOn`) and swell smoothly under each thumb.
+4. **Capsule thumbs**: Two focusable slider handles (`role="slider"`) with generous touch/pointer hit targets.
+5. **Magnetic preset stops** (`Presets`): Reference dots beneath the baseline paired with anti-overlap clickable buttons (`LensRangePreset(value, label)`) or quick-select range chips (`LensRangePreset(label, start, end)`).
 
 ### Fused bubbles
 
-When the two thumbs approach within 8 px of each other's bubble edges, the floating pills grow a smooth center bridge and fuse into one combined range pill with hysteresis.
+When the horizontal gap between the lower and upper bubble edges drops below 8 px, the two pills grow a center bridge and fuse smoothly into a single combined range pill (`"{start} – {end}"`, `data-fused="true"`). Pulling them past 12 px splits them back apart with hysteresis to prevent threshold flicker.
 
 <Demo name="Fused bubbles" />
 
 ### Custom formatting & disabled state
 
-Format values with any lambda (such as hours of the day) alongside magnetic stops, or lock the range with Disabled.
+Pass any `Func<double, string>` to `ValueFormatter` to customize both the floating bubbles and accessible `aria-valuetext` (for instance, `h => $"{h:00}:00"` for hours of the day). Set `MagnetRadius <= 0` to keep clickable preset stops without magnetic pull, `MinStepsBetweenThumbs` to enforce a minimum gap in `Step` increments, or `Disabled = true` to lock thumbs and presets at 50% opacity. Call `SetRange(start, end)` to update both bounds atomically.
 
 <Demo name="Custom formatting & disabled state" />
 
-## Anatomy and states
-
-Use LensRange when users choose a numeric band where fine local precision matters around both endpoints. Pair magnetic presets with well-known domain landmarks (Entry, Median, Top quarter) so users can snap effortlessly without losing continuous control.
-
-`LensRange` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
-
 ## Motion
 
-- Dual-thumb range input on a fine tick scale that magnifies like a dock under each thumb, with magnetic preset detents and floating value bubbles that trail on springs and fuse into one pill when they meet.
-- All motion and vector rendering execute directly on DrawingSurface via InvalidatePaint with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Coupled 240 Hz springs driven through `UIClock` directly on `DrawingSurface` (zero per-frame DOM rebuilds) animate thumb glides, lens magnification (`0.28` at rest, `0.68` on hover/focus, `1.0` while dragged), trailing bubble positions, pill widths, bubble fusion, and preset dot pulses.
+- Dragging within `MagnetRadius` (default `16` px) applies nonlinear breakaway resistance before releasing from a magnetic preset stop.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays all springs, lens swelling, and limit bumps; **Reduced** and **Off** jump thumbs, lens heights, and fused pills immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-label`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each thumb renders as a focusable `<button role="slider">` named `"{Label}, minimum"` and `"{Label}, maximum"` (customizable via `MinThumbLabel` and `MaxThumbLabel`) with dynamic `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, and formatted `aria-valuetext`.
+- Each magnetic preset renders as a focusable button labeled `"{Preset.Label}, {FormattedValue}"`.
+- Focus rings appear on keyboard navigation without remaining after pointer clicks.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
-
-## Responsive and performance notes
-
-- **Performance**: All motion and vector rendering execute directly on DrawingSurface via InvalidatePaint with zero per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Moves focus across the lower thumb, upper thumb, and preset buttons. |
+| `ArrowRight` / `ArrowUp` | Increases the focused thumb by `Step` and triggers `OnValueCommitted`. |
+| `ArrowLeft` / `ArrowDown` | Decreases the focused thumb by `Step` and triggers `OnValueCommitted`. |
+| `Shift+Arrow` / `PageUp` / `PageDown` | Moves the focused thumb by `LargeStep` (defaults to 1/10 of span snapped to `Step`). |
+| `Home` / `End` | Moves the focused thumb to its lowest or highest reachable bound (respecting the opposite thumb and `MinStepsBetweenThumbs`). |
+| `Enter` / `Space` (preset button) | Moves the nearest thumb directly to that preset stop and commits the range. |
 
 ## API reference
 
-Public properties and callbacks on `LensRange`:
+Public properties, methods, and callbacks on `LensRange`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `null` | Optional override for in-range ticks and held preset stops (defaults to ControlOn). |
-| `DefaultEnd` | `double` | `75` | Initial upper bound in uncontrolled mode (defaults to 75% of span snapped to step). |
-| `DefaultStart` | `double` | `25` | Initial lower bound in uncontrolled mode (defaults to 25% of span snapped to step). |
+| `Label` | `string?` | `"Range"` | Visible label above the scale; set `null` or `""` to collapse the header row. |
+| `Min` | `double` | `0` | Lowest numeric value on the scale. |
+| `Minimum` | `double` | `0` | Alias for `Min`. |
+| `Max` | `double` | `100` | Highest numeric value on the scale. |
+| `Maximum` | `double` | `100` | Alias for `Max`. |
+| `Step` | `double` | `1` | Step increment values snap to, counted from `Min`. |
+| `LargeStep` | `double?` | `null` | Distance moved by `Shift+Arrow`, `PageUp`, and `PageDown` (defaults to 1/10 of span). |
+| `MinStepsBetweenThumbs` | `int` | `0` | Minimum enforced separation between thumbs in `Step` increments. |
+| `RangeStart` | `double?` | `null` | Controlled lower bound of the selected range (`null` for uncontrolled). |
+| `RangeEnd` | `double?` | `null` | Controlled upper bound of the selected range (`null` for uncontrolled). |
+| `DefaultStart` | `double` | `25` | Initial lower bound in uncontrolled mode (defaults to 25% of span snapped to `Step`). |
+| `DefaultEnd` | `double` | `75` | Initial upper bound in uncontrolled mode (defaults to 75% of span snapped to `Step`). |
+| `Presets` | `IReadOnlyList<LensRangePreset>?` | `null` | Single-value magnetic stops `(value, label)` or quick-select range presets `(label, start, end)`. |
+| `MagnetRadius` | `double` | `16` | Horizontal magnetic pull radius in logical px (`<= 0` disables magnetic pull). |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Formats floating bubble readouts and accessible `aria-valuetext`. |
+| `MinThumbLabel` | `string?` | `null` | Accessible name override for the lower thumb (defaults to `"{Label}, minimum"`). |
+| `MaxThumbLabel` | `string?` | `null` | Accessible name override for the upper thumb (defaults to `"{Label}, maximum"`). |
+| `AccentColor` | `Color?` | `null` | Optional override for in-range ticks and held preset dots (defaults to `ControlOn`). |
+| `TickCount` | `int` | `41` | Optional explicit tick count; when unset, adapts responsively to track width (~7 px spacing). |
 | `Disabled` | `bool` | `false` | Disables pointer dragging, keyboard stepping, and preset activation. |
-| `Label` | `string?` | `"Range"` | Visible label above the scale; set null or empty to collapse the header row. |
-| `LargeStep` | `double?` | `null` | Shift+Arrow / PageUp / PageDown increment; defaults to 1/10 of span snapped to Step. |
-| `MagnetRadius` | `double` | `16` | Horizontal magnetic pull radius in logical px (<= 0 disables pull while keeping clickable labels). |
-| `Max` | `double` | `100` | Highest value on the scale (default 100). |
-| `MaxThumbLabel` | `string?` | `null` | Accessible name override for the upper thumb; defaults to `"{Label}, maximum"`. |
-| `Maximum` | `double` | `100` | Alias for Max matching official Arc's `Maximum` property. |
-| `Min` | `double` | `0` | Lowest value on the scale (default 0). |
-| `MinStepsBetweenThumbs` | `int` | `0` | Minimum enforced separation between thumbs, expressed in Step increments. |
-| `MinThumbLabel` | `string?` | `null` | Accessible name override for the lower thumb; defaults to `"{Label}, minimum"`. |
-| `Minimum` | `double` | `0` | Alias for Min matching official Arc's `Minimum` property. |
-| `RangeEnd` | `double?` | `null` | Controlled upper bound of the selected range (null = uncontrolled). |
-| `RangeStart` | `double?` | `null` | Controlled lower bound of the selected range (null = uncontrolled). |
-| `Step` | `double` | `1` | Step increment values snap to, counted from Minimum. |
-| `TickCount` | `int` | `41` | Optional explicit tick count. When not explicitly assigned, tick count adapts responsively to track width (~7px spacing, matching official Arc). |
-| `Presets` | `IReadOnlyList<LensRangePreset>?` | `null` | Magnetic single-value stops (value, label) or quick-select range presets (label, start, end). |
-| `OnValueChanged` | `Action<double, double>?` | `null` | Raised whenever either bound changes during drag, keyboard input, preset activation, or SetRange. |
-| `OnValueCommitted` | `Action<double, double>?` | `null` | Invoked when a drag releases, a key updates a thumb, or a preset is activated. |
-| `RangeChanged` | `Action<double, double>?` | `null` | Raised whenever either bound changes (backwards-compatible alias for OnValueChanged). |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Formats floating bubble readouts and accessible valuetext. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `OnValueChanged` | `Action<double, double>?` | `null` | Invoked whenever either bound changes during drag, keyboard input, preset activation, or `SetRange`. |
+| `OnValueCommitted` | `Action<double, double>?` | `null` | Invoked once on drag release, value-changing key press, or preset activation. |
+| `RangeChanged` | `Action<double, double>?` | `null` | Backwards-compatible alias for `OnValueChanged`. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+**Public method**: `SetRange(double start, double end)` atomically normalizes, clamps, and applies both bounds with spring animation.
 
 ## Supporting types
 
@@ -134,18 +170,19 @@ Public properties and callbacks on `LensRange`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Short label displayed beneath the stop or on the preset chip. |
-| `Value` | `double` | `—` | Exact numeric value of a single-value magnetic stop (or midpoint for range presets). |
-| `Start` | `double` | `—` | Lower bound for range presets (equals Value for single-value stops). |
-| `End` | `double` | `—` | Upper bound for range presets (equals Value for single-value stops). |
-| `IsRangePreset` | `bool` | `—` | True when created via the legacy `(label, start, end)` range preset constructor. |
+| `Label` | `string` | `—` | Short label displayed beneath the magnetic stop dot or on the range preset chip. |
+| `Value` | `double` | `—` | Exact numeric value for single-value magnetic stops (or midpoint for range presets). |
+| `Start` | `double` | `—` | Lower bound for range presets (equals `Value` for single-value stops). |
+| `End` | `double` | `—` | Upper bound for range presets (equals `Value` for single-value stops). |
+| `IsRangePreset` | `bool` | `false` | `true` when constructed via `(label, start, end)` instead of `(value, label)`. |
 
 ## Related
 
-- [Slider](/arc/slider): Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow.
-- [Elastic slider](/arc/elastic-slider): Signature Arc slider with rubber-band overscroll past ends and snappy spring return.
-- [Range histogram slider](/arc/range-histogram-slider): Binned distribution histogram integrated directly above a dual-thumb range slider.
-- [Ruler slider](/arc/ruler-slider): Precision horizontal ruler-tape slider scrubbing beneath a fixed center needle.
+- [Range histogram slider](/arc/range-histogram-slider): Dual-thumb range slider integrated beneath a live distribution histogram.
+- [Slider](/arc/slider): Compact single-value slider for quiet forms and repeated table rows.
+- [Elastic slider](/arc/elastic-slider): Single-value slider with rubber-band overscroll and swaying tag.
+- [Ruler slider](/arc/ruler-slider): Precision horizontal ruler-tape slider beneath a fixed center needle.
+- [Window range](/arc/window-range): Pan-and-resize time-window selector over time-series charts.
 
 ## Source
 

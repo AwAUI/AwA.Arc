@@ -1,26 +1,30 @@
 ---
 title: "Multi select"
-summary: "Single-line multi-select with removable chips, +N overflow folding and optional live search."
+summary: "Single-line multi-select dropdown displaying removable chips, +N overflow folding, clear-all button, and optional live search."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`MultiSelect` — Single-line multi-select with removable chips, +N overflow folding and optional live search.
+`MultiSelect` lets users pick multiple values from a predefined list inside a compact trigger that stays single-line friendly. Selected options appear inside the trigger as removable chips in selection order, overflow beyond `MaxVisibleChips` folds cleanly into a `"+N"` pill, and the popover menu remains open while toggling items so multiple choices take one visit.
 
-- Use when you need single-line multi-select with removable chips, +N overflow folding and optional live search.
-- **Constrained option lists**: choose from known categories, roles, statuses, or hierarchical taxonomies without free-text typos.
-- **Multi-value filtering**: combine tags, teams, or attributes in a compact single-line trigger or dual-pane shuttle control.
-- **Large searchable catalogs**: locate records rapidly across long or multi-column lists with live keyboard filtering.
+- **Issue labels and ticket tags** in trackers where labels (`Bug`, `Billing`, `Urgent`) must come from a controlled team taxonomy.
+- **Alert notification channels** (`Email`, `Slack`, `PagerDuty`) in observability rules where every active destination is visible at a glance.
+- **Filter toolbars for tables and queues**: combine assignees, environments, or regions without expanding vertical toolbar height.
+- **Searchable multi-value catalogs**: enable `IsSearchable="true"` when choosing multiple cities, repositories, or teams from a long list.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Every option should stay visible on screen for one-click toggling**: use [Chip group](/arc/chip-group).
+- **Users type and invent their own free-text tags**: use [Tag input](/arc/tag-input).
+- **Only one option may be chosen**: use [Select](/arc/select) for short lists or [Combobox](/arc/combobox) for searchable catalogs.
+- **Dual-pane bulk transfer with select-all**: use [Transfer box](/arc/transfer-box).
+- **Hierarchical tree checkboxes**: use [Tree select](/arc/tree-select).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,52 +37,89 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+
+<MultiSelect Options="_channels"
+             Values="@_selected.Value"
+             ValuesChanged="next => _selected.Value = next"
+             IsSearchable="true"
+             MaxVisibleChips="2"
+             Placeholder="Pick channels..." />
+
+@code {
+    readonly State<IReadOnlyList<string>> _selected = new((IReadOnlyList<string>)["email", "slack"]);
+    readonly SelectOption[] _channels =
+    [
+        new("email", "Email", "Send incident digest"),
+        new("slack", "Slack", "Post to #ops-alerts"),
+        new("pagerduty", "PagerDuty", "Page on-call engineer"),
+        new("sms", "SMS", "Disabled on sandbox", IsEnabled: false),
+    ];
+}
+```
+
+### Programmatic C#
+
+```csharp
+var labelPicker = new MultiSelect
+{
+    Options = labels,
+    DefaultValues = ["bug", "docs"],
+    MaxVisibleChips = 1,
+    IsSearchable = true,
+    SearchPlaceholder = "Filter labels...",
+    EmptyText = "No matching labels.",
+    Size = ControlSize.Medium,
+    Variant = FieldVariant.Outline,
+    ValuesChanged = next => UpdateFilters(next),
+};
+```
+
+### Anatomy
+
+1. **Trigger**: A `role="combobox"` container styled by `FieldVariant` and `ControlSize`, displaying either muted `Placeholder`, removable selection chips (`max-w-[140px]`), an optional `"+N"` overflow pill, a one-click clear button (`IsClearable`), and a rotating chevron.
+2. **Search bar** (when `IsSearchable` is `true`): Auto-focused filter input at the top of the popover matching `Label`, `Value`, and `Description` case-insensitively.
+3. **Multi-select listbox**: A `role="listbox"` (`aria-multiselectable="true"`, `max-h-60`) list with an `ArcListHighlight` glider, checkbox indicators, optional two-line `Description`, and `EmptyText` fallback.
 
 ### Chip overflow folding (+N)
 
-Set MaxVisibleChips = 1 in compact filter toolbars to fold additional selections into a clean +N pill.
+`MaxVisibleChips` (default `2`) caps how many removable chips render inline inside the trigger before remaining selections fold into an accent `"+N"` badge. Set `MaxVisibleChips="1"` in narrow filter bars or `MaxVisibleChips="0"` to display only the count badge while keeping the full selection editable inside the dropdown.
 
 <Demo name="Chip overflow folding (+N)" />
 
 ### Ghost variant & disabled state
 
-Use FieldVariant.Ghost inside subtle filter strips and Disabled to show read-only assigned tags.
+Set `Variant = FieldVariant.Ghost` to drop the resting border and background fill for subtle placement inside table headers or inline filter strips—hover, focus, and open states still highlight cleanly. Set `Disabled = true` to lock the trigger at 50% opacity and hide individual chip remove and clear buttons while keeping assigned tags readable.
 
 <Demo name="Ghost variant & disabled state" />
 
-## Anatomy and states
+### Sizes and state ownership
 
-### Variants and sizes
+- **`ControlSize`**: `Small` (`--arc-control-sm`), `Medium` (`--arc-control-md`, default), and `Large` (`--arc-control-lg`).
+- **Controlled vs. uncontrolled**: pass `Values` + `ValuesChanged` for external state ownership, or `DefaultValues` for self-managed state. Selected values preserve pick order.
 
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+## Motion
 
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-lg`, `--arc-control-md`, `--arc-control-sm`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+- The popover animates open and closed via `animate-arc-menu-in` and `animate-arc-menu-out`, and the trigger chevron rotates (`arc-chevron`) to match open state.
+- An `ArcListHighlight` glider tracks pointer hover and focus across option rows while checkboxes transition cleanly on toggle.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays menu and glider transitions, **Reduced** uses short crossfades, and **Off** updates immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-expanded`, `aria-haspopup`, `aria-label`, `aria-multiselectable`, `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The trigger carries `role="combobox"`, `aria-haspopup="listbox"`, `aria-expanded`, and `data-state`.
+- Each inline chip remove button carries a descriptive `aria-label` (`"Remove {Label}"`), and the clear button is labeled `"Clear selection"`.
+- The dropdown list exposes `role="listbox"` and `aria-multiselectable="true"`, with `role="option"` and `aria-selected` on each item.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
+| `Enter` / `Space` / `ArrowDown` (trigger) | Opens the multi-select dropdown popover (and focuses the search input when `IsSearchable` is true). |
+| `Escape` (open) | Closes the dropdown popover and clears the search query. |
+| `Tab` / `Shift+Tab` | Moves focus between removable chip buttons, the clear button, and open option rows. |
 
 ## API reference
 
@@ -86,20 +127,20 @@ Public properties and callbacks on `MultiSelect`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | Disables interaction. |
-| `EmptyText` | `string` | `"No matches found."` | Empty-state copy shown when search matches no options. |
-| `IsClearable` | `bool` | `true` | Displays a one-click clear button when non-empty. |
-| `IsSearchable` | `bool` | `false` | Displays a filter input inside the dropdown. |
-| `MaxVisibleChips` | `int` | `2` | Maximum chips shown before folding into +N. |
-| `Placeholder` | `string` | `"Select options"` | Placeholder shown when nothing is selected. |
-| `SearchPlaceholder` | `string` | `"Search..."` | Placeholder text for the search input. |
-| `Size` | `ControlSize` | `ControlSize.Medium` | Trigger size preset. |
-| `Variant` | `FieldVariant` | `FieldVariant.Outline` | Trigger visual chrome. |
-| `DefaultValues` | `IReadOnlyList<string>?` | `null` | Initial selected option values when uncontrolled. |
-| `Options` | `IReadOnlyList<SelectOption>` | `[]` | Available options with optional descriptions and icons. |
+| `Options` | `IReadOnlyList<SelectOption>` | `[]` | Available options with optional `Description`, `Icon`, and `IsEnabled`. |
 | `Values` | `IReadOnlyList<string>?` | `null` | Controlled list of selected option values. |
-| `ValuesChanged` | `Action<IReadOnlyList<string>>?` | `null` | Raised when options are toggled or cleared. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the trigger. |
+| `DefaultValues` | `IReadOnlyList<string>?` | `null` | Initial selected option values when uncontrolled. |
+| `ValuesChanged` | `Action<IReadOnlyList<string>>?` | `null` | Callback invoked when options are toggled or cleared. |
+| `Placeholder` | `string` | `"Select options"` | Placeholder text shown when no options are selected. |
+| `MaxVisibleChips` | `int` | `2` | Maximum chips rendered in the trigger before folding excess items into `+N`. |
+| `IsSearchable` | `bool` | `false` | Displays a live filter input at the top of the dropdown popover. |
+| `SearchPlaceholder` | `string` | `"Search..."` | Placeholder text inside the dropdown search input. |
+| `EmptyText` | `string` | `"No matches found."` | Empty-state message shown when search yields no matching options. |
+| `IsClearable` | `bool` | `true` | Shows a one-click clear-all button while one or more options are selected. |
+| `Size` | `ControlSize` | `ControlSize.Medium` | Trigger height preset (`Small`, `Medium`, `Large`). |
+| `Variant` | `FieldVariant` | `FieldVariant.Outline` | Trigger visual style (`Outline` or `Ghost`). |
+| `Disabled` | `bool` | `false` | Disables interaction, hides remove/clear buttons, and dims the trigger. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the trigger. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -108,34 +149,34 @@ Public properties and callbacks on `MultiSelect`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact trigger height (`--arc-control-sm`) for dense toolbars. |
+| `Medium` | `1` | Standard form trigger height (`--arc-control-md`). |
+| `Large` | `2` | Prominent trigger height (`--arc-control-lg`). |
 
 ### `FieldVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Outline` | `0` |  |
-| `Ghost` | `1` |  |
+| `Outline` | `0` | Standard bordered surface trigger for forms and inspectors. |
+| `Ghost` | `1` | Borderless transparent trigger at rest for toolbars and table headers, filling on hover or open. |
 
 ### `SelectOption` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Value` | `string` | `—` | Unique option value stored in `Values`. |
+| `Label` | `string` | `—` | Display text rendered inside chips and dropdown rows. |
+| `Description` | `string?` | `null` | Optional secondary description shown beneath `Label` in the dropdown. |
+| `Icon` | `SvgDocument?` | `null` | Optional icon attached to the option descriptor. |
+| `IsEnabled` | `bool` | `true` | Enables or disables toggling this option. |
 
 ## Related
 
-- [Select](/arc/select): Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
-- [Combobox](/arc/combobox): Searchable dropdown picker with live filtering and keyboard selection.
-- [Chip group](/arc/chip-group): Single or multi-select Arc pill filter chips with active accent fill.
-- [Tree select](/arc/tree-select): Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
-- [Cascader](/arc/cascader): Multi-column level-by-level hierarchical picker with path display and clear button.
+- [Chip group](/arc/chip-group): Flat pill filter chips keeping every option visible on screen.
+- [Tag input](/arc/tag-input): Free-text tag composer for user-created tags.
+- [Select](/arc/select): Single-option popover picker with outline/ghost trigger chrome.
+- [Combobox](/arc/combobox): Single-option searchable dropdown picker.
+- [Tree select](/arc/tree-select): Hierarchical dropdown picker with cascading checkboxes and `+N` chips.
 
 ## Source
 

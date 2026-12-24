@@ -1,26 +1,28 @@
 ---
 title: "Diff editor"
-summary: "Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert."
+summary: "Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation, and hunk revert."
 ---
 
 <Demo name="Preview" />
 
 ## When to use
 
-`DiffEditor` — Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
+`DiffEditor` compares `OriginalText` (read-only baseline) against `ModifiedText` (editable unless `IsReadOnly` is true) using the Monaco diff engine: line-level matching, character-level inline highlights, moved-block connector strips, gutter `+` / `−` indicators, diff overview ruler, and single-click hunk revert arrows.
 
-- Use when you need monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
-- **Technical authoring and code review**: view or edit source code, diffs, formulas, or streaming Markdown with syntax highlighting.
-- **Structured metadata and uploads**: inspect typed properties, upload attachments, or capture freehand signatures inline.
-- **Conversational AI workspaces**: stream rich assistant replies alongside tool outputs, citations, and inline actions.
+- **Reviewing generated edits, patches, or migrations**: inspect AI code suggestions, merge outputs, or schema migrations with synchronized scrolling across both panes.
+- **Before-and-after configuration audits**: highlight exact changed lines and characters across JSON, YAML, C#, or SQL files, collapsing unchanged stretches with `HideUnchangedRegions`.
+- **Selective hunk revert**: let users accept most of a change while clicking the revert gutter arrow (or calling `RevertChange()`) to restore individual hunks back to `OriginalText`.
+- **Narrow or single-column review panels**: toggle `RenderSideBySide` to `false` to display removed lines as inline view zones inside the modified editor.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Editing a single source file with no baseline comparison**: use [Code editor](/arc/code-editor).
+- **Read-only unified diff snippets inside prose documentation**: use [Markdown](/arc/markdown) or [Code block](/arc/code-block).
+- **Comparing two images visually with a slider**: use [Image compare](/arc/image-compare).
 
 ## Usage
 
-Install `AwAUI.Arc.Editor.Controls` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Editor.Controls` and register Arc theme tokens and editor controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Editor.Controls
@@ -33,28 +35,87 @@ AwA.Arc.ArcEditorControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` usage
 
-`DiffEditor` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc
 
-### Interaction states
+<div class="h-[340px] w-full">
+    <DiffEditor OriginalText="@_savedSource"
+                ModifiedText="@_draftSource.Value"
+                LanguageId="csharp"
+                RenderSideBySide="true"
+                HideUnchangedRegions="false"
+                IgnoreTrimWhitespace="true"
+                OnModifiedTextChanged="@(next => _draftSource.Value = next)" />
+</div>
+```
 
-- **Read-only** (`ReadOnly`): keeps values selectable and visible while blocking edits.
+### Imperative C# usage
 
-### Composition and shell properties
+```csharp
+using AwA.Arc;
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+DiffEditor? diffRef = null;
+
+var diff = new DiffEditor
+{
+    OriginalText = beforeText,
+    ModifiedText = afterText,
+    LanguageId = "csharp",
+    RenderSideBySide = true,
+    HideUnchangedRegions = false,
+    OnReady = d => diffRef = d,
+    OnDiffComputed = stats =>
+    {
+        summary = stats.IsIdentical
+            ? "No changes"
+            : $"{stats.ChangeCount} change(s): +{stats.InsertedLineCount} / -{stats.RemovedLineCount}";
+    },
+    OnModifiedTextChanged = next => UpdateDraft(next),
+};
+```
+
+### Programmatic navigation and hunk revert
+
+Capture the mounted instance via `OnReady` to jump between hunks, revert changes at the active line, expand collapsed unchanged blocks, or recompute synchronously:
+
+- `GoToNextDiff()` / `GoToPreviousDiff()`: steps to the next or previous change hunk and centers it in view.
+- `RevertChange(int? modifiedLineNumber = null)`: reverts the hunk containing `modifiedLineNumber` (or the current cursor line when omitted).
+- `ExpandAllUnchangedRegions()`: expands every collapsed unchanged region when `HideUnchangedRegions` is enabled.
+- `ComputeDiffNow()`: synchronously recomputes and applies diff decorations immediately.
+
+### Anatomy and modes
+
+- **Side-by-side mode** (`RenderSideBySide = true`): mounts two synchronized `CodeEditor` panes (`OriginalText` read-only on the left, `ModifiedText` on the right) separated by a moved-blocks connector strip and a diff overview ruler.
+- **Inline mode** (`RenderSideBySide = false`): renders a single `ModifiedText` editor with deleted original lines inserted inline as read-only view zones.
+- **Collapsed unchanged regions** (`HideUnchangedRegions = true`): folds long unchanged spans into expandable summary bars while keeping `3` lines of context around every change.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by `DiffEditor` and its embedded `CodeEditor` panes:
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-foreground`, `--arc-surface`
+
+## Motion
+
+- Stepping between hunks via `F7` / `Shift+F7` or `GoToNextDiff()` / `GoToPreviousDiff()` reveals and centers both panes smoothly.
+- No continuous background animations run while idle.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: inherits `textbox` semantics on each embedded `CodeEditor` pane (`OriginalText` is read-only; `ModifiedText` respects `IsReadOnly`).
+- Differences are conveyed using both color tints and `+` / `−` gutter indicators so status never depends on color alone.
+- Provide a descriptive `aria-label` via `Rest` or an adjacent heading describing what versions are being compared.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `F7` | Jumps to the next diff hunk and centers it in the viewport. |
+| `Shift+F7` | Jumps to the previous diff hunk and centers it in the viewport. |
+| `Ctrl+F` (`Cmd+F`) | Opens the Find widget inside the focused pane. |
+| `CodeEditor` keys | Standard cursor navigation, selection, undo/redo (`Ctrl+Z`/`Ctrl+Y`), and folding inside the active pane. |
 
 ## API reference
 
@@ -62,18 +123,18 @@ Public properties and callbacks on `DiffEditor`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `FontSize` | `double` | `13.5` | Controls the font size setting. |
-| `HideUnchangedRegions` | `bool` | `false` | Collapses long unchanged spans to expandable regions. |
-| `IgnoreTrimWhitespace` | `bool` | `true` | Ignores leading/trailing whitespace differences. |
-| `InlineStyle` | `string?` | `null` | Text value controlling the component's inline style content. |
-| `IsReadOnly` | `bool` | `false` | Controls whether the component is in the read only state. |
-| `LanguageId` | `string` | `"plaintext"` | Text value controlling the component's language id content. |
-| `ModifiedText` | `string` | `""` | Editable modified text. |
-| `OriginalText` | `string` | `""` | Read-only baseline text. |
-| `RenderSideBySide` | `bool` | `true` | Toggles aligned side-by-side panes vs. inline removed-line zones. |
-| `OnDiffComputed` | `Action<DiffComputedEventArgs>?` | `null` | Invoked when the diff computed event occurs; inspect the delegate signature for its event payload. |
-| `OnModifiedTextChanged` | `Action<string>?` | `null` | Invoked after modified text changes; inspect the delegate signature for the updated value or event payload. |
-| `OnReady` | `Action<DiffEditor>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `FontSize` | `double` | `13.5` | Monospace font size applied to both editor panes. |
+| `HideUnchangedRegions` | `bool` | `false` | Collapses long unchanged spans into expandable summary bars. |
+| `IgnoreTrimWhitespace` | `bool` | `true` | Ignores leading and trailing whitespace differences when computing hunks. |
+| `InlineStyle` | `string?` | `null` | Optional inline CSS style applied to the diff editor container. |
+| `IsReadOnly` | `bool` | `false` | Makes `ModifiedText` read-only in addition to `OriginalText`. |
+| `LanguageId` | `string` | `"plaintext"` | Monarch language ID used for syntax highlighting in both panes. |
+| `ModifiedText` | `string` | `""` | Modified document text (editable unless `IsReadOnly` is true). |
+| `OriginalText` | `string` | `""` | Read-only baseline text shown on the left (or inline removed zones). |
+| `RenderSideBySide` | `bool` | `true` | True for aligned dual panes; false for inline removed-line view zones. |
+| `OnDiffComputed` | `Action<DiffComputedEventArgs>?` | `null` | Invoked whenever diff recomputation finishes with summary counts. |
+| `OnModifiedTextChanged` | `Action<string>?` | `null` | Invoked after the user edits `ModifiedText` or reverts a hunk. |
+| `OnReady` | `Action<DiffEditor>?` | `null` | Invoked when the diff editor finishes mounting with the component instance. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 
 ## Supporting types
@@ -82,20 +143,19 @@ Public properties and callbacks on `DiffEditor`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ChangeCount` | `int` | `—` | The number of changes (runs of changed lines). |
-| `InsertedLineCount` | `int` | `—` | The number of lines of the modified text that are new or changed. |
-| `RemovedLineCount` | `int` | `—` | The number of lines of the original text that were removed or changed. |
-| `MovedBlockCount` | `int` | `—` | The number of blocks of lines that moved. |
-| `IsIdentical` | `bool` | `—` | Whether the two texts are the same, character for character. |
-| `HitTimeout` | `bool` | `—` | Whether the computation ran out of time; the diff is then an approximation. |
+| `ChangeCount` | `int` | `—` | Number of changed line hunks detected between `OriginalText` and `ModifiedText`. |
+| `InsertedLineCount` | `int` | `—` | Number of new or changed lines in `ModifiedText`. |
+| `RemovedLineCount` | `int` | `—` | Number of removed or changed lines from `OriginalText`. |
+| `MovedBlockCount` | `int` | `—` | Number of relocated code blocks detected between versions. |
+| `IsIdentical` | `bool` | `—` | True when both texts are character-for-character identical. |
+| `HitTimeout` | `bool` | `—` | True when the diff computation hit its time budget and produced a fast approximation. |
 
 ## Related
 
-- [Markdown](/arc/markdown): Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
-- [Chat thread](/arc/chat-thread): Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
-- [Code editor](/arc/code-editor): Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
-- [Token text editor](/arc/token-text-editor): Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
-- [Attachment panel](/arc/attachment-panel): Multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.
+- [Code editor](/arc/code-editor): Full Monaco-architecture single-document editor with LSP and multi-cursor.
+- [Code block](/arc/code-block): Read-only syntax-highlighted snippet with copy action.
+- [Markdown](/arc/markdown): Streaming Markdown viewer supporting unified diff blocks.
+- [Image compare](/arc/image-compare): Interactive before/after comparison slider for images.
 
 ## Source
 

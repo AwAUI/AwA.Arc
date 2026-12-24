@@ -1,26 +1,27 @@
 ---
 title: "Range histogram slider"
-summary: "Binned distribution histogram integrated directly above a dual-thumb range slider."
+summary: "Binned distribution histogram integrated directly above a dual-thumb range slider with sub-pixel bar clipping, bin snapping, and band dragging."
 ---
 
 <Demo name="Price per night" />
 
 ## When to use
 
-`RangeHistogramSlider` — Binned distribution histogram integrated directly above a dual-thumb range slider.
+`RangeHistogramSlider` pairs a dual-thumb range slider directly beneath a live binned histogram of raw numeric observations (`Data`). Users see immediately where listings, latencies, or observations cluster before narrowing `[LowerValue, UpperValue]`, preventing empty-result dead ends.
 
-- Use when you need binned distribution histogram integrated directly above a dual-thumb range slider.
-- **Continuous numeric ranges**: tune opacity, zoom, audio volume, or animation parameters with immediate visual feedback.
-- **Filtering by bounds**: narrow dashboards, prices, or metric distributions using dual-thumb range handles.
-- **Precision scrubbing**: inspect dense timelines or scale ticks with tactile spring response.
+- **Booking and marketplace price filters**: show bimodal clusters (for example `$140` city rooms and `$380` homes) so shoppers set budgets with context.
+- **Latency, duration, or file-size filters**: explore long-tail distributions where `Bins` and `MinStepsBetweenThumbs` keep the active window meaningful.
+- **Sliding fixed-width windows**: enable `AllowBandDrag` (or hold `Shift` while dragging the lit band) alongside `ShowMatchCount` to pan a constant span across the distribution and count matching observations live.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Ranges without backing distribution data**: use [Lens range](/arc/lens-range) for landmarked scales with presets, or [Window range](/arc/window-range) for time-series area windows.
+- **Single-value adjustments**: use [Slider](/arc/slider), [Elastic slider](/arc/elastic-slider), or [Ruler slider](/arc/ruler-slider).
+- **Exact numeric entry**: use [Number field](/arc/number-field).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,115 +34,138 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+
+<RangeHistogramSlider Label="Price per night"
+                      Data="_prices"
+                      Minimum="0"
+                      Maximum="600"
+                      Step="5"
+                      LowerValue="@_low.Value"
+                      UpperValue="@_high.Value"
+                      RangeChanged="(lo, hi) => { _low.Value = lo; _high.Value = hi; }"
+                      ValueCommitted="(lo, hi) => RunSearch(lo, hi)"
+                      ValueFormatter="v => $\"${v:N0}\"" />
+
+@code {
+    readonly State<double> _low = new(120);
+    readonly State<double> _high = new(340);
+    readonly double[] _prices = [85, 110, 140, 155, 220, 360, 390, 440];
+    void RunSearch(double lo, double hi) { }
+}
+```
+
+### Programmatic C#
+
+```csharp
+var latencyFilter = new RangeHistogramSlider
+{
+    Label = "Response time",
+    Data = responseTimes,
+    Bins = 48,
+    SnapToBins = false,
+    MinStepsBetweenThumbs = 20,
+    AllowBandDrag = true,
+    ShowMatchCount = true,
+    LowerThumbName = "Fastest response",
+    UpperThumbName = "Slowest response",
+    ValueFormatter = v => $"{v:N0} ms",
+    ValueCommitted = (lo, hi) => FilterTraces(lo, hi),
+};
+```
+
+### Anatomy
+
+1. **Header surface**: `DrawingSurface` row rendering `Label`, the formatted `"{low} – {high}"` range readout, and an optional `"({selected}/{total})"` match count (`ShowMatchCount`).
+2. **Histogram bars**: `Bins` equal-width bars separated by `BarGap` (`2` px) inside `HistogramHeight` (`76` px). Bars inside `[LowerValue, UpperValue]` light up with sub-pixel clipping aligned cleanly to both thumbs.
+3. **Track & dual thumbs**: A `TrackThickness` (`4` px) track and two `ThumbDiameter` (`22` px) circular thumbs (`role="slider"`). Holding a thumb lifts it to `1.18x` and projects a rising 1 px hairline guide up through the histogram.
 
 ### Bar edges and thumb separation
 
-Turn SnapToBins off when any value on the Step grid is equally valid, and raise MinStepsBetweenThumbs to enforce a minimum window across long-tail distributions.
+When `SnapToBins` is `true` (default), releasing a thumb within 9 px of a histogram bar edge settles it cleanly onto that bar edge so selections align visually with bin boundaries. Set `SnapToBins = false` when every tick on the `Step` grid should be treated equally, and raise `MinStepsBetweenThumbs` (default `1`) to guarantee a minimum window width across dense or long-tail distributions.
 
 <Demo name="Bar edges and thumb separation" />
 
 ### Band dragging & live match count
 
-Enable AllowBandDrag to pan the entire selected window across the histogram (or hold Shift while dragging the lit band at any time) alongside an inline observation count.
+Set `AllowBandDrag = true` to let users drag anywhere inside the lit bar band to pan both thumbs together while preserving the range width (holding `Shift` while dragging the active band works at any time even when `AllowBandDrag` is `false`). Pair with `ShowMatchCount = true` to display the live matching observation count in the header, or call `SetRange(lower, upper, animate)` to update bounds programmatically.
 
 <Demo name="Band dragging & live match count" />
 
 ### Disabled
 
-Disabled keeps the bars and active range legible at half opacity while blocking drag/keyboard interaction and removing both thumbs from the tab order.
+Setting `Disabled = true` keeps the histogram bars and active range visible at 50% opacity while blocking pointer/keyboard input and removing both thumbs from the tab order.
 
 <Demo name="Disabled" />
 
-## Anatomy and states
-
-Use RangeHistogramSlider when picking a lower and upper filter over real data so users see where observations cluster before narrowing the range (listing prices, response latencies, team sizes). For a range without backing data, use Slider; for a single precision measurement, use RulerSlider.
-
-`RangeHistogramSlider` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
-
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Active bars and the filled track share a single sub-pixel clip updated on the same frame as the thumbs, while dragging past either scale boundary rubber-bands up to 10 px and springs back on release.
+- Releasing a thumb projects flick velocity up to one bar width before settling smoothly on a `UIClock`-driven spring; held thumbs swell to `1.18x` with a rising hairline guide (`160 ms` fade, `240 ms` height rise).
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays springs, rubber-banding, momentum projection, and guide animations; **Reduced** and **Off** snap thumbs and hairline guides immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The outer container carries `role="group"` named by `Label`, with the visual header surface marked `aria-hidden="true"`.
+- Both thumbs are independent focusable `<button role="slider">` controls named `"{Label}, minimum"` and `"{Label}, maximum"` (overridable via `LowerThumbName` and `UpperThumbName`) reporting dynamic `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, and formatted `aria-valuetext`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
-
-## Responsive and performance notes
-
-- **Responsive**: Dual-thumb range slider integrated directly beneath a binned distribution histogram: bars inside the active range light up with exact sub-pixel clipping at each thumb on the same frame, thumbs track the pointer 1:1, never cross, rubber-band up to 10 px past limits, lift to 1.18x while held with a rising 1 px hairline guide through the chart, project release velocity up to one bar, and settle onto nearby bar edges when SnapToBins is enabled — all rendered via DrawingSurface and InvalidatePaint with zero per-frame DOM rebuilds.
-- **Performance**: Dual-thumb range slider integrated directly beneath a binned distribution histogram: bars inside the active range light up with exact sub-pixel clipping at each thumb on the same frame, thumbs track the pointer 1:1, never cross, rubber-band up to 10 px past limits, lift to 1.18x while held with a rising 1 px hairline guide through the chart, project release velocity up to one bar, and settle onto nearby bar edges when SnapToBins is enabled — all rendered via DrawingSurface and InvalidatePaint with zero per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Moves focus between the lower thumb and upper thumb. |
+| `ArrowRight` / `ArrowUp` | Increases the focused thumb by `Step` and triggers `ValueCommitted`. |
+| `ArrowLeft` / `ArrowDown` | Decreases the focused thumb by `Step` and triggers `ValueCommitted`. |
+| `Shift+Arrow` / `PageUp` / `PageDown` | Jumps the focused thumb to the next or previous histogram bar edge. |
+| `Home` / `End` | Moves the focused thumb to the lowest or highest value it can reach (bounded by the opposite thumb and `MinStepsBetweenThumbs`). |
 
 ## API reference
 
-Public properties and callbacks on `RangeHistogramSlider`:
+Public properties, methods, and callbacks on `RangeHistogramSlider`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AllowBandDrag` | `bool` | `false` | Allows dragging the active lit band to pan both thumbs together (Shift+drag always works). |
-| `BarGap` | `double` | `2` | Horizontal gap between adjacent histogram bars in logical pixels (default 2). |
-| `Bins` | `int` | `32` | Number of equal-width histogram bars drawn across the scale. |
-| `DefaultLowerValue` | `double?` | `null` | Initial uncontrolled lower bound. |
-| `DefaultUpperValue` | `double?` | `null` | Initial uncontrolled upper bound. |
-| `Disabled` | `bool` | `false` | Renders at 50% opacity, disables input, and removes both thumbs from tab order. |
-| `HistogramHeight` | `float` | `76` | Height of the histogram chart area in logical pixels. |
-| `Label` | `string?` | `null` | Visible heading label above the histogram; also names the thumbs unless overridden. |
-| `LowerThumbName` | `string?` | `null` | Accessible name of the lower thumb (defaults to `"{Label}, minimum"`). |
-| `LowerValue` | `double?` | `null` | Lower bound of the selected range (null defaults to the lower end of the scale). |
-| `Max` | `double?` | `null` | Explicit upper domain bound. Derived from Data (ceiled) when null. |
-| `Maximum` | `double?` | `null` | Alias for Max matching official Arc's `Maximum` property. |
-| `Min` | `double?` | `null` | Explicit lower domain bound. Derived from Data (floored, never above 0) when null. |
-| `MinStepsBetweenThumbs` | `int` | `1` | Minimum allowed separation between thumbs, counted in Step increments. |
-| `Minimum` | `double?` | `null` | Alias for Min matching official Arc's `Minimum` property. |
-| `ShowMatchCount` | `bool` | `false` | Shows the live matching observation count next to the header readout. |
+| `Data` | `IReadOnlyList<double>` | `[]` | Raw numeric observations binned into histogram bars (assign a new list to redraw). |
+| `Label` | `string?` | `null` | Visible heading above the histogram; also names the thumbs unless overridden. |
+| `Min` | `double?` | `null` | Explicit lower domain bound; derived from `Data` (floored, never above `0`) when null. |
+| `Minimum` | `double?` | `null` | Alias for `Min`. |
+| `Max` | `double?` | `null` | Explicit upper domain bound; derived from `Data` (ceiled) when null. |
+| `Maximum` | `double?` | `null` | Alias for `Max`. |
+| `Step` | `double` | `1` | Step grid values snap to and arrow keys advance by. |
+| `Bins` | `int` | `32` | Number of equal-width histogram bars drawn across `[Min, Max]`. |
 | `SnapToBins` | `bool` | `true` | Settles a released thumb within 9 px of a bar edge onto that bar edge. |
-| `Step` | `double` | `1` | Step grid values rest on and arrow keys advance by. |
-| `ThumbDiameter` | `double` | `22` | Diameter of the circular thumbs in logical pixels (default 22). |
-| `TrackThickness` | `double` | `4` | Thickness of the slider track in logical pixels (default 4). |
-| `UpperThumbName` | `string?` | `null` | Accessible name of the upper thumb (defaults to `"{Label}, maximum"`). |
-| `UpperValue` | `double?` | `null` | Upper bound of the selected range (null defaults to the upper end of the scale). |
-| `Data` | `IReadOnlyList<double>` | `[]` | Raw numeric observations counted into histogram bars; assign a new list to redraw. |
-| `RangeChanged` | `Action<double, double>?` | `null` | Raised on every change during drag, keyboard input, or programmatic update. |
-| `ValueCommitted` | `Action<double, double>?` | `null` | Raised once when a drag releases or a key commits a range change. |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Formats header readouts and spoken accessible value text. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `MinStepsBetweenThumbs` | `int` | `1` | Minimum allowed separation between thumbs in `Step` increments. |
+| `LowerValue` | `double?` | `null` | Controlled lower bound of the selected range (`null` defaults to scale start). |
+| `UpperValue` | `double?` | `null` | Controlled upper bound of the selected range (`null` defaults to scale end). |
+| `DefaultLowerValue` | `double?` | `null` | Initial lower bound when uncontrolled. |
+| `DefaultUpperValue` | `double?` | `null` | Initial upper bound when uncontrolled. |
+| `RangeChanged` | `Action<double, double>?` | `null` | Invoked on every range change during drag, band pan, keyboard input, or `SetRange`. |
+| `ValueCommitted` | `Action<double, double>?` | `null` | Invoked once when a drag releases or a key press commits a range change. |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Formats header range readouts and accessible `aria-valuetext`. |
+| `LowerThumbName` | `string?` | `null` | Accessible name override for the lower thumb (`"{Label}, minimum"` by default). |
+| `UpperThumbName` | `string?` | `null` | Accessible name override for the upper thumb (`"{Label}, maximum"` by default). |
+| `HistogramHeight` | `float` | `76` | Height of the histogram bar chart area in logical pixels. |
+| `ThumbDiameter` | `double` | `22` | Diameter of the circular slider thumbs in logical pixels. |
+| `TrackThickness` | `double` | `4` | Thickness of the horizontal slider track in logical pixels. |
+| `BarGap` | `double` | `2` | Horizontal gap between adjacent histogram bars in logical pixels. |
+| `AllowBandDrag` | `bool` | `false` | Allows dragging inside the lit band to pan both thumbs together (`Shift+drag` always works). |
+| `ShowMatchCount` | `bool` | `false` | Displays the live matching observation count `"(selected/total)"` in the header. |
+| `Disabled` | `bool` | `false` | Renders at 50% opacity, blocks interaction, and removes thumbs from tab order. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+**Public method**: `SetRange(double lower, double upper, bool animate = true)` updates both bounds programmatically while respecting `MinStepsBetweenThumbs`.
 
 ## Related
 
-- [Slider](/arc/slider): Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow.
-- [Elastic slider](/arc/elastic-slider): Signature Arc slider with rubber-band overscroll past ends and snappy spring return.
-- [Lens range](/arc/lens-range): Dual-thumb dock-magnified tick range slider with fusing bubbles and presets.
-- [Ruler slider](/arc/ruler-slider): Precision horizontal ruler-tape slider scrubbing beneath a fixed center needle.
+- [Lens range](/arc/lens-range): Dual-thumb dock-magnified tick range slider with magnetic presets and fusing bubbles.
+- [Window range](/arc/window-range): Time-series area window slider for panning and resizing contiguous time ranges.
+- [Slider](/arc/slider): Lightweight single-value slider without histogram visualization.
+- [Elastic slider](/arc/elastic-slider): Single-value slider with rubber-band overscroll and detents.
+- [Number field](/arc/number-field): Exact numeric input control for typing precise bounds.
 
 ## Source
 

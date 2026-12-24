@@ -1,26 +1,30 @@
 ---
 title: "Input"
-summary: "Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots."
+summary: "Single-line text field with Outline or Ghost chrome, three height presets, validation ring, and Leading/Trailing slots."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`Input` — Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots.
+`Input` is the standard single-line text control for collecting short, free-form values inside forms, toolbars, and settings panels. It wraps a native `AwAUI.UI.Input` inside a `Cva<FieldVariant, ControlSize>` chrome shell, forwards `Rest` attributes, and pairs naturally with [Form & item](/arc/form) (`FormItem`), [Form field](/arc/form-field), or [Field & frame](/arc/field) whenever you need labels, helper descriptions, or validation messages.
 
-- Use for single-line text, email, password, search-like, or numeric text entry.
-- Use inside Field or FormField when the input needs a visible label, hint, or validation message.
-- **Structured data-entry forms**: collect names, emails, descriptions, and settings with clear labels, hints, and inline validation feedback.
-- **Filter and lookup bars**: let users narrow tables, logs, or directories instantaneously from a compact header field.
+- **Identity, contact, and billing forms**: capture names, work emails (`InputType="email"`), company names, and billing addresses inside `FormItem` or `FormField`.
+- **Developer and admin settings**: collect slugs, webhook URLs, or API key names with `Leading` icons or text prefixes and `Trailing` keycaps or action buttons.
+- **Read-only copyable identifiers**: display workspace IDs, tenant keys, or webhook tokens with `ReadOnly="true"` so users can focus, select, and copy without mutating the value.
+- **Inline borderless table or card cells**: switch `Variant` to `FieldVariant.Ghost` so the input blends into surrounding surfaces until hovered or focused.
 
 ## When not to use
 
-- Use textarea for multiline prose, search-box for submit-oriented search, number-input for numeric stepping, and token-text-editor for structured mention/token input.
+- **Multi-line notes, comments, or descriptions**: use [Textarea](/arc/textarea), which wraps text, sizes by `Rows`, and offers a built-in character counter.
+- **Passwords or masked secrets**: use [Password field](/arc/password-field) (inline show/hide eye toggle) or pair it with [Password strength](/arc/password-strength) when creating new passwords.
+- **Search bars with clear button or results popups**: use [Search field](/arc/search-field) for in-place filtering, [Search box](/arc/search-box) for custom non-focus-stealing dropdown panels, or [Expanding search](/arc/expanding-search) in compact headers.
+- **Parsed numbers, currency, or phone numbers**: use [Number field](/arc/number-field), [Scrub input](/arc/scrub-input), [Money input](/arc/money-input), or [Phone input](/arc/phone-input).
+- **Selecting from a fixed set of choices**: use [Select](/arc/select) or [Combobox](/arc/combobox); for click-to-edit headings, use [Inline edit](/arc/inline-edit).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -38,57 +42,98 @@ ArcTheme.Attach(root);
 ```xml
 @using AwA.Arc
 
-<FormItem Label="Email">
-    <Input Placeholder="you@example.com" />
+<FormItem Label="Work email" For="work-email" Required="true" Error="@_emailError.Value">
+    <Input Id="work-email"
+           InputType="email"
+           Placeholder="you@company.com"
+           Value="@_email.Value"
+           Invalid="@(!string.IsNullOrEmpty(_emailError.Value))"
+           ValueChanged="v => { _email.Value = v; _emailError.Value = null; }" />
 </FormItem>
+
+@code {
+    readonly State<string> _email = new("");
+    readonly State<string?> _emailError = new((string?)null);
+}
 ```
 
-## Examples
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+using AwAUI.UI;
+
+var email = new State<string>("");
+
+new Input
+{
+    Value = email.Value,
+    ValueChanged = v => email.Value = v,
+    Placeholder = "you@company.com",
+    InputType = "email",
+    Leading = new AwAUI.UI.Svg(ArcIcons.Mail) { Class = "size-4 text-muted" },
+    Trailing = new Kbd { Text = "@" },
+};
+```
 
 ### Sizes
 
-Small (36px), Medium (44px, default), and Large (50px) field heights.
+`ControlSize` scales the wrapper height, horizontal padding, gap, and font size across three presets: `Small` (36 px, `--arc-control-sm`), `Medium` (44 px, `--arc-control-md`, default), and `Large` (50 px, `--arc-control-lg`).
 
 <Demo name="Sizes" />
 
 ### Variants & Slots
 
-Leading icons, trailing keycaps, and borderless Ghost chrome that appears on hover or focus.
+Choose `FieldVariant.Outline` (bordered `bg-surface` shell, default) or `FieldVariant.Ghost` (transparent shell that reveals `bg-surface-muted` on hover and a border on focus). Populate `Leading` and `Trailing` with icons, unit text, `Kbd` badges, or interactive icon buttons. Clicking anywhere on the outer wrapper (except `<button>` children) automatically focuses the inner input.
 
 <Demo name="Variants & Slots" />
 
 ### Validation & States
 
-Invalid danger ring paired with an alert message, read-only text selection, and disabled chrome.
+Combine `Invalid="true"` with `FormItem` or `FormField` to display `--arc-danger` borders and `aria-invalid="true"`. Use `ReadOnly="true"` for selectable non-editable IDs, or `Disabled="true"` to dim opacity (`opacity-50`) and block pointer/keyboard interaction.
 
 <Demo name="Validation & States" />
 
 ## Anatomy and states
 
-### Variants and sizes
+### Anatomy
 
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+1. **Outer shell** (`data-slot="arc-input"`): a `div` carrying `data-variant` (`"outline"` or `"ghost"`), `data-size` (`"sm"`, `"md"`, or `"lg"`), and optional `data-invalid` / `data-disabled` attributes.
+2. **Leading slot** (`data-slot="arc-input-leading"`): optional non-shrinking flex container (`text-secondary`) rendered before the text box.
+3. **Inner input** (`data-slot="arc-input-control"`): borderless `AwAUI.UI.Input` stretching (`flex-1 min-w-0`) inside the shell, receiving `Id`, `InputType`, `Placeholder`, `Value`, `Disabled`, `ReadOnly`, `Ref`, `Rest` attributes, and `aria-invalid="true"` when `Invalid` is `true`.
+4. **Trailing slot** (`data-slot="arc-input-trailing"`): optional non-shrinking flex container (`text-secondary`) rendered after the text box.
 
-### Interaction states
+### Best practices
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Read-only** (`ReadOnly`): keeps values selectable and visible while blocking edits.
-- **Error / Invalid**: surfaces semantic danger styling and validation feedback without shifting surrounding layout.
+- Always pair `Input` with a visible `<label>` via [Form & item](/arc/form) (`FormItem`), [Form field](/arc/form-field), or [Field & frame](/arc/field)—or supply `aria-label` via `Rest` when space omits a visible label.
+- Clear `Invalid` inside `ValueChanged` as soon as the user begins correcting an error rather than clearing it on focus.
+- Keep `Leading` and `Trailing` compact so the editable text area remains generous on narrow viewports.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`Class` merges Tailwind/Arc utility classes onto the outer `arc-input` wrapper, `Ref` forwards to the inner `AwAUI.UI.Input` element (so `.Current?.Focus()` focuses the text box directly), and `Rest` merges unmatched attributes onto the inner input element.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-sm`, `--arc-control-md`, `--arc-control-lg`, `--arc-danger`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`, `--arc-surface-muted`
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-lg`, `--arc-control-md`, `--arc-control-sm`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+## Motion
+
+- Transitions `border-color`, `background-color`, and `box-shadow` smoothly across rest, hover, `focus-within`, and invalid states without changing geometry or shifting adjacent form controls.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-invalid`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Sets `aria-invalid="true"` on the inner `<input>` whenever `Invalid="true"`.
+- Clicking the outer shell (including `Leading` or `Trailing` padding, excluding `<button>` controls) moves focus directly into the inner input via `Ref`.
+- `ReadOnly="true"` keeps the field in the `Tab` order and allows text selection and copying; `Disabled="true"` disables pointer events and excludes the input from keyboard interaction.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus into or out of the input (skipped when `Disabled` is `true`). |
+| `Enter` | Invokes `OnSubmit` (or submits an enclosing `<Form>` when `OnSubmit` is wired). |
+| Text editing & clipboard keys | Standard native text input selection, caret navigation, undo/redo, and clipboard shortcuts. |
 
 ## API reference
 
@@ -96,24 +141,24 @@ Public properties and callbacks on `Input`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | Disables interaction and dims opacity. |
-| `Id` | `string?` | `null` | Stable identifier used by the component or host application. |
-| `InputType` | `string?` | `null` | Text value controlling the component's input type content. |
-| `Invalid` | `bool` | `false` | Applies danger border/focus ring and aria-invalid='true'. |
-| `Placeholder` | `string?` | `null` | Muted hint text displayed when empty. |
-| `ReadOnly` | `bool` | `false` | Allows focus and copying while preventing edits. |
-| `Size` | `ControlSize` | `Medium` | Control height and padding: Small, Medium, or Large. |
+| `Disabled` | `bool` | `false` | Disables the inner input, dims opacity (`opacity-50`), and blocks pointer events. |
+| `Id` | `string?` | `null` | Element ID assigned to the inner `<input>` (for `<label for="...">` pairing). |
+| `InputType` | `string?` | `null` | Native input type (e.g., `"text"`, `"email"`, `"url"`, `"search"`). |
+| `Invalid` | `bool` | `false` | Applies danger border styling (`border-danger`) and sets `aria-invalid="true"`. |
+| `Placeholder` | `string?` | `null` | Muted hint text shown when `Value` is empty. |
+| `ReadOnly` | `bool` | `false` | Allows focus, selection, and copying while preventing edits. |
+| `Size` | `ControlSize` | `Medium` | Height and typography preset (`Small`, `Medium`, or `Large`). |
 | `Value` | `string?` | `null` | Current text value of the input. |
-| `Variant` | `FieldVariant` | `Outline` | Outline bordered chrome or borderless Ghost chrome. |
-| `Leading` | `Node?` | `null` | Content slot for leading. |
-| `Trailing` | `Node?` | `null` | Content slot for trailing. |
-| `OnChange` | `Action<InputEvent>?` | `null` | Invoked when the change event occurs; inspect the delegate signature for its event payload. |
-| `OnInput` | `Action<InputEvent>?` | `null` | Invoked when the input event occurs; inspect the delegate signature for its event payload. |
-| `OnSubmit` | `Action<SubmitEvent>?` | `null` | Invoked when the user submits the current value. |
-| `ValueChanged` | `Action<string>?` | `null` | Invoked on every input event with the latest text. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Ref` | `Ref<Element>?` | `null` | Element reference used to measure, focus, or otherwise access the rendered root. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Variant` | `FieldVariant` | `Outline` | Visual chrome variant (`Outline` or `Ghost`). |
+| `Leading` | `Node?` | `null` | Optional content node rendered before the inner input. |
+| `Trailing` | `Node?` | `null` | Optional content node rendered after the inner input. |
+| `OnChange` | `Action<InputEvent>?` | `null` | Native change event callback fired when a committed value changes. |
+| `OnInput` | `Action<InputEvent>?` | `null` | Native input event callback fired on every edit. |
+| `OnSubmit` | `Action<SubmitEvent>?` | `null` | Callback invoked when the user submits the input. |
+| `ValueChanged` | `Action<string>?` | `null` | Convenience callback invoked on every `OnInput` event with `e.Value`. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the outer wrapper. |
+| `Ref` | `Ref<Element>?` | `null` | Element reference forwarded to the inner `AwAUI.UI.Input` element. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes merged onto the inner `AwAUI.UI.Input` element. |
 
 ## Supporting types
 
@@ -121,24 +166,24 @@ Public properties and callbacks on `Input`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact 36 px height (`--arc-control-sm`) with 13 px text. |
+| `Medium` | `1` | Default 44 px height (`--arc-control-md`) with 14 px text. |
+| `Large` | `2` | Prominent 50 px height (`--arc-control-lg`) with 15 px text. |
 
 ### `FieldVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Outline` | `0` |  |
-| `Ghost` | `1` |  |
+| `Outline` | `0` | Bordered `bg-surface` input shell with hover and focus border emphasis. |
+| `Ghost` | `1` | Transparent borderless shell that shows a muted background on hover and a border on focus. |
 
 ## Related
 
-- [Field & frame](/arc/field): Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
-- [Form field](/arc/form-field): Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
-- [Textarea](/arc/textarea): Multi-line text editor with optional max-length clamping and live character counter.
-- [Password field](/arc/password-field): Masked credential input with an inline show/hide eye toggle.
-- [Password strength](/arc/password-strength): Four-segment strength meter that scores complexity live with semantic status colors.
+- [Field & frame](/arc/field): Shared layout and `FieldFrame` chrome with `Top`/`Left` label placement and `Prefix`/`Suffix` slots.
+- [Form field](/arc/form-field): Single-field wrapper with reserved message swap line, `Success` state, and live soft `MaxLength` count.
+- [Textarea](/arc/textarea): Multi-line editor with row sizing, max-length clamping, and character counter.
+- [Password field](/arc/password-field): Masked credential input built on `Input` with an eye visibility toggle.
+- [Search field](/arc/search-field): Search input built on `Input` with a magnifying glass, shortcut badge, and clear button.
 
 ## Source
 

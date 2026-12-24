@@ -7,20 +7,24 @@ summary: "Coordinated swipeable rows revealing leading and trailing contextual a
 
 ## When to use
 
-`SwipeActions` — Coordinated swipeable rows revealing leading and trailing contextual action trays.
+`SwipeActions` coordinates a list of `SwipeActionsRow` items whose foreground content slides sideways to reveal contextual leading or trailing action trays painted on an underlying `DrawingSurface`. Built for touch-first triage lists, it ensures at most one row stays open at a time, pairs every gesture with an accessible More actions menu, and handles smooth collapse and optional undo restoration for removing actions.
 
-- Use when you need coordinated swipeable rows revealing leading and trailing contextual action trays.
-- **High-stakes confirmations**: prevent accidental destructive taps by requiring deliberate gesture intent.
-- **Touch-friendly triage**: expose contextual row or card actions on narrow viewports without crowding every surface with buttons.
-- **Interactive feedback rows**: let users react, dismiss, or advance through items fluidly with direct manipulation.
+- **Mail and notification inboxes**: swipe right to pin or mark unread (`KeepsRow = true`, `SwipeActionTone.Accent`), and swipe left to archive or delete (`SwipeActionTone.Danger`).
+- **Field service or order queues**: let mobile operators complete or reschedule tasks straight from the list row without opening a separate detail screen.
+- **Approval queues with per-row safeguards**: disable `IsFullSwipeEnabled` on sensitive rejection rows so destructive actions require a deliberate tap rather than a long drag.
+- **Lists with mixed row actions**: supply shared default `LeadingActions` / `TrailingActions` on `SwipeActions` and override specific rows via `SwipeActionsItem` or `SwipeActionsRow`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Desktop-first tables or mouse-heavy lists**: use [Context menu](/arc/context-menu), [Dropdown menu](/arc/dropdown-menu), or [Table](/arc/table) when pointer menus are the primary workflow.
+- **Reordering rows vertically** via drag handles: use [Reorderable list](/arc/reorderable-list) because swipe rows lock strictly to horizontal motion.
+- **Thousands of tabular records** requiring virtualization, multi-column sorting, or filtering: use [Table](/arc/table) or [Data grid](/arc/data-grid).
+- **A single high-stakes destructive button outside a list**: use [Hold to confirm](/arc/hold-to-confirm).
+- **More than two actions per side**: keep swipe trays to one or two concise verbs per side so revealed widths remain comfortable on narrow screens.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and primitive controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,25 +37,104 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<SwipeActions Label="Inbox"
+              Items="@_rows"
+              LeadingActions="@_leading"
+              TrailingActions="@_trailing"
+              MoreButtonOpensMenu="true"
+              OnActionInvoked="@HandleAction"
+              class="w-full max-w-lg" />
+
+@code {
+    readonly SwipeAction[] _leading =
+    [
+        new("unread", "Unread", ArcIcons.Mail, SwipeActionTone.Accent) { KeepsRow = true },
+    ];
+
+    readonly SwipeAction[] _trailing =
+    [
+        new("archive", "Archive", ArcIcons.Archive, SwipeActionTone.Neutral),
+        new("delete", "Delete", ArcIcons.Trash2, SwipeActionTone.Danger),
+    ];
+
+    readonly SwipeActionsItem[] _rows =
+    [
+        new("msg-1", "Invoice #2041 is overdue", new Text("Northwind Finance · Payment due Oct 14")),
+        new("msg-2", "Acme Analytics renewal", new Text("Renewal quote for 2027 · 52 seats")),
+    ];
+
+    void HandleAction(string rowId, SwipeAction action)
+        => Console.WriteLine($"{action.Label} on {rowId}");
+}
+```
+
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc
+
+new SwipeActions
+{
+    Label = "Support inbox",
+    MoreButtonOpensMenu = true,
+    DeferInvokeUntilCollapsed = true,
+    LeadingActions =
+    [
+        new("pin", "Pin", ArcIcons.Pin, SwipeActionTone.Accent) { KeepsRow = true },
+    ],
+    TrailingActions =
+    [
+        new("archive", "Archive", ArcIcons.Archive, SwipeActionTone.Neutral),
+        new("delete", "Delete", ArcIcons.Trash2, SwipeActionTone.Danger),
+    ],
+    Items =
+    [
+        new("t-101", "Build failure on main", new Text("ci-runner · 4 minutes ago")),
+        new("t-102", "Seat upgrade request", new Text("billing · 18 minutes ago")),
+    ],
+    OnActionInvoked = (id, action) => Console.WriteLine($"{id}: {action.Id}"),
+};
+```
+
 ## Examples
 
 ### Rows with their own actions
 
-Individual SwipeActionsRow elements can declare their own leading and trailing actions and override IsFullSwipeEnabled (for example disabling full swipe on a review row so destructive actions require a deliberate tap).
+Individual `SwipeActionsRow` (or `SwipeActionsItem`) entries can declare their own `LeadingActions` and `TrailingActions` and override `IsFullSwipeEnabled`—for example disabling full swipe on a sensitive row so destructive actions require a deliberate tap.
 
 <Demo name="Rows with their own actions" />
 
 ### Resting open
 
-Set DefaultOpenSide = SwipeActionSide.Trailing (or call row.Open(SwipeActionSide.Trailing)) to reveal a row's actions immediately at 76 px per action. Tapping outside, pressing Escape, or swiping a sibling row smoothly puts it away.
+Set `DefaultOpenSide="SwipeActionSide.Trailing"` (or call `row.Open(SwipeActionSide.Trailing)`) to reveal a row's actions immediately at `76 px` per action. Tapping outside, pressing `Escape`, or swiping a sibling row smoothly returns it to rest.
 
 <Demo name="Resting open" />
 
 ## Anatomy and states
 
-Use SwipeActions for short, touch-first triage lists such as mail, notifications, or tasks. Place destructive actions outermost with Tone = Danger, keep at most two actions per side, mark state toggles with KeepsRow = true, and offer an Undo path for removing actions.
+### Anatomy
 
-`SwipeActions` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **List frame & outline** (`arc-swipe-actions`, `role="list"`): wraps rows in `rounded-panel bg-surface` with an inset `1 px` `border-border` overlay (`arc-swipe-outline`) so revealed action fills clip cleanly inside rounded corners; fades transparently when all rows are leaving or hides via `HideWhenEmpty`.
+2. **Row content host** (`data-slot="arc-swipe-row-content"`, `min-h-[64px]`): renders `Content` (or `Children`), an optional `32 × 32 px` More actions button (`data-slot="arc-swipe-more"`), and a bottom hairline separator inset by `SeparatorInset` (`16 px` default).
+3. **Action surface** (`DrawingSurface`, `data-slot="arc-swipe-actions-layer"`): paints revealed actions underneath the sliding row (`76 px` width per action at rest, icon above label) with transparent hit-target buttons (`data-slot="arc-swipe-action"`).
+4. **More actions popover** (`ArcMenuSurface`): opens `6 px` below the ellipsis button (`min-w-[176px]`), listing leading then trailing actions with destructive styling on `SwipeActionTone.Danger` entries.
+
+### Drag physics, full swipe, and removing rows
+
+- **Directional drag lock**: horizontal drags lock after `8 px` slop while vertical movement passes straight through to parent scroll containers; pulling past the tray width applies `0.55` rubber-band resistance.
+- **Full-swipe threshold**: dragging past `max(openWidth + 48 px, 56% rowWidth)` (with `20 px` hysteresis) stretches the outermost action (`index 0` on leading, last index on trailing) across the row and commits it on release.
+- **Keeping vs. removing rows**: actions with `KeepsRow = true` (or `KeepsRowOpen = true`) run immediately and settle the row back; removing actions slide off-screen, collapse height after `120 ms`, fade after `340 ms`, and automatically restore after `1400 ms` if the host keeps the item in `Items`. Set `DeferInvokeUntilCollapsed = true` to wait until the collapse animation finishes before firing callbacks.
+
+### Best practices
+
+- Place destructive (`SwipeActionTone.Danger`) actions outermost on the trailing edge and pair them with clear past-result verbs (`"Delete"`, `"Reject"`) plus an undo toast when removed.
+- Mark state toggles such as `"Unread"` or `"Pin"` with `KeepsRow = true` so the row springs back cleanly instead of collapsing.
+- Always supply a meaningful `Label` on `SwipeActions` and each `SwipeActionsItem` / `SwipeActionsRow` so the More actions button (`MoreActionsFormat`, `"More actions for {0}"`) announces the exact row context.
 
 ### Composition and shell properties
 
@@ -65,49 +148,46 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Foreground translation, full-swipe cover stretch, height collapse, and opacity fade all update imperatively via `SetVisualOverride`, `SetStyleOverride`, and `DrawingSurfaceElement.InvalidatePaint()` driven by AwAUI's `UIClock` with zero per-frame DOM rebuilds.
+- Spring channels preserve pointer release velocity using `ArcMotionPresets.Snappy` (opening a tray), `ArcMotionPresets.Smooth` (closing, collapsing, and restoring), and `ArcMotionPresets.Morph` (full-swipe cover stretch).
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays velocity-preserving springs and height collapses, **Reduced** jumps offsets and uses a short fade without height collapse, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-expanded`, `aria-haspopup`, `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- `SwipeActions` exposes `role="list"` with `aria-label="{Label}"`; each `SwipeActionsRow` exposes `role="listitem"` with `aria-label="{Label}"`.
+- The underlying painted action trays mark `aria-hidden="true"` while the `32 × 32 px` More actions button (`aria-haspopup="menu"`, `aria-expanded`, `aria-label` formatted from `MoreActionsFormat`) exposes every leading and trailing action to keyboard and screen reader users.
+- When a removing action completes from the menu, focus moves automatically to a neighboring row's focus target via `SwipeActionsGroup.NeighbourFocusTarget`.
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: Use SwipeActions for short, touch-first triage lists such as mail, notifications, or tasks.
+| `Tab` / `Shift+Tab` | Moves focus across row bodies and More actions buttons |
+| `ArrowDown` / `ArrowUp` (on More button) | Opens the floating More actions menu |
+| `Enter` / `Space` (on More button) | Opens the More actions menu (when `MoreButtonOpensMenu="true"`) or toggles the swipe tray |
+| `Escape` | Closes the open More actions menu or returns an open swipe row to rest |
 
 ## API reference
 
-Public properties and callbacks on `SwipeActions`:
+Public properties, methods, and callbacks on `SwipeActions`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DeferInvokeUntilCollapsed` | `bool` | `false / null` | When true, removing actions wait for the slide-away + 120 ms height collapse + 340 ms fade before invoking callbacks. |
-| `Group` | `SwipeActionsGroup?` | `null` | Optional external coordinator synchronizing single-open behavior across rows or lists. |
-| `HideWhenEmpty` | `bool` | `false` | Hides the outer surface frame when all rows have been removed. |
-| `IsFullSwipeEnabled` | `bool` | `true / null` | Allows a long swipe past max(openWidth + 48 px, 56% width) to commit the outermost action. |
-| `Label` | `string` | `"Swipe actions list"` | Accessible name of the list (e.g. "Inbox", "Tasks", "Notifications"). |
-| `MoreActionsFormat` | `string` | `"More actions for {0}"` | Format string for the More actions button accessible name; `{0}` is Label. |
-| `MoreButtonOpensMenu` | `bool` | `false / null` | When true, clicking the 32 px ellipsis button opens the Arc floating More actions menu (176 px min-width, 6 px gap). |
+| `DeferInvokeUntilCollapsed` | `bool` | `false` | When `true`, removing actions wait for slide-away, `120 ms` height collapse, and `340 ms` fade before invoking callbacks. |
+| `Group` | `SwipeActionsGroup?` | `null` | Optional external coordinator synchronizing single-open behavior across multiple lists. |
+| `HideWhenEmpty` | `bool` | `false` | Hides the outer surface frame when there are zero rows. |
+| `IsFullSwipeEnabled` | `bool` | `true` | Allows a long swipe past `max(openWidth + 48 px, 56% width)` to commit the outermost action. |
+| `Label` | `string` | `"Swipe actions list"` | Accessible name of the list (e.g., `"Inbox"`, `"Tasks"`, `"Notifications"`). |
+| `MoreActionsFormat` | `string` | `"More actions for {0}"` | Format string for each row's More actions button `aria-label` (`{0}` is row `Label`). |
+| `MoreButtonOpensMenu` | `bool` | `false` | When `true`, clicking the More actions button opens the floating `ArcMenuSurface` directly. |
 | `Items` | `IReadOnlyList<SwipeActionsItem>` | `[]` | Data-driven rows coordinated so at most one row stays open at a time. |
-| `LeadingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Actions revealed when swiping right (leading edge); index 0 is outermost and commits on full swipe. |
-| `TrailingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Actions revealed when swiping left (trailing edge); last index is outermost and commits on full swipe. |
-| `ActionInvoked` | `Action<SwipeActionInvokedEventArgs>?` | `null` | Rich event callback raised with action, side, row, and row id. |
-| `OnActionInvoked` | `Action<string, SwipeAction>?` | `null` | Invoked when any leading or trailing action is triggered. |
-| `Children` | `NodeList?` | `null` | Inline SwipeActionsRow children inheriting the list's SwipeActionsGroup and default actions. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the row container. |
+| `LeadingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Default actions revealed when swiping right (`index 0` is outermost and commits on full swipe). |
+| `TrailingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Default actions revealed when swiping left (last index is outermost and commits on full swipe). |
+| `ActionInvoked` | `Action<SwipeActionInvokedEventArgs>?` | `null` | Rich event callback raised with action, side, row, and row ID. |
+| `OnActionInvoked` | `Action<string, SwipeAction>?` | `null` | Invoked with `(rowId, action)` when any leading or trailing action is triggered. |
+| `Children` | `NodeList?` | `null` | Inline `SwipeActionsRow` children inheriting the list's group and default actions. |
+| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the list container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveGroup` | `SwipeActionsGroup` | `not extracted` | Read-only active group state exposed by the component. |
-| `OpenRow` | `SwipeActionsRow?` | `not extracted` | Read-only open row state exposed by the component. |
+| `ActiveGroup` | `SwipeActionsGroup` | `—` | Read-only active `SwipeActionsGroup` coordinator for this list. |
+| `OpenRow` | `SwipeActionsRow?` | `null` | Read-only currently open `SwipeActionsRow`, or `null` when all rows are closed. |
 
 ## Supporting types
 
@@ -115,81 +195,93 @@ Public properties and callbacks on `SwipeActions`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Accessible row label (used in the More actions button's accessible name). |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `Tone` | `SwipeActionTone` | `—` | Structured data supplied by the consuming application. |
-| `KeepsRowOpen` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `OnInvoke` | `Action?` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `KeepsRow` | `bool` | `—` | When true, the action runs immediately and the row springs back to rest instead of sliding away and collapsing (matches `AwA.Arc.SwipeAction.KeepsRow`). |
+| `Id` | `string` | `—` | Stable action identifier passed to callbacks. |
+| `Label` | `string` | `—` | Short label shown beneath the icon and inside the More actions menu. |
+| `Icon` | `SvgDocument?` | `null` | Optional `20 px` glyph painted above the action label and shown in the menu. |
+| `Tone` | `SwipeActionTone` | `SwipeActionTone.Neutral` | Semantic color tone for the action tray and menu item. |
+| `KeepsRowOpen` | `bool` | `false` | Keeps the tray open after running the action instead of closing or removing the row. |
+| `OnInvoke` | `Action?` | `null` | Optional per-action callback invoked when committed. |
+| `KeepsRow` | `bool` | `false` | When `true`, runs immediately and springs the row back to rest instead of sliding away and collapsing. |
 
 ### `SwipeActionInvokedEventArgs` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Action` | `SwipeAction` | `—` | Structured data supplied by the consuming application. |
-| `Side` | `SwipeActionSide` | `—` | Structured data supplied by the consuming application. |
-| `Row` | `SwipeActionsRow` | `—` | Structured data supplied by the consuming application. |
-| `RowId` | `string?` | `—` | Optional row identifier used by SwipeActionsGroup and SwipeActions. |
+| `Action` | `SwipeAction` | `—` | The `SwipeAction` that was committed. |
+| `Side` | `SwipeActionSide` | `—` | Side (`Leading` or `Trailing`) from which the action was invoked. |
+| `Row` | `SwipeActionsRow` | `—` | Source `SwipeActionsRow` component instance. |
+| `RowId` | `string?` | `null` | Effective row identifier (`RowId`, `Key`, or `Label`). |
 
 ### `SwipeActionSide` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` |  |
-| `Leading` | `1` |  |
-| `Trailing` | `2` |  |
+| `None` | `0` | Row is closed at rest with no action tray revealed. |
+| `Leading` | `1` | Actions along the left edge, revealed by swiping right. |
+| `Trailing` | `2` | Actions along the right edge, revealed by swiping left. |
+
+### `SwipeActionTone` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Neutral` | `0` | Subtle neutral fill for reversible housekeeping actions such as Archive or Snooze. |
+| `Accent` | `1` | Accent fill for positive or primary toggles such as Pin or Mark unread. |
+| `Success` | `2` | Success green fill for completion or approval actions. |
+| `Warning` | `3` | Warning amber fill for cautionary or flagged row actions. |
+| `Danger` | `4` | Danger red fill for destructive actions such as Delete or Reject. |
 
 ### `SwipeActionsGroup` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OpenRow` | `SwipeActionsRow?` | `—` | Structured data supplied by the consuming application. |
-| `OpenRowId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `AreAllRowsLeaving` | `bool` | `—` | True when at least one row is registered and every registered row is currently leaving. |
+| `OpenRow` | `SwipeActionsRow?` | `null` | Currently open row coordinated by this group, or `null`. |
+| `OpenRowId` | `string?` | `null` | Effective identifier of `OpenRow`, or `null`. |
+| `AreAllRowsLeaving` | `bool` | `false` | True when at least one row is registered and every row is currently leaving. |
 
 ### `SwipeActionsItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Accessible row label (used in the More actions button's accessible name). |
-| `Content` | `Node` | `—` | Primary row content. |
-| `LeadingActions` | `IReadOnlyList<SwipeAction>?` | `—` | Actions revealed when swiping right (leading edge); index 0 is outermost and commits on full swipe. |
-| `TrailingActions` | `IReadOnlyList<SwipeAction>?` | `—` | Actions revealed when swiping left (trailing edge); last index is outermost and commits on full swipe. |
-| `IsFullSwipeEnabled` | `bool?` | `—` | Per-row full-swipe override; null inherits from the parent SwipeActions. |
-| `SeparatorInset` | `double?` | `—` | Optional left inset (px) for the row's bottom hairline separator. |
+| `Id` | `string` | `—` | Stable row key and `RowId`. |
+| `Label` | `string` | `—` | Accessible row label used in `aria-label` and the More actions button. |
+| `Content` | `Node` | `—` | Primary foreground row content node. |
+| `LeadingActions` | `IReadOnlyList<SwipeAction>?` | `null` | Optional per-row leading actions overriding the list's `LeadingActions`. |
+| `TrailingActions` | `IReadOnlyList<SwipeAction>?` | `null` | Optional per-row trailing actions overriding the list's `TrailingActions`. |
+| `IsFullSwipeEnabled` | `bool?` | `null` | Per-row full-swipe override; `null` inherits from the parent `SwipeActions`. |
+| `SeparatorInset` | `double?` | `null` | Optional left inset in pixels for the row's bottom hairline separator. |
 
 ### `SwipeActionsRow` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `RowId` | `string?` | `—` | Optional row identifier used by SwipeActionsGroup and SwipeActions. |
-| `Label` | `string` | `—` | Accessible row label (used in the More actions button's accessible name). |
-| `LeadingActions` | `IReadOnlyList<SwipeAction>` | `—` | Actions revealed when swiping right (leading edge); index 0 is outermost and commits on full swipe. |
-| `TrailingActions` | `IReadOnlyList<SwipeAction>` | `—` | Actions revealed when swiping left (trailing edge); last index is outermost and commits on full swipe. |
-| `OpenSide` | `SwipeActionSide?` | `—` | Controlled currently revealed side. |
-| `DefaultOpenSide` | `SwipeActionSide` | `—` | Initial uncontrolled open side. |
-| `OpenSideChanged` | `Action<SwipeActionSide>?` | `—` | Invoked when the revealed side changes. |
-| `OnActionInvoked` | `Action<SwipeAction>?` | `—` | Invoked when any leading or trailing action is triggered. |
-| `ActionInvoked` | `Action<SwipeActionInvokedEventArgs>?` | `—` | Rich event callback raised with action, side, row, and row id. |
-| `IsFullSwipeEnabled` | `bool?` | `—` | Per-row full-swipe override; null inherits from the parent SwipeActions. |
-| `SeparatorInset` | `double` | `—` | Optional left inset (px) for the row's bottom hairline separator. |
-| `ActionExtent` | `double` | `—` | Width of one revealed action at rest (Arc default: 76 px). |
-| `ShowMoreButton` | `bool` | `—` | Shows a 32x32 More actions button on the row for keyboard & mouse users (default true). |
-| `MoreButtonOpensMenu` | `bool?` | `—` | When true, clicking the More actions button opens the floating Arc More actions dropdown menu (1:1 AwA.Arc); when false (default for backwards compatibility), clicking it toggles the swipe tray open and ArrowDown/ArrowUp opens the menu. Null inherits from parent SwipeActions. |
-| `DeferInvokeUntilCollapsed` | `bool?` | `—` | When true, removing actions (KeepsRow == false) defer invoking OnActionInvoked until the slide-away + collapse + fade animation completes (1:1 AwA.Arc). Null inherits from parent SwipeActions. |
-| `MoreActionsFormat` | `string?` | `—` | Format string for the More actions button accessible name; `{0}` is Label. |
-| `Group` | `SwipeActionsGroup?` | `—` | Optional external group coordinator; automatically inherited when placed inside SwipeActions. |
-| `Content` | `Node?` | `—` | Primary row content. |
-| `Children` | `NodeList?` | `—` | Alternative child nodes when Content is null. |
-| `Class` | `string?` | `—` | Additional Tailwind classes merged onto the row container. |
+| `RowId` | `string?` | `null` | Optional row identifier reported to `SwipeActionsGroup` and callbacks. |
+| `Label` | `string` | `"Row"` | Accessible row label used for `role="listitem"` and More actions naming. |
+| `LeadingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Leading actions revealed when swiping right (`index 0` commits on full swipe). |
+| `TrailingActions` | `IReadOnlyList<SwipeAction>` | `[]` | Trailing actions revealed when swiping left (last index commits on full swipe). |
+| `OpenSide` | `SwipeActionSide?` | `null` | Controlled currently revealed side. |
+| `DefaultOpenSide` | `SwipeActionSide` | `SwipeActionSide.None` | Initial uncontrolled open side rendered at rest on mount. |
+| `OpenSideChanged` | `Action<SwipeActionSide>?` | `null` | Invoked whenever the revealed side changes. |
+| `OnActionInvoked` | `Action<SwipeAction>?` | `null` | Invoked when any leading or trailing action on this row is triggered. |
+| `ActionInvoked` | `Action<SwipeActionInvokedEventArgs>?` | `null` | Rich event callback raised with action, side, row, and row ID. |
+| `IsFullSwipeEnabled` | `bool?` | `null` | Per-row full-swipe override; `null` inherits from the parent `SwipeActions`. |
+| `SeparatorInset` | `double` | `16` | Left inset in pixels for the bottom hairline separator. |
+| `ActionExtent` | `double` | `76` | Width in pixels of a single revealed action at rest. |
+| `ShowMoreButton` | `bool` | `true` | Displays the `32 × 32` More actions button for keyboard and pointer users. |
+| `MoreButtonOpensMenu` | `bool?` | `null` | When `true`, clicking More opens the dropdown menu; `false` toggles the swipe tray; `null` inherits from parent. |
+| `DeferInvokeUntilCollapsed` | `bool?` | `null` | When `true`, removing actions wait for collapse and fade completion before firing callbacks; `null` inherits from parent. |
+| `MoreActionsFormat` | `string?` | `null` | Format string override for the More actions button `aria-label`. |
+| `Group` | `SwipeActionsGroup?` | `null` | Optional external coordinator; automatically inherited inside `SwipeActions`. |
+| `Content` | `Node?` | `null` | Primary foreground row content. |
+| `Children` | `NodeList?` | `null` | Alternative child nodes rendered when `Content` is `null`. |
+| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the row container. |
 
 ## Related
 
 - [Hold to confirm](/arc/hold-to-confirm): Press-and-hold destructive trigger with a smooth progress sweep that cancels on early release.
 - [Reactions](/arc/reactions): Pill reaction counters that toggle active accent state and update counts interactively.
-- [Card stack](/arc/card-stack): Layered swipeable card deck with Pass/Keep stamps, Undo history and Reset.
+- [Card stack](/arc/card-stack): Layered swipeable card deck with Pass/Keep stamps, Undo history, and Reset.
+- [Context menu](/arc/context-menu): Right-click contextual action menus for desktop pointer lists.
+- [Reorderable list](/arc/reorderable-list): Drag-to-reorder vertical lists when row ordering changes.
 
 ## Source
 

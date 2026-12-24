@@ -1,26 +1,28 @@
 ---
 title: "Search box"
-summary: "Search input paired with a non-focus-stealing anchored popup surface."
+summary: "Search input paired with a non-focus-stealing anchored popup surface for custom grouped results, filters, and previews."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`SearchBox` — Search input paired with a non-focus-stealing anchored popup surface.
+`SearchBox` pairs a `FieldFrame`-styled search input with an anchored `Popover` surface (`PopupContent`) that never steals keyboard focus while typing. Use it whenever search requires full control over the dropdown UI—such as tabbed result views, grouped workspace previews, inline filter chips, or custom empty states—while letting the user continue typing seamlessly.
 
-- Use when you need search input paired with a non-focus-stealing anchored popup surface.
-- **Structured data-entry forms**: collect names, emails, descriptions, and settings with clear labels, hints, and inline validation feedback.
-- **Filter and lookup bars**: let users narrow tables, logs, or directories instantaneously from a compact header field.
-- **Inline editing and collaboration**: edit titles in place or compose rich mentions without opening a full modal dialog.
+- **Workspace and multi-entity search**: render tabs, recent searches, and categorized results inside `PopupContent` while keeping focus anchored in the input.
+- **Auto-opening search drawers**: enable `OpenOnFocus="true"` or `OpenOnInput="true"` so the anchored panel appears the moment the user focuses or types a query.
+- **Two-step Escape dismissal**: rely on `CloseOnEscape="true"` (default) so the first `Escape` closes the popup without wiping out the user's query, and a second `Escape` clears the text.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Filtering an already visible table, list, or grid in place**: use [Search field](/arc/search-field), which does not wrap results in a floating popup.
+- **Compact toolbar icon that expands into a built-in ranked list**: use [Expanding search](/arc/expanding-search), which provides built-in `Items`, `Suggestions`, and four-tier ranking out of the box.
+- **Picking and storing a form field value**: use [Combobox](/arc/combobox) or [Select](/arc/select).
+- **Generic non-search anchored popups**: use [Popover](/arc/popover).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,53 +35,101 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<SearchBox Value="@_query.Value"
+           ValueChanged="v => _query.Value = v"
+           OpenOnFocus="true"
+           OpenOnInput="true"
+           Placeholder="Search files, commands or people..."
+           ShortcutHint="⌘K"
+           OnSubmit="RunSearch">
+    <PopupContent>
+        <div class="flex flex-col gap-2">
+            <span class="text-xs font-medium text-muted">Matching results</span>
+            <span class="text-sm text-foreground">Query: @_query.Value</span>
+        </div>
+    </PopupContent>
+</SearchBox>
+
+@code {
+    readonly State<string> _query = new("");
+    void RunSearch(string term) => Console.WriteLine(term);
+}
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+using AwAUI.UI;
+
+var query = new State<string>("");
+
+new SearchBox
+{
+    Value = query.Value,
+    ValueChanged = v => query.Value = v,
+    Placeholder = "Search files, commands or people...",
+    ShortcutHint = "⌘K",
+    OpenOnFocus = true,
+    OpenOnInput = true,
+    PopupContent = new Div
+    {
+        Class = "flex flex-col gap-2",
+        Children =
+        [
+            new Text("Matching results") { Class = "text-xs font-medium text-muted" },
+        ],
+    },
+};
+```
 
 ### Sizes & disabled state
 
-Match toolbar density with Small, Medium, or Large sizes and communicate read-only search states with Disabled.
+Match toolbar density with `ControlSize.Small` (36 px), `ControlSize.Medium` (44 px, default), or `ControlSize.Large` (50 px), or set `Disabled="true"` to prevent text entry and automatically close any open popup.
 
 <Demo name="Sizes & disabled state" />
 
 ## Anatomy and states
 
-Use SearchBox when you need full control over the anchored dropdown results (tabs, grouped previews, filters) while preserving focus in the search field.
+### Anatomy
 
-### Variants and sizes
-
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+1. **Anchor `FieldFrame`** (`data-slot="arc-search-box"`): renders the leading 16 px `Search` icon, the inner `<input type="search">` (`data-slot="arc-search-box-input"`), and a trailing slot showing either a `Clear search` icon button (`data-slot="arc-search-box-clear"`) when non-empty and enabled, or a `Kbd` badge when `ShortcutHint` is set and the query is empty.
+2. **Focus-preserving `Popover`** (`data-slot="arc-search-box-popup"`): anchored `6 px` below the frame (`Side.Bottom`, `Align = Start`, `min-w-[max(16rem,var(--aw-popper-anchor-width,0px))]`, `rounded-[20px]`, `shadow-floating`), preventing `OnOpenAutoFocus`, `OnCloseAutoFocus`, and outside-pointer dismissal when clicking inside the anchor frame.
 
 ### Interaction states
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+- **Controlled / uncontrolled query** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged`, or `DefaultValue` for internal state.
+- **Controlled / uncontrolled popup** (`Open` vs. `DefaultOpen`): bind `Open` + `OpenChanged`, or enable `OpenOnFocus` / `OpenOnInput` with `DefaultOpen`.
+- **Disabled** (`Disabled`): automatically closes the popup if open, hides the clear button, and dims the `FieldFrame`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-sm`, `--arc-control-md`, `--arc-control-lg`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`, `--arc-surface-raised`
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+## Motion
+
+- The anchored popup animates in and out via `animate-arc-menu-in` and `animate-arc-menu-out` anchored to `--aw-popper-transform-origin`.
+- Honors `ArcThemeManager.MotionLevel` for popover transitions while keeping input focus and typing latency zero-overhead.
 
 ## Accessibility and keyboard
 
-- Search input paired with a non-focus-stealing anchored popup surface.
-- Arc search input paired with an anchored custom popup panel that never steals keyboard focus from the search input.
-- Use SearchBox when you need full control over the anchored dropdown results (tabs, grouped previews, filters) while preserving focus in the search field.
-- **Semantic roles**: `combobox`.
-- **ARIA attributes**: `aria-expanded`, `aria-haspopup`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The inner `<input>` exposes `role="combobox"`, `aria-expanded="true"` / `"false"`, and `aria-haspopup="dialog"`.
+- Clicking the trailing `Clear search` button (`aria-label="Clear search"`) clears the value and returns focus straight back to the search input.
+- Opening or closing the popup prevents auto-focus stealing so screen-reader and keyboard users remain inside the search box.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
+| `Escape` (popup open, `CloseOnEscape = true`) | Closes the anchored popup without clearing `Value`. |
+| `Escape` (popup closed or `CloseOnEscape = false`) | Clears non-empty query text. |
+| `ArrowDown` (popup closed, `PopupContent` set) | Opens the anchored popup surface. |
+| `Enter` | Invokes `OnSubmit` with the current query string. |
 
 ## API reference
 
@@ -87,24 +137,24 @@ Public properties and callbacks on `SearchBox`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CloseOnEscape` | `bool` | `true` | When true (default), pressing Escape closes the popup without clearing text; a second Escape clears text. |
+| `CloseOnEscape` | `bool` | `true` | When `true`, first `Escape` closes the popup without clearing text; second `Escape` clears text. |
 | `DefaultOpen` | `bool` | `false` | Initial popup open state when uncontrolled. |
-| `DefaultValue` | `string` | `""` | Initial query when uncontrolled. |
-| `Disabled` | `bool` | `false` | Disables input and prevents opening the popup. |
+| `DefaultValue` | `string` | `""` | Initial query text when uncontrolled. |
+| `Disabled` | `bool` | `false` | Disables input, hides clear button, and closes any open popup. |
 | `Open` | `bool?` | `null` | Controlled popup open state. |
-| `OpenOnFocus` | `bool` | `false` | When true, focusing or clicking the search input opens the popup automatically. |
-| `OpenOnInput` | `bool` | `false` | When true, typing non-empty text opens the popup automatically. |
-| `Placeholder` | `string?` | `"Search..."` | Placeholder hint shown in the empty search input. |
-| `PopupClass` | `string?` | `null` | Optional classes merged onto the popup surface. |
-| `ShortcutHint` | `string?` | `null` | Optional trailing keyboard shortcut badge (e.g. ⌘K). |
-| `Size` | `ControlSize` | `ControlSize.Medium` | Field height preset. |
-| `Value` | `string?` | `null` | Controlled query string. |
-| `PopupContent` | `Node?` | `null` | Custom content rendered inside the anchored surface. |
-| `OnSubmit` | `Action<string>?` | `null` | Raised when pressing Enter. |
-| `OpenChanged` | `Action<bool>?` | `null` | Callback invoked when the popup opens or closes. |
-| `ValueChanged` | `Action<string>?` | `null` | Raised on every input change. |
-| `Class` | `string?` | `null` | Additional classes merged onto the outer field frame. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `OpenOnFocus` | `bool` | `false` | Automatically opens the popup when focusing or clicking the search input. |
+| `OpenOnInput` | `bool` | `false` | Automatically opens the popup when typing non-empty text. |
+| `Placeholder` | `string?` | `"Search..."` | Hint text shown inside the empty search input. |
+| `PopupClass` | `string?` | `null` | Optional Tailwind classes merged onto the popup surface. |
+| `ShortcutHint` | `string?` | `null` | Optional trailing `Kbd` shortcut badge shown while query is empty (e.g., `"⌘K"`). |
+| `Size` | `ControlSize` | `Medium` | Control height preset (`Small`, `Medium`, or `Large`). |
+| `Value` | `string?` | `null` | Controlled query text. |
+| `PopupContent` | `Node?` | `null` | Custom content rendered inside the anchored popup surface. |
+| `OnSubmit` | `Action<string>?` | `null` | Callback invoked when pressing `Enter` in the input. |
+| `OpenChanged` | `Action<bool>?` | `null` | Callback invoked when popup open state changes. |
+| `ValueChanged` | `Action<string>?` | `null` | Callback invoked whenever the query text updates or clears. |
+| `Class` | `string?` | `null` | Additional classes merged onto the outer `FieldFrame`. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the outer `FieldFrame` element. |
 
 ## Supporting types
 
@@ -112,17 +162,16 @@ Public properties and callbacks on `SearchBox`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact 36 px height (`--arc-control-sm`) for dense toolbars. |
+| `Medium` | `1` | Default 44 px height (`--arc-control-md`) for standard search headers. |
+| `Large` | `2` | Prominent 50 px height (`--arc-control-lg`) for primary page search bars. |
 
 ## Related
 
-- [Field & frame](/arc/field): Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
-- [Form field](/arc/form-field): Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
-- [Input](/arc/input): Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots.
-- [Textarea](/arc/textarea): Multi-line text editor with optional max-length clamping and live character counter.
-- [Password field](/arc/password-field): Masked credential input with an inline show/hide eye toggle.
+- [Search field](/arc/search-field): In-place search input without an anchored popup.
+- [Expanding search](/arc/expanding-search): Compact circular icon button that morphs into a ranked, grouped search field.
+- [Popover](/arc/popover): General-purpose anchored overlay primitive.
+- [Combobox](/arc/combobox): Searchable form dropdown that binds to a selected option.
 
 ## Source
 

@@ -1,26 +1,28 @@
 ---
 title: "PDF viewer"
-summary: "Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy."
+summary: "Full-featured PDF document viewer with thumbnails and outline sidebar, Single/Continuous layouts, NFKC/whole-word full-document search, text selection, zoom/rotation, and safe link policy."
 ---
 
 <Demo name="Interactive PDF Document Viewer" />
 
 ## When to use
 
-`PdfViewer` — Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
+`PdfViewer` opens and renders PDF documents (`PdfDocument` backed by native PDFium or `SimulatedPdfDocument` for previews and testing) with a full toolbar, collapsible thumbnails and outline sidebar, NFKC-normalized and whole-word full-document search with match highlights, cross-line text selection, `0°/90°/180°/270°` rotation, fit modes, password prompts, and safe URI link handling (`PdfLinkPolicy`).
 
-- Use when you need full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
-- **Developer and ops consoles**: embed live terminal emulation, PDF inspection, or native media playback directly in desktop apps.
-- **Interactive 3D product previews**: load glTF/GLB assets with orbit camera controls, raycast picking, and lighting presets.
-- **Synchronized caption and waveform playback**: review audio or video assets with frame-accurate seeking and keyboard shortcuts.
+- **Contracts, invoices, and financial portals**: inspect multi-page PDFs with page navigation, `FitWidth` / `FitPage` scaling, and copyable text selection (`SelectedText`).
+- **Technical manuals and specifications**: jump across sections via the collapsible `Outline` table of contents or `Thumbnails` strip, and search terms across every page with match highlighting.
+- **Encrypted or protected documents**: handle `PdfErrorKind.PasswordRequired` cleanly through the built-in password prompt and `OnPasswordSubmit` callback.
+- **Untrusted external document viewing**: enforce `PdfLinkPolicy` so internal page links navigate safely while external links trigger `OnExternalLinkClick` only for allowed schemes (`http`, `https`, `mailto`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Viewing bitmap scans, image sets, or custom vector `IPageSource` pages without PDF features**: use [Page viewer](/arc/page-viewer) from `AwAUI.Arc`, which has zero PDFium dependency.
+- **Drawing bounding-box, polygon, or stamp annotations over pages**: use [Image annotator](/arc/image-annotator).
+- **Reflowing prose documents that should wrap to mobile or narrow columns**: use [Markdown](/arc/markdown) or [Rich text viewer](/arc/rich-text-viewer).
 
 ## Usage
 
-Install `AwAUI.Arc.Pdf` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Pdf` and register Arc theme tokens and PDF controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Pdf
@@ -33,17 +35,56 @@ AwA.Arc.Pdf.ArcPdfControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` usage
 
-`PdfViewer` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Pdf
 
-### Interaction states
+<PdfViewer Document="@_document"
+           DefaultLayoutMode="PdfLayoutMode.Continuous"
+           ShowToolbar="true"
+           ShowSidebar="true"
+           Width="920"
+           Height="640"
+           OnPageChanged="@(p => UpdatePageStatus(p))"
+           OnExternalLinkClick="@(uri => ConfirmAndOpen(uri))" />
+```
 
-- **Error / Invalid**: surfaces semantic danger styling and validation feedback without shifting surrounding layout.
+### Programmatic C# usage
+
+Pass a `PdfDocument` (or `PdfSource`), drive navigation and search imperatively via `GoToPage`, `SetZoom`, `SetLayoutMode`, `FitWidth`, `FitPage`, `RotateClockwise`, `SearchAsync`, `NextMatch`, and `PreviousMatch`, and respond to `OnPasswordSubmit` or `OnSelectionChanged`:
+
+```csharp
+using AwA.Arc.Pdf;
+
+var doc = new SimulatedPdfDocument(pageCount: 6);
+
+var viewer = new PdfViewer
+{
+    Document = doc,
+    DefaultLayoutMode = PdfLayoutMode.Single,
+    ShowToolbar = true,
+    ShowSidebar = true,
+    Width = 760f,
+    Height = 520f,
+    OnPageChanged = pageIndex => Console.WriteLine($"Page {pageIndex + 1}"),
+    OnExternalLinkClick = uri => OpenExternalBrowser(uri),
+    OnPasswordSubmit = pwd => UnlockDocument(pwd),
+    OnSelectionChanged = text => CopyOrInspect(text),
+};
+```
+
+### Anatomy and states
+
+1. **Toolbar (`arc-pdf-toolbar`)**: sidebar toggle, document title, `Prev` / page indicator / `Next`, `Single` vs `Continuous` layout toggles, zoom `−` / percentage readout / `+`, `Fit Width`, `Fit Page`, `Rotate`, and `Find` search toggle.
+2. **Search bar (`arc-pdf-search-bar`)**: expands beneath the toolbar with an incremental search input, active match readout (`1 / N`), and `Prev` / `Next` match steppers.
+3. **Sidebar (`arc-pdf-sidebar`)**: collapsible `200 px` pane switching between rendered `Thumbnails` (cached up to 24 previews) and clickable `Outline` TOC items.
+4. **Stage & paper sheets**: renders pages onto a retained `DrawingSurface` (white paper sheets regardless of Light/Dark theme) with search match highlights, text selection highlights, and clickable links.
+5. **Password & error states**: `ErrorKind="PdfErrorKind.PasswordRequired"` renders a password entry form wired to `OnPasswordSubmit`; other `PdfErrorKind` values render an informative failure banner.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`PdfViewer` merges `Class` onto the outer container via `TailwindMerge.Cn` and forwards unmatched attributes through `Rest`. Data attributes (`data-page`, `data-page-count`, `data-layout`, `data-fit-mode`) reflect active viewer state.
 
 ### Design tokens
 
@@ -51,14 +92,27 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+Page switches, zoom increments, sidebar toggles, and search highlights update crisply without distracting motion, keeping large technical document inspection responsive under all `ArcThemeManager.MotionLevel` settings.
+
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **ARIA attributes**: layout mode and fit mode toolbar toggles expose `aria-pressed="true"` / `"false"`; attach a document-specific `aria-label` via `Rest` when presenting named PDFs.
+- **Keyboard focus**: toolbar buttons, sidebar thumbnails/outline links, search inputs, and password prompts participate cleanly in standard `Tab` / `Shift+Tab` navigation.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves keyboard focus through toolbar buttons, sidebar tabs/items, search bar, and password inputs. |
+| `Enter` / `Space` | Activates focused toolbar buttons, thumbnail tiles, or outline entries. |
+| `Enter` | Submits the search query or password form when focused inside the input field. |
 
 ## Responsive and performance notes
 
-- **Performance**: Full-featured PDF viewer component for AwAUI supporting page rendering, thumbnails sidebar, outline/TOC navigation, NFKC/whole-word full-document search with highlights, text selection, internal & safe-scheme external links (PdfLinkPolicy), zoom/rotation, and password prompt state.
+- **Bounded bitmap caching**: continuous scroll mode caches up to `24` (`MaxCachedContinuousPages`) rendered page bitmaps per `(PageIndex, Width, Height, Rotation)` tuple and disposes evicted bitmaps automatically on replacement or unmount.
+- **Clamped outer bounds**: `Width` is clamped to `320–2400` px and `Height` to `240–1600` px.
 
 ## API reference
 
@@ -66,30 +120,30 @@ Public properties and callbacks on `PdfViewer`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultLayoutMode` | `PdfLayoutMode` | `PdfLayoutMode.Single` | Initial page layout mode (Single or Continuous). |
-| `Document` | `PdfDocument?` | `null` | Opened PDF document instance (SimulatedPdfDocument or native PDFium backend). |
-| `ErrorKind` | `PdfErrorKind?` | `null` | Controls the error kind setting. |
-| `ErrorMessage` | `string?` | `null` | Text value controlling the component's error message content. |
-| `Height` | `float` | `640` | Height of the component or drawing surface, in device-independent units. |
-| `ShowSidebar` | `bool` | `true` | Displays collapsible Thumbnails / Outline navigation pane. |
-| `ShowToolbar` | `bool` | `true` | Displays page navigation, zoom, rotation and search toolbar. |
-| `Source` | `PdfSource?` | `null` | Controls the source setting. |
-| `Width` | `float` | `920` | Width of the component or drawing surface, in device-independent units. |
-| `OnExternalLinkClick` | `Action<Uri>?` | `null` | Invoked when a safe-scheme external URI link is activated. |
-| `OnPageChanged` | `Action<int>?` | `null` | Invoked after page changes; inspect the delegate signature for the updated value or event payload. |
-| `OnPasswordSubmit` | `Action<string>?` | `null` | Invoked when the password submit event occurs; inspect the delegate signature for its event payload. |
-| `OnSelectionChanged` | `Action<string>?` | `null` | Invoked after selection changes; inspect the delegate signature for the updated value or event payload. |
+| `DefaultLayoutMode` | `PdfLayoutMode` | `PdfLayoutMode.Single` | Initial page layout mode (`Single` or `Continuous`). |
+| `Document` | `PdfDocument?` | `null` | Opened `PdfDocument` instance (`SimulatedPdfDocument` or PDFium-backed document). |
+| `ErrorKind` | `PdfErrorKind?` | `null` | Optional error classification displaying either a failure state or the password prompt (`PasswordRequired`). |
+| `ErrorMessage` | `string?` | `null` | Optional human-readable error message shown alongside `ErrorKind`. |
+| `Height` | `float` | `640` | Viewer height in device-independent units (clamped `240–1600`). |
+| `ShowSidebar` | `bool` | `true` | Enables the collapsible Thumbnails / Outline navigation sidebar. |
+| `ShowToolbar` | `bool` | `true` | Displays the top navigation, layout, zoom, rotation, and search toolbar. |
+| `Source` | `PdfSource?` | `null` | Descriptor of the PDF origin (file, bytes, stream, or URI) used for metadata and `DisplayName`. |
+| `Width` | `float` | `920` | Viewer width in device-independent units (clamped `320–2400`). |
+| `OnExternalLinkClick` | `Action<Uri>?` | `null` | Invoked when clicking an external link permitted by `PdfLinkPolicy` (`http`, `https`, `mailto`). |
+| `OnPageChanged` | `Action<int>?` | `null` | Invoked with the new zero-based page index when navigating between pages. |
+| `OnPasswordSubmit` | `Action<string>?` | `null` | Invoked with the entered password when submitting the `PasswordRequired` prompt. |
+| `OnSelectionChanged` | `Action<string>?` | `null` | Invoked with `SelectedText` whenever text selection changes. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveMatchIndex` | `int` | `not extracted` | Read-only active match index state exposed by the component. |
-| `CurrentFitMode` | `PdfFitMode` | `not extracted` | Read-only current fit mode state exposed by the component. |
-| `CurrentLayoutMode` | `PdfLayoutMode` | `not extracted` | Read-only current layout mode state exposed by the component. |
-| `CurrentPageIndex` | `int` | `not extracted` | Read-only current page index state exposed by the component. |
-| `CurrentZoom` | `double` | `not extracted` | Read-only current zoom state exposed by the component. |
-| `Outline` | `IReadOnlyList<PdfOutlineItem>` | `not extracted` | Read-only outline state exposed by the component. |
-| `RotationDegrees` | `int` | `not extracted` | Read-only rotation degrees state exposed by the component. |
-| `SearchMatches` | `IReadOnlyList<PdfSearchMatch>` | `not extracted` | Read-only search matches state exposed by the component. |
-| `SelectedText` | `string` | `not extracted` | Read-only selected text state exposed by the component. |
+| `ActiveMatchIndex` | `int` | `-1` | Read-only zero-based index of the active item in `SearchMatches`. |
+| `CurrentFitMode` | `PdfFitMode` | `PdfFitMode.FitPage` | Read-only active viewport fit mode (`Custom`, `FitWidth`, or `FitPage`). |
+| `CurrentLayoutMode` | `PdfLayoutMode` | `PdfLayoutMode.Single` | Read-only active page layout mode (`Single` or `Continuous`). |
+| `CurrentPageIndex` | `int` | `0` | Read-only zero-based current page index. |
+| `CurrentZoom` | `double` | `1` | Read-only active zoom factor (`0.25–4.0`). |
+| `Outline` | `IReadOnlyList<PdfOutlineItem>` | `[]` | Read-only hierarchical table of contents extracted from `Document`. |
+| `RotationDegrees` | `int` | `0` | Read-only clockwise page rotation in degrees (`0`, `90`, `180`, or `270`). |
+| `SearchMatches` | `IReadOnlyList<PdfSearchMatch>` | `[]` | Read-only list of full-document search matches from the latest `SearchAsync` call. |
+| `SelectedText` | `string` | `""` | Read-only text currently selected on the active page. |
 
 ## Supporting types
 
@@ -97,40 +151,40 @@ Public properties and callbacks on `PdfViewer`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PageIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `PointInPage` | `Point?` | `—` | Structured data supplied by the consuming application. |
+| `PageIndex` | `int` | `—` | Zero-based target page index inside the PDF document. |
+| `PointInPage` | `Point?` | `—` | Optional target coordinates on the destination page. |
 
 ### `PdfDocument` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PageCount` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Info` | `PdfDocumentInfo` | `—` | Structured data supplied by the consuming application. |
+| `PageCount` | `int` | `—` | Total number of pages in the opened PDF document. |
+| `Info` | `PdfDocumentInfo` | `—` | Document metadata record (title, author, subject, keywords, timestamps). |
 
 ### `PdfDocumentInfo` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string?` | `—` | Display title shown in the UI. |
-| `Author` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Subject` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Keywords` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Creator` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Producer` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Created` | `DateTimeOffset?` | `—` | Structured data supplied by the consuming application. |
-| `Modified` | `DateTimeOffset?` | `—` | Structured data supplied by the consuming application. |
+| `Title` | `string?` | `—` | Document title shown in the viewer toolbar when present. |
+| `Author` | `string?` | `—` | Document author metadata string. |
+| `Subject` | `string?` | `—` | Document subject summary string. |
+| `Keywords` | `string?` | `—` | Document keywords string. |
+| `Creator` | `string?` | `—` | Application that originally authored the content. |
+| `Producer` | `string?` | `—` | PDF generator library or tool that produced the file. |
+| `Created` | `DateTimeOffset?` | `—` | Document creation timestamp if recorded in metadata. |
+| `Modified` | `DateTimeOffset?` | `—` | Last modification timestamp if recorded in metadata. |
 
 ### `PdfErrorKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `BackendUnavailable` | `0` |  |
-| `NotFound` | `1` |  |
-| `Network` | `2` |  |
-| `Corrupt` | `3` |  |
-| `Unsupported` | `4` |  |
-| `PasswordRequired` | `5` |  |
-| `Aborted` | `6` |  |
+| `BackendUnavailable` | `0` | No PDF rendering backend is registered or available on the current platform. |
+| `NotFound` | `1` | Target PDF file path or remote resource could not be found. |
+| `Network` | `2` | Network transport failed while fetching a remote PDF source. |
+| `Corrupt` | `3` | PDF header, cross-reference table, or stream structure is malformed. |
+| `Unsupported` | `4` | PDF uses an unsupported encryption scheme or feature. |
+| `PasswordRequired` | `5` | Document is encrypted and requires a password via `OnPasswordSubmit`. |
+| `Aborted` | `6` | Loading operation was cancelled before completion. |
 
 ### `PdfFitMode` (enum)
 
@@ -151,46 +205,46 @@ Public properties and callbacks on `PdfViewer`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Destination` | `PdfDestination?` | `—` | Structured data supplied by the consuming application. |
-| `Children` | `IReadOnlyList<PdfOutlineItem>` | `—` | Collection data supplied by the consuming application. |
+| `Title` | `string` | `—` | Bookmark or section heading shown in the Outline sidebar. |
+| `Destination` | `PdfDestination?` | `—` | Target page and point jumped to when clicked. |
+| `Children` | `IReadOnlyList<PdfOutlineItem>` | `—` | Nested child outline entries under this heading. |
 
 ### `PdfSearchMatch` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PageIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Start` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Length` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Rects` | `Rect[]` | `—` | Collection data supplied by the consuming application. |
-| `Bounds` | `Rect` | `—` | Structured data supplied by the consuming application. |
+| `PageIndex` | `int` | `—` | Zero-based page index containing the match. |
+| `Start` | `int` | `—` | Starting character offset within the page's extracted text. |
+| `Length` | `int` | `—` | Matched substring length in characters. |
+| `Rects` | `Rect[]` | `—` | Bounding highlight rectangles covering multi-line or single-line spans. |
+| `Bounds` | `Rect` | `—` | Combined bounding rectangle enclosing the entire match. |
 
 ### `PdfSource` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Kind` | `PdfSourceKind` | `—` | Structured data supplied by the consuming application. |
-| `FilePath` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Bytes` | `ReadOnlyMemory<byte>` | `—` | Structured data supplied by the consuming application. |
-| `OpenStream` | `Func<Stream>?` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Uri` | `Uri?` | `—` | Structured data supplied by the consuming application. |
-| `DisplayName` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Kind` | `PdfSourceKind` | `—` | Origin classification (`File`, `Bytes`, `Stream`, or `Uri`). |
+| `FilePath` | `string?` | `—` | Local file path when `Kind` is `File`. |
+| `Bytes` | `ReadOnlyMemory<byte>` | `—` | In-memory PDF bytes when `Kind` is `Bytes`. |
+| `OpenStream` | `Func<Stream>?` | `—` | Stream factory delegate invoked when `Kind` is `Stream`. |
+| `Uri` | `Uri?` | `—` | Remote or resource URI when `Kind` is `Uri`. |
+| `DisplayName` | `string?` | `—` | Fallback title displayed in the toolbar if `PdfDocumentInfo.Title` is absent. |
 
 ### `PdfSourceKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `File` | `0` |  |
-| `Bytes` | `1` |  |
-| `Stream` | `2` |  |
-| `Uri` | `3` |  |
+| `File` | `0` | PDF opened from a local file system path. |
+| `Bytes` | `1` | PDF loaded from an in-memory `ReadOnlyMemory<byte>` buffer. |
+| `Stream` | `2` | PDF opened via a caller-supplied `Func<Stream>` delegate. |
+| `Uri` | `3` | PDF addressed via an HTTP, HTTPS, or application resource `Uri`. |
 
 ## Related
 
-- [Terminal](/arc/terminal-view): High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
-- [Audio player](/arc/audio-player): Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
-- [Video player](/arc/video-player): Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
-- [Graphics 3D](/arc/graphics-3d): GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- [Page viewer](/arc/page-viewer): Generic multi-page viewer for bitmaps and `IPageSource` renderers without PDF dependencies.
+- [Image annotator](/arc/image-annotator): Document and image annotation workbench with OCR sync and watermark stamps.
+- [Markdown](/arc/markdown): Reflowable rich prose and technical documentation renderer.
+- [Terminal](/arc/terminal-view): High-performance VT100/xterm terminal emulator.
 
 ## Source
 

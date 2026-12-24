@@ -1,26 +1,28 @@
 ---
 title: "Number filter box"
-summary: "Numeric comparison filter supporting single values and Between (a..b) ranges."
+summary: "Compact numeric comparison filter with a cycling operator pill (=, ≠, >, ≥, <, ≤, a..b), dual Between range inputs, unit suffix, and reset."
 ---
 
 <Demo name="Live latency filter with Between range" />
 
 ## When to use
 
-`NumberFilterBox` — Numeric comparison filter supporting single values and Between (a..b) ranges.
+`NumberFilterBox` provides a compact filter input tailored for numeric thresholds and ranges. It pairs a clickable comparison operator pill (`=`, `≥`, `≤`, `>`, `<`, `a..b`, `≠`) with one or two numeric inputs (automatically switching to min/max inputs in `Between` mode), an optional trailing unit suffix (`ms`, `USD`, `%`, `Mbps`), and a one-click clear button. It includes `NumberFilterBox.Matches(...)` so view models or filter pipelines can evaluate rows consistently without duplicating comparison logic.
 
-- Use when you need numeric comparison filter supporting single values and Between (a..b) ranges.
-- **Structured record browsers**: present logs, invoices, users, or hierarchical trees with sortable columns and row selection.
-- **Filtered exploration bars**: combine search inputs with typed text/numeric operator pills and removable filter chips.
-- **Developer and inspector views**: display formatted code blocks, collapsible JSON payloads, or reorderable priority lists.
+- **Service latency and SLA filtering**: Filter endpoint telemetry by `P95 latency` in milliseconds using `GreaterThanOrEqual` (`≥`) or a `Between` (`a..b`) window.
+- **Order, invoice, and pricing queries**: Constrain product or billing tables by minimum/maximum amount (`Order amount ≥ 150 USD`) alongside [Text filter box](/arc/text-filter-box) controls.
+- **Error budget and quota alerts**: Set upper-bound thresholds (`Error budget < 1.5 %`) with clear trailing unit labels.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Quick discrete facet chips above a table**: Use [Filter toolbar](/arc/filter-toolbar) or [Chip group](/arc/chip-group) when users pick from pre-defined buckets rather than typing numbers.
+- **Visual range scrubbing with continuous tick marks**: Use [Slider](/arc/slider) when dragging a bounded range thumb fits better than typing exact numeric values.
+- **Entering a plain numeric field in a record editor**: Use [Number field](/arc/number-field) when there is no comparison operator needed.
+- **Filtering string fields**: Use [Text filter box](/arc/text-filter-box).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and make sure Arc theme tokens and table controls are registered once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,19 +35,65 @@ AwA.Arc.ArcTablesControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<NumberFilterBox Label="P95 latency"
+                 Operator="@_op.Value"
+                 OperatorChanged="@(next => _op.Value = next)"
+                 Value="@_minLatency.Value"
+                 ValueChanged="@(v => _minLatency.Value = v)"
+                 UpperValue="@_maxLatency.Value"
+                 UpperValueChanged="@(v => _maxLatency.Value = v)"
+                 Unit="ms" />
+```
+
+### Programmatic C# usage
+
+```csharp
+var filterBox = new NumberFilterBox
+{
+    Label = "P95 latency",
+    DefaultOperator = NumberFilterOperator.Between,
+    Value = 25,
+    UpperValue = 180,
+    Unit = "ms",
+    ValueChanged = min => UpdateRange(min, currentMax),
+    UpperValueChanged = max => UpdateRange(currentMin, max),
+    OperatorChanged = op => UpdateOperator(op),
+};
+
+// Evaluate candidate values with the built-in helper:
+bool passes = NumberFilterBox.Matches(endpoint.P95Ms, op, minVal, maxVal);
+```
+
+### Anatomy
+
+1. **Field label** (`Label`): Optional `text-xs font-medium text-secondary` caption rendered above the control frame.
+2. **Operator pill** (`data-slot="arc-number-filter-operator"`): Compact `tabular-nums` button displaying `=`, `≠`, `>`, `≥`, `<`, `≤`, or `a..b`. Clicking cycles through `Equals` → `GreaterThanOrEqual` → `LessThanOrEqual` → `GreaterThan` → `LessThan` → `Between` → `NotEquals`.
+3. **Primary numeric input** (`data-slot="arc-number-filter-input"`): Parses invariant floating-point numbers (`Value` / `ValueChanged`); displays `Placeholder` (`"Value"` by default, or `"Min"` in `Between` mode).
+4. **Range separator & upper input** (`data-slot="arc-number-filter-upper"`): Rendered when `Operator == NumberFilterOperator.Between`, separated by an en dash (`–`) with `UpperPlaceholder` (`"Max"` by default) bound to `UpperValue` / `UpperValueChanged`.
+5. **Unit suffix & clear button** (`Unit`, `data-slot="arc-number-filter-clear"`): Optional trailing unit label (e.g., `ms`, `USD`, `%`) followed by an `X` clear button whenever either input contains text and `!Disabled`.
 
 ### Single-bound operators & units
 
-Pair with units such as ms, USD, or % for financial and SLA threshold queries.
+Pair `DefaultOperator` (or controlled `Operator`) with `Unit` suffixes such as `ms`, `USD`, `%`, or `Mbps` for financial and SLA threshold queries, or set `Disabled="true"` to lock a fixed port or policy bound.
 
 <Demo name="Single-bound operators & units" />
 
-## Anatomy and states
+```csharp
+new NumberFilterBox { Label = "Order amount", DefaultOperator = NumberFilterOperator.GreaterThanOrEqual, Value = 150, Unit = "USD" };
+new NumberFilterBox { Label = "Error budget", DefaultOperator = NumberFilterOperator.LessThan, Value = 1.5, Unit = "%" };
+new NumberFilterBox { Label = "Bandwidth window", DefaultOperator = NumberFilterOperator.Between, Value = 100, UpperValue = 800, Unit = "Mbps" };
+```
 
 ### Interaction states
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
+- **Focus-within ring**: Focusing either numeric input highlights the outer frame with `border-accent` and `ring-2 ring-focus-ring`.
+- **Disabled** (`Disabled`): Disables operator cycling, text input, and hides the clear action while dimming the operator pill (`disabled:opacity-40`).
+- **Evaluation semantics**: `NumberFilterBox.Matches` returns `true` when `value` is `null` (or both bounds are `null` in `Between` mode), uses `1e-9` tolerance for floating-point `Equals`/`NotEquals`, and treats either bound in `Between` as optional (open-ended min or max).
 
 ### Composition and shell properties
 
@@ -57,10 +105,21 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+- The operator pill and clear trigger apply smooth color transitions (`transition-colors`) on hover and active press without shifting input widths.
+
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **ARIA & attributes**: The clear button sets `aria-label="Clear number filter"`; the operator button exposes a `title` tooltip (`"Operator: <Op> (click to cycle)"`); the root wrapper exposes `data-operator` for styling and testing hooks.
+- **Keyboard focus**: `Tab` moves cleanly between the operator pill, primary input, optional upper bound input, and clear button with `focus-visible:ring-2 focus-visible:ring-focus-ring`.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus across the operator pill, numeric input(s), and clear button. |
+| `Enter` / `Space` | Cycles the comparison operator when focused on the operator pill, or clears values when focused on the clear button. |
 
 ## API reference
 
@@ -68,18 +127,18 @@ Public properties and callbacks on `NumberFilterBox`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultOperator` | `NumberFilterOperator` | `NumberFilterOperator.GreaterThanOrEqual` | Initial uncontrolled operator (default GreaterThanOrEqual). |
-| `Disabled` | `bool` | `false` | Disables editing and operator cycling. |
+| `DefaultOperator` | `NumberFilterOperator` | `NumberFilterOperator.GreaterThanOrEqual` | Initial uncontrolled comparison operator. |
+| `Disabled` | `bool` | `false` | Disables numeric editing and operator cycling. |
 | `Label` | `string?` | `null` | Optional label rendered above the filter box. |
 | `Operator` | `NumberFilterOperator?` | `null` | Controlled comparison operator. |
-| `Placeholder` | `string` | `"Value"` | Placeholder for the primary input. |
-| `Unit` | `string?` | `null` | Trailing unit suffix displayed inside the numeric input. |
-| `UpperPlaceholder` | `string` | `"Max"` | Placeholder for the upper bound input in Between mode. |
-| `UpperValue` | `double?` | `null` | Upper bound numeric value used when Operator is Between. |
-| `Value` | `double?` | `null` | Primary numeric value (or minimum bound when Between). |
+| `Placeholder` | `string` | `"Value"` | Placeholder for the primary input (replaced by `"Min"` in `Between` mode). |
+| `Unit` | `string?` | `null` | Trailing unit suffix displayed inside the input frame (e.g., `"ms"`, `"USD"`, `"%"`). |
+| `UpperPlaceholder` | `string` | `"Max"` | Placeholder for the upper bound input in `Between` mode. |
+| `UpperValue` | `double?` | `null` | Upper bound numeric value used when `Operator` is `Between`. |
+| `Value` | `double?` | `null` | Primary numeric value (or lower bound when `Operator` is `Between`). |
 | `OperatorChanged` | `Action<NumberFilterOperator>?` | `null` | Invoked when the comparison operator changes. |
-| `UpperValueChanged` | `Action<double?>?` | `null` | Invoked when the upper bound changes in Between mode. |
-| `ValueChanged` | `Action<double?>?` | `null` | Invoked when the primary value changes. |
+| `UpperValueChanged` | `Action<double?>?` | `null` | Invoked when the upper bound changes in `Between` mode. |
+| `ValueChanged` | `Action<double?>?` | `null` | Invoked when the primary numeric value changes. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -89,21 +148,21 @@ Public properties and callbacks on `NumberFilterBox`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Equals` | `0` |  |
-| `NotEquals` | `1` |  |
-| `GreaterThan` | `2` |  |
-| `GreaterThanOrEqual` | `3` |  |
-| `LessThan` | `4` |  |
-| `LessThanOrEqual` | `5` |  |
-| `Between` | `6` |  |
+| `Equals` | `0` | Matches values equal to `Value` (`=`, within `1e-9` floating-point tolerance). |
+| `NotEquals` | `1` | Matches values not equal to `Value` (`≠`). |
+| `GreaterThan` | `2` | Matches values strictly greater than `Value` (`>`). |
+| `GreaterThanOrEqual` | `3` | Matches values greater than or equal to `Value` (`≥`). |
+| `LessThan` | `4` | Matches values strictly less than `Value` (`<`). |
+| `LessThanOrEqual` | `5` | Matches values less than or equal to `Value` (`≤`). |
+| `Between` | `6` | Matches values within the inclusive `[Value, UpperValue]` range (`a..b`); either bound may be omitted. |
 
 ## Related
 
-- [Table](/arc/table): Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
-- [Tree table](/arc/tree-table): Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
-- [Reorderable list](/arc/reorderable-list): Drag-and-drop and keyboard reorderable list with grip handles and move controls.
-- [Filter toolbar](/arc/filter-toolbar): Active filter chips paired with a two-step FilterMenu, search input and Clear all.
 - [Text filter box](/arc/text-filter-box): Compact text filter input with cycling string comparison operator pill.
+- [Filter toolbar](/arc/filter-toolbar): Active filter chips paired with a two-step `FilterMenu`, search input, and `Clear all`.
+- [Table](/arc/table): Sortable data table whose rows can be filtered with `NumberFilterBox.Matches`.
+- [Number field](/arc/number-field): Plain numeric input for record forms without comparison operators.
+- [Slider](/arc/slider): Visual range control for bounded continuous scrubbing.
 
 ## Source
 

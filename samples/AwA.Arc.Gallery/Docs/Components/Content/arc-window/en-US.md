@@ -1,25 +1,29 @@
 ---
 title: "Arc window"
-summary: "Desktop window shell combining TitleBar, sidebar, viewport body and status bar."
+summary: "Framed desktop application window shell combining TitleBar, optional sidebar, scrollable viewport body, and status bar."
 ---
 
 <Demo name="Complete desktop application window chrome" />
 
 ## When to use
 
-`ArcWindow` — Desktop window shell combining TitleBar, sidebar, viewport body and status bar.
+`ArcWindow` is a framed desktop application window shell that assembles a built-in [Title bar](/arc/title-bar), an optional fixed-width `Sidebar`, a scrollable `Children` viewport, and an optional bottom `StatusBar` inside a single theme-aware container. It manages `Normal`, `Maximized`, `Minimized`, and `Closed` transitions through a controllable `ArcWindowState` lifecycle.
 
-- Use when you need desktop window shell combining TitleBar, sidebar, viewport body and status bar.
-- **Custom desktop window chrome**: build native-feeling desktop apps with integrated title bars, sidebars, and status strips.
-- **Platform-native caption controls**: render crisp minimize, maximize/restore, and close buttons matching macOS or Windows conventions.
+- **Desktop IDE and studio workbenches**: pair `Sidebar` (for file trees or workspace navigation) with `TitleBarCenter` (for a command bar or branch pill) and `StatusBar` (for build status, cursor telemetry, or encoding) on one cohesive surface.
+- **Single-document editors and previews**: omit `Sidebar` while keeping `Icon`, `Title`, `Subtitle`, `TitleBarActions`, and `StatusBar` for clean Markdown, code, or media preview windows.
+- **Multi-window workspaces and embedded OS shells**: render interactive, stateful window frames inside multi-pane canvases, desktop simulators, or documentation previews using `WindowState` and `WindowStateChanged`.
+- **Cross-platform Windows and macOS chrome parity**: toggle `CaptionStyle` between `WindowCaptionStyle.Windows` (right-aligned icon cluster) and `WindowCaptionStyle.MacOS` (left-aligned traffic lights) without changing your layout tree.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Custom window header without a window body**: use [Title bar](/arc/title-bar) when you only need the top header strip inside your own layout container or want direct `OnMinimize`, `OnMaximizeRestore`, and `OnClose` callbacks.
+- **Full-bleed sidebars or top-edge tab bars**: use [Window caption buttons](/arc/window-caption-buttons) inside a custom header when application content must extend all the way to the top edge without `TitleBar`.
+- **Modal interruptions inside an existing workspace**: use [Dialog](/arc/dialog), [Drawer](/arc/drawer), or [Bottom sheet](/arc/bottom-sheet) for confirmations, forms, and slide-over detail panels.
+- **Resizable multi-pane IDE docking**: use [Dock layout](/arc/dock-layout) inside `ArcWindow`'s main body when users need splitters and tabbed tool panels.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -32,19 +36,78 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<ArcWindow Title="AwA.Arc Studio"
+           Subtitle="MainWorkspace.slnx"
+           Icon="@ArcIcons.Layers"
+           CaptionStyle="WindowCaptionStyle.MacOS"
+           WindowState="@_windowState.Value"
+           WindowStateChanged="@(s => _windowState.Value = s)"
+           Sidebar="@_sidebarNode"
+           StatusBar="@_statusNode">
+    <Div Class="flex flex-col gap-2">
+        <Text Class="text-sm font-semibold text-foreground">Workspace Viewport</Text>
+        <Text Class="text-xs text-secondary">Main content scrolls independently between the title bar and status bar.</Text>
+    </Div>
+</ArcWindow>
+```
+
+### C# usage
+
+```csharp
+using AwA.Arc;
+using AwAUI.UI;
+
+new ArcWindow
+{
+    Title = "AwA.Arc Studio",
+    Subtitle = "MainWorkspace.slnx",
+    Icon = ArcIcons.Layers,
+    CaptionStyle = WindowCaptionStyle.Windows,
+    DefaultWindowState = ArcWindowState.Normal,
+    TitleBarCenter = commandPill,
+    TitleBarActions = [syncButton],
+    Sidebar = sidebarNode,
+    StatusBar = statusNode,
+    Children = [workspaceView],
+};
+```
+
 ## Examples
 
 ### Minimal macOS document window
 
-Omit Sidebar for clean single-document editors or preview windows.
+Omit `Sidebar` for focused single-document editors or preview windows, keeping `CaptionStyle="WindowCaptionStyle.MacOS"` and an optional `StatusBar` footer.
 
 <Demo name="Minimal macOS document window" />
 
 ## Anatomy and states
 
+### Shell slots
+
+`ArcWindow` composes up to four structural bands inside its outer border and surface shadow:
+
+- **Header (`TitleBar`)**: rendered when `ShowTitleBar` is `true` (default), forwarding `Title`, `Subtitle`, `Icon`, `CaptionStyle`, `TitleBarCenter`, and `TitleBarActions`, and wiring caption buttons to `ArcWindowState` transitions.
+- **Sidebar (`Sidebar`)**: optional left column (`w-52 shrink-0`) separated by a subtle right border when provided.
+- **Viewport (`Children`)**: flexible scrollable body (`min-w-0 min-h-0 flex-1 overflow-auto p-4`) that fills the remaining space.
+- **Status bar (`StatusBar`)**: optional `28px` (`h-7`) bottom footer marked with `data-slot="arc-window-status-bar"`.
+
+### Window states
+
+`ArcWindow` supports both controlled (`WindowState` + `WindowStateChanged`) and uncontrolled (`DefaultWindowState`) state management:
+
+- **`Normal`**: rounded outer frame (`rounded-surface`, `min-h-[220px]`) displaying the title bar, body, and status bar.
+- **`Maximized`**: expands to flush square corners (`rounded-none`, `min-h-[280px]`) and switches the maximize glyph to restore.
+- **`Minimized`**: collapses the sidebar, main viewport, and status bar into a compact `"Window minimized"` strip beneath the title bar; clicking minimize again restores `Normal`.
+- **`Closed`**: unmounts the frame by returning an empty `Fragment`.
+
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, and `Children` accepts a `NodeList`. The outer element carries the `arc-window` part class and `data-window-state` (`"normal"`, `"maximized"`, or `"minimized"`).
 
 ### Design tokens
 
@@ -54,16 +117,14 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Framed Arc desktop application window shell combining TitleBar, optional sidebar, scrollable content body, and optional status bar footer with minimize/maximize/close state transitions.
+- Caption controls smoothly transition their hover backgrounds and danger close highlight while `ArcWindowState` transitions (`Normal`, `Maximized`, `Minimized`, `Closed`) apply crisp layout changes without idle timers.
+- Respects `ArcThemeManager.MotionLevel`: **Full** plays standard control transitions, **Reduced** minimizes transition curves, and **Off** snaps visual changes immediately.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Desktop window shell combining TitleBar, sidebar, viewport body and status bar.
+- The window root declares `Role.Region`, `aria-label` synced to `Title`, and `data-window-state` reflecting the active state for assistive-technology landmark navigation.
+- Built-in caption buttons render as native `<button type="button">` elements with localized `aria-label` text (`"Minimize window"`, `"Maximize window"` / `"Restore window"`, `"Close window"`), full `Tab` order reachability, `Enter`/`Space` activation, and visible `focus-visible:ring-2` rings.
+- Always provide a clear `Title` and supply descriptive `aria-label` attributes on any icon-only controls placed inside `TitleBarActions`.
 
 ## API reference
 
@@ -72,18 +133,18 @@ Public properties and callbacks on `ArcWindow`:
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `CaptionStyle` | `WindowCaptionStyle` | `Windows` | Windows icons or macOS traffic lights. |
-| `DefaultWindowState` | `ArcWindowState` | `ArcWindowState.Normal` | Initial uncontrolled window state (default Normal). |
+| `DefaultWindowState` | `ArcWindowState` | `ArcWindowState.Normal` | Initial uncontrolled window state. |
 | `Icon` | `SvgDocument?` | `null` | Optional icon displayed in the title bar. |
-| `ShowTitleBar` | `bool` | `true` | Shows the built-in TitleBar (default true). |
+| `ShowTitleBar` | `bool` | `true` | Shows the built-in TitleBar. |
 | `Subtitle` | `string?` | `null` | Optional subtitle shown beside the title. |
-| `Title` | `string` | `"Arc Window"` | Window title displayed in the title bar. |
-| `WindowState` | `ArcWindowState?` | `Normal` | Normal, Maximized, Minimized, or Closed. |
+| `Title` | `string` | `"Arc Window"` | Window title displayed in the title bar and used as the region `aria-label`. |
+| `WindowState` | `ArcWindowState?` | `null` | Controlled window state; falls back to `DefaultWindowState` when omitted. |
 | `Sidebar` | `Node?` | `null` | Optional left navigation sidebar slot. |
 | `StatusBar` | `Node?` | `null` | Optional bottom status bar slot. |
 | `TitleBarActions` | `NodeList?` | `null` | Optional custom title bar actions rendered in the header. |
 | `TitleBarCenter` | `Node?` | `null` | Optional title bar center content. |
 | `WindowStateChanged` | `Action<ArcWindowState>?` | `null` | Invoked when the window state changes (minimize, maximize/restore, close). |
-| `Children` | `NodeList?` | `null` | Main window content nodes. |
+| `Children` | `NodeList?` | `null` | Main window content nodes inside the scrollable viewport. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the outer window frame. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -93,22 +154,24 @@ Public properties and callbacks on `ArcWindow`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Normal` | `0` |  |
-| `Maximized` | `1` |  |
-| `Minimized` | `2` |  |
-| `Closed` | `3` |  |
+| `Normal` | `0` | Standard framed window showing title bar, body, and optional status bar with rounded corners. |
+| `Maximized` | `1` | Expanded state with square corners (`rounded-none`) and restore glyph in the caption cluster. |
+| `Minimized` | `2` | Collapsed state hiding the body and status bar behind a compact minimized strip. |
+| `Closed` | `3` | Dismissed state rendering an empty `Fragment`. |
 
 ### `WindowCaptionStyle` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Windows` | `0` |  |
-| `MacOS` | `1` |  |
+| `Windows` | `0` | Right-aligned Windows icon buttons (Minimize, Maximize/Restore, Close). |
+| `MacOS` | `1` | Left-aligned macOS circular traffic-light dots (Close, Minimize, Maximize/Restore). |
 
 ## Related
 
-- [Title bar](/arc/title-bar): Custom window header bar with icon, subtitle, actions and caption buttons.
-- [Window caption buttons](/arc/window-caption-buttons): Minimize, maximize/restore and close controls in Windows or macOS style.
+- [Title bar](/arc/title-bar): Custom window header bar with icon, subtitle, actions, and caption buttons.
+- [Window caption buttons](/arc/window-caption-buttons): Standalone minimize, maximize/restore, and close controls in Windows or macOS style.
+- [Dock layout](/arc/dock-layout): Multi-pane split and tabbed workspace layout for IDE-style interiors.
+- [Dialog](/arc/dialog): Centered modal surface for interrupting confirmations and short forms.
 
 ## Source
 

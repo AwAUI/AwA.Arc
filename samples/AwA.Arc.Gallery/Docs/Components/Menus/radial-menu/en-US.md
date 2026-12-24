@@ -7,20 +7,23 @@ summary: "Circular pie command menu with self-drawn sector plate and keyboard na
 
 ## When to use
 
-`RadialMenu` — Circular pie command menu with self-drawn sector plate and keyboard navigation.
+A radial menu arranges 4 to 8 frequently switched commands in a ring or sector around a central dead-zone hub. Because every slice sits the same short distance from the pointer along a distinct compass angle, repeat users quickly build directional muscle memory—flicking toward a command and releasing without scanning a vertical list.
 
-- Use when you need circular pie command menu with self-drawn sector plate and keyboard navigation.
-- **Overflow row actions**: keep data tables and cards calm by tucking secondary commands (duplicate, export, delete) into a menu.
-- **Right-click workspace commands**: provide cursor-anchored contextual actions inside lists, canvases, and editors.
-- **Account and workspace controls**: surface profile metadata, theme preferences, and sign-out actions behind a compact avatar trigger.
+- **Drawing and design canvases**: switch between Select, Pen, Text, Shape, Image, and Delete right under the cursor without moving across the viewport to a dock or toolbar.
+- **Diagram and node editors**: trigger Add node, Connect, Comment, or Duplicate on the element under the pointer, keeping the most common tool at the easiest direction.
+- **Marking-gesture workflows**: use `RadialMenuTriggerZone` so a right-press or 400 ms press-and-hold opens the ring at the press point and releasing along a direction invokes the slice immediately.
+- **Compact bottom-edge add sectors**: set `StartAngle="-90"` and `SweepAngle="180"` to unfold a half-ring of quick-insert options above a floating button.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **More than eight commands or grouped command hierarchies**: use [Context menu](/arc/context-menu) or [Dropdown menu](/arc/dropdown-menu). Narrow radial slices are hard to target, and rings do not accommodate separators or shortcut hints.
+- **Commands users must discover visually on first visit**: pair gesture-opened menus with a visible toolbar or [Dropdown menu](/arc/dropdown-menu).
+- **Selecting a value for a form field**: use [Select](/arc/select), [Radio group](/arc/radio-group), or [Segmented control](/arc/segmented-control).
+- **Searching commands by name across a large workspace**: use [Command palette](/arc/command-palette).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,84 +36,138 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<RadialMenu Label="Canvas tools"
+            CenterLabel="Tools"
+            Items="@canvasTools"
+            OnItemSelected="OnToolSelected" />
+
+@code {
+    IReadOnlyList<RadialMenuItem> canvasTools =>
+    [
+        new("select", "Select", ArcIcons.Move),
+        new("pen", "Pen", ArcIcons.Pencil),
+        new("text", "Text", ArcIcons.Type),
+        new("delete", "Delete", ArcIcons.Trash2, Danger: true),
+    ];
+
+    void OnToolSelected(RadialMenuItem item) => Console.WriteLine($"Tool: {item.Label}");
+}
+```
+
+### C# composition
+
+```csharp
+new RadialMenu
+{
+    Label = "Canvas tools",
+    CenterLabel = "Tools",
+    InnerRadius = 44,
+    OuterRadius = 124,
+    SectorGap = 4,
+    Items =
+    [
+        new("select", "Select", ArcIcons.Move),
+        new("pen", "Pen", ArcIcons.Pencil),
+        new("text", "Text", ArcIcons.Type),
+        new("shape", "Shape", ArcIcons.Square),
+        new("delete", "Delete", ArcIcons.Trash2, Danger: true),
+    ],
+    OnItemSelected = item => status = $"Tool: {item.Label}",
+};
+```
+
 ## Examples
 
 ### Sector layout
 
-Set StartAngle = -90 and SweepAngle = 180 for a half-ring sector above a bottom action button. The plate becomes a rounded annular band with a drop shadow plus a small centre disc.
+Set `StartAngle="-90"` and `SweepAngle="180"` for a half-ring sector above a bottom action button. In sector mode (`SweepAngle < 360`), `StartAngle` aligns the leading edge of the first slice, and the plate renders a rounded annular band plus a central hub disc.
 
 <Demo name="Sector layout" />
 
 ### Marking menus
 
-Right-press or press and hold anywhere on the board, flick toward a compass direction (up Copy, right Redo, down Paste, left Undo) and let go. Direction chooses even past the ring; returning to the centre cancels.
+Wrap a canvas or board inside `RadialMenuTriggerZone` with `Trigger = RadialMenuTrigger.RightPress | RadialMenuTrigger.Hold` and `DrawGestureTrail = true`. Pressing and flicking toward a direction (up Copy, right Redo, down Paste, left Undo) selects even past the ring boundary; returning inside `InnerRadius` cancels.
 
 <Demo name="Marking menus" />
 
+```csharp
+new RadialMenuTriggerZone
+{
+    Label = "Edit",
+    CenterLabel = "Edit",
+    Trigger = RadialMenuTrigger.RightPress | RadialMenuTrigger.Hold,
+    DrawGestureTrail = true,
+    Items =
+    [
+        new("copy", "Copy", ArcIcons.Copy),
+        new("redo", "Redo", ArcIcons.Redo2),
+        new("paste", "Paste", ArcIcons.ClipboardPaste),
+        new("undo", "Undo", ArcIcons.Undo2),
+    ],
+    OnItemSelected = item => status = item.Label,
+    Children = [boardContent],
+};
+```
+
 ### Custom item content
 
-Use SwatchColor with IsItemLabelVisible = false to display color swatches inside each sector while the centre hub announces the highlighted swatch name.
+Supply `SwatchColor` on `RadialMenuItem` and set `IsItemLabelVisible="false"` to display color swatches inside each sector while the center hub announces the highlighted swatch name.
 
 <Demo name="Custom item content" />
 
 ### Commands and dynamic tools
 
-Dynamically add or remove tools while the ring re-divides its sectors automatically, or lock the canvas to disable the Delete command sector.
+Update `Items` dynamically—visible items automatically re-divide the sweep (`Visible: false` collapses a slot cleanly), while setting `Disabled: true` keeps the sector slot visible and non-interactive (for example, disabling Delete while a canvas is locked).
 
 <Demo name="Commands and dynamic tools" />
 
 ## Anatomy and states
 
-Use RadialMenu for 4 to 8 frequently switched commands (drawing tools, canvas edits, quick insert arcs) where directional muscle memory speeds up selection. Keep item order stable so marking gestures stay predictable, and use Sector layouts (SweepAngle < 360) near screen edges.
+1. **Raised plate** (`data-slot="arc-radial-menu-plate"`): drawn natively on AwAUI's `DrawingSurface` with `PlatePadding` (`6px` default) beyond `OuterRadius` (`124px` default, yielding a `260px` outer diameter).
+2. **Annular sectors**: rounded wedges with constant-width parallel gaps (`SectorGap = 4px`). Highlighted sectors step outward (`1.04x` scale) with subtle accent tinting, or danger tinting when `Danger = true`.
+3. **Sector content**: `20px` Lucide glyph (or `26px` color swatch when `SwatchColor` is set) and optional `12px` single-line label when `IsItemLabelVisible` is `true`.
+4. **Center hub** (`data-slot="arc-radial-menu-hub"`): spans `InnerRadius` (`44px` default), serves as the marking-gesture dead zone, toggles open/closed on click when inline, and cross-fades between `CenterLabel` and the highlighted slice label (`IsCenterLabelVisible`).
+5. **Collapsed hub**: when an inline menu closes (`Open = false`) and `ShowCollapsedHub` is `true`, a compact toggle disc remains visible so users can reopen the ring.
 
-`RadialMenu` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Best practices and content guidelines
 
-### Interaction states
+- Keep **4 to 8 items** and maintain a **stable item order** across releases so directional muscle memory stays reliable.
+- Keep sector labels to **one or two short words** (for example, `"Select"`, `"Duplicate"`); longer labels truncate in narrow wedges while the center hub displays the full text.
+- Use sector layouts (`SweepAngle < 360`) or `RadialMenuTriggerZone` (`ViewportMargin = 8`) near viewport edges so the ring shifts inward cleanly.
+- Avoid placing destructive commands straight up if users frequently flick upward for primary actions.
 
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
+### Composition and design tokens
 
-### Composition and shell properties
+`RadialMenu` renders custom geometry via AwAUI's retained `DrawingSurface` with zero per-frame DOM rebuilds, automatically updating on theme or DPI changes. `Class` merges Tailwind/Arc classes onto the root container and `Rest` forwards unmatched attributes.
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+Tokens referenced by this component: `--arc-accent`, `--arc-accent-subtle`, `--arc-border`, `--arc-danger`, `--arc-foreground`, `--arc-muted`, `--arc-secondary`, `--arc-surface`, `--arc-surface-muted`, `--arc-surface-raised`.
 
 ## Motion
 
-- Native AwA.Arc `RadialMenu`: exact rounded annular sector geometry with constant-width parallel gaps, polar angle hit-testing, press-drag-release marking gestures, click-to-select & hub toggle, full keyboard navigation (Arrows, Tab, Home/End, type-ahead, Enter/Space, Escape), and snappy spring motion rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Honors `ArcThemeManager.MotionLevel`:
+  - **Full**: opening scales the ring from `0.86` to `1.0` on `ArcSpring.Snappy` with a `160 ms` fade; highlighted sectors step outward (`1.04x`) on the same snappy spring; closing scales to `0.94` over `120 ms`; center labels cross-fade over `140 ms`.
+  - **Reduced**: omits spring scaling and step-out motion, keeping fast `120 ms` opacity fades.
+  - **Off**: snaps ring scale, sector highlights, and center text immediately.
 
 ## Accessibility and keyboard
 
-- Circular pie command menu with self-drawn sector plate and keyboard navigation.
-- Native AwA.Arc `RadialMenu`: exact rounded annular sector geometry with constant-width parallel gaps, polar angle hit-testing, press-drag-release marking gestures, click-to-select & hub toggle, full keyboard navigation (Arrows, Tab, Home/End, type-ahead, Enter/Space, Escape), and snappy spring motion rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **ARIA attributes**: `aria-disabled`, `aria-expanded`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- **ARIA attributes**: the stage exposes `Role.Menu` with `aria-label` (`Label`), `data-open`, `data-active-index`, and `data-sector`. Each visible slice renders a lightweight semantic overlay (`Role.MenuItem`, `aria-label`, `aria-disabled="true"` when disabled), and the hub exposes `aria-expanded` and `aria-label`.
+- **Keyboard navigation**:
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-| `Tab` / `Shift+Tab` | Moves keyboard focus forward or backward through focusable controls. |
-
-## Responsive and performance notes
-
-- **Responsive**: Keep item order stable so marking gestures stay predictable, and use Sector layouts (SweepAngle < 360) near screen edges.
-- **Performance**: Native AwA.Arc `RadialMenu`: exact rounded annular sector geometry with constant-width parallel gaps, polar angle hit-testing, press-drag-release marking gestures, click-to-select & hub toggle, full keyboard navigation (Arrows, Tab, Home/End, type-ahead, Enter/Space, Escape), and snappy spring motion rendered natively on AwAUI's DrawingSurface with zero per-frame DOM rebuilds.
-- **Performance**: Use RadialMenu for 4 to 8 frequently switched commands (drawing tools, canvas edits, quick insert arcs) where directional muscle memory speeds up selection.
+| `ArrowRight` / `ArrowDown` / `Tab` | Moves highlight clockwise to the next enabled sector (wrapping around). |
+| `ArrowLeft` / `ArrowUp` / `Shift+Tab` | Moves highlight counter-clockwise to the previous enabled sector. |
+| `Home` / `End` | Jumps to the first or last enabled sector. |
+| Letter / digit keys | Type-ahead jumps to the next enabled item whose `Label` starts with the character. |
+| `Enter` / `Space` | Invokes the highlighted sector, or reopens a closed inline ring and highlights the first enabled item. |
+| `Escape` | Closes the ring without invoking an item. |
+| `ContextMenu` / `Shift+F10` | Opens a focused `RadialMenuTriggerZone` at its center with the first enabled item highlighted. |
 
 ## API reference
 
@@ -118,33 +175,31 @@ Public properties and callbacks on `RadialMenu`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CenterLabel` | `string` | `"Menu"` | Fallback text shown in the centre while no item is highlighted. |
-| `CenterLabelPadding` | `double` | `10` | Distance between the centre label and the edge of the centre dead zone (default 10 px). |
+| `Items` | `IReadOnlyList<RadialMenuItem>` | `[]` | Command slices arranged clockwise from `StartAngle`. |
+| `Open` / `IsOpen` | `bool?` | `null` | Controlled open state (`null` enables uncontrolled mode with `DefaultOpen`). |
+| `DefaultOpen` | `bool` | `true` | Initial open state when uncontrolled. |
+| `InnerRadius` | `double` | `44` | Radius of the center dead zone and label hub in logical pixels. |
+| `OuterRadius` / `Radius` | `double` / `float` | `124` | Outer radius of the sector band in logical pixels (`260px` total diameter with default plate). |
+| `StartAngle` | `double` | `0` | Starting angle in degrees clockwise from 12 o'clock (centered on first item in full circle; leading edge in sector). |
+| `SweepAngle` | `double` | `360` | Total angular arc shared across visible items (`360` for full circle, less for a sector). |
+| `SectorGap` | `double` | `4` | Constant-width parallel gap between adjacent sectors in logical pixels. |
+| `PlatePadding` | `double` | `6` | Distance the raised plate extends past `OuterRadius`. |
+| `CenterLabelPadding` | `double` | `10` | Inset padding for the center hub label inside `InnerRadius`. |
+| `SelectedId` | `string?` | `null` | Controlled or initial selected/highlighted slice `Id`. |
+| `CenterLabel` | `string` | `"Menu"` | Fallback text displayed in the center hub when no slice is highlighted. |
+| `IsCenterLabelVisible` | `bool` | `true` | Displays the highlighted slice's label inside the center hub. |
+| `IsItemLabelVisible` | `bool` | `true` | Displays each slice's text label below its icon (`false` for icon-only or swatch rings). |
 | `CloseOnSelect` | `bool` | `false` | Automatically closes the ring after choosing a slice. |
-| `DefaultOpen` | `bool` | `true` | Initial uncontrolled open state. |
-| `InnerRadius` | `double` | `44` | Radius of the centre dead zone and label area in logical px. |
-| `IsCenterLabelVisible` | `bool` | `true` | Shows the highlighted item's full label in the centre dead zone. |
-| `IsItemLabelVisible` | `bool` | `true` | Shows each sector's text label below its icon; disable for icon-only or swatch rings. |
-| `IsOpen` | `bool?` | `null` | Alias for Open matching AwA.Arc `IsOpen`. |
-| `Label` | `string` | `"Radial menu"` | Accessible name for the radial menu (default "Radial menu"). |
-| `Open` | `bool?` | `null` | Controlled open state of the radial ring (null = uncontrolled). |
-| `OuterRadius` | `double` | `124` | Radius of the sectors' outer edge (default 124 px, matching AwA.Arc). |
-| `PlatePadding` | `double` | `6` | Distance the raised plate extends past the sector band. |
-| `Radius` | `float` | `124` | Outer radius of the radial ring in logical pixels (backwards-compatible alias for OuterRadius; defaults to AwA.Arc's 124 px). |
-| `SectorGap` | `double` | `4` | Constant-width parallel gap between neighbouring sectors in logical px. |
-| `SelectedId` | `string?` | `null` | Controlled or initial selected/highlighted item ID. |
-| `ShowCollapsedHub` | `bool` | `true` | Displays a compact toggle hub disc when an inline menu is closed. |
-| `ShowGestureTrail` | `bool` | `false` | Renders an accent trail during press-drag-release marking gestures. |
-| `StartAngle` | `double` | `0` | Where items start in degrees clockwise from 12 o'clock (centred on first item in full circle, leading edge in sector). |
-| `SweepAngle` | `double` | `360` | Angular arc shared by items in degrees: 360 for a full circle, less for a sector. |
-| `Items` | `IReadOnlyList<RadialMenuItem>` | `[]` | Command slices with Id, Label, Icon, Disabled, Danger, OnInvoke, SwatchColor, and Visible. |
-| `OnClosed` | `Action?` | `null` | Invoked when the menu finishes closing. |
-| `OnItemSelected` | `Action<RadialMenuItem>?` | `null` | Raised when an item is chosen via click, marking gesture, or keyboard. |
+| `ShowCollapsedHub` | `bool` | `true` | Renders a compact toggle hub disc while an inline menu is closed. |
+| `ShowGestureTrail` | `bool` | `false` | Renders an accent polyline trail during press-drag-release marking gestures. |
+| `Label` | `string` | `"Radial menu"` | Accessible `aria-label` announced for the menu stage. |
+| `OnItemSelected` | `Action<RadialMenuItem>?` | `null` | Raised when an item is invoked via click, marking gesture, or keyboard. |
+| `OnSelectionChanged` | `Action<RadialMenuItem?>?` | `null` | Raised whenever the highlighted slice changes (`null` when cleared). |
+| `OpenChanged` | `Action<bool>?` | `null` | Raised when the open state changes. |
 | `OnOpened` | `Action?` | `null` | Invoked when the menu opens. |
-| `OnSelectionChanged` | `Action<RadialMenuItem>?` | `null` | Raised whenever the highlighted item changes. |
-| `OpenChanged` | `Action<bool>?` | `null` | Invoked when open state changes. |
+| `OnClosed` | `Action?` | `null` | Invoked when the menu closes. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the root element. |
 
 ## Supporting types
 
@@ -152,20 +207,29 @@ Public properties and callbacks on `RadialMenu`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `Disabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Danger` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `OnInvoke` | `Action?` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `SwatchColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
-| `Visible` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Id` | `string` | `—` | Required unique identifier for the command slice. |
+| `Label` | `string` | `—` | Required display and accessible label for the slice. |
+| `Icon` | `SvgDocument?` | `null` | Optional `20px` Lucide glyph rendered inside the sector. |
+| `Disabled` | `bool` | `false` | Keeps the sector visible at reduced opacity (`0.4`) while blocking highlight and activation. |
+| `Danger` | `bool` | `false` | Applies danger semantic tinting to the slice icon, label, and highlight. |
+| `OnInvoke` | `Action?` | `null` | Optional slice-specific callback invoked when activated. |
+| `SwatchColor` | `Color?` | `null` | Optional `Color` rendered as a `26px` swatch disc in place of an icon. |
+| `Visible` | `bool` | `true` | When `false`, excludes the item so remaining visible items divide the sweep equally. |
+
+### `RadialMenuTriggerZone` (component) & trigger enums
+
+| Type / Member | Default | Description |
+| --- | --- | --- |
+| `RadialMenuTrigger` | `RightPress \| Hold` | Flags (`None`, `RightPress`, `Hold`, `Click`) controlling which pointer gestures open a floating `RadialMenuTriggerZone`. |
+| `RadialMenuPlacement` | `Center` | Where `Click` or `OpenMenu()` centers the ring (`Center` or `Pointer`). |
+| `RadialMenuTriggerZone` | `—` | Interactive container hosting a floating `RadialMenu` with `400 ms` hold detection (`8px` slop), edge-avoidance shifting (`ViewportMargin = 8`), and `DrawGestureTrail`. |
 
 ## Related
 
-- [Dropdown menu](/arc/dropdown-menu): Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions.
-- [Context menu](/arc/context-menu): Right-click contextual action surface anchored cleanly to the pointer position.
-- [User menu](/arc/user-menu): Compact avatar trigger with presence dot, account header block and profile actions.
+- [Dropdown menu](/arc/dropdown-menu): Elevated vertical menu behind a visible trigger button.
+- [Context menu](/arc/context-menu): Right-click list menu anchored at the pointer with shortcut hints and separators.
+- [User menu](/arc/user-menu): Compact avatar trigger with presence dot and account actions.
+- [Segmented control](/arc/segmented-control): Always-visible inline option switcher.
 
 ## Source
 

@@ -1,26 +1,30 @@
 ---
 title: "Wave text"
-summary: "Interactive sine-wave kinetic typography with hover boost."
+summary: "Spring-physics kinetic typography whose graphemes ride travelling waves, gravity hops, or scatter bursts on hover and viewport entry."
 ---
 
 <Demo name="Spring physics kinetic wave typography" />
 
 ## When to use
 
-`WaveText` — Interactive sine-wave kinetic typography with hover boost.
+`WaveText` gives short display headlines and expressive statements physical momentum. Text is segmented into Unicode grapheme clusters (keeping combining marks, emoji, and CJK characters intact) where each letter acts as an independent spring or gravity body, lifting toward `WaveColor` (defaulting to the Arc `Accent` token) in OKLab before settling back to foreground.
 
-- Use when you need interactive sine-wave kinetic typography with hover boost.
-- **AI generation and loading status**: signal active synthesis or streaming progress subtly without jarring spinners.
-- **Editorial and hero moments**: add crisp typographic reveals or rolling odometer numbers to key announcements and metrics.
-- **Live diff communication**: morph changed words cleanly when status summaries or live values update.
+- **Product hero and campaign headlines**: Pair `Trigger="WaveTextTrigger.Both"` with `WaveTextVariant.Wave` so headlines sweep once on entry and ripple smoothly as the pointer glides across them.
+- **Milestone and celebration callouts**: Use `WaveTextVariant.Bounce` or `WaveTextVariant.Scatter` on titles such as `"10,000 workspaces shipped"` for playful tactile weight.
+- **Quiet interactive wordmarks**: Set `Trigger="WaveTextTrigger.Hover"` on about dialogs or splash headers so the title remains still until touched or hovered.
+- **Ambient kinetic badges and programmatic cues**: Enable `Continuous="true"` for a gentle ambient sine ripple, or use `Trigger="WaveTextTrigger.Manual"` with `Play()` / `Play(int from)` on button clicks or step changes.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Calm first-frame onboarding headlines**: Use [Text reveal](/arc/text-reveal) when words should enter once from a feathered clip mask and stay completely still on hover.
+- **Scroll-triggered long-page section headings**: Use [In-view title](/arc/in-view-title) for `Blur`, `Word`, `Line`, `Tracking`, or `Wipe` section entrances.
+- **Live background status indicators**: Use [Text shimmer](/arc/text-shimmer) when communicating ongoing task progress.
+- **In-place changing status labels**: Use [Text morph](/arc/text-morph) when wording swaps between discrete states (`"Deploy"` → `"Deployed"`).
+- **Dense body copy or form labels**: Use plain `Text` (`AwAUI.UI.Text`), because per-grapheme physics on long prose adds visual distraction.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and ensure Arc theme tokens and controls are registered once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -38,97 +42,140 @@ ArcTheme.Attach(root);
 ```xml
 @using AwA.Arc
 
-<WaveText Text="Motion with weight"
-          Variant="WaveTextVariant.Wave"
-          Trigger="WaveTextTrigger.Both"
-          Amplitude="0.4" />
+<div class="flex flex-col items-start gap-4">
+    <WaveText Text="Motion with weight"
+              Variant="WaveTextVariant.Wave"
+              Trigger="WaveTextTrigger.Both"
+              Level="WaveTextLevel.H2"
+              Amplitude="0.4"
+              Stagger="@TimeSpan.FromMilliseconds(32)" />
+</div>
 ```
 
-## Examples
+### Programmatic C# usage
 
-### Wave, Bounce & Scatter physics variants
+```csharp
+using System;
+using AwA.Arc;
 
-Compare directional spring tilt (Wave), gravity hop with baseline squash-and-stretch (Bounce), and deterministic 2D burst return (Scatter).
+var headline = new WaveText
+{
+    Text = "Release notes for spring",
+    Level = WaveTextLevel.H1,
+    Variant = WaveTextVariant.Bounce,
+    Trigger = WaveTextTrigger.Manual,
+    Amplitude = 0.45,
+    Stagger = TimeSpan.FromMilliseconds(28),
+    MaxWidthInChars = 28,
+};
 
-<Demo name="Wave, Bounce & Scatter physics variants" />
+// Originate a travelling wave from letter 0 or a specific grapheme index:
+headline.Play();
+headline.Play(from: 8);
+```
 
-### Multi-line wrapping & continuous ambient mode
+### Anatomy
 
-Words wrap intact respecting MaxWidthInChars and explicit newlines, while Continuous = true layers a gentle ambient sine ripple.
+1. **Accessible text bridge** (`data-part="value"`): An `sr-only` text node paired with `aria-label` (with line breaks collapsed to spaces) and optional `role="heading"` + `aria-level` (`1`–`3` for `H1`–`H3`).
+2. **Retained wave surface** (`data-part="wave-canvas"`): A `DrawingSurface` with `aria-hidden="true"` and `ClipToBounds="false"` that caches per-grapheme `TextLayout` instances and tracks pointer hover/drag hit rectangles without per-frame DOM rebuilds.
+3. **Physics solver (`WaveTextEngine`)**: Drives per-letter `WaveLetterBody` spring/gravity integration in `em` units (`Wave`, `Bounce`, or `Scatter`) with zero per-frame heap allocations.
+4. **OKLab color lift** (`WaveColor`): Letters tint smoothly toward `WaveColor` (or `ArcDesignTokens.Accent` when `null`) at peak displacement and return to foreground as they settle.
 
-<Demo name="Multi-line wrapping & continuous ambient mode" />
+### Physics variants and continuous ambient mode
 
-## Anatomy and states
+- `Wave` (default): Smooth travelling vertical spring (`Amplitude` in `em`, default `0.4`) with subtle directional tilt leaning into the wave direction.
+- `Bounce`: Gravity-driven hop with flight stretch and damped landing squash on the baseline.
+- `Scatter`: Deterministic per-letter upward burst and rotation that springs each grapheme back into alignment.
+- `Continuous`: Set `Continuous="true"` alongside `Animated="true"` to layer a gentle ambient sine wave (`Frequency = 0.55` rad/char) even when no hover ripple is active.
 
-Use WaveText for expressive hero headings and tactile interactive titles. Letters cache individual TextLayouts and settle smoothly to rest, stopping the UIClock automatically with zero per-frame DOM rebuilds.
+### Triggers and pointer tracking
 
-`WaveText` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+- `Both` (default): Sweeps once from index `0` after `Delay` when `InView` is `true`, and ripples on pointer hover or touch drag.
+- `Hover`: Responds only to pointer hover/move and touch drag (`Interactive` must be `true`).
+- `InView`: Sweeps once when `InView` enters `true` and ignores pointer hover afterwards.
+- `Manual`: Waits calm until `Play()` or `Play(int from)` is called programmatically.
 
-### Composition and shell properties
+On first pointer entry, a full-line wave travels outward from the hovered letter; sliding across adjacent letters dispatches a localized swell (`reach = 2`) that follows the pointer smoothly without over-pumping letters.
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### Composition, shell properties, and design tokens
 
-### Design tokens
+`WaveText` accepts `Class` (merged onto the root `Div`) and `Rest` for unmatched attributes. Leave vertical breathing room (`py-2` is applied by default) roughly equal to `Amplitude * FontSize` so airborne letters never clip against neighboring containers.
 
 Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+### Best practices
+
+- Keep `Amplitude` in the `0.25`–`0.6` `em` range so uppercase and accented characters stay readable while airborne.
+- Set `Animated="false"` when you want the headline calm on mount while keeping hover interaction enabled (or use `Trigger="WaveTextTrigger.Hover"`).
+- Pair `WaveColor` with the foreground color when a monochrome wave without accent tinting fits the layout better.
+
+## Examples
+
+### Wave, Bounce & Scatter physics variants
+
+Compare directional spring tilt (`Wave`), gravity hop with baseline squash-and-stretch (`Bounce`), and deterministic 2D burst return (`Scatter`).
+
+<Demo name="Wave, Bounce & Scatter physics variants" />
+
+### Multi-line wrapping & continuous ambient mode
+
+Words wrap intact respecting `MaxWidthInChars` and explicit `\n` newlines, while `Continuous="true"` layers a gentle ambient sine ripple.
+
+<Demo name="Multi-line wrapping & continuous ambient mode" />
+
 ## Motion
 
-- Kinetic typography whose letters ride a springy travelling wave on hover, viewport entry, or programmatic playback.
-- Supports three physics variants: Wave (smooth travelling spring with directional tilt), Bounce (gravity hop with flight stretch and landing squash), and Scatter (deterministic upward scatter and spring return).
-- Stops UIClock immediately when all springs settle or on OnUnmount.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Uses sub-stepped symplectic integration on `UIClock` across `Wave` (spring `230`, damping `13`), `Bounce` (gravity `70`, restitution `0.34`, squash spring), and `Scatter` (spring `150`, damping `10.5`).
+- Changing `Variant` resets in-flight motion cleanly to rest; lifting a touch pointer clears `_hovered` so the next tap dispatches a fresh full-line wave.
+- Honors `ArcThemeManager.MotionLevel`: under **Full** motion physics, ambient waves, hover ripples, and `Play()` run normally; under **Reduced** or **Off** motion all wave physics, hover ripples, ambient ripples, and `Play()` calls are disabled, rendering static text with `UIClock` stopped.
 
 ## Accessibility and keyboard
 
-- Supports three physics variants: Wave (smooth travelling spring with directional tilt), Bounce (gravity hop with flight stretch and landing squash), and Scatter (deterministic upward scatter and spring return).
-- **ARIA attributes**: `aria-hidden`, `aria-level`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **ARIA attributes**: Sets `aria-label` to `AccessibleName` (full `Text` with line breaks collapsed to spaces) on the root `Div`, applies `role="heading"` and `aria-level` (`1`–`3`) for `H1`–`H3` (`Role.None` for `Paragraph`), keeps raw text in an `sr-only` element, and hides the `DrawingSurface` with `aria-hidden="true"`.
+- **State attributes**: Exposes `data-animated`, `data-hovered-index`, `data-variant`, and `data-playing` on the root element.
+- **Keyboard interaction**: Non-focusable display component with no tab stop; hover ripples are purely decorative and never gate any content or action.
 
 ## Responsive and performance notes
 
-- **Responsive**: Interactive sine-wave kinetic typography with hover boost.
-- **Responsive**: Kinetic typography whose letters ride a springy travelling wave on hover, viewport entry, or programmatic playback.
-- **Responsive**: Rendered on a retained DrawingSurface with cached per-grapheme TextLayout instances, OKLab color lift toward WaveColor / Accent, and zero per-frame DOM rebuilds or heap allocations.
-- **Responsive**: Letters cache individual TextLayouts and settle smoothly to rest, stopping the UIClock automatically with zero per-frame DOM rebuilds.
-- **Performance**: Rendered on a retained DrawingSurface with cached per-grapheme TextLayout instances, OKLab color lift toward WaveColor / Accent, and zero per-frame DOM rebuilds or heap allocations.
-- **Performance**: Letters cache individual TextLayouts and settle smoothly to rest, stopping the UIClock automatically with zero per-frame DOM rebuilds.
+- **Word and CJK wrapping**: Words wrap intact within `AvailableWidth` (or `MaxWidthInChars` when `> 0`), explicit `\n` breaks are preserved, and CJK characters break cleanly while keeping punctuation attached.
+- **Zero-allocation rendering**: Grapheme `TextLayout` instances are cached in `WaveTextRenderer` with zero per-frame DOM rebuilds (`BuildCount` stays constant) and zero per-frame heap allocations, stopping `UIClock` immediately when all springs settle or on `OnUnmount`.
 
 ## API reference
 
-Public properties and callbacks on `WaveText`:
+Public properties, methods, and diagnostics on `WaveText`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Amplitude` | `double` | `0.4` | Peak lift in em (values <= 2.0) or legacy logical pixels (values > 2.0). |
-| `Animated` | `bool` | `true` | Enables entrance/wave animation when true (default `true`). Set false to keep text calm until hovered. |
+| `Amplitude` | `double` | `0.4` | Peak lift in `em` (values `<= 2.0`) or legacy logical pixels (values `> 2.0`). |
+| `Animated` | `bool` | `true` | Enables entrance/wave animation when `true`; set `false` to keep text calm until hovered. |
 | `Continuous` | `bool` | `false` | Layers a gentle continuous ambient sine ripple alongside interactive hover waves. |
 | `Delay` | `TimeSpan` | `0 ms` | Initial wait before the in-view entrance sweep fires. |
-| `Frequency` | `double` | `0.55` | Phase step per character in radians when Continuous ambient wave is enabled (default `0.55`). |
-| `InView` | `bool` | `true` | Whether the headline is currently in the viewport for InView / Both sweeps (default `true`). |
-| `Interactive` | `bool` | `true` | Enables pointer hover ripple and localized pointer-following swell when true (default `true`). |
-| `Level` | `WaveTextLevel` | `H2` | Typography scale and heading level (H1, H2, H3, Paragraph). |
-| `MaxWidthInChars` | `double` | `0` | Line wrap limit measured in "0" glyph widths (0 disables). |
-| `Stagger` | `TimeSpan` | `32 ms` | Delay between neighbouring letters as the travelling wave propagates. |
-| `Text` | `string` | `""` | Text to display and animate; words wrap as whole words and \n forces a line break. |
-| `Tracking` | `double` | `0` | Letter spacing in `em` (0 uses computed CSS tracking). |
-| `Trigger` | `WaveTextTrigger` | `Both` | What starts waves: Both (in-view + hover), Hover, InView, or Manual (Play() only). |
-| `Variant` | `WaveTextVariant` | `Wave` | Physics model: Wave (spring + tilt), Bounce (gravity + squash), or Scatter (2D burst). |
-| `WaveColor` | `Color?` | `null` | OKLab peak lift tint color (null defaults to Arc Accent token). |
-| `Leading` | `double` | `1.1` | Line height as a multiple of font size (default `1.1` for headings, `1.4` for Paragraph). |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `Frequency` | `double` | `0.55` | Phase step per character in radians when `Continuous` ambient wave is enabled. |
+| `InView` | `bool` | `true` | Whether the headline is currently in the viewport for `InView` / `Both` sweeps. |
+| `Interactive` | `bool` | `true` | Enables pointer hover ripple and localized pointer-following swell when `true`. |
+| `Level` | `WaveTextLevel` | `H2` | Typography scale and heading level (`H1`, `H2`, `H3`, `Paragraph`). |
+| `MaxWidthInChars` | `double` | `0` | Line wrap limit measured in `"0"` glyph widths (`0` disables). |
+| `Stagger` | `TimeSpan` | `32 ms` | Delay between neighboring letters as the travelling wave propagates. |
+| `Text` | `string` | `""` | Text to display and animate; words wrap as whole words and `\n` forces a line break. |
+| `Tracking` | `double` | `0` | Letter spacing in `em` (`0` uses computed CSS tracking). |
+| `Trigger` | `WaveTextTrigger` | `Both` | What starts waves: `Both`, `Hover`, `InView`, or `Manual`. |
+| `Variant` | `WaveTextVariant` | `Wave` | Physics model: `Wave`, `Bounce`, or `Scatter`. |
+| `WaveColor` | `Color?` | `null` | OKLab peak lift tint color (`null` defaults to Arc `Accent` token). |
+| `Leading` | `double` | `1.1` | Line height as a multiple of font size (`1.1` for headings, `1.4` for `Paragraph`). |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `AccessibleName` | `string` | `not extracted` | Read-only accessible name state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Number of times Build executed (stays constant across all animation frames). |
-| `HoveredLetterIndex` | `int` | `not extracted` | Read-only hovered letter index state exposed by the component. |
-| `IsPlaying` | `bool` | `not extracted` | Read-only is playing state exposed by the component. |
-| `LetterCount` | `int` | `not extracted` | Read-only letter count state exposed by the component. |
-| `LineCount` | `int` | `not extracted` | Read-only line count state exposed by the component. |
-| `MeasureCount` | `int` | `not extracted` | Number of times the retained DrawingSurface measured its intrinsic size. |
-| `PaintCount` | `int` | `not extracted` | Number of times the retained DrawingSurface painted. |
+| `AccessibleName` | `string` | `""` (read-only) | Accessible name announced for screen readers (line breaks normalized to spaces). |
+| `BuildCount` | `int` | `0` (read-only) | Number of times `Build` executed (stays constant across all animation frames). |
+| `HoveredLetterIndex` | `int` | `-1` (read-only) | Current grapheme letter index under the pointer (`-1` when none). |
+| `IsPlaying` | `bool` | `false` (read-only) | `true` while any letter is in motion, waiting on a scheduled kick, or running ambient motion. |
+| `LetterCount` | `int` | `0` (read-only) | Number of animated grapheme letters in the text. |
+| `LineCount` | `int` | `0` (read-only) | Number of wrapped lines measured in the latest layout pass. |
+| `MeasureCount` | `int` | `0` (read-only) | Number of times the retained `DrawingSurface` measured its intrinsic size. |
+| `PaintCount` | `int` | `0` (read-only) | Number of times the retained `DrawingSurface` painted. |
+
+Programmatic methods: `Play()`, `Play(int from)`, `LetterState(int index)`, `LetterBounds(int index)`, and `LetterText(int index)`.
 
 ## Supporting types
 
@@ -136,10 +183,10 @@ Public properties and callbacks on `WaveText`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `H1` | `0` |  |
-| `H2` | `1` |  |
-| `H3` | `2` |  |
-| `Paragraph` | `3` | Body paragraph typography with relaxed leading (1.4). |
+| `H1` | `0` | Display H1 heading (`role="heading"`, `aria-level="1"`, `1.1` leading). |
+| `H2` | `1` | Display H2 heading (`role="heading"`, `aria-level="2"`, `1.1` leading, default). |
+| `H3` | `2` | Display H3 heading (`role="heading"`, `aria-level="3"`, `1.1` leading). |
+| `Paragraph` | `3` | Body paragraph typography with relaxed leading (`1.4`) and no heading role. |
 
 ### `WaveTextTrigger` (enum)
 
@@ -148,7 +195,7 @@ Public properties and callbacks on `WaveText`:
 | `Both` | `0` | Sweeps once when entering the viewport and ripples on pointer hover or drag (default). |
 | `Hover` | `1` | Ripples on pointer hover and drag only. |
 | `InView` | `2` | Sweeps once when entering the viewport. |
-| `Manual` | `3` | Runs only when Play() or Play(int) is called programmatically. |
+| `Manual` | `3` | Runs only when `Play()` or `Play(int)` is called programmatically. |
 
 ### `WaveTextVariant` (enum)
 
@@ -160,11 +207,11 @@ Public properties and callbacks on `WaveText`:
 
 ## Related
 
-- [Text shimmer](/arc/text-shimmer): Subtle animated shimmer treatment for AI status and loading headlines.
-- [Text reveal](/arc/text-reveal): Staggered word-by-word reveal timed by UIClock and honoring MotionLevel.
-- [Text morph](/arc/text-morph): Highlights and smoothly transitions changed words using WordDiff.
-- [In-view title](/arc/in-view-title): Staggered word-by-word kinetic display title reveal.
-- [Slot text](/arc/slot-text): Odometer / slot-machine rolling glyph text readout.
+- [Text reveal](/arc/text-reveal): Calm one-shot feathered blur-rise entrance for top-of-screen headlines.
+- [In-view title](/arc/in-view-title): Five-variant reveal choreography for scroll-triggered section headings.
+- [Text morph](/arc/text-morph): Smoothly transitions changed letters or words across state updates.
+- [Text shimmer](/arc/text-shimmer): Angled light sweep indicating ongoing background work.
+- [Slot text](/arc/slot-text): Mechanical odometer / slot-machine rolling glyph readout.
 
 ## Source
 

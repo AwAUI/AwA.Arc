@@ -1,26 +1,29 @@
 ---
 title: "Cascader"
-summary: "Multi-column level-by-level hierarchical picker with path display and clear button."
+summary: "Multi-column level-by-level hierarchical picker with path display, hover or click expansion, and clear button."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`Cascader` — Multi-column level-by-level hierarchical picker with path display and clear button.
+`Cascader` picks one node from a fixed hierarchy level by level. Opening the trigger displays the first column of root options; choosing a parent expands its children in a new column to the right, and selecting a terminal node commits the value and displays the path in the trigger. Use it when the hierarchy has two to five predictable levels and users benefit from seeing sibling choices at every level side by side.
 
-- Use when you need multi-column level-by-level hierarchical picker with path display and clear button.
-- **Constrained option lists**: choose from known categories, roles, statuses, or hierarchical taxonomies without free-text typos.
-- **Multi-value filtering**: combine tags, teams, or attributes in a compact single-line trigger or dual-pane shuttle control.
-- **Large searchable catalogs**: locate records rapidly across long or multi-column lists with live keyboard filtering.
+- **Province, city, and district selectors** in address or shipping forms where three geographical levels combine into a single location identifier.
+- **Product catalog taxonomies** in merchandising tools such as `"Electronics / Phones / Smartphones"`.
+- **Organization and team routing** in admin consoles where a user narrows down from division to department and squad in one control.
+- **Multi-tier classification pickers** in support or asset tools where every level has a small, scannable list of siblings.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Deep trees or searchable branches**: use [Tree select](/arc/tree-select) when users need ancestor-preserving search, lazy-loaded children, or multi-select checkboxes.
+- **A single flat list of options**: use [Select](/arc/select) for short lists or [Combobox](/arc/combobox) when users type to filter a long catalog.
+- **Multiple selections across a flat set**: use [Multi select](/arc/multi-select) or [Chip group](/arc/chip-group).
+- **An inline page tree that stays visible**: use [Tree view](/arc/tree-view) rather than a dropdown menu.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,58 +36,100 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+
+<Cascader Options="_regions"
+          Value="@_region.Value"
+          ValueChanged="v => _region.Value = v"
+          Placeholder="Select a region..."
+          PathSeparator=" / " />
+
+@code {
+    readonly State<string> _region = new("us-ca-sf");
+    readonly CascaderOption[] _regions =
+    [
+        new("na", "North America", Children:
+        [
+            new("us", "United States", Children:
+            [
+                new("us-ca-sf", "San Francisco"),
+                new("us-ny-nyc", "New York"),
+            ]),
+        ]),
+        new("eu", "Europe", Children:
+        [
+            new("de", "Germany", Children:
+            [
+                new("de-be", "Berlin"),
+            ]),
+        ]),
+    ];
+}
+```
+
+### Programmatic C#
+
+```csharp
+var cascader = new Cascader
+{
+    Options = regions,
+    DefaultValue = "us-ca-sf",
+    ExpandTrigger = CascaderExpandTrigger.Hover,
+    LeafOnly = false,
+    ShowFullPath = true,
+    PathSeparator = " › ",
+    Size = ControlSize.Medium,
+    ValueChanged = code => Console.WriteLine($"Selected code: {code}"),
+    SelectedPathChanged = path => Console.WriteLine(string.Join(" / ", path.Select(n => n.Label))),
+};
+```
+
+### Anatomy
+
+1. **Trigger**: A full-width combo box button (`min-w-[200px]`) displaying the formatted selection or `Placeholder`, an optional clear button (`IsClearable`), and a rotating chevron indicator.
+2. **Columns row**: A horizontal popover surface (`rounded-[20px]`) divided by vertical hairlines. Each active level adds a scrollable column (`min-w-[168px]`, `max-h-[280px]`) to the right.
+3. **Option rows**: Minimum 34 px tall rows with an animated gliding highlight (`ArcListHighlight`), right chevrons for parent branches, and a check icon on the committed node.
 
 ### Hover expand & parent-selectable branches
 
-Set ExpandTrigger = Hover to browse levels smoothly, or LeafOnly = false to allow selecting continent/country scopes.
+By default (`ExpandTrigger = CascaderExpandTrigger.Click` and `LeafOnly = true`), clicking a parent opens its children column without committing a value until a leaf is clicked. Set `ExpandTrigger = CascaderExpandTrigger.Hover` to reveal child columns as the pointer moves across parent rows, or set `LeafOnly = false` to let users select intermediate parent nodes while keeping the menu open to drill deeper.
 
 <Demo name="Hover expand & parent-selectable branches" />
 
 ### Custom separator & disabled state
 
-Customize PathSeparator to match breadcrumb typography.
+When `ShowFullPath` is `true` (the default), the trigger joins every label along `SelectedPath` with `PathSeparator` (`" / "` by default). Set `ShowFullPath = false` to show only the chosen node's own label, or customize `PathSeparator` (for example `" › "` or `" → "`) to match breadcrumb styling. Individual `CascaderOption` entries can set `IsEnabled = false` to prevent expansion or selection, and setting `Disabled = true` locks the entire trigger at 50% opacity.
 
 <Demo name="Custom separator & disabled state" />
 
-## Anatomy and states
+### Sizes and states
 
-### Variants and sizes
+- **`ControlSize`**: `Small`, `Medium` (default), `Large` — maps directly to Arc's `--arc-control-sm`, `--arc-control-md`, and `--arc-control-lg` trigger heights.
+- **Controlled vs. uncontrolled**: pass `Value` + `ValueChanged` for external state ownership, or `DefaultValue` for self-managed state. `SelectedPathChanged` fires with the resolved `IReadOnlyList<CascaderOption>` trail whenever the value changes.
+- **Clearable**: when `IsClearable` is `true` (default) and a selection exists, an `X` icon button clears the value and active trail without opening the menu.
 
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+## Motion
 
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+- The floating column surface animates open and closed (`animate-arc-menu-in` / `animate-arc-menu-out`), while the trigger chevron rotates smoothly (`arc-chevron`) to reflect expanded state.
+- Each level column maintains its own `ArcListHighlight` glider that slides smoothly across enabled rows as the pointer or focus moves.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/glider and popover transitions, **Reduced** replaces spatial motion with quick fades, and **Off** updates immediately.
 
 ## Accessibility and keyboard
 
-- Clicking (or hovering) a parent opens its children in the next column to the right; supports LeafOnly, ShowFullPath, IsClearable, and keyboard navigation.
-- **ARIA attributes**: `aria-expanded`, `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The trigger renders with `role="combobox"`, `aria-expanded`, and `data-state` (`"open"` or `"closed"`).
+- Each option row uses `role="option"` and `aria-selected`, with disabled nodes marked `disabled`.
+- Provide a descriptive `aria-label` via `Rest` when `Cascader` is used without an external field label.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: Clicking (or hovering) a parent opens its children in the next column to the right; supports LeafOnly, ShowFullPath, IsClearable, and keyboard navigation.
+| `Enter` / `Space` / `ArrowDown` | Opens the cascader column popover when closed (preserving the current selection trail). |
+| `Escape` | Closes the open popover and resets column highlights. |
+| `Tab` / `Shift+Tab` | Moves focus between option buttons inside open columns or out of the control. |
 
 ## API reference
 
@@ -92,20 +137,20 @@ Public properties and callbacks on `Cascader`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultValue` | `string` | `""` | Initial selected value when uncontrolled. |
-| `Disabled` | `bool` | `false` | Disables interaction. |
-| `ExpandTrigger` | `CascaderExpandTrigger` | `Click` | Expand child columns on Click or Hover. |
-| `IsClearable` | `bool` | `true` | Shows a clear button while a selection exists (default true). |
-| `LeafOnly` | `bool` | `true` | Requires selecting a leaf node before committing. |
-| `PathSeparator` | `string` | `" / "` | Separator between labels when ShowFullPath is true. |
-| `Placeholder` | `string` | `"Select an option"` | Placeholder displayed when nothing is selected. |
-| `ShowFullPath` | `bool` | `true` | Displays the full path in the trigger (default true), or only the selected node label. |
-| `Size` | `ControlSize` | `ControlSize.Medium` | Trigger size preset. |
+| `Options` | `IReadOnlyList<CascaderOption>` | `[]` | Root hierarchical options displayed in the first column. |
 | `Value` | `string?` | `null` | Controlled selected node value. |
-| `Options` | `IReadOnlyList<CascaderOption>` | `[]` | Hierarchical options tree. |
-| `SelectedPathChanged` | `Action<IReadOnlyList<CascaderOption>>?` | `null` | Raised with the full path from root to selected node. |
+| `DefaultValue` | `string` | `""` | Initial selected value when uncontrolled. |
 | `ValueChanged` | `Action<string>?` | `null` | Callback invoked when the selected value changes. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the trigger. |
+| `SelectedPathChanged` | `Action<IReadOnlyList<CascaderOption>>?` | `null` | Raised with the full option path from root to selected node. |
+| `LeafOnly` | `bool` | `true` | When true, only leaf nodes commit a selection; parent nodes expand their children column. |
+| `ExpandTrigger` | `CascaderExpandTrigger` | `CascaderExpandTrigger.Click` | Determines whether parent branches expand on `Click` or `Hover`. |
+| `ShowFullPath` | `bool` | `true` | Displays the full joined path in the trigger, or only the selected node label when false. |
+| `PathSeparator` | `string` | `" / "` | Separator string placed between labels when `ShowFullPath` is true. |
+| `IsClearable` | `bool` | `true` | Shows a clear button in the trigger while a selection exists. |
+| `Placeholder` | `string` | `"Select an option"` | Placeholder text displayed when nothing is selected. |
+| `Size` | `ControlSize` | `ControlSize.Medium` | Trigger height and padding preset (`Small`, `Medium`, `Large`). |
+| `Disabled` | `bool` | `false` | Disables pointer and keyboard interaction and dims the trigger. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the trigger. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -114,33 +159,33 @@ Public properties and callbacks on `Cascader`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Click` | `0` |  |
-| `Hover` | `1` |  |
+| `Click` | `0` | Expands child columns when the user clicks a parent option. |
+| `Hover` | `1` | Expands child columns automatically when the pointer hovers over a parent option. |
 
 ### `CascaderOption` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Controlled selected node value. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Children` | `IReadOnlyList<CascaderOption>?` | `—` | Collection data supplied by the consuming application. |
+| `Value` | `string` | `—` | Unique node identifier committed to `Value` when selected. |
+| `Label` | `string` | `—` | Display text rendered in the column option and trigger path. |
+| `IsEnabled` | `bool` | `true` | Enables or disables selecting and expanding this node. |
+| `Children` | `IReadOnlyList<CascaderOption>?` | `null` | Optional nested child options rendered in the next column to the right. |
 
 ### `ControlSize` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Compact trigger height (`--arc-control-sm`) for dense toolbars. |
+| `Medium` | `1` | Standard form trigger height (`--arc-control-md`). |
+| `Large` | `2` | Prominent trigger height (`--arc-control-lg`) for hero inputs. |
 
 ## Related
 
-- [Select](/arc/select): Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
-- [Combobox](/arc/combobox): Searchable dropdown picker with live filtering and keyboard selection.
+- [Tree select](/arc/tree-select): Dropdown tree picker with single/multiple modes, cascading checkboxes, and ancestor-preserving search.
+- [Select](/arc/select): Single-level popover option picker with outline/ghost trigger chrome and descriptions.
+- [Combobox](/arc/combobox): Single-level searchable dropdown picker with live filtering.
+- [Multi select](/arc/multi-select): Single-line multi-select with removable chips and `+N` overflow folding.
 - [Chip group](/arc/chip-group): Single or multi-select Arc pill filter chips with active accent fill.
-- [Multi select](/arc/multi-select): Single-line multi-select with removable chips, +N overflow folding and optional live search.
-- [Tree select](/arc/tree-select): Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
 
 ## Source
 

@@ -7,19 +7,23 @@ summary: "2.5D isometric global load balancer with 6-instance regions, parabolic
 
 ## When to use
 
-`MultiRegionFailover` — 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
+`MultiRegionFailover` renders an interactive 2.5D isometric architecture stage illustrating how a global load balancer monitors regional health, removes a failing region from rotation after three failed `GET /healthz` checks, shifts 100% of traffic to the healthy standby region, and slowly warms the recovered region back to a 50/50 split. It belongs on reliability documentation, runbook rehearsal pages, and architectural overviews.
 
-- Use when you need 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
-- **Technical landing pages and empty states**: explain architecture, routing, or data pipelines visually using theme-reactive motion.
-- **Interactive docs walkthroughs**: let readers inspect state transitions and packet flows directly inside documentation.
+- **Reliability pages for global APIs**: explain to customers why checkout or core API endpoints stay online during a regional outage in `us-east-1`, showing the live traffic split and `GET /healthz` / `200 OK` probes.
+- **On-call runbook rehearsals**: set `IsAutomatic="false"` and wire drill buttons to `FailRegion(0)` and `RecoverRegion(0)` (or let operators click the primary isometric platform directly) so teams can rehearse failover and slow-start recovery.
+- **Multi-region architecture comparisons**: customize `Regions`, `PrimaryRegionLabel`, `SecondaryRegionLabel`, `Hostname`, `RequestsPerSecond`, and `LatencyMs` to mirror your production topology.
+- **Data residency and failover documentation**: communicate which backup region absorbs traffic when the primary goes out of rotation.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Displaying live production incident status**: use [Alert](/arc/alert) or [Badge](/arc/badge) with actual health telemetry. `MultiRegionFailover` plays a deterministic state-machine story and must not replace production monitoring.
+- **Plotting historical uptime, p99 latency, or error rates**: use [Line chart](/arc/line-chart) or [Gauge](/arc/gauge) for measured metrics.
+- **Listing health across many regions or clusters**: use [Data grid](/arc/data-grid) or [Table](/arc/table) when operators need to sort and inspect dozens of endpoints.
+- **Step-by-step operator checklists**: use [Stepper](/arc/stepper) for interactive runbook checklists that wait for human confirmation before advancing.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and extra controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -32,162 +36,156 @@ AwA.Arc.ArcExtrasControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+By default `IsAutomatic` is `true` and `Controls` is `true`, cycling continuously through all 6 stages (`Balanced → Degrade → Fail over → One region → Recover → Rebalance`) over a 21-second loop (`3.5s` per stage).
+
+```xml
+@using AwA.Arc
+
+<MultiRegionFailover Hostname="api.acme.dev"
+                     RequestsPerSecond="12000"
+                     LatencyMs="38"
+                     Controls="true"
+                     Speed="1" />
+```
+
+```csharp
+var failover = new MultiRegionFailover
+{
+    Hostname = "edge.northwind.cloud",
+    RequestsPerSecond = 24_000,
+    LatencyMs = 29,
+    Regions = ["us-west-2", "ap-northeast-1"],
+    PrimaryRegionLabel = "US West",
+    SecondaryRegionLabel = "Tokyo",
+    PrimaryRegionChanged = code => Console.WriteLine($"Active primary: {code}"),
+};
+```
+
+### Anatomy
+
+1. **Users platform** (left isometric slab): emits 15 pooled request dots along parabolic 3D arcs with ground-plane floor shadows toward the load balancer (`Hostname` displayed underneath).
+2. **Global load balancer pedestal** (center two-tier slab): displays a circular weight dial and traffic split bar, continuously updating the percentage routed to each region.
+3. **Two six-instance isometric region slabs** (top-right primary, bottom-right secondary): each slab houses 6 isometric instance cubes that flash on request arrival, turn danger-red as instances fail (`1..6`), and recover progressively during warm-up.
+4. **Moving health-check probes**: animated `GET /healthz` and `200 OK` status pills travel along the primary arc during degradation, failover, and recovery stages (`1`–`4`).
+5. **6-step interactive scrubber and caption** (`Controls`): a bottom scrubber bar (`Balanced`, `Degrade`, `Fail over`, `One region`, `Recover`, `Rebalance`) with a built-in play/pause button and narration caption below.
 
 ### Custom regions & reduced-motion failover frame
 
-Customize Hostname, region codes/names, and baseline traffic; under Reduced motion the stage shows the settled failover state and the step bar switches between settled frames.
+Supply `Regions` (e.g., `["us-west-2", "ap-northeast-1"]`) along with optional friendly names (`PrimaryRegionLabel`, `SecondaryRegionLabel`), `RequestsPerSecond` (`500`–`500,000`), and `LatencyMs` (`5`–`500`). Under `Reduced` or `Off` motion, the stage renders the settled failover state and lets readers click steps on the scrubber bar to inspect settled frames without continuous motion.
 
 <Demo name="Custom regions & reduced-motion failover frame" />
 
-## Anatomy and states
+### Interactive drills and programmatic control
+
+- **Clicking platforms or scrubber steps**: clicking any of the 6 scrubber pills calls `GoToStep(i)` directly; clicking the primary region slab toggles between `FailRegion(0)` and `RecoverRegion(0)`.
+- **Manual drill mode**: set `IsAutomatic="false"` to keep traffic balanced indefinitely until `FailRegion(regionIndex)` or `RecoverRegion(regionIndex)` is called.
+- **Events**: `PrimaryRegionChanged` (`Action<string>`) receives the promoted region code (e.g. `"eu-west-1"`), and `PrimaryRegionIndexChanged` (`EventHandler<int>`) emits the 0-based index. `GetRegionHealth(int)` returns `RegionHealth` (`Healthy`, `Degraded`, `Down`, `Recovering`).
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`MultiRegionFailover` inherits `Illustration` and supports `Class`, `Rest`, `Ref`, `Labels` (`MultiRegionFailoverLabels`), `IsCaptionVisible`, and `MotionLevelOverride`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Official Arc animated Multi-Region Failover illustration on a layered 2.5D isometric stage: worldwide users stream requests along parabolic 3D arcs with floor shadows through a global load balancer (circular weight dial + split bar) to two six-instance isometric region platforms.
+- **21s 6-stage loop**: `Balanced` (`0`–`3.5s`), `Degrade` (`3.5`–`7.0s`, cubes fail `1..6` and 3 health checks fail), `Fail over` (`7.0`–`10.5s`, cubic ease-in-out weight shift `50% → 0%`), `One region` (`10.5`–`14.0s`, standby serves 100% with zero errors), `Recover` (`14.0`–`17.5s`, 3 consecutive `200 OK` probes pass), and `Rebalance` (`17.5`–`21.0s`, slow-start ramps weight `0% → 50%`).
+- **Hover spring**: hovering any isometric platform smoothly slows request traffic via a critically damped spring (`omega = 9.0`, target `0.35×`) and pops up a detail tag.
+- **Reduced / Off**: disables the `UIClock` loop and shows the settled failover frame while still allowing interactive step switching via `GoToStep` or scrubber clicks.
 
 ## Accessibility and keyboard
 
-- Preserves semantic contrast via OKLCH theme tokens across Light and Dark appearances and displays clear keyboard focus rings.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Exposes `role="region"`, `tabindex="0"`, `aria-label` (via `Label`), and `aria-description` synced to `CurrentCaption`.
+- **Keyboard interaction**:
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `Tab` / `Shift+Tab` | Moves focus to or from the illustration stage. |
+| `ArrowLeft` / `ArrowRight` | Steps backward or forward across the 6 failover stages (wrapping around). |
+| `Home` / `End` | Jumps to stage `0` (`Balanced`) or stage `5` (`Rebalance`). |
+| `Space` / `Enter` | Toggles playback (`Play` / `Pause`). |
+| `R` | Resets the stage back to `Balanced` (`Step 0`). |
 
 ## API reference
 
-Public properties and callbacks on `MultiRegionFailover`:
+Public properties, events, and methods on `MultiRegionFailover`:
 
-| Property | Type | Default | Description |
+| Property / Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `null` | Controls the accent color setting. |
-| `Badge` | `string?` | `null` | Short badge text rendered by the component. |
-| `CanvasHeight` | `float` | `220` | Controls the canvas height setting. |
-| `CanvasWidth` | `float` | `560` | Controls the canvas width setting. |
-| `Caption` | `string?` | `null` | Caption text rendered with the component. |
-| `Controls` | `bool` | `true` | Shows the 6-step scrubber bar and Pause button below the stage (default true). |
-| `DefaultPlaying` | `bool` | `true` | Controls the default playing behavior or state. |
 | `Hostname` | `string` | `"api.acme.dev"` | Hostname displayed beneath the load balancer pedestal. |
-| `IsAutomatic` | `bool` | `true` | When true (default), loops automatically through all 6 failover stages; when false, stays balanced until FailRegion or step click. |
-| `IsCaptionVisible` | `bool` | `true` | Controls whether the component is in the caption visible state. |
-| `IsPlaybackButtonVisible` | `bool` | `true` | Controls whether the component is in the playback button visible state. |
-| `IsPlaying` | `bool?` | `null` | Controls the is playing setting. |
-| `Label` | `string?` | `null` | Visible label text rendered by the control. |
-| `Labels` | `MultiRegionFailoverLabels` | `MultiRegionFailoverLabels` | Label and localization strings consumed by the component. |
-| `LatencyMs` | `double` | `38` | Baseline p50 latency in ms of the primary region at 50/50 split (default 38 ms). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-component override for Arc motion intensity. |
-| `Paused` | `bool?` | `null` | Controls the paused setting. |
-| `PrimaryRegionLabel` | `string?` | `null` | Optional display name for the primary region (defaults to friendly name derived from region code, e.g. `"US East"`). |
-| `RequestsPerSecond` | `double` | `12000` | Total requests per second emitted by worldwide users (default 12,000). |
-| `SecondaryRegionLabel` | `string?` | `null` | Optional display name for the secondary region (defaults to friendly name derived from region code, e.g. `"EU West"`). |
-| `ShowControls` | `bool` | `true` | Controls whether the controls is visible. |
-| `Speed` | `double` | `1` | Controls the speed setting. |
-| `Title` | `string?` | `null` | Primary title displayed by the component. |
-| `Regions` | `IReadOnlyList<string>?` | `us-east-1, eu-west-1` | Region codes displayed above/below the two 6-instance slabs. |
-| `IsPlayingChanged` | `Action<bool>?` | `null` | Invoked after is playing changes; inspect the delegate signature for the updated value or event payload. |
-| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | Invoked when the paint event occurs; inspect the delegate signature for its event payload. |
-| `OnStepChanged` | `Action<int, string>?` | `null` | Invoked after step changes; inspect the delegate signature for the updated value or event payload. |
-| `PrimaryRegionChanged` | `Action<string>?` | `null` | Callback invoked with the promoted region code. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActivePrimaryName` | `string` | `not extracted` | Read-only active primary name state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `CurrentCaption` | `string` | `not extracted` | Read-only current caption state exposed by the component. |
-| `CurrentlyPlaying` | `bool` | `not extracted` | Read-only currently playing state exposed by the component. |
-| `HoveredNodeId` | `string?` | `not extracted` | Read-only hovered node id state exposed by the component. |
-| `IsAnimating` | `bool` | `not extracted` | Read-only is animating state exposed by the component. |
-| `IsPoster` | `bool` | `not extracted` | Read-only is poster state exposed by the component. |
-| `PacketCount` | `int` | `not extracted` | Read-only packet count state exposed by the component. |
-| `PaintCount` | `int` | `not extracted` | Read-only paint count state exposed by the component. |
-| `PrimaryRegion` | `int` | `not extracted` | Read-only primary region state exposed by the component. |
-| `SceneNodeCount` | `int` | `not extracted` | Read-only scene node count state exposed by the component. |
-| `StaticLayerRebuildCount` | `int` | `not extracted` | Read-only static layer rebuild count state exposed by the component. |
-| `Step` | `int` | `not extracted` | Read-only step state exposed by the component. |
-| `StepCount` | `int` | `not extracted` | Read-only step count state exposed by the component. |
-| `TrafficRegion` | `int` | `not extracted` | Read-only traffic region state exposed by the component. |
+| `RequestsPerSecond` | `double` | `12000` | Total worldwide request rate (`500`–`500,000`). |
+| `LatencyMs` | `double` | `38` | Baseline p50 latency in ms at 50/50 split (`5`–`500`). |
+| `Regions` | `IReadOnlyList<string>?` | `us-east-1, eu-west-1` | Region codes (2 or 3 items) displayed on the isometric slabs. |
+| `PrimaryRegionLabel` | `string?` | `auto` | Optional display name override for the primary region (e.g. `"US East"`). |
+| `SecondaryRegionLabel` | `string?` | `auto` | Optional display name override for the secondary region (e.g. `"EU West"`). |
+| `IsAutomatic` | `bool` | `true` | Automatically loops through all 6 stages; set `false` for manual outage drills. |
+| `Controls` | `bool` | `true` | Shows the bottom 6-step scrubber bar and play/pause button. |
+| `Labels` | `MultiRegionFailoverLabels` | `MultiRegionFailoverLabels` | Localized node labels, health statuses, step names, and captions. |
+| `AccentColor` | `Color?` | `Theme Accent` | Optional accent color override. |
+| `Title` / `Badge` / `Caption` | `string?` | `null` | Optional title, badge, and static caption override. |
+| `Label` | `string?` | `DefaultAccessibleLabel` | Accessible region name (`aria-label`). |
+| `CanvasWidth` / `CanvasHeight` | `float` | `560 / 220` | Requested logical dimensions (stage scene scales from `960 × 616`). |
+| `DefaultPlaying` / `IsPlaying` / `Paused` | `bool / bool?` | `true / null / null` | Uncontrolled default and controlled playback state. |
+| `Speed` | `double` | `1` | Playback speed multiplier (`0.25`–`4.0`). |
+| `ShowControls` / `IsCaptionVisible` / `IsPlaybackButtonVisible` | `bool` | `true` | Toggles chrome visibility. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance motion level override (`Full`, `Reduced`, `Off`). |
+| `PrimaryRegionChanged` | `Action<string>?` | `null` | Callback invoked with the promoted region code when traffic shifts. |
+| `PrimaryRegionIndexChanged` | `event EventHandler<int>?` | `—` | Raised with the 0-based index of the promoted region. |
+| `IsPlayingChanged` | `Action<bool>?` | `null` | Invoked when playback pauses or resumes. |
+| `OnStepChanged` / `StepChanged` | `Action / event` | `null` | Invoked when the active stage (`0`–`5`) changes. |
+| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | Base `Illustration` custom paint callback. |
+| `Class` / `Rest` | `string? / AttributeDictionary?` | `null` | Additional utility classes and forwarded attributes. |
+| `PrimaryRegion` / `TrafficRegion` | `int` | `0 / 0` | Read-only indices of the current primary and active traffic regions. |
+| `ActivePrimaryName` | `string` | `read-only` | Region code of the currently promoted primary region. |
+| `Step` / `StepCount` | `int` | `0 / 6` | Current stage (`0`–`5`) and total stage count (`6`). |
+| `CurrentCaption` | `string` | `read-only` | Active narration caption for the current stage. |
+| `CurrentlyPlaying` / `IsAnimating` / `IsPoster` | `bool` | `read-only` | Playback, timer, and poster state flags. |
+| `HoveredNodeId` | `string?` | `read-only` | Active hovered platform (`"users"`, `"balancer"`, `"primary"`, `"secondary"`), or `null`. |
+| `PacketCount` / `SceneNodeCount` / `BuildCount` / `PaintCount` | `int` | `read-only` | Active packet count and diagnostic counters. |
+| `GoToStep(int)` / `FailRegion(int)` / `RecoverRegion(int)` / `GetRegionHealth(int)` | `methods` | `—` | Jump to stage `0`–`5`, trigger outage/recovery drills, or query `RegionHealth`. |
 
 ## Supporting types
 
-### `ArcMotionLevel` (enum)
+### `RegionHealth` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
-
-### `IllustrationPalette` (struct)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Background` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Surface` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `SurfaceMuted` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Border` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `BorderStrong` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Ink` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Secondary` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Muted` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Accent` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `AccentSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Success` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `SuccessSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Warning` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `WarningSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Danger` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `DangerSubtle` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series1` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series2` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series3` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `Series4` | `Color` | `—` | Structured data supplied by the consuming application. |
+| `Healthy` | `0` | All instances passing health checks and serving traffic normally. |
+| `Degraded` | `1` | Instances failing incrementally while `GET /healthz` probes begin failing. |
+| `Down` | `2` | All instances down; region taken out of rotation by the global load balancer. |
+| `Recovering` | `3` | Region passing `200 OK` probes and warming back up via slow-start rebalance. |
 
 ### `MultiRegionFailoverLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Users` | `string` | `—` | Text data supplied by the consuming application. |
-| `UsersDetail` | `string` | `—` | Text data supplied by the consuming application. |
-| `UsersHover` | `string` | `—` | Text data supplied by the consuming application. |
-| `Balancer` | `string` | `—` | Text data supplied by the consuming application. |
-| `BalancerDetail` | `string` | `—` | Text data supplied by the consuming application. |
-| `BalancerHover` | `string` | `—` | Text data supplied by the consuming application. |
-| `PrimaryHover` | `string` | `—` | Text data supplied by the consuming application. |
-| `SecondaryHover` | `string` | `—` | Text data supplied by the consuming application. |
-| `Healthy` | `string` | `—` | Text data supplied by the consuming application. |
-| `NoErrors` | `string` | `—` | Text data supplied by the consuming application. |
-| `OutOfRotation` | `string` | `—` | Text data supplied by the consuming application. |
-| `Recovering` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepBalanced` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepDegrade` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepFailOver` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepOneRegion` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepRecover` | `string` | `—` | Text data supplied by the consuming application. |
-| `StepRebalance` | `string` | `—` | Text data supplied by the consuming application. |
-| `BalancedCaption` | `Func<string, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `DegradeCaption` | `Func<string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Users` / `UsersDetail` / `UsersHover` | `string` | `"Users"` / `"Worldwide"` / `"Every request goes to one hostname"` | Localized labels and hover tag for the users platform. |
+| `Balancer` / `BalancerDetail` / `BalancerHover` | `string` | `"Load balancer"` / `"api.acme.dev"` / `"Checks each region..."` | Localized labels and hover tag for the global load balancer pedestal. |
+| `PrimaryHover` / `SecondaryHover` | `string` | `"Six instances in Virginia"` / `"Six instances in Ireland..."` | Hover detail tags for primary and secondary region slabs. |
+| `Healthy` / `NoErrors` / `OutOfRotation` / `Recovering` | `string` | `"Healthy"` / `"No errors"` / `"Out of rotation"` / `"Recovering"` | Status pill text shown on region platforms. |
+| `StepBalanced` / `StepDegrade` / `StepFailOver` / `StepOneRegion` / `StepRecover` / `StepRebalance` | `string` | `"Balanced"` … `"Rebalance"` | Labels for the 6 interactive scrubber buttons. |
+| `BalancedCaption` / `FailOverCaption` / `RebalanceCaption` | `Func<string, string, string>` | Localized templates | Dynamic caption formatters receiving `(primaryName, secondaryName)`. |
+| `DegradeCaption` / `OneRegionCaption` / `RecoverCaption` | `Func<string, string>` | Localized templates | Dynamic caption formatters receiving a single region display name. |
+| `Summary` | `string` | `"A global load balancer detects..."` | Static summary caption shown under reduced motion. |
+
+### `ArcMotionLevel` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Full` | `0` | Full 2.5D parabolic request arcs, health probes, and spring hover slowdown. |
+| `Reduced` | `1` | Static settled failover snapshot; scrubber buttons remain interactive. |
+| `Off` | `2` | Static snapshot with continuous timers disabled. |
 
 ## Related
 
-- [Illustration](/arc/illustration): Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+- [Illustration](/arc/illustration): Reusable retained `DrawingSurface` host for animated Arc architectural illustrations.
 - [Data flow](/arc/data-flow): Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
-- [Payment flow](/arc/payment-flow): Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
-- [Vector search](/arc/vector-search): Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
+- [Payment flow](/arc/payment-flow): Two-rail card authorization and next-business-day settlement with live fee deduction.
+- [Vector search](/arc/vector-search): Tilted 2.5D embedding plane with topic clusters, index graph hops, and Top-K retrieval.
 
 ## Source
 

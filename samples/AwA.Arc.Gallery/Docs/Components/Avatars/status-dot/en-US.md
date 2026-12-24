@@ -1,26 +1,28 @@
 ---
 title: "Status dot"
-summary: "Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph."
+summary: "Shape-coded live status mark for online, busy, away, degraded, offline, or custom states with in-place DrawingSurface morphing, synchronized 2.8 s halo pulse, and width-springing label transitions."
 ---
 
 <Demo name="Live status morphing" />
 
 ## When to use
 
-`StatusDot` — Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
+`StatusDot` communicates live operational or user availability without relying on color alone. Every built-in preset pairs a distinct geometric shape (`Dot`, `Bar`, `Moon`, `Diamond`, `Ring`) with a semantic tone and spoken label. When `Status` or `Label` changes, the mark continuously morphs in place on a single `DrawingSurface` with zero per-frame DOM rebuilds, while `ArcSpringWidth` crossfades the label inside a width-springing slot so adjacent content never jumps.
 
-- Use when you need small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
-- **Identity and presence**: represent people, teams, and agents consistently with deterministic initials, photos, and live status dots.
-- **Compact metadata tags**: highlight workflow states, plans, or counts inside rows and cards without heavy chrome.
-- **Keyboard discoverability**: show platform-aware shortcut hints cleanly inside command bars and toolbars.
+- **System status headers and uptime banners**: keep `Pulse="true"` (default for `"online"`) and `Announce="true"` on the summary indicator while turning `Pulse="false"` on individual region rows so lists remain calm.
+- **Live job, worker, and agent state indicators**: morph smoothly between `"online"` (Operational), `"degraded"` (Warning diamond), `"busy"` (Danger bar), `"away"` (Warning crescent), and `"offline"` (Neutral ring) in real time.
+- **Compact avatar corner marks**: set `ShowLabel="false"` to display only the geometric mark on an avatar badge while keeping the status word in an `sr-only` span for assistive technology.
+- **Custom statuses**: pass any custom `Status` key alongside explicit `Label`, `Tone`, `Shape`, and `Color` overrides (such as `"maintenance"` with `StatusDotTone.Info` and `StatusDotShape.Ring`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Categorical tags or multi-word metadata pills**: use [Badge](/arc/badge) for pill-enclosed labels such as `Beta`, `Paid`, or `v2.4`.
+- **Multi-day historical service uptime bars**: use [Uptime status](/arc/uptime-status) for 30/90-day incident history strips.
+- **Complete user identity cards with initials or photos**: use [Avatar](/arc/avatar) with `PresenceStatus` or [Presence stack](/arc/presence-stack) for live collaborative viewers.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,45 +35,98 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<div class="flex flex-wrap items-center gap-4">
+    <StatusDot Status="online" Announce="true" />
+    <StatusDot Status="busy" />
+    <StatusDot Status="away" />
+    <StatusDot Status="degraded" />
+    <StatusDot Status="offline" />
+</div>
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+
+var summary = new StatusDot
+{
+    Status = "online",
+    Label = "All systems operational",
+    Size = StatusDotSize.Lg,
+    Announce = true,
+};
+
+var maintenance = new StatusDot
+{
+    Status = "maintenance",
+    Label = "Scheduled maintenance",
+    Tone = StatusDotTone.Info,
+    Shape = StatusDotShape.Ring,
+    Size = StatusDotSize.Sm,
+    Pulse = false,
+};
+```
+
 ## Examples
 
 ### Service health list
 
-Keep pulse on the overall summary and turn it off on individual rows so the list stays calm.
+Keep `Pulse` active on the top summary indicator and set `Pulse="false"` on individual service rows so multi-row status tables stay visually calm.
 
 <Demo name="Service health list" />
 
 ### Presence on avatars, sizes & custom status
 
-Use ShowLabel = false on avatars so the label stays in the accessible tree while only the dot is shown.
+Set `ShowLabel="false"` when pairing `StatusDot` with an avatar or dense cell: the geometric mark renders alone while the spoken label stays inside an `sr-only` element.
 
 <Demo name="Presence on avatars, sizes & custom status" />
 
 ## Anatomy and states
 
-`StatusDot` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Vector mark surface** (`data-slot="arc-status-dot-mark"`): single `DrawingSurface` (`8×8`, `10×10`, or `12×12` px) painting the shape-coded geometry, optional cutout (`CutoutColor` for non-surface backgrounds), and synchronized 2.8 s live halo pulse (`PulseCycleSeconds`).
+2. **Width-springing label slot** (`data-slot="arc-status-dot-label"`): wraps `ArcSpringWidth` (`ArcSpring.Morph`) around the label text (`12 px` at `Sm`, `14 px` at `Md`/`Lg`) so neighboring UI elements slide smoothly rather than snapping when `Label` changes.
+3. **Screen-reader fallback** (`data-slot="arc-status-dot-sr-label"`): when `ShowLabel` is `false`, renders the resolved status label inside an `sr-only` `<span>`.
+
+### Built-in presets & shapes
+
+| Preset `Status` | Default `Label` | Default `Tone` | Default `Shape` | Default `Pulse` |
+| --- | --- | --- | --- | --- |
+| `"online"` | `"Online"` | `StatusDotTone.Success` | `StatusDotShape.Dot` | `true` |
+| `"busy"` | `"Busy"` | `StatusDotTone.Danger` | `StatusDotShape.Bar` | `false` |
+| `"away"` | `"Away"` | `StatusDotTone.Warning` | `StatusDotShape.Moon` | `false` |
+| `"degraded"` | `"Degraded"` | `StatusDotTone.Warning` | `StatusDotShape.Diamond` | `false` |
+| `"offline"` | `"Offline"` | `StatusDotTone.Neutral` | `StatusDotShape.Ring` | `false` |
+| Custom key (e.g. `"maintenance"`) | Capitalized `Status` | `StatusDotTone.Neutral` | `StatusDotShape.Dot` | `false` |
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc classes onto the root `<span>` (`inline-flex items-center whitespace-nowrap align-middle`), and `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component and its mark painting:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
-- Every preset pairs a distinct geometric shape with its semantic color and accessible label; changing status continuously morphs the mark in place on a single DrawingSurface (zero per-frame DOM rebuilds), breathes a synchronized 2.8 s halo while live, and crossfades the label inside a width-springing slot so neighboring text never jumps.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+Changing `Status` interpolates corner radius, 45° diamond rotation, ring hole ratio, horizontal bar cutout, and crescent moon cutout via spring scalars (`stiffness: 310`, `damping: 26`, settling over ~380–460 ms) alongside a `240 ms` color crossfade and `ArcSpringWidth` label slot transition. When `Pulse` resolves to `true`, a `2.8 s` synchronized halo breathes around the mark. Honors `ArcThemeManager.MotionLevel` (and `MotionLevelOverride`): **Reduced** jumps geometry immediately and shortens color fades to `120 ms` without pulsing; **Off** disables all springs, width animations, and pulse timers.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `status`.
-- **ARIA attributes**: `aria-hidden`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Color-independent recognition**: every built-in status pairs its semantic color with a distinct geometric shape (`Dot`, `Bar`, `Moon`, `Diamond`, `Ring`) and an explicit spoken label (visible or `sr-only`).
+- **Live status announcements**: setting `Announce="true"` adds `role="status"` and `aria-live="polite"` to the root `<span>` so transitions announce unobtrusively to assistive technology.
+- **Non-focusable status primitive**: `StatusDot` is display-only and takes no keyboard focus.
+
+## Responsive and performance notes
+
+- **Zero per-frame DOM rebuilds**: spring morphs, color transitions, and pulse halo ticks mutate internal scalars and call `DrawingSurface` repaint directly without triggering component `Build()` cycles.
 
 ## API reference
 
@@ -79,17 +134,17 @@ Public properties and callbacks on `StatusDot`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Announce` | `bool` | `false` | Adds role="status" and aria-live="polite" for live updates. |
-| `Color` | `string?` | `null` | Optional custom hex/CSS color override replacing the semantic Tone color. |
+| `Announce` | `bool` | `false` | Adds `role="status"` and `aria-live="polite"` for live status updates. |
+| `Color` | `string?` | `null` | Optional custom hex/CSS color override replacing the semantic `Tone` color. |
 | `CutoutColor` | `string?` | `null` | Optional cutout background color (hex) when the dot sits over a non-surface background. |
-| `Label` | `string?` | `Preset / Capitalized` | Custom visible and spoken label (e.g. Operational or Busy until 3 pm). |
+| `Label` | `string?` | `Preset / Capitalized` | Custom visible and spoken label (e.g. `"Operational"` or `"Busy until 3 pm"`). |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional motion level override for demos and deterministic testing. |
-| `Pulse` | `bool?` | `true for online` | Synchronized 2.8 s live halo pulse. |
-| `Shape` | `StatusDotShape?` | `From preset` | Mark shape: Dot, Ring, Bar, Moon, or Diamond. |
-| `ShowLabel` | `bool` | `true` | Show the label beside the mark; when false, kept in an sr-only span. |
-| `Size` | `StatusDotSize` | `Md` | Dot 8 / 10 / 12 px; label 12 px at Sm and 14 px otherwise. |
-| `Status` | `string` | `"online"` | Preset (online, busy, away, degraded, offline) or custom status key. |
-| `Tone` | `StatusDotTone?` | `From preset` | Semantic color role: Success, Info, Warning, Danger, or Neutral. |
+| `Pulse` | `bool?` | `true` for `"online"` | Synchronized 2.8 s live halo pulse (`null` enables pulsing only for `"online"`). |
+| `Shape` | `StatusDotShape?` | `From preset` | Geometric mark shape override (`Dot`, `Ring`, `Bar`, `Moon`, or `Diamond`). |
+| `ShowLabel` | `bool` | `true` | Shows the label beside the mark; when `false`, preserves it inside an `sr-only` span. |
+| `Size` | `StatusDotSize` | `StatusDotSize.Md` | Mark size (`Sm` 8 px, `Md` 10 px, `Lg` 12 px) and label size (`12 px` at `Sm`, `14 px` otherwise). |
+| `Status` | `string` | `"online"` | Preset key (`"online"`, `"busy"`, `"away"`, `"degraded"`, `"offline"`) or custom status key. |
+| `Tone` | `StatusDotTone?` | `From preset` | Semantic color role override (`Success`, `Info`, `Warning`, `Danger`, or `Neutral`). |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -99,9 +154,9 @@ Public properties and callbacks on `StatusDot`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring morphing, 2.8 s halo pulse, and width-springing label transitions. |
+| `Reduced` | `1` | Jumps mark geometry immediately, disables halo pulse, and shortens color fades to 120 ms. |
+| `Off` | `2` | Disables all morph, width-spring, and pulse timers; updates snap immediately. |
 
 ### `StatusDotShape` (enum)
 
@@ -117,27 +172,26 @@ Public properties and callbacks on `StatusDot`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Sm` | `0` |  |
-| `Md` | `1` |  |
-| `Lg` | `2` |  |
+| `Sm` | `0` | Small 8 px mark with 12 px label and 6 px gap (`gap-1.5`). |
+| `Md` | `1` | Medium 10 px mark with 14 px label and 8 px gap (`gap-2`, default). |
+| `Lg` | `2` | Large 12 px mark with 14 px label and 8 px gap (`gap-2`). |
 
 ### `StatusDotTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Success` | `0` |  |
-| `Info` | `1` |  |
-| `Warning` | `2` |  |
-| `Danger` | `3` |  |
-| `Neutral` | `4` |  |
+| `Success` | `0` | Positive operational green tone (default for `online`). |
+| `Info` | `1` | Brand/informational accent tone suited for custom states such as maintenance. |
+| `Warning` | `2` | Caution amber tone (default for `away` and `degraded`). |
+| `Danger` | `3` | Critical/unavailable red tone (default for `busy`). |
+| `Neutral` | `4` | Muted neutral tone (default for `offline` and unrecognized custom keys). |
 
 ## Related
 
-- [Avatar](/arc/avatar): Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
-- [Avatar group](/arc/avatar-group): Overlapping bordered avatar stack with automatic +N overflow indicator.
 - [Badge](/arc/badge): Compact pill label supporting 7 semantic variants and optional live status dots.
-- [Kbd](/arc/kbd): Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
-- [Presence stack](/arc/presence-stack): Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
+- [Avatar](/arc/avatar): Circular identity badge with deterministic OKLCH tint, initials fallback, and presence dot.
+- [Uptime status](/arc/uptime-status): Multi-interval service availability timeline strip.
+- [Presence stack](/arc/presence-stack): Live collaborative avatar stack with activity rings and expandable roster popover.
 
 ## Source
 

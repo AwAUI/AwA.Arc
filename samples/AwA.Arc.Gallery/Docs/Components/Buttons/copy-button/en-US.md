@@ -1,26 +1,29 @@
 ---
 title: "Copy button"
-summary: "Copies text to the clipboard and morphs its glyph into a check confirmation."
+summary: "Copies a value to the clipboard and morphs its glyph and optional label in place into a check confirmation without shifting layout."
 ---
 
 <Demo name="Outline" />
 
 ## When to use
 
-`CopyButton` — Copies text to the clipboard and morphs its glyph into a check confirmation.
+`CopyButton` writes `Text` directly to the system clipboard and confirms the copy in place: the copy icon (`ArcIcons.Copy`) swaps into a self-drawing `ArcStrokeDraw` check, `Label` morphs into `CopiedLabel` inside a fixed-width grid cell so neighboring controls never shift, and the button returns to idle after `ResetDelayMs` (`1900` ms default). It builds on Arc's [Button](/arc/button), so it supports keyboard activation, `Variant`, `Size`, and icon-only square sizing out of the box.
 
-- Use when you need copies text to the clipboard and morphs its glyph into a check confirmation.
-- **Form and dialog commits**: pair a primary action with a secondary cancel action at a consistent height so the footer reads cleanly.
-- **Toolbar and row commands**: trigger quick operations inside tables, cards, and headers with compact `Small` sizing and clear labels.
-- **Short asynchronous work**: keep user focus anchored while feedback transitions in place without shifting surrounding layout.
+- **API keys, webhook secrets, and tokens**: place a `Secondary` outlined copy button next to a masked or monospace credential so developers never have to manually select text.
+- **Install commands and onboarding snippets**: use `Variant="ButtonVariant.Ghost"` beside shell commands like `dotnet add package AwAUI.Arc` so the copy trigger stays unobtrusive.
+- **Shareable links and order/invoice IDs**: embed a square icon-only `CopyButton` (omit both `Label` and `CopiedLabel`) inside dense table cells, breadcrumbs, or billing summaries without widening columns.
+- **Exact identifiers and connection strings**: prevent partial selection mistakes on SKUs, UUIDs, or hex color codes.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Copying a value in multiple formats** (such as Copy link, Copy as Markdown, or Copy embed): use [Split button](/arc/split-button) so the default copy stays one click and alternate formats sit in the menu.
+- **Complete multi-line code blocks**: use [Code block](/arc/code-block), which ships with its own built-in header copy action.
+- **Read-only values the user may also inspect or partially select**: pair [Input](/arc/input) (`ReadOnly`) with an adjacent `CopyButton` for one-click full copy.
+- **Actions that send or mutate server state**: use [Button](/arc/button) or [Action button](/arc/action-button) rather than a clipboard helper.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -39,34 +42,54 @@ ArcTheme.Attach(root);
 @using AwA.Arc
 
 <div class="flex flex-wrap items-center gap-3">
-    <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
-    <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
-    <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
+    <CopyButton Text="dotnet add package AwAUI.Arc"
+                Label="Copy"
+                CopiedLabel="Copied"
+                Variant="ButtonVariant.Secondary"
+                Size="ControlSize.Small" />
+
+    <CopyButton Text="https://arc.awaui.dev"
+                Variant="ButtonVariant.Ghost"
+                Size="ControlSize.Small"
+                aria-label="Copy documentation URL" />
 </div>
+```
+
+### Programmatic C# usage
+
+```csharp
+var copyKey = new CopyButton
+{
+    Text = apiKey,
+    Label = "Copy key",
+    CopiedLabel = "Key copied",
+    Variant = ButtonVariant.Secondary,
+    Size = ControlSize.Small,
+    ResetDelayMs = 1900,
+    OnCopy = value => statusText = $"Copied {value.Length} characters",
+};
 ```
 
 ## Examples
 
 ### Plain
 
-Use Ghost chrome for compact inline color tokens, code lines, and table cells.
+Use `ButtonVariant.Ghost` (with or without `Label`) for compact inline tokens, code lines, and dense table cells.
 
 <Demo name="Plain" />
 
 ## Anatomy and states
 
-### Variants and sizes
+### Anatomy
 
-- **`ButtonVariant`**: `Primary`, `Secondary`, `Ghost`, `Danger`, `Text`
-- **`ControlSize`**: `Small`, `Medium`, `Large`
+1. **Button shell**: wraps Arc [Button](/arc/button), inheriting `Variant` (default `ButtonVariant.Secondary` with `hover:border-border-strong`), `Size` (default `ControlSize.Small`), focus ring, and CSS press spring (`data-press-spring="css"`).
+2. **Icon slot (`ArcBlurSwap`)**: swaps `ArcIcons.Copy` for a self-drawing `ArcStrokeDraw` check (`15px` at `Small`/`Medium`, `18px` at `Large`) colored with `tokens.Success` (or `tokens.Background` on `ButtonVariant.Primary`).
+3. **Zero-shift label cell (`data-slot="arc-copy-label"`)**: stacks invisible sizer spans for both `Label` and `CopiedLabel` inside a single `inline-grid` cell (`aria-hidden="true"` on sizers) so `TextMorph` transitions cleanly without resizing the button.
 
-### Interaction states
+### Icon-only mode and reset timing
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+- **Icon-only square sizing**: when both `Label` and `CopiedLabel` are null or empty, `CopyButton` automatically sizes to a square matching `Size` (`--arc-control-sm`, `--arc-control-md`, or `--arc-control-lg` with `px-0`). Always supply a specific `aria-label` via `Rest` (for example `aria-label="Copy order ID"`).
+- **Clipboard & callback**: clicking writes `Text ?? ""` via `Root?.Input.Clipboard.SetTextAsync(value)`, invokes `OnCopy?.Invoke(value)`, sets `data-copied="true"`, and schedules a reset back to idle after `Math.Max(100, ResetDelayMs)` ms (default `1900` ms).
 
 ### Design tokens
 
@@ -76,18 +99,15 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Copies text to the clipboard and morphs its glyph into a check confirmation.
-- Arc copy button: copies Text to the clipboard with in-place P15 ArcStrokeDraw check, P2 Pop icon swap, P4 TextMorph label morph, and reserved max-label width so layout never shifts.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Glyph swap & check draw**: `ArcBlurSwap` (`ArcSwapMode.Pop`) transitions cleanly into `ArcStrokeDraw` (`ArcSpring.Snappy`) on copy and reverses cleanly back to `ArcIcons.Copy` after `ResetDelayMs`.
+- **Per-character label morph**: `TextMorph` (`TextMorphMatching.PrefixSuffix`) glides shared prefix letters (such as `"Copy"` → `"Copied"`) while fading changed characters inside the reserved grid cell.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/stroke transitions, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-hidden`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: Arc copy button: copies Text to the clipboard with in-place P15 ArcStrokeDraw check, P2 Pop icon swap, P4 TextMorph label morph, and reserved max-label width so layout never shifts.
+- Renders as a focusable `<button type="button">` via Arc [Button](/arc/button), activating on `Enter` or `Space` and respecting `Disabled`.
+- Defaults `aria-label` to `"Copy"` when idle and `"Copied"` during confirmation unless you provide a domain-specific `aria-label` via `Rest` (recommended whenever the button is icon-only or repeated in a table).
+- Invisible grid sizer elements carry `aria-hidden="true"` so screen readers never read duplicate label strings.
 
 ## API reference
 
@@ -95,16 +115,16 @@ Public properties and callbacks on `CopyButton`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CopiedLabel` | `string?` | `null` | Optional label shown during the confirmation window. |
-| `Disabled` | `bool` | `false` | Disables user interaction and applies the component's disabled visual semantics. |
-| `Label` | `string?` | `null` | Optional idle label; omit for a square icon-only button. |
-| `ResetDelayMs` | `int` | `1800` | Duration in milliseconds before reverting back to the copy icon. |
-| `Size` | `ControlSize` | `ControlSize.Small` | Selects the component size and spacing scale. |
-| `Text` | `string` | `""` | String payload written to the clipboard on click. |
-| `Variant` | `ButtonVariant` | `Secondary` | Underlying Arc Button visual variant. |
-| `OnCopy` | `Action<string>?` | `null` | Callback invoked with the copied string. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Ref` | `Ref<Element>?` | `null` | Element reference used to measure, focus, or otherwise access the rendered root. |
+| `CopiedLabel` | `string?` | `null` | Label shown during the confirmation window; omit alongside `Label` for an icon-only square button. |
+| `Disabled` | `bool` | `false` | Disables pointer and keyboard activation and dims contrast. |
+| `Label` | `string?` | `null` | Idle label; omit alongside `CopiedLabel` for a square icon-only button. |
+| `ResetDelayMs` | `int` | `1900` | Milliseconds before reverting from the check confirmation back to idle (`>= 100` ms). |
+| `Size` | `ControlSize` | `ControlSize.Small` | Control height and icon scale (`Small`, `Medium`, `Large`). |
+| `Text` | `string` | `""` | String payload written to the system clipboard on click. |
+| `Variant` | `ButtonVariant` | `ButtonVariant.Secondary` | Underlying Arc [Button](/arc/button) visual variant. |
+| `OnCopy` | `Action<string>?` | `null` | Callback invoked on click with the copied string value. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the button root. |
+| `Ref` | `Ref<Element>?` | `null` | Element reference exposing the rendered button root element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -113,27 +133,27 @@ Public properties and callbacks on `CopyButton`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Primary` | `0` |  |
-| `Secondary` | `1` |  |
-| `Ghost` | `2` |  |
-| `Danger` | `3` |  |
-| `Text` | `4` |  |
+| `Primary` | `0` | High-contrast filled surface; renders the confirmation check in background ink. |
+| `Secondary` | `1` | Default bordered surface with strong hover border and success-colored check. |
+| `Ghost` | `2` | Borderless transparent trigger suited to inline code lines and dense tables. |
+| `Danger` | `3` | Surface with danger text and hover border. |
+| `Text` | `4` | Unpadded inline trigger without frame or minimum height. |
 
 ### `ControlSize` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Default `36px` height (and `36×36` square when icon-only) with `15px` check glyph. |
+| `Medium` | `1` | Standard `44px` height with `15px` check glyph. |
+| `Large` | `2` | Prominent `50px` height with `18px` check glyph. |
 
 ## Related
 
-- [Button](/arc/button): Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state.
-- [Action button](/arc/action-button): Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
-- [Action swap](/arc/action-swap): Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
-- [Confirm morph](/arc/confirm-morph): In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
-- [Cart fly](/arc/cart-fly): Add-to-cart button that lifts a copy of the product photo off its card and drops it into the cart along a parabolic arc, with additive bag catch impulses and rolling badge digits.
+- [Button](/arc/button): General-purpose primary, secondary, ghost, danger, and text actions.
+- [Action button](/arc/action-button): Stateful async submit trigger with loading, success, and error feedback.
+- [Split button](/arc/split-button): Pairs a primary copy action with alternate formats in a dropdown menu.
+- [Code block](/arc/code-block): Syntax-highlighted code container with an integrated copy control.
+- [Input](/arc/input): Text input supporting read-only values paired with an external copy trigger.
 
 ## Source
 

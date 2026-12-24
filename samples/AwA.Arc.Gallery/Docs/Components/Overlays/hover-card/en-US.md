@@ -1,26 +1,29 @@
 ---
 title: "Hover card"
-summary: "Rich preview card triggered on hover/focus with configurable open and close delays."
+summary: "Hover- and focus-triggered floating preview card with configurable open and close delays."
 ---
 
 <Demo name="Mention" />
 
 ## When to use
 
-`HoverCard` — Rich preview card triggered on hover/focus with configurable open and close delays.
+`HoverCard` reveals a lightweight, contextual preview beside an inline mention, owner badge, or link when the pointer hovers over the trigger or keyboard focus lands on it. It keeps the user anchored in the current thread, table, or list while inspecting supplementary details.
 
-- Use when you need rich preview card triggered on hover/focus with configurable open and close delays.
-- **Focused tasks and confirmations**: interrupt the flow only when an action needs explicit input, review, or destructive sign-off.
-- **Anchored contextual detail**: display rich previews, forms, or tooltips beside a trigger without navigating away.
-- **Multi-column drawers and sheets**: slide secondary editors or mobile-style filters smoothly over the workspace.
+- **Inline mentions in comments and incident threads**: hovering `@maya` in a review comment surfaces her role, bio, and timezone without opening a separate profile page.
+- **Deployment or issue owners in data tables**: preview the assigned engineer's team and availability directly from a compact table cell.
+- **Link and record previews**: summarize a linked pull request, customer account, or support ticket on hover while reserving clicks for navigation.
+- **Team rosters and reviewer lists**: pair with [Hover card profile](/arc/hover-card-profile) so every member preview shares consistent layout and hierarchy.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **One-line hints for icon buttons or truncated labels**: use [Tooltip](/arc/tooltip), which renders a compact high-contrast pill without a multi-row card layout.
+- **Forms, inputs, or menus opened on click**: use [Popover](/arc/popover), which supports click-triggered interactive forms and explicit focus management.
+- **Signed-in account switchers and personal menus**: use [User menu](/arc/user-menu) for profile actions and sign-out controls.
+- **Blocking confirmations or warnings**: use [Dialog](/arc/dialog), since a hover card dismisses as soon as the pointer leaves or the user clicks outside.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -54,62 +57,129 @@ ArcTheme.Attach(root);
 </HoverCard>
 ```
 
-## Anatomy and states
+### C# usage
 
-Use HoverCard for read-only supplementary context; use Popover when the user needs to click inputs or submit forms.
+```csharp
+using AwA.Arc;
 
-### Interaction states
+var card = new HoverCard
+{
+    OpenDelayMs = 200,
+    CloseDelayMs = 150,
+    Children =
+    [
+        new HoverCardTrigger
+        {
+            AsChild = true,
+            Children = [new Button { Variant = ButtonVariant.Ghost, Children = ["@maya"] }],
+        },
+        new HoverCardContent
+        {
+            Side = Side.Bottom,
+            Align = PopperAlign.Center,
+            Class = "w-80",
+            Children =
+            [
+                new HoverCardProfile
+                {
+                    Name = "Maya Chen",
+                    Handle = "@maya",
+                    RoleBadge = "Payments",
+                    Presence = PresenceStatus.Online,
+                    Bio = "Designs checkout and billing flows.",
+                    Meta = "Lisbon · 14:20 local time",
+                },
+            ],
+        },
+    ],
+};
+```
 
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
+### Anatomy and timing
 
-### Composition and shell properties
+1. **`HoverCard`**: root coordinator providing `OpenDelayMs` (default `250 ms`), `CloseDelayMs` (default `150 ms`), and `Open` / `DefaultOpen` state.
+2. **`HoverCardTrigger`**: inline interactive trigger (`aria-haspopup="dialog"`, `aria-expanded`, `aria-controls`). Non-touch pointer hover schedules opening after `OpenDelayMs`, while keyboard focus (`FocusOrigin != Pointer`) opens immediately.
+3. **`HoverCardContent`**: floating `PopperContent` surface (`w-72`, `rounded-panel`, `p-4`, `shadow-floating`) with collision flipping (`AvoidCollisions = true`). Moving the pointer from the trigger across the `6 px` gap into `HoverCardContent` within `CloseDelayMs` cancels dismissal so the card stays open while hovered.
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### Best practices
+
+- **Keep previews mostly read-only**: use `HoverCard` for supplementary context; if the user must fill out fields or click multiple controls, switch to [Popover](/arc/popover).
+- **Use a focusable trigger**: wrap a `Button` or link with `AsChild="true"` so keyboard users can reach the preview via `Tab`.
+- **Keep `OpenDelayMs` around 200–300 ms**: prevents accidental flashes when the pointer sweeps across dense text or tables.
+- **Pair with `HoverCardProfile`**: use [Hover card profile](/arc/hover-card-profile) for uniform user cards with avatar, role badge, bio, and metrics.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component and its stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Drives hover open and close timers through AwAUI's `UIClock`, keeping timing deterministic across desktop, browser, and headless tests.
+- Honors `ArcThemeManager.MotionLevel`: **Full** animates entrance and exit via `animate-arc-popup-in` and `animate-arc-popup-out`, **Reduced** falls back to short opacity fades, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Rich preview card triggered on hover/focus with configurable open and close delays.
-- Hover- and focus-triggered floating card with configurable open and close delays.
-- **ARIA attributes**: `aria-controls`, `aria-expanded`, `aria-haspopup`, `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- `HoverCardTrigger` exposes `aria-haspopup="dialog"`, `aria-expanded`, `aria-controls`, and `data-state`; `HoverCardContent` marks closed states with `aria-hidden="true"`.
+- Keyboard focus entering the trigger from `Tab` opens the card immediately, while pointer-initiated focus does not prematurely open before the hover delay.
+- Provide a clear `aria-label` via `Rest` when the trigger contains only an icon or avatar without visible text.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: Rich preview card triggered on hover/focus with configurable open and close delays.
-- **Responsive**: Hover- and focus-triggered floating card with configurable open and close delays.
-- **Responsive**: Use HoverCard for read-only supplementary context; use Popover when the user needs to click inputs or submit forms.
+| Key | Action |
+| --- | --- |
+| `Tab` onto trigger | Opens the hover card immediately when focus arrives from keyboard navigation. |
+| `Tab` away from trigger/card | Closes the card when neither the trigger nor the card remains hovered or focused. |
+| `Escape` | Dismisses the open card via `DismissableLayer`. |
 
 ## API reference
 
-Public properties and callbacks on `HoverCard`:
+### `HoverCard`
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `CloseDelayMs` | `int` | `150` | Grace period in milliseconds before closing after pointer leave. |
 | `DefaultOpen` | `bool` | `false` | Initial open state used before user interaction changes it. |
-| `Open` | `bool?` | `null` | Controlled open state; combine with the corresponding change callback to keep state synchronized. |
+| `Open` | `bool?` | `null` | Controlled open state; pair with `OpenChanged` to synchronize state. |
 | `OpenDelayMs` | `int` | `250` | Delay in milliseconds before opening on pointer hover. |
-| `OnOpenChange` | `Action<bool>?` | `null` | Invoked when the open state changes; the callback receives the new state when exposed by the delegate signature. |
-| `OpenChanged` | `Action<bool>?` | `null` | Invoked when the open state changes; the callback receives the new state when exposed by the delegate signature. |
-| `Children` | `NodeList?` | `null` | Child content rendered inside the component. |
+| `OnOpenChange` | `Action<bool>?` | `null` | Invoked when the open state changes. |
+| `OpenChanged` | `Action<bool>?` | `null` | Invoked when the open state changes. |
+| `Children` | `NodeList?` | `null` | Child sub-components (`HoverCardTrigger`, `HoverCardContent`). |
+
+### `HoverCardTrigger`
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `AsChild` | `bool` | `false` | Merges trigger attributes and hover/focus handlers directly onto the single child element. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the trigger. |
+| `Children` | `NodeList?` | `null` | Trigger label or wrapped child element. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the trigger element. |
+
+### `HoverCardContent`
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Side` | `Side` | `Side.Bottom` | Preferred placement side relative to the trigger (`Top`, `Right`, `Bottom`, `Left`). |
+| `SideOffset` | `float` | `6f` | Distance in pixels between trigger and card surface. |
+| `Align` | `PopperAlign` | `PopperAlign.Center` | Cross-axis alignment (`Start`, `Center`, `End`). |
+| `AlignOffset` | `float` | `0f` | Cross-axis pixel offset along the trigger edge. |
+| `AvoidCollisions` | `bool` | `true` | Automatically flips or shifts the card when colliding with viewport edges. |
+| `CollisionPadding` | `float` | `8f` | Minimum viewport margin in pixels when resolving collisions. |
+| `Sticky` | `PopperSticky` | `PopperSticky.Partial` | Controls how the floating card sticks to the trigger while scrolling. |
+| `HideWhenDetached` | `bool` | `false` | Hides the card when its anchor scrolls completely out of view. |
+| `ZOrder` | `int` | `0` | Portal stacking order override. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the card surface (default `w-72`). |
+| `Children` | `NodeList?` | `null` | Preview content rendered inside the floating surface. |
+| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the surface element. |
 
 ## Related
 
-- [Dialog](/arc/dialog): Centered modal surface with scrim backdrop, Arc surface radius and spring entrance.
-- [Drawer](/arc/drawer): Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides.
-- [Bottom sheet](/arc/bottom-sheet): Bottom-docked modal sheet with a drag handle pill and backdrop dismissal.
-- [Popover](/arc/popover): Anchored floating panel with collision flipping and directional popup animation.
-- [Hover card profile](/arc/hover-card-profile): Rich user profile card with avatar, role badge, bio, stats and follow toggle.
+- [Hover card profile](/arc/hover-card-profile): Rich user profile card with avatar, role badge, bio, stats, and follow toggle.
+- [Popover](/arc/popover): Anchored floating panel with collision flipping and click-triggered interactive forms.
+- [Tooltip](/arc/tooltip): High-contrast pill hint displayed on pointer hover or keyboard focus.
+- [Avatar](/arc/avatar): Circular user portrait with initials fallback and presence indicator.
+- [User menu](/arc/user-menu): Account menu for the signed-in user's profile and session actions.
 
 ## Source
 

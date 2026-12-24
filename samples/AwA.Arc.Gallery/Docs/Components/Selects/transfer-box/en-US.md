@@ -1,26 +1,29 @@
 ---
 title: "Transfer box"
-summary: "Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls."
+summary: "Dual-pane shuttle selector with select-all checkboxes, optional per-pane search, counts, and move/move-all controls."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`TransferBox` — Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+`TransferBox` places two lists side by side—available items on the left and selected items on the right—with shuttle buttons between them so users can compare both sets simultaneously while moving entries back and forth. It excels in configuration workflows where seeing what remains unselected is just as important as seeing what has been assigned.
 
-- Use when you need dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
-- **Constrained option lists**: choose from known categories, roles, statuses, or hierarchical taxonomies without free-text typos.
-- **Multi-value filtering**: combine tags, teams, or attributes in a compact single-line trigger or dual-pane shuttle control.
-- **Large searchable catalogs**: locate records rapidly across long or multi-column lists with live keyboard filtering.
+- **Role and permission assignment**: display ungranted capabilities in the source pane and active role permissions in the target pane, complete with `Description` subtitles.
+- **Project and team membership**: enable `IsSearchable="true"` so managers can locate and shuttle people across large rosters without scrolling endlessly.
+- **Table column customization**: move columns between `Hidden` and `Visible` panes with clear item counts in each header.
+- **Bulk environment or channel routing**: enable `IsMoveAllVisible="true"` when operators frequently promote or clear an entire filtered list at once.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Compact form fields where selected values should sit inline**: use [Multi select](/arc/multi-select) instead of dedicating two side-by-side panels.
+- **A small set of 3–8 options**: use [Chip group](/arc/chip-group) or a stack of [Checkbox](/arc/checkbox) rows.
+- **Ordering matters among the chosen items**: use [Reorderable list](/arc/reorderable-list), as `TransferBox` appends transferred keys to `TargetKeys` without drag reordering.
+- **Hierarchical folder or org trees**: use [Tree select](/arc/tree-select) or [Tree view](/arc/tree-view).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,34 +36,81 @@ AwA.Arc.ArcControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui`
+
+```xml
+@using AwA.Arc
+
+<TransferBox Items="_permissions"
+             TargetKeys="@_granted.Value"
+             TargetKeysChanged="next => _granted.Value = next"
+             SourceHeader="Available"
+             TargetHeader="Granted"
+             IsSearchable="true"
+             IsMoveAllVisible="true" />
+
+@code {
+    readonly State<IReadOnlyList<string>> _granted = new((IReadOnlyList<string>)["read", "export"]);
+    readonly TransferBoxItem[] _permissions =
+    [
+        new("read", "Read records", "View workspace entities"),
+        new("write", "Edit records", "Create and modify entries"),
+        new("export", "Export CSV", "Download filtered reports"),
+        new("admin", "Billing admin", "Locked by org policy", IsEnabled: false),
+    ];
+}
+```
+
+### Programmatic C#
+
+```csharp
+var shuttle = new TransferBox
+{
+    Items = allColumns,
+    DefaultTargetKeys = ["name", "status"],
+    SourceHeader = "Hidden columns",
+    TargetHeader = "Visible columns",
+    IsSelectAllVisible = true,
+    IsSearchable = true,
+    SearchPlaceholder = "Filter columns...",
+    EmptyText = "No columns",
+    OnTransfer = (dir, keys) => AuditMove(dir, keys),
+    TargetKeysChanged = keys => ApplyVisibleColumns(keys),
+};
+```
+
+### Anatomy
+
+1. **Source & target panes**: Equal-width (`min-w-0 flex-1`) bordered cards (`rounded-panel`) displaying a header bar with an optional select-all `Checkbox` (`IsSelectAllVisible`), pane title (`SourceHeader` / `TargetHeader`), and `"checked/total"` or `"total"` count.
+2. **Optional pane search bars** (`IsSearchable`): Independent filter inputs beneath each pane header matching `Label`, `Key`, and `Description` case-insensitively.
+3. **Scrollable item lists**: Fixed-height (`h-[220px]`) `role="listbox"` lists rendering each `TransferBoxItem` with a visual checkbox, `Label`, and optional `Description`, or `EmptyText` / `"No matches"` when empty.
+4. **Shuttle action column**: Centered vertical stack of 36 px square icon buttons (`Move selected to Target`, `Move selected to Source`, and optional `Move all` buttons when `IsMoveAllVisible` is `true`).
 
 ### Disabled items & minimal shuttle
 
-Lock mandatory items via IsEnabled = false and omit search when lists are short.
+Set `IsEnabled: false` on individual `TransferBoxItem` records to keep mandatory or policy-locked items visible at 45% opacity while excluding them from select-all checkboxes and move-all transfers. For short lists that need no chrome overhead, keep `IsSearchable="false"` and `IsMoveAllVisible="false"` (or hide the header checkboxes via `IsSelectAllVisible="false"`). Setting `Disabled = true` locks both panes and all shuttle buttons.
 
 <Demo name="Disabled items & minimal shuttle" />
 
-## Anatomy and states
+## Motion
 
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+- Action shuttle buttons respond with `active:scale-95` press feedback and smooth hover/border transitions.
+- Row hover backgrounds, selection tints (`bg-accent-subtle/50`), and checkbox states crossfade cleanly on interaction.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays button press scaling and state transitions, **Reduced** softens transitions, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each pane renders a `role="listbox"` container with `role="option"` item buttons exposing `aria-selected` (`"true"` / `"false"`).
+- Header select-all controls use Arc `Checkbox` with proper indeterminate (`mixed`) state whenever a subset of enabled items in the pane is checked.
+- Every shuttle button includes a descriptive `aria-label` built from `SourceHeader` and `TargetHeader` (e.g., `"Move selected to Selected"`).
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus across the select-all checkbox, optional search input, list rows, and shuttle action buttons. |
+| `Enter` / `Space` (row) | Toggles the checked state of the focused `TransferBoxItem`. |
+| `Enter` / `Space` (shuttle button) | Transfers the checked (or all visible enabled) items to the opposite pane and triggers `OnTransfer`. |
 
 ## API reference
 
@@ -68,20 +118,20 @@ Public properties and callbacks on `TransferBox`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Disabled` | `bool` | `false` | Disables interaction. |
-| `EmptyText` | `string` | `"No items"` | Empty text when a pane has no items. |
-| `IsMoveAllVisible` | `bool` | `false` | Shows "Move all" buttons alongside move-selected buttons. |
-| `IsSearchable` | `bool` | `false` | Shows a search input under each pane header. |
-| `IsSelectAllVisible` | `bool` | `true` | Shows a select-all checkbox in each pane header (default true). |
-| `SearchPlaceholder` | `string` | `"Search..."` | Placeholder for pane search inputs. |
-| `SourceHeader` | `string` | `"Available"` | Title of the left pane (default "Available"). |
-| `TargetHeader` | `string` | `"Selected"` | Title of the right pane (default "Selected"). |
-| `DefaultTargetKeys` | `IReadOnlyList<string>?` | `null` | Initial keys in the target pane when uncontrolled. |
-| `Items` | `IReadOnlyList<TransferBoxItem>` | `[]` | All transferable items with Key, Label, Description, and IsEnabled. |
+| `Items` | `IReadOnlyList<TransferBoxItem>` | `[]` | Complete universe of items distributed between the source and target panes. |
 | `TargetKeys` | `IReadOnlyList<string>?` | `null` | Controlled keys currently placed in the right (target) pane. |
-| `OnTransfer` | `Action<TransferBoxDirection, IReadOnlyList<string>>?` | `null` | Reports direction and moved keys. |
-| `TargetKeysChanged` | `Action<IReadOnlyList<string>>?` | `null` | Raised whenever items move between panes. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `DefaultTargetKeys` | `IReadOnlyList<string>?` | `null` | Initial target keys when uncontrolled. |
+| `TargetKeysChanged` | `Action<IReadOnlyList<string>>?` | `null` | Callback invoked whenever items move between panes. |
+| `OnTransfer` | `Action<TransferBoxDirection, IReadOnlyList<string>>?` | `null` | Optional callback reporting the transfer direction and moved keys. |
+| `SourceHeader` | `string` | `"Available"` | Title displayed in the left (source) pane header. |
+| `TargetHeader` | `string` | `"Selected"` | Title displayed in the right (target) pane header. |
+| `IsSelectAllVisible` | `bool` | `true` | Shows a tri-state select-all `Checkbox` in each pane header. |
+| `IsMoveAllVisible` | `bool` | `false` | Shows "Move all" buttons above and below the move-selected buttons. |
+| `IsSearchable` | `bool` | `false` | Displays a search filter input beneath each pane header. |
+| `SearchPlaceholder` | `string` | `"Search..."` | Placeholder text for the per-pane search inputs. |
+| `EmptyText` | `string` | `"No items"` | Empty-state copy shown when a pane contains no items. |
+| `Disabled` | `bool` | `false` | Disables all checkboxes, search inputs, and shuttle buttons. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -90,25 +140,25 @@ Public properties and callbacks on `TransferBox`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `ToTarget` | `0` |  |
-| `ToSource` | `1` |  |
+| `ToTarget` | `0` | Moves items from the left source pane into the right target pane (`TargetKeys`). |
+| `ToSource` | `1` | Moves items from the right target pane back to the left source pane. |
 
 ### `TransferBoxItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Key` | `string` | `—` | Text data supplied by the consuming application. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Key` | `string` | `—` | Unique item identifier tracked in `TargetKeys` and `OnTransfer`. |
+| `Label` | `string` | `—` | Primary display label rendered on the item row. |
+| `Description` | `string?` | `null` | Optional secondary description shown beneath `Label`. |
+| `IsEnabled` | `bool` | `true` | Enables or disables selecting and transferring this item. |
 
 ## Related
 
-- [Select](/arc/select): Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
-- [Combobox](/arc/combobox): Searchable dropdown picker with live filtering and keyboard selection.
-- [Chip group](/arc/chip-group): Single or multi-select Arc pill filter chips with active accent fill.
-- [Multi select](/arc/multi-select): Single-line multi-select with removable chips, +N overflow folding and optional live search.
-- [Tree select](/arc/tree-select): Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
+- [Multi select](/arc/multi-select): Compact single-line multi-select with chips for inline form fields.
+- [Chip group](/arc/chip-group): Flat pill filter chips for small, always-visible option sets.
+- [Reorderable list](/arc/reorderable-list): Drag-sortable list when the sequence of chosen items matters.
+- [Tree select](/arc/tree-select): Hierarchical dropdown picker with cascading checkboxes.
+- [Checkbox](/arc/checkbox): Standalone tri-state checkbox control for individual boolean options.
 
 ## Source
 

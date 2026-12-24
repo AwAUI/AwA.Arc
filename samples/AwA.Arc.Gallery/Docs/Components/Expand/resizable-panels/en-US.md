@@ -7,20 +7,23 @@ summary: "Draggable two-pane split layout with keyboard-accessible Arc grip hand
 
 ## When to use
 
-`ResizablePanels` — Draggable two-pane split layout with keyboard-accessible Arc grip handle.
+`ResizablePanels` divides a container into two interactive panes (`First` and `Second`) separated by a draggable Arc divider handle. Users can adjust the split ratio smoothly by dragging, double-clicking to reset to `InitialRatio`, or stepping with keyboard arrows, making it ideal for dense desktop workspaces that need a definite width or height.
 
-- Use when you need draggable two-pane split layout with keyboard-accessible Arc grip handle.
-- **Progressive disclosure**: keep long FAQs, inspector panels, or verbose copy concise until the user requests details.
-- **Split workspace layouts**: let power users resize sidebars, previews, and code panes to fit their screen.
-- **Bounded scrolling regions**: contain tall lists or logs inside fixed-height panels without breaking outer page layout.
+- **Mail and inbox workspaces**: pair a message list (`First`) with a reading pane (`Second`) so readers can widen long threads on demand.
+- **Admin triage consoles**: keep a ticket queue beside a detail inspector so agents shrink the list during deep investigations.
+- **Query and code studios**: place an SQL or template editor above a results table (`Vertical="true"`) or beside a schema browser.
+- **Dashboards with an inspector drawer**: balance a primary chart canvas against a side filter or token configuration panel.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **An overlay panel that covers page content temporarily**: use [Drawer](/arc/drawer) when the secondary view should slide over and dismiss.
+- **Mutually exclusive views** where users only inspect one panel at a time: use [Tabs](/arc/tabs).
+- **Vertically stacked sections that collapse in place**: use [Accordion](/arc/accordion).
+- **Phone-width viewports** where side-by-side panes become too cramped to read: switch to `Vertical="true"` or [Tabs](/arc/tabs) on compact layouts.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and primitive controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -52,15 +55,53 @@ ArcTheme.Attach(root);
 }
 ```
 
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc
+
+var ratio = new State<double>(0.4);
+
+new ResizablePanels
+{
+    InitialRatio = 0.4,
+    MinRatio = 0.2,
+    MaxRatio = 0.8,
+    Ratio = ratio.Value,
+    RatioChanged = next => ratio.Value = next,
+    Class = "h-64 w-full",
+    First = new Div { Class = "p-4 text-sm text-secondary", Children = [new Text("Navigation tree")] },
+    Second = new Div { Class = "p-4 text-sm text-foreground", Children = [new Text("Document preview")] },
+};
+```
+
 ## Examples
 
 ### Vertical
 
-Set Vertical = true to stack panes top-to-bottom with a horizontal resize handle.
+Set `Vertical="true"` to stack `First` above `Second` with a horizontal resize handle, ideal for editors above terminal output or charts above data tables.
 
 <Demo name="Vertical" />
 
 ## Anatomy and states
+
+### Anatomy
+
+1. **Container** (`arc-resizable-panels`): a bordered `rounded-panel border-border bg-surface` flex container (`flex-row` when horizontal, `flex-col` when `Vertical` is `true`) with `data-orientation="horizontal" | "vertical"`.
+2. **First pane** (`data-slot="arc-resizable-pane"`): sizes via `flex: 0 0 {ratio}%` with `min-w-0 min-h-0 overflow-auto`, clamped between `MinRatio` and `MaxRatio` (internally constrained within `0.05..0.95`).
+3. **Divider handle** (`role="separator"`, `tabindex="0"`, `data-slot="arc-resizable-handle"`): a `1 px` hairline rule (`w-px` or `h-px`) flanked by an invisible `12 px` extended grab hit area (`-left-1.5 -right-1.5` or `-top-1.5 -bottom-1.5`), a centered rounded grip pill (`data-slot="arc-resizable-grip"`), and `GripVertical` / `GripHorizontal` icon.
+4. **Second pane** (`data-slot="arc-resizable-pane"`): fills remaining space with `flex: 1 1 0%` and `overflow-auto`.
+
+### Controlled and uncontrolled state
+
+- Pass `Ratio` + `RatioChanged` to persist split ratios (for instance in user settings) or coordinate resets from an external toolbar button.
+- Leave `Ratio` `null` and set `InitialRatio` (default `0.5`) for self-managed state; double-clicking the grip handle always animates back to `InitialRatio`.
+- Nest a second `ResizablePanels` inside `First` or `Second` (e.g., a vertical split inside a horizontal split) to compose three-pane IDE layouts.
+
+### Best practices
+
+- Always give `ResizablePanels` a definite height (such as `h-64` or a `flex-1` parent container) because both panes rely on bounded flex dimensions to scroll internally.
+- Choose `MinRatio` and `MaxRatio` so neither pane ever narrows below legible content width—pairing a pane with [Scroll area](/arc/scroll-area) keeps long inner lists tidy.
 
 ### Composition and shell properties
 
@@ -74,31 +115,22 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Two panes separated by an interactive draggable Arc grip handle supporting zero-rebuild pointer drag, smooth spring double-click reset, and keyboard resizing.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Pointer dragging updates the first pane's `flex` basis and `aria-valuenow` imperatively via `SetStyleOverride` / `SetAttributeOverride` with zero per-frame DOM rebuilds.
+- Double-clicking the handle within `400 ms` and `4 px` smoothly resets to `InitialRatio` using `ArcSpring.Smooth`.
+- Honors `ArcThemeManager.MotionLevel`: **Full** animates double-click resets on a smooth spring, while **Reduced** and **Off** snap immediately to `InitialRatio`.
 
 ## Accessibility and keyboard
 
-- Draggable two-pane split layout with keyboard-accessible Arc grip handle.
-- Two panes separated by an interactive draggable Arc grip handle supporting zero-rebuild pointer drag, smooth spring double-click reset, and keyboard resizing.
-- **ARIA attributes**: `aria-hidden`, `aria-orientation`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- The divider handle renders with `role="separator"`, `tabindex="0"`, `aria-label="Resize panels"`, `aria-orientation` (`"vertical"` for side-by-side panes, `"horizontal"` for stacked panes), `aria-valuemin`, `aria-valuemax`, and live `aria-valuenow` (percentage `0..100`).
+- Provide a custom `aria-label` via `Rest` if multiple `ResizablePanels` groups appear on the same screen so screen reader users can distinguish inner and outer dividers.
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Responsive**: Draggable two-pane split layout with keyboard-accessible Arc grip handle.
-- **Responsive**: Two panes separated by an interactive draggable Arc grip handle supporting zero-rebuild pointer drag, smooth spring double-click reset, and keyboard resizing.
+| `ArrowLeft` / `ArrowRight` | Resizes side-by-side panes by `2%` (`0.02`) per step |
+| `ArrowUp` / `ArrowDown` | Resizes vertically stacked panes (`Vertical="true"`) by `2%` (`0.02`) per step |
+| `Shift` + Arrow key | Resizes by a larger `10%` (`0.1`) step |
+| `Home` | Moves the divider to `MinRatio` |
+| `End` | Moves the divider to `MaxRatio` |
 
 ## API reference
 
@@ -106,24 +138,24 @@ Public properties and callbacks on `ResizablePanels`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `InitialRatio` | `double` | `0.5` | Starting split ratio (0..1) and double-click reset target. |
-| `MaxRatio` | `double` | `0.85` | Controls the max ratio setting. |
-| `MinRatio` | `double` | `0.15` | Controls the min ratio setting. |
-| `Ratio` | `double?` | `null` | Controls the ratio setting. |
-| `Vertical` | `bool` | `false` | Stacks panes top-to-bottom when true, or side-by-side when false. |
-| `First` | `Node?` | `null` | Content slot for first. |
-| `Second` | `Node?` | `null` | Content slot for second. |
-| `RatioChanged` | `Action<double>?` | `null` | Invoked after ratio changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `InitialRatio` | `double` | `0.5` | Initial split ratio (`0..1`) when uncontrolled and target ratio for double-click reset. |
+| `MaxRatio` | `double` | `0.85` | Maximum allowed split ratio for the first pane (clamped up to `0.95`). |
+| `MinRatio` | `double` | `0.15` | Minimum allowed split ratio for the first pane (clamped down to `0.05`). |
+| `Ratio` | `double?` | `null` | Controlled split ratio (`0..1`); pair with `RatioChanged`. |
+| `Vertical` | `bool` | `false` | Stacks `First` above `Second` when `true`, or side-by-side when `false`. |
+| `First` | `Node?` | `null` | Content rendered inside the primary (left or top) pane. |
+| `Second` | `Node?` | `null` | Content rendered inside the secondary (right or bottom) pane. |
+| `RatioChanged` | `Action<double>?` | `null` | Invoked with the updated ratio during controlled drags and on drag settle or keyboard steps. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Related
 
+- [Scroll area](/arc/scroll-area): Bounded overflow scroll viewport for vertical, horizontal, or dual-axis content.
 - [Accordion](/arc/accordion): Single or multi-open disclosure sections with rotating chevrons and clean dividers.
 - [Expandable card](/arc/expandable-card): Arc surface card whose detail body toggles cleanly on header click.
-- [Expandable text](/arc/expandable-text): Long copy preview with inline Show more / Show less expansion.
-- [Expandable content](/arc/expandable-content): Rich-content disclosure clamp (ExpandableClamp) with fade mask and Read more toggle.
-- [Scroll area](/arc/scroll-area): Bounded overflow scroll viewport for vertical, horizontal or dual-axis content.
+- [Tabs](/arc/tabs): Switch between sibling views when only one panel needs to be visible at a time.
+- [Drawer](/arc/drawer): Overlay sheet sliding over page content for temporary tasks.
 
 ## Source
 

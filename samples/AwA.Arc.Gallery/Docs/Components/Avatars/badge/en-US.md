@@ -1,26 +1,29 @@
 ---
 title: "Badge"
-summary: "Compact pill label supporting 7 semantic variants and optional live status dots."
+summary: "Compact pill label supporting seven CVA semantic variants (Default, Accent, Secondary, Outline, Success, Warning, Danger) and an optional tone-matched leading status dot."
 ---
 
 <Demo name="Tones" />
 
 ## When to use
 
-`Badge` — Compact pill label supporting 7 semantic variants and optional live status dots.
+`Badge` is a concise pill label (`min-h-[24px]`, `rounded-pill`) for surfacing a status, category, environment, or count beside a heading or inside a table cell. Its semantic tokens communicate meaning at a glance while keeping text concise enough not to wrap or push neighboring cells.
 
-- Use when you need compact pill label supporting 7 semantic variants and optional live status dots.
-- **Identity and presence**: represent people, teams, and agents consistently with deterministic initials, photos, and live status dots.
-- **Compact metadata tags**: highlight workflow states, plans, or counts inside rows and cards without heavy chrome.
-- **Keyboard discoverability**: show platform-aware shortcut hints cleanly inside command bars and toolbars.
+- **Invoice, build, and deployment statuses**: mark rows as `Paid` (`Success`), `Pending` (`Warning`), `Failed` (`Danger`), `Beta` (`Secondary`), or `Queued` (`Default`).
+- **Environment and release markers**: pair `Accent` or `Outline` badges with version headers (`v2.4.0`, `Production`, `Preview`).
+- **Compact status indicators with a leading dot**: set `ShowDot="true"` to prepend a 6 px tone-matched circular indicator (`Operational`, `Degraded`, `Outage`).
+- **Inline metadata tags**: highlight plan tiers, regions, or category labels inside cards without interactive button chrome.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full-sentence feedback or multi-line notices**: use [Alert](/arc/alert) for persistent inline callouts or [Toast](/arc/toast) for transient notifications.
+- **Interactive filter chips or selectable tags**: use [Chip group](/arc/chip-group) when users toggle or dismiss selections.
+- **KPI numbers with trends and captions**: use [Metric card](/arc/metric-card) when highlighting headline metrics.
+- **Person availability on an avatar**: use `Status` on [Avatar](/arc/avatar) or [Status dot](/arc/status-dot) for morphing service health marks.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -43,42 +46,76 @@ ArcTheme.Attach(root);
     <Badge Variant="@BadgeVariant.Accent">Accent</Badge>
     <Badge Variant="@BadgeVariant.Secondary">Secondary</Badge>
     <Badge Variant="@BadgeVariant.Outline">Outline</Badge>
-    <Badge Variant="@BadgeVariant.Success">Success</Badge>
-    <Badge Variant="@BadgeVariant.Warning">Warning</Badge>
-    <Badge Variant="@BadgeVariant.Danger">Danger</Badge>
+    <Badge Variant="@BadgeVariant.Success" ShowDot="true">Operational</Badge>
+    <Badge Variant="@BadgeVariant.Warning" ShowDot="true">Degraded</Badge>
+    <Badge Variant="@BadgeVariant.Danger" ShowDot="true">Outage</Badge>
 </div>
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc;
+
+var operational = new Badge
+{
+    Variant = BadgeVariant.Success,
+    ShowDot = true,
+    Children = ["Operational"],
+};
+
+var beta = new Badge
+{
+    Variant = BadgeVariant.Secondary,
+    Children = ["Beta"],
+};
 ```
 
 ## Examples
 
 ### Status Dots
 
-Set ShowDot = true to prepend a tone-matched circular indicator for live statuses.
+Set `ShowDot = true` to prepend a 6 px tone-matched circular indicator (`aria-hidden="true"`) before `Children` for live operational statuses.
 
 <Demo name="Status Dots" />
 
 ## Anatomy and states
 
+1. **Pill container** (`data-variant`): `inline-flex min-h-[24px] items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-xs font-medium leading-tight whitespace-nowrap`.
+2. **Optional status dot** (`ShowDot`): 6 px (`size-1.5`) rounded indicator colored to match the active `BadgeVariant` and hidden from assistive technology.
+3. **Content slot** (`Children`): concise text label or inline icon + text.
+
 ### Variants and sizes
 
-- **`BadgeVariant`**: `Default`, `Accent`, `Secondary`, `Outline`, `Success`, `Warning`, `Danger`
+| Variant | Background / Border | Text color | Typical use |
+| --- | --- | --- | --- |
+| `BadgeVariant.Default` | `bg-surface-muted border-border` | `text-secondary` | Neutral metadata, drafts, counts |
+| `BadgeVariant.Accent` | `bg-accent border-transparent` | `text-accent-foreground` | High-emphasis primary highlights |
+| `BadgeVariant.Secondary` | `bg-accent-subtle border-accent/25` | `text-accent` | Beta tags, syncing, accent emphasis |
+| `BadgeVariant.Outline` | `bg-transparent border-border-strong` | `text-foreground` | Subtle bordered tags and versions |
+| `BadgeVariant.Success` | `bg-success-subtle border-success/25` | `text-success` | Paid, operational, passing |
+| `BadgeVariant.Warning` | `bg-warning-subtle border-warning/25` | `text-warning` | Pending, degraded, expiring |
+| `BadgeVariant.Danger` | `bg-danger-subtle border-danger/25` | `text-danger` | Failed, outage, blocked |
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root pill, `Rest` forwards unmatched attributes via `[CaptureUnmatchedAttributes]`, and `Children` accepts a `NodeList`.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component and its CVA variants:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Accessibility and keyboard
 
-- Compact pill label supporting 7 semantic variants and optional live status dots.
-- Compact Arc pill badge with CVA semantic variants and an optional leading status dot.
-- **ARIA attributes**: `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- `Badge` renders inline text inside the natural reading flow; keep labels explicit (for example `"Failed"` rather than relying on red coloring alone).
+- When `ShowDot` is enabled, the decorative dot carries `aria-hidden="true"` so screen readers read only the label text.
+- `Badge` is non-focusable and carries no click interaction; use a [Button](/arc/button) when an indicator must act as a trigger.
+
+## Responsive and performance notes
+
+- `Badge` enforces `whitespace-nowrap` so status pills stay single-line; keep badge text to 1–2 short words inside narrow table cells.
 
 ## API reference
 
@@ -86,8 +123,8 @@ Public properties and callbacks on `Badge`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ShowDot` | `bool` | `false` | Prepends a small tone-matched indicator dot before Children. |
-| `Variant` | `BadgeVariant` | `BadgeVariant.Default` | Semantic style: Default, Accent, Secondary, Outline, Success, Warning, Danger. |
+| `ShowDot` | `bool` | `false` | Prepends a small tone-matched indicator dot before `Children`. |
+| `Variant` | `BadgeVariant` | `BadgeVariant.Default` | Semantic style: `Default`, `Accent`, `Secondary`, `Outline`, `Success`, `Warning`, or `Danger`. |
 | `Children` | `NodeList?` | `null` | Badge text or inline icon + text content. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the pill. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -98,21 +135,21 @@ Public properties and callbacks on `Badge`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Default` | `0` |  |
-| `Accent` | `1` |  |
-| `Secondary` | `2` |  |
-| `Outline` | `3` |  |
-| `Success` | `4` |  |
-| `Warning` | `5` |  |
-| `Danger` | `6` |  |
+| `Default` | `0` | Neutral muted surface pill for general metadata and counts. |
+| `Accent` | `1` | Solid brand accent pill for high-emphasis labels. |
+| `Secondary` | `2` | Subtle tinted accent pill suited for tags such as Beta or New. |
+| `Outline` | `3` | Transparent bordered pill with strong border contrast. |
+| `Success` | `4` | Semantic positive pill for healthy, paid, or passing states. |
+| `Warning` | `5` | Semantic caution pill for pending, degraded, or expiring states. |
+| `Danger` | `6` | Semantic error pill for failed, blocked, or outage states. |
 
 ## Related
 
-- [Avatar](/arc/avatar): Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
-- [Avatar group](/arc/avatar-group): Overlapping bordered avatar stack with automatic +N overflow indicator.
-- [Status dot](/arc/status-dot): Small status mark for online, busy, away, degraded or offline with distinct shapes, synchronized live halo pulse and width-springing label morph.
-- [Kbd](/arc/kbd): Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
-- [Presence stack](/arc/presence-stack): Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
+- [Status dot](/arc/status-dot): Standalone status mark with distinct geometric shapes, halo pulse, and label morphing.
+- [Avatar](/arc/avatar): Circular identity badge with deterministic OKLCH tint, initials fallback, and presence dot.
+- [Chip group](/arc/chip-group): Interactive selectable or dismissible pills for filters and tags.
+- [Alert](/arc/alert): Multi-line inline feedback banner for explanations and actions.
+- [Metric card](/arc/metric-card): Structured KPI display with trend deltas and context.
 
 ## Source
 

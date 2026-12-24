@@ -1,26 +1,30 @@
 ---
 title: "Reorderable list"
-summary: "Drag-and-drop and keyboard reorderable list with grip handles and move controls."
+summary: "Drag-and-drop and keyboard reorderable list with grip handles, accessible move buttons, locked-item support, and 60Hz FLIP glides."
 ---
 
 <Demo name="Interactive sprint priority queue" />
 
 ## When to use
 
-`ReorderableList` — Drag-and-drop and keyboard reorderable list with grip handles and move controls.
+`ReorderableList` lets users manually arrange a short sequence of items where the order itself carries meaning—sprint priorities, release pipeline stages, playback queues, or pinned shortcuts. Every row provides a grip handle for pointer dragging, `Alt+Arrow` / `Ctrl+Arrow` keyboard shortcuts, and optional accessible move-up / move-down buttons (`ShowMoveButtons`), backed by smooth FLIP spring glides.
 
-- Use when you need drag-and-drop and keyboard reorderable list with grip handles and move controls.
-- **Structured record browsers**: present logs, invoices, users, or hierarchical trees with sortable columns and row selection.
-- **Filtered exploration bars**: combine search inputs with typed text/numeric operator pills and removable filter chips.
-- **Developer and inspector views**: display formatted code blocks, collapsible JSON payloads, or reorderable priority lists.
+- **Sprint priority and roadmap queues**: Let product leads drag or nudge workstreams up and down while displaying metadata subtitles and status badges.
+- **Pipeline and approval stages**: Order sequential workflow checks while pinning mandatory gates in place using `Disabled = true` on individual `ReorderableListItem` entries.
+- **Playback or job queues**: Allow operators to reprioritize upcoming tasks without opening an edit dialog or typing numeric positions.
+- **Pinned navigation or dashboard shortcuts**: Let users customize the top-to-bottom sequence of shortcuts stored per workspace or profile.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Order derived from column values** (such as sorting invoices by due date, amount, or status): Use [Table](/arc/table), which sorts deterministically by column headers.
+- **Quick swipe-revealed row actions** (archive, snooze, delete) without reordering: Use [Swipe actions](/arc/swipe-actions).
+- **Large collections of hundreds of rows**: `ReorderableList` renders every row eagerly for FLIP layout animations without virtualization; split large sets or use [Table](/arc/table).
+- **Nested folders or hierarchical items**: Use [Tree view](/arc/tree-view) (which also supports `Draggable` directory reparenting) or [Tree table](/arc/tree-table).
+- **Choosing options from a fixed set without ranking**: Use [Chip group](/arc/chip-group).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and table controls during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -33,19 +37,65 @@ AwA.Arc.ArcTablesControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc
+
+<ReorderableList AriaLabel="Sprint priority queue"
+                 Items="@_tasks.Value"
+                 ItemsChanged="@(next => _tasks.Value = next)"
+                 OnReorder="@HandleReorder"
+                 ShowMoveButtons="true" />
+```
+
+### Programmatic C# usage
+
+```csharp
+var list = new ReorderableList
+{
+    AriaLabel = "Sprint priority queue",
+    Items =
+    [
+        new("auth", "OAuth PKCE flow", "Security · 3 pts", Badge: "P0", Icon: ArcIcons.ShieldCheck),
+        new("billing", "Invoice webhook retries", "Platform · 2 pts", Badge: "P1", Icon: ArcIcons.Server),
+        new("docs", "Publish migration guide", "Docs · 1 pt", Badge: "P2", Icon: ArcIcons.FileCode),
+    ],
+    ItemsChanged = next => SaveOrder(next),
+    OnReorder = (from, to) => Log($"Moved row {from} -> {to}"),
+};
+```
+
+### Anatomy
+
+1. **Grip handle** (`data-slot="arc-reorder-handle"`): Leading `size-7` handle displaying `ArcIcons.GripVertical`, marked `aria-hidden="true"`, starting pointer drag immediately on pointer-down (dragging anywhere else on an enabled row starts after a 4 px movement threshold).
+2. **Icon, title, subtitle & badge**: Optional leading `SvgDocument` `Icon`, truncated `Title`, optional muted `Subtitle`, and trailing pill `Badge`.
+3. **Move-up / move-down buttons** (`ShowMoveButtons`, `data-slot="arc-reorder-up"`, `data-slot="arc-reorder-down"`): Trailing `ChevronUp` and `ChevronDown` icon buttons labeled `"Move <Title> up"` / `"Move <Title> down"`. Buttons disable automatically at list boundaries or when adjacent to a `Disabled` item.
+4. **Drop slot indicator** (`data-slot="arc-reorder-drop-slot"`): Dashed accent placeholder rendered behind the list at the target index during active pointer drags.
 
 ### Locked steps & disabled list
 
-Pin mandatory pipeline stages using Disabled = true on individual items or lock the entire list.
+Set `Disabled = true` on individual `ReorderableListItem` records to pin mandatory steps in place (dragging and move buttons stop before crossing a locked item), or set `Disabled = true` on `ReorderableList` itself to make the entire order read-only.
 
 <Demo name="Locked steps & disabled list" />
 
-## Anatomy and states
+```csharp
+new ReorderableList
+{
+    AriaLabel = "Release pipeline",
+    Items =
+    [
+        new("lint", "Static analysis", "Locked pre-flight gate", Badge: "Locked", Icon: ArcIcons.ShieldCheck, Disabled: true),
+        new("unit", "Unit test suite", "1,420 assertions", Badge: "CI", Icon: ArcIcons.Check),
+        new("canary", "Canary rollout", "5% edge traffic", Badge: "Deploy", Icon: ArcIcons.Globe),
+    ],
+};
+```
 
-### Interaction states
+### Controlled vs. uncontrolled order
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
+- **Controlled**: Bind `Items` and update your state inside `ItemsChanged` (and optionally react to `(fromIndex, toIndex)` in `OnReorder`).
+- **Uncontrolled**: Pass initial `Items` and omit `ItemsChanged`; `ReorderableList` maintains the reordered array internally and emits `OnReorder` after each move.
 
 ### Composition and shell properties
 
@@ -59,26 +109,25 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Pointer drag lift & displacement**: The active dragged row scales slightly (`scale(1.015)`) with a floating shadow while sibling rows slide smoothly (`ease-arc-snappy`) around the dashed drop target.
+- **60Hz FLIP spring glide**: Reordering via move buttons, `Alt+Arrow` / `Ctrl+Arrow`, pointer drop, or external `Items` updates triggers `RowFlipAnimator` so surviving rows glide smoothly to their new vertical slots without DOM teardown.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring FLIP glides and drag lift, **Reduced** reduces motion to short fades without spatial springs, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Drag-and-drop and keyboard reorderable list with grip handles and move controls.
-- Interactive reorderable list supporting pointer drag-and-drop, keyboard Alt+Arrow reordering, and accessible move-up / move-down controls.
-- **ARIA attributes**: `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Semantic roles**: The root container uses `role="list"` with `AriaLabel` (defaults to `"Reorderable list"`), and each row carries `role="listitem"`, `data-item-id`, and `data-index`.
+- **ARIA attributes**: Grip handles carry `aria-hidden="true"`, while up/down buttons expose explicit accessible labels (`"Move <Title> up"` and `"Move <Title> down"`).
+- **Focus & disabled items**: Enabled rows are keyboard focusable (`tabindex="0"`) with `focus-visible:ring-2 focus-visible:ring-focus-ring`; locked/disabled rows set `tabindex="-1"` and block moves across them.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: Interactive reorderable list supporting pointer drag-and-drop, keyboard Alt+Arrow reordering, and accessible move-up / move-down controls.
+| `Tab` / `Shift+Tab` | Moves focus between enabled list rows and their move-up / move-down buttons. |
+| `Alt+ArrowUp` / `Ctrl+ArrowUp` | Moves the focused row one position up (unless blocked by a disabled neighbor). |
+| `Alt+ArrowDown` / `Ctrl+ArrowDown` | Moves the focused row one position down (unless blocked by a disabled neighbor). |
+| `Enter` / `Space` (on move buttons) | Moves the row one position up or down. |
+| `Escape` | Cancels an active pointer drag and restores the pre-drag row order. |
 
 ## API reference
 
@@ -86,12 +135,12 @@ Public properties and callbacks on `ReorderableList`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AriaLabel` | `string?` | `null` | Accessible label for the reorderable list. |
-| `Disabled` | `bool` | `false` | Disables all reordering. |
-| `ShowMoveButtons` | `bool` | `true` | Displays accessible up/down reorder buttons. |
+| `AriaLabel` | `string?` | `null` | Accessible label for the list container (defaults to `"Reorderable list"`). |
+| `Disabled` | `bool` | `false` | Disables all drag, keyboard, and button reordering. |
+| `ShowMoveButtons` | `bool` | `true` | Displays accessible move-up and move-down buttons on each row. |
 | `Items` | `IReadOnlyList<ReorderableListItem>` | `[]` | Ordered items rendered in the list. |
-| `ItemsChanged` | `Action<IReadOnlyList<ReorderableListItem>>?` | `null` | Called with the reordered list. |
-| `OnReorder` | `Action<int, int>?` | `null` | Called with (fromIndex, toIndex) after a move. |
+| `ItemsChanged` | `Action<IReadOnlyList<ReorderableListItem>>?` | `null` | Invoked with the updated list order after a reorder operation. |
+| `OnReorder` | `Action<int, int>?` | `null` | Invoked with `(fromIndex, toIndex)` whenever an item moves. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root list container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -101,20 +150,19 @@ Public properties and callbacks on `ReorderableList`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Subtitle` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Badge` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `Disabled` | `bool` | `—` | Disables all drag and keyboard reordering. |
+| `Id` | `string` | `—` | Stable unique identifier used as the row key for FLIP animations. |
+| `Title` | `string` | `—` | Primary display title shown on the row and in move-button accessible labels. |
+| `Subtitle` | `string?` | `null` | Optional secondary description rendered beneath `Title`. |
+| `Badge` | `string?` | `null` | Optional trailing pill badge (such as priority, stage, or rank). |
+| `Icon` | `SvgDocument?` | `null` | Optional leading icon rendered between the grip handle and title. |
+| `Disabled` | `bool` | `false` | Locks this item in place and prevents dragging or moving across it. |
 
 ## Related
 
-- [Table](/arc/table): Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
-- [Tree table](/arc/tree-table): Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
-- [Filter toolbar](/arc/filter-toolbar): Active filter chips paired with a two-step FilterMenu, search input and Clear all.
-- [Text filter box](/arc/text-filter-box): Compact text filter input with cycling string comparison operator pill.
-- [Number filter box](/arc/number-filter-box): Numeric comparison filter supporting single values and Between (a..b) ranges.
+- [Table](/arc/table): Sortable data table when order is determined by column values.
+- [Tree view](/arc/tree-view): Hierarchical tree supporting optional `Draggable` directory reparenting.
+- [Tree table](/arc/tree-table): Collapsible hierarchical data table with sorting and tri-state selection.
+- [Swipe actions](/arc/swipe-actions): Touch/pointer swipe row actions without changing row order.
 
 ## Source
 

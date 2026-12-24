@@ -1,26 +1,30 @@
 ---
 title: "Donut chart"
-summary: "Segmented circular ring chart with centered metric summary and legend."
+summary: "Segmented circular ring chart with centered metric readout, automatic 'Other' grouping, and synchronized interactive legend."
 ---
 
 <Demo name="Visits by source" />
 
 ## When to use
 
-`DonutChart` — Segmented circular ring chart with centered metric summary and legend.
+`DonutChart` shows how a single whole divides into two to six parts. The ring conveys relative proportions at a glance, the synchronized `DonutChartLegend` lists each category's exact value and share, and the center readout displays either the total at rest or the hovered/pinned slice.
 
-- Use when you need segmented circular ring chart with centered metric summary and legend.
-- **Executive and product dashboards**: track trends, category comparisons, and composition cleanly with theme-reactive series palettes.
-- **Compact inline telemetry**: embed sparklines, animated counters, or gauges directly inside KPI cards and table cells.
-- **Distribution and cohort exploration**: inspect densities, period-over-period shifts, and calendar activity interactively.
+- **Traffic sources on a marketing overview**: visualize where weekly visits came from (Search, Direct, Social, Email) while small slices below `GroupBelow` automatically fold into `Other` instead of forming unreadable slivers.
+- **Spend by category on a finance page**: review monthly costs across Salaries, Cloud hosting, Marketing, and Software, using `LegendAction="DonutLegendAction.Select"` to pin a category in the center readout.
+- **Storage consumption on an admin console**: compare project storage shares and let workspace owners toggle segments off (`DonutLegendAction.Toggle`) to inspect remaining capacity ratios.
+- **Ticket status mix in a support dashboard**: switch datasets smoothly between current and previous periods so existing arcs morph directly to their new angles rather than remounting.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Many categories or precise rank comparison**: use [Bar chart](/arc/bar-chart) when comparing more than six parts or when exact bar lengths matter more than angular share.
+- **A single reading against operational limits**: use [Gauge](/arc/gauge) for threshold bands on a radial scale, or [Usage meter](/arc/usage-meter) for billing quota consumption.
+- **Composition changes over time**: use [Streamgraph](/arc/streamgraph) or [Line chart](/arc/line-chart) when tracking how shares evolve across periods.
+- **Unit-counted grids out of 100**: use [Waffle chart](/arc/waffle-chart) when each percentage point reads better as discrete cells.
+- **Deep nested hierarchies**: use [Treemap](/arc/treemap) when users need drill-down across parent and child groups.
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and chart controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -41,34 +45,68 @@ ArcTheme.Attach(root);
 <DonutChart Label="Visits by source"
             TotalLabel="Total"
             Unit="visits"
-            Data="@_sources" />
+            Data="@_sources"
+            HiddenKeys="@_hiddenKeys.Value"
+            OnHiddenKeysChanged="@(keys => _hiddenKeys.Value = keys)" />
+
+@code {
+    readonly ChartDatum[] _sources = DonutChartDemo.VisitsBySource;
+    readonly State<IReadOnlyList<string>> _hiddenKeys = new(Array.Empty<string>());
+}
+```
+
+### Programmatic C# usage
+
+```csharp
+var donut = new DonutChart
+{
+    Label = "Spend by category",
+    TotalLabel = "Total",
+    Unit = "USD",
+    LegendAction = DonutLegendAction.Select,
+    ActiveKey = "cloud",
+    ValueFormatter = v => $"${v:#,##0}",
+    Data =
+    [
+        new ChartDatum("Salaries", 9800),
+        new ChartDatum("Cloud hosting", 4120),
+        new ChartDatum("Marketing", 2250),
+        new ChartDatum("Software", 1350),
+        new ChartDatum("Office", 640),
+        new ChartDatum("Travel", 380),
+    ],
+    OnActiveKeyChanged = key => Console.WriteLine($"Pinned slice: {key}"),
+};
 ```
 
 ## Examples
 
 ### Select mode (pinned slice)
 
-Set LegendAction to Select so clicking a legend row or ring segment pins ActiveKey while hovering other rows previews them smoothly without clearing the pin.
+Set `LegendAction` to `DonutLegendAction.Select` so clicking a legend row or ring segment pins `ActiveKey` while hovering other rows previews them smoothly without clearing the pin.
 
 <Demo name="Select mode (pinned slice)" />
 
 ### Ring only
 
-Hide the legend and override CenterValue / CenterLabel for compact quota gauges; the ring remains directly keyboard-navigable with arrow keys, Enter, and Escape.
+Hide the legend (`ShowLegend = false`) and override `CenterValue` / `CenterLabel` for compact quota rings; the ring itself remains directly keyboard-navigable with arrow keys, `Enter`, and `Escape`.
 
 <Demo name="Ring only" />
 
 ### Empty state
 
-When no positive values are present, DonutChart displays a calm muted track ring with the customizable EmptyLabel centered inside.
+When no positive values are present, `DonutChart` displays a calm muted track ring with the customizable `EmptyLabel` centered inside.
 
 <Demo name="Empty state" />
 
 ## Anatomy and states
 
-Use DonutChart for 2–6 parts of a single whole where share comparisons and interactive slice filtering matter. Small parts below GroupBelow automatically fold into Other when two or more qualify.
+`DonutChart` renders onto retained `DrawingSurface` canvases with zero per-frame DOM rebuilds (`BuildCount` stays constant across reveal, hover, pop-out, and toggle reflows):
 
-`DonutChart` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Ring** (`Size` / `Diameter` 208 px, `Thickness` / `RingThickness` 24 px): parallel-gapped annular sectors with rounded corner fillets, scaling down automatically inside narrower containers.
+2. **Center readout**: three fixed-height lines in the ring center — `TotalLabel`, formatted total (or `CenterValue` / `CenterLabel` override), and `Unit` at rest; swaps with a rolling-drum transition to the hovered or pinned slice's label, value, and percentage share (`"<1%"` for tiny positive shares).
+3. **Synchronized legend** (`ShowLegend`): sits beside the ring at `>= 460 px` and stacks cleanly below at narrower widths; rows toggle visibility (`Toggle`) with last-visible-slice protection or pin selection (`Select`).
+4. **Automatic "Other" grouping** (`GroupBelow` 0.04, `MaxSegments` 6, `OtherLabel` `"Other"`): folds small segments into `Other` whenever at least two qualify, listing grouped `Members` in tooltips and announcements.
 
 ### Composition and shell properties
 
@@ -76,40 +114,35 @@ All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc 
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
-
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Features exact parallel-gapped annular sectors with rounded fillets, staggered spring sweep reveal, radial pop-out (+4px lift & +2px growth) with sibling dimming on hover/focus, rolling-drum centered live metric readout (Total ↔ active slice value, share & label), automatic "Other" grouping of small parts, synchronized retained DonutChartLegend with toggle/select modes and last-visible-slice protection, polar annulus hit testing, keyboard navigation, Light/Dark OKLCH tokens, Full/Reduced/Off motion compliance, and retained DrawingSurface rendering with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **First view**: segments sweep out clockwise from 12 o'clock on staggered springs when `AnimateOnMount = true`.
+- **Dataset & visibility updates**: existing arcs morph smoothly between start and end angles while newly added slices open and hidden slices close cleanly to zero.
+- **Hover & focus pop-out**: active slices lift radially outward (+4 px lift and +2 px growth) while sibling slices dim softly; the center readout rolls smoothly to the active metric.
+- Honors `ArcThemeManager.MotionLevel`: **Full** plays sweeps, radial lifts, and rolling center text; **Reduced** and **Off** snap directly to the resolved angles and text. All timing runs on `UIClock`.
 
 ## Accessibility and keyboard
 
-- Features exact parallel-gapped annular sectors with rounded fillets, staggered spring sweep reveal, radial pop-out (+4px lift & +2px growth) with sibling dimming on hover/focus, rolling-drum centered live metric readout (Total ↔ active slice value, share & label), automatic "Other" grouping of small parts, synchronized retained DonutChartLegend with toggle/select modes and last-visible-slice protection, polar annulus hit testing, keyboard navigation, Light/Dark OKLCH tokens, Full/Reduced/Off motion compliance, and retained DrawingSurface rendering with zero per-frame DOM rebuilds.
-- **Semantic roles**: `group`.
-- **ARIA attributes**: `aria-label`, `aria-roledescription`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- When `ShowLegend = false`, the ring canvas exposes `role="group"`, `aria-roledescription="donut chart"`, and `aria-label` instructions for arrow-key exploration.
+- When `ShowLegend = true`, each legend row acts as a keyboard stop with its label, formatted value, percentage share, and hidden/selected state, plus an accessible `Summary` and `DataTableText`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `Tab` / `Shift+Tab` | Moves focus between legend rows (or onto the ring when `ShowLegend = false`). |
+| `ArrowDown` / `ArrowRight` | Advances to the next visible legend row or ring segment (wrapping around). |
+| `ArrowUp` / `ArrowLeft` | Moves to the previous visible legend row or ring segment (wrapping around). |
+| `Home` / `End` | Jumps to the first or last visible segment. |
+| `Enter` / `Space` | In `Toggle` mode: shows/hides the segment (refusing to hide the last visible slice). In `Select` mode: pins/unpins `ActiveKey`. |
+| `Escape` | Clears preview focus and releases any pinned slice. |
 
 ## Responsive and performance notes
 
-- **Responsive**: Features exact parallel-gapped annular sectors with rounded fillets, staggered spring sweep reveal, radial pop-out (+4px lift & +2px growth) with sibling dimming on hover/focus, rolling-drum centered live metric readout (Total ↔ active slice value, share & label), automatic "Other" grouping of small parts, synchronized retained DonutChartLegend with toggle/select modes and last-visible-slice protection, polar annulus hit testing, keyboard navigation, Light/Dark OKLCH tokens, Full/Reduced/Off motion compliance, and retained DrawingSurface rendering with zero per-frame DOM rebuilds.
-- **Performance**: Features exact parallel-gapped annular sectors with rounded fillets, staggered spring sweep reveal, radial pop-out (+4px lift & +2px growth) with sibling dimming on hover/focus, rolling-drum centered live metric readout (Total ↔ active slice value, share & label), automatic "Other" grouping of small parts, synchronized retained DonutChartLegend with toggle/select modes and last-visible-slice protection, polar annulus hit testing, keyboard navigation, Light/Dark OKLCH tokens, Full/Reduced/Off motion compliance, and retained DrawingSurface rendering with zero per-frame DOM rebuilds.
+- **Responsive**: `DonutChart` measures its own width and switches automatically between side-by-side layout (`>= 460 px`) and stacked ring-above-legend layout (`< 460 px`), scaling down `Size` proportionally inside tight cards.
+- **Performance**: polar annulus hit-testing and arc geometry execute directly inside `DrawingSurface.PaintSurface` with zero per-frame DOM rebuilds or allocations.
 
 ## API reference
 
@@ -117,49 +150,49 @@ Public properties and callbacks on `DonutChart`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ActiveKey` | `string?` | `null` | Controlled/initial pinned segment key. |
-| `AnimateOnMount` | `bool` | `true` | Plays the staggered spring sweep entrance animation on mount under Full motion. |
-| `CenterLabel` | `string?` | `null` | Center label at rest (overrides TotalLabel when non-null). |
+| `ActiveKey` | `string?` | `null` | Controlled or initial pinned segment key. |
+| `AnimateOnMount` | `bool` | `true` | Plays the staggered spring sweep entrance animation on mount under `Full` motion. |
+| `CenterLabel` | `string?` | `null` | Center label at rest (overrides `TotalLabel` when non-null). |
 | `CenterValue` | `string?` | `null` | Optional override for the centered figure when no segment is active. |
-| `Diameter` | `double` | `208` | Alias for Size matching official AwA.Arc `DonutChart.Diameter`. |
-| `EmptyLabel` | `string` | `"No data yet"` | Center label shown when the chart has no positive values (default "No data yet"). |
-| `Frameless` | `bool` | `false` | When true, omits the default card border/background/shadow so the chart embeds seamlessly. |
-| `GroupBelow` | `double` | `0.04` | Segments below this share fold into "Other" when at least two qualify. |
-| `Label` | `string?` | `null` | Accessible chart name used in ARIA labels and Summary. |
-| `LegendAction` | `DonutLegendAction` | `Toggle` | Clicking a legend row toggles visibility (Toggle) or pins selection (Select). |
-| `MaxSegments` | `int` | `6` | Maximum number of drawn segments, counting "Other". |
+| `Diameter` | `double` | `208` | Alias for `Size`. |
+| `EmptyLabel` | `string` | `"No data yet"` | Center label shown when the chart has no positive values. |
+| `Frameless` | `bool` | `false` | When true, omits the default card border, background, and shadow for seamless embedding. |
+| `GroupBelow` | `double` | `0.04` | Segments below this share fold into `"Other"` when at least two qualify. |
+| `Label` | `string?` | `null` | Accessible chart name used in ARIA labels and `Summary`. |
+| `LegendAction` | `DonutLegendAction` | `Toggle` | Clicking a legend row toggles visibility (`Toggle`) or pins selection (`Select`). |
+| `MaxSegments` | `int` | `6` | Maximum number of drawn segments, counting `"Other"`. |
 | `OtherLabel` | `string` | `"Other"` | Label for the grouped small-parts segment. |
-| `RingThickness` | `double` | `24` | Alias for Thickness matching official AwA.Arc `DonutChart.RingThickness`. |
-| `ShowLegend` | `bool` | `true` | Displays the synchronized interactive DonutChartLegend. |
-| `ShowTooltip` | `bool` | `true` | Shows the live hover readout tooltip preview in the ring center when hovering slices (default true). |
-| `Size` | `float` | `208` | Outer ring diameter in logical pixels (default 208, matching AwA.Arc's Diameter). |
-| `Thickness` | `float` | `24` | Ring stroke band thickness in logical pixels (default 24). |
-| `TotalLabel` | `string` | `"Total"` | Center label at rest above the total (default "Total"). |
+| `RingThickness` | `double` | `24` | Alias for `Thickness`. |
+| `ShowLegend` | `bool` | `true` | Displays the synchronized interactive `DonutChartLegend`. |
+| `ShowTooltip` | `bool` | `true` | Shows the live hover readout preview in the ring center when hovering slices. |
+| `Size` | `float` | `208` | Outer ring diameter in logical pixels. |
+| `Thickness` | `float` | `24` | Ring stroke band thickness in logical pixels. |
+| `TotalLabel` | `string` | `"Total"` | Center label at rest above the total. |
 | `Unit` | `string?` | `null` | Unit word shown beneath the resting total and in screen-reader announcements. |
-| `Data` | `IReadOnlyList<ChartDatum>` | `Empty` | Ring segments with labels, numeric values, and optional color overrides. |
-| `HiddenKeys` | `IReadOnlyList<string>?` | `null` | Controlled/initial hidden segment keys. |
+| `Data` | `IReadOnlyList<ChartDatum>` | `[]` | Ring segments with labels, numeric values, and optional color overrides. |
+| `HiddenKeys` | `IReadOnlyList<string>?` | `null` | Controlled or initial hidden segment keys. |
 | `OnActiveKeyChanged` | `Action<string>?` | `null` | Raised when the pinned active segment key changes. |
 | `OnHiddenKeysChanged` | `Action<IReadOnlyList<string>>?` | `null` | Raised when legend toggles show or hide a segment. |
 | `OnSliceClick` | `Action<DonutChartSlice>?` | `null` | Raised when a slice is clicked on the ring. |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Custom formatter for center and legend values (defaults to en-US grouped). |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Custom formatter for center and legend values (defaults to `en-US` grouped). |
 | `Class` | `string?` | `null` | Additional Tailwind CSS classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Announcement` | `string?` | `not extracted` | Read-only announcement state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Number of times Build executed (constant across reveal, hover, pop-out, and toggle reflow). |
-| `CenterLabelText` | `string` | `not extracted` | Read-only center label text state exposed by the component. |
-| `CenterMetaText` | `string` | `not extracted` | Read-only center meta text state exposed by the component. |
-| `CenterValueText` | `string` | `not extracted` | Read-only center value text state exposed by the component. |
-| `CurrentActiveKey` | `string?` | `not extracted` | Read-only current active key state exposed by the component. |
-| `CurrentHiddenKeys` | `IReadOnlyList<string>` | `not extracted` | Read-only current hidden keys state exposed by the component. |
-| `CurrentKey` | `string?` | `not extracted` | Read-only current key state exposed by the component. |
-| `DataTableText` | `string` | `not extracted` | Read-only data table text state exposed by the component. |
-| `IsAnimating` | `bool` | `not extracted` | Read-only is animating state exposed by the component. |
-| `LegendBuildCount` | `int` | `not extracted` | Read-only legend build count state exposed by the component. |
-| `LegendPaintCount` | `int` | `not extracted` | Read-only legend paint count state exposed by the component. |
-| `PaintCount` | `int` | `not extracted` | Number of times the ring DrawingSurface painted. |
-| `Slices` | `IReadOnlyList<DonutChartSlice>` | `not extracted` | Read-only slices state exposed by the component. |
-| `Summary` | `string` | `not extracted` | Read-only summary state exposed by the component. |
-| `Total` | `double` | `not extracted` | Read-only total state exposed by the component. |
+| `Announcement` | `string?` | `—` | Read-only accessible status sentence for the active or toggled slice. |
+| `BuildCount` | `int` | `—` | Diagnostic counter of `Build()` executions (constant across hover, pop-out, and reflow). |
+| `CenterLabelText` | `string` | `—` | Read-only resolved top line currently shown inside the ring center. |
+| `CenterMetaText` | `string` | `—` | Read-only resolved bottom metadata line (unit or share of total) inside the ring center. |
+| `CenterValueText` | `string` | `—` | Read-only resolved center numeric string currently displayed. |
+| `CurrentActiveKey` | `string?` | `—` | Read-only currently pinned or active segment key. |
+| `CurrentHiddenKeys` | `IReadOnlyList<string>` | `—` | Read-only list of currently hidden segment keys. |
+| `CurrentKey` | `string?` | `—` | Read-only currently hovered or focused segment key. |
+| `DataTableText` | `string` | `—` | Read-only tab-separated breakdown of visible slices, values, and shares. |
+| `IsAnimating` | `bool` | `—` | Read-only flag indicating whether arc or center readout springs are currently moving. |
+| `LegendBuildCount` | `int` | `—` | Diagnostic counter of `DonutChartLegend` rebuilds. |
+| `LegendPaintCount` | `int` | `—` | Diagnostic counter of `DonutChartLegend` paint passes. |
+| `PaintCount` | `int` | `—` | Diagnostic counter of ring `DrawingSurface` paint passes. |
+| `Slices` | `IReadOnlyList<DonutChartSlice>` | `—` | Read-only resolved visible slices after `"Other"` grouping and filtering. |
+| `Summary` | `string` | `—` | Read-only accessible summary sentence listing total and slice shares. |
+| `Total` | `double` | `—` | Read-only sum of visible positive slice values. |
 
 ## Supporting types
 
@@ -167,43 +200,43 @@ Public properties and callbacks on `DonutChart`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Accessible chart name (e.g. "Active minutes"). |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Label` | `string` | `—` | Segment name displayed in the legend, center readout, and tooltips. |
+| `Value` | `double` | `—` | Positive numeric value for the segment (non-positive values are ignored). |
+| `Color` | `Color?` | `—` | Optional explicit slice color overriding the theme palette. |
 
 ### `DonutChartSlice` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Key` | `string` | `—` | Text data supplied by the consuming application. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
-| `DataIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Members` | `IReadOnlyList<DonutSliceMember>?` | `—` | Collection data supplied by the consuming application. |
+| `Key` | `string` | `—` | Stable key identifying the slice (used in `ActiveKey` and `HiddenKeys`). |
+| `Label` | `string` | `—` | Display label shown in the legend and center readout. |
+| `Value` | `double` | `—` | Aggregated positive value of the slice. |
+| `Color` | `Color?` | `—` | Resolved or explicit color assigned to the slice. |
+| `DataIndex` | `int` | `—` | Zero-based index in the source `Data` collection (`-1` for grouped `"Other"`). |
+| `Members` | `IReadOnlyList<DonutSliceMember>?` | `—` | Underlying items folded into this slice when grouped as `"Other"`. |
 
 ### `DonutLegendAction` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Toggle` | `0` | Shows or hides the segment; the rest of the ring redistributes smoothly. |
-| `Select` | `1` | Pins or unpins the segment as the selected one (ActiveKey). |
+| `Toggle` | `0` | Shows or hides the segment; the remaining slices redistribute smoothly around the ring. |
+| `Select` | `1` | Pins or unpins the segment as the active selection (`ActiveKey`). |
 
 ### `DonutSliceMember` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Key` | `string` | `—` | Text data supplied by the consuming application. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Value` | `double` | `—` | Primary value carried by the model. |
+| `Key` | `string` | `—` | Stable key of the folded child datum. |
+| `Label` | `string` | `—` | Display label of the folded child datum. |
+| `Value` | `double` | `—` | Numeric value of the folded child datum. |
 
 ## Related
 
-- [Animated counter](/arc/animated-counter): Spring-driven numeric readout powered by MotionValue and ArcFormatting.
-- [Sparkline](/arc/sparkline): Compact inline vector polyline with translucent area wash and accent end dot.
-- [Bar chart](/arc/bar-chart): Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts.
-- [Line chart](/arc/line-chart): Multi-series polyline and area chart with interactive legend toggles and hover readout.
-- [Gauge](/arc/gauge): 220-degree radial arc gauge with smooth track and centered value readout.
+- [Bar chart](/arc/bar-chart): Compare discrete categories along a shared baseline when there are more than six parts.
+- [Split bar](/arc/split-bar): Compact 44 px single-row 100% proportional composition bar.
+- [Waffle chart](/arc/waffle-chart): Cell-based 100-unit grid for countable share comparisons.
+- [Treemap](/arc/treemap): Squarified hierarchical rectangles for nested category drill-down.
+- [Gauge](/arc/gauge): Radial arc indicator for a single reading against operational thresholds.
 
 ## Source
 

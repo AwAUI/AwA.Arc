@@ -1,26 +1,29 @@
 ---
 title: "QR code"
-summary: "Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export."
+summary: "Zero-dependency ISO/IEC 18004 QR Code (Versions 1–40) renderer with custom module/finder shapes, center logo excavation, status overlays, payload builders, and SVG/PNG export."
 ---
 
 <Demo name="Playground" />
 
 ## When to use
 
-`QrCode` — Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+`QrCode` encodes and renders scannable ISO/IEC 18004 Model 2 QR codes (Versions 1–40) on AwAUI's retained vector `DrawingSurface` with zero external or native dependencies. It automatically picks optimal Numeric, Alphanumeric, or UTF-8 Byte segments, boosts error correction when capacity permits, supports styled module and finder geometry, safely excavates space for centered logos, and exports vector SVG or pure-.NET PNG bytes.
 
-- Use when you need zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
-- **Asset inspection and comparison**: browse slide decks, multi-page documents, before/after renders, or annotated scans.
-- **Codes and scanning workflows**: render crisp QR codes, linear barcodes, Data Matrix symbols, or capture HID scanner bursts.
-- **Visual surfaces and branding**: layer subtle linear-light mesh gradients behind hero headers and showcase cards.
+- **Sign-in handoff and device pairing**: display session login tokens paired with `Status` (`Loading`, `Expired`, `Scanned`, `Error`) and `OnRefresh` so users can refresh expired codes in place.
+- **Two-factor authentication (`otpauth://`) and Wi-Fi onboarding**: generate structured `QrPayload.Totp` or `QrPayload.WiFi` URIs using the built-in `AwA.Arc.Qr` helpers.
+- **Branded tickets, badges, and share sheets**: customize `ModuleShape` (`Square`, `Rounded`, `Dots`), `FinderShape`, `FinderColor`, and `CenterContent` while keeping `BoostErrorCorrection="true"` so codes remain scannable.
+- **Offline export pipelines**: call `ToSvg()` or `ToPng()` directly on the component or via `QrMatrix` with zero native codec dependencies.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Copyable secrets or commands on the same device**: use [Copy button](/arc/copy-button) or [Code block](/arc/code-block) when the user will paste the text locally instead of scanning with a camera.
+- **1D retail or shipping barcodes (Code 128, EAN-13, UPC-A)**: use [Barcode](/arc/barcode).
+- **Ultra-compact square 2D labels for PCBs or pharmaceuticals**: use [Data Matrix](/arc/data-matrix).
+- **Links clicked directly inside the app**: use [Button](/arc/button) rather than forcing a secondary device scan.
 
 ## Usage
 
-Install `AwAUI.Arc.QrCode` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.QrCode` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.QrCode
@@ -33,27 +36,71 @@ AwA.Arc.QrCode.ArcQrCodeControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Qr
+@using AwA.Arc.QrCode
+
+<QrCode Value="https://awaui.com/docs"
+        Size="188"
+        ModuleShape="QrModuleShape.Rounded"
+        FinderShape="QrFinderShape.Rounded"
+        AccessibleLabel="AwAUI documentation QR code" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using AwA.Arc.Qr;
+using AwA.Arc.QrCode;
+
+var qr = new QrCode
+{
+    Value = "https://awaui.com/docs",
+    Size = 188f,
+    ModuleShape = QrModuleShape.Rounded,
+    FinderShape = QrFinderShape.Rounded,
+    ErrorCorrectionLevel = QrErrorCorrectionLevel.Medium,
+    AccessibleLabel = "AwAUI documentation QR code",
+};
+
+string? svg = qr.ToSvg();
+byte[]? png = qr.ToPng();
+```
+
 ## Examples
 
 ### Interactive Payload Builder, Center Icon & SVG Export
 
-Switch between URL, Wi-Fi, TOTP 2FA, vCard, and Geo payloads, toggle a branded center icon (ECC High), and generate pure SVG markup.
+Use `QrPayload` (`WiFi`, `Totp`, `MailTo`, `Phone`, `Sms`, `Geo`, `VCard`) from `AwA.Arc.Qr` to construct valid structured payloads, overlay a centered icon via `CenterContent`, and export crisp SVG markup with `ToSvg()`.
 
 <Demo name="Interactive Payload Builder, Center Icon & SVG Export" />
 
+```csharp
+using AwA.Arc.Qr;
+
+string wifi = QrPayload.WiFi("AwA-Studio", "arc-design-2026");
+QrMatrix matrix = QrEncoder.Encode(wifi, QrErrorCorrectionLevel.High);
+string svg = matrix.ToSvg(new QrSvgOptions { ModuleShape = QrModuleShape.Rounded });
+```
+
 ### Shapes, custom finder tint & lifecycle status overlays
 
-Brand corner finder patterns with FinderColor or display Expired / Scanned overlays during sign-in flows.
+Customize data modules (`Square`, `Rounded`, `Dots`), highlight the three 7×7 corner eyes independently with `FinderShape` and `FinderColor`, or drive sign-in lifecycles with `Status` and `OnRefresh`.
 
 <Demo name="Shapes, custom finder tint & lifecycle status overlays" />
 
-## Anatomy and states
+### Anatomy and variants
 
-`QrCode` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+- **Framing (`Variant`)**: `Bordered` (default) wraps the QR code in a rounded Arc card (`rounded-panel`, `border-border`, `bg-surface`, `p-3`, `shadow-resting`); `Borderless` omits the outer card chrome.
+- **Color scheme (`ColorScheme`)**: `Scannable` (default) locks `#0F172A` dark modules on `#FFFFFF` across both light and dark themes so phone cameras read reliably; `Adaptive` follows active theme `Foreground` and `Surface` tokens, or custom `ForegroundColor` / `BackgroundColor` / `FinderColor`.
+- **Center icon excavation (`CenterContent` & `IconScale`)**: when `CenterContent` is provided and `BoostErrorCorrection` is `true` (default), `QrCode` automatically upgrades the error-correction floor to `QrErrorCorrectionLevel.High` (`~30%` recovery) and excavates whole modules behind the centered badge (`IconScale` clamped to `0.10–0.30`, default `0.22`) without touching finder, timing, or format patterns.
+- **Lifecycle states (`Status`)**: `Active` renders the clean code; `Loading`, `Scanned`, `Expired`, and `Error` render a scrim overlay (`bg-surface/92`). `Expired` and `Error` include a **Refresh** / **Retry** button whenever `OnRefresh` is supplied, and exceeding `MaxVersion` automatically transitions an active code to `Error`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`QrCode` merges `Class` onto the root element via `TailwindMerge.Cn` and forwards unmatched attributes through `Rest`.
 
 ### Design tokens
 
@@ -61,14 +108,19 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+`QrCode` paints static vector geometry onto a retained `DrawingSurface` without continuous animation loops. Module geometry, finder styles, and status overlays update immediately when props or theme tokens change under all `ArcThemeManager.MotionLevel` settings.
+
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Privacy-conscious labeling**: `QrCode` never automatically dumps `Value` into `aria-label` so 2FA secrets (`otpauth://`) or login tokens are not spoken aloud by screen readers. Always set `AccessibleLabel` to describe the destination or purpose.
+- **Keyboard refresh**: in `Active` mode the symbol takes no tab focus; when `Expired` or `Error` displays the **Refresh** / **Retry** `<button type="button">`, it joins the tab order and activates on `Enter` or `Space`.
 
 ## Responsive and performance notes
 
-- **Performance**: Generates and renders a scannable ISO/IEC 18004 QR Code using AwAUI's retained vector DrawingSurface, supporting Square/Rounded/Dots modules, custom finder eye geometry, centered logo excavation, lifecycle status overlays (Loading/Expired/Scanned/Error), and vector SVG export.
+- **Cached matrix & zero-seam pixels**: encoded `QrMatrix` instances and paint signatures are cached across builds; `Square` modules render with slight sub-pixel overlap (`+0.25`) to prevent hairline gaps on fractional DPI scales.
+- **Clamped bounds**: `Size` is clamped between `64` and `640` logical pixels and `QuietZoneModules` between `0` and `8`.
 
 ## API reference
 
@@ -76,30 +128,38 @@ Public properties and callbacks on `QrCode`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccessibleLabel` | `string?` | `null` | Text used for the accessible label. |
-| `BackgroundColor` | `Color?` | `null` | Controls the background color setting. |
-| `BoostErrorCorrection` | `bool` | `true` | Controls the boost error correction behavior or state. |
-| `Caption` | `string?` | `null` | Optional human-readable caption rendered beneath the QR code. |
-| `CaptionAlignment` | `BarcodeTextAlignment` | `BarcodeTextAlignment.Center` | Horizontal alignment of Caption. |
-| `CaptionScale` | `float` | `1` | Font scale multiplier for Caption (clamped 0.6..2.0). |
-| `ColorScheme` | `QrColorScheme` | `QrColorScheme.Scannable` | Selects the color scheme mode or option. |
-| `ErrorCorrectionLevel` | `QrErrorCorrectionLevel` | `Medium` | ISO/IEC 18004 ECC level (Low, Medium, Quartile, High). |
-| `FinderColor` | `Color?` | `null` | Controls the finder color setting. |
-| `FinderShape` | `QrFinderShape` | `QrFinderShape.Auto` | Selects the finder shape mode or option. |
-| `ForegroundColor` | `Color?` | `null` | Controls the foreground color setting. |
-| `IconScale` | `double` | `0.22` | Controls the icon scale setting. |
-| `MaxVersion` | `int` | `40` | Controls the max version setting. |
-| `MinVersion` | `int` | `1` | Controls the min version setting. |
-| `ModuleShape` | `QrModuleShape` | `QrModuleShape.Square` | Selects the module shape mode or option. |
-| `QuietZoneModules` | `int` | `4` | Controls the quiet zone modules setting. |
-| `Size` | `float` | `180` | Selects the component size and spacing scale. |
-| `Status` | `QrCodeStatus` | `QrCodeStatus.Active` | Selects the status mode or option. |
-| `Value` | `string?` | `null` | Text, URI, or structured QrPayload string to encode. |
-| `Variant` | `QrCodeVariant` | `QrCodeVariant.Bordered` | Selects the visual or behavioral variant exposed by the component. |
-| `CenterContent` | `Node?` | `null` | Content slot for center content. |
-| `OnRefresh` | `Action?` | `null` | Invoked when the refresh event occurs; inspect the delegate signature for its event payload. |
+| `AccessibleLabel` | `string?` | `null` | Accessible description exposed via `aria-label` (never auto-exposes raw `Value`). |
+| `BackgroundColor` | `Color?` | `null` | Custom background color behind modules and center badge, overriding `ColorScheme`. |
+| `BoostErrorCorrection` | `bool` | `true` | Upgrades ECC when capacity permits and enforces `High` ECC when `CenterContent` is set. |
+| `Caption` | `string?` | `null` | Optional monospace caption rendered beneath the QR code. |
+| `CaptionAlignment` | `BarcodeTextAlignment` | `BarcodeTextAlignment.Center` | Horizontal alignment of `Caption`. |
+| `CaptionScale` | `float` | `1` | Font scale multiplier for `Caption` (clamped `0.6–2.0`). |
+| `ColorScheme` | `QrColorScheme` | `QrColorScheme.Scannable` | High-contrast `Scannable` (`#0F172A` on white) or theme-reactive `Adaptive` palette. |
+| `ErrorCorrectionLevel` | `QrErrorCorrectionLevel` | `QrErrorCorrectionLevel.Medium` | ISO/IEC 18004 error correction level (`Low`, `Medium`, `Quartile`, `High`). |
+| `FinderColor` | `Color?` | `null` | Custom color applied specifically to the three 7×7 corner finder patterns. |
+| `FinderShape` | `QrFinderShape` | `QrFinderShape.Auto` | Geometry of the three corner finder eyes (`Auto`, `Square`, `Rounded`, `Circle`). |
+| `ForegroundColor` | `Color?` | `null` | Custom foreground color for data modules (and finders unless `FinderColor` is set). |
+| `IconScale` | `double` | `0.22` | Relative size of the centered `CenterContent` badge (clamped `0.10–0.30`). |
+| `MaxVersion` | `int` | `40` | Maximum ISO/IEC 18004 QR version allowed (`1–40`). |
+| `MinVersion` | `int` | `1` | Minimum ISO/IEC 18004 QR version forced (`1–40`). |
+| `ModuleShape` | `QrModuleShape` | `QrModuleShape.Square` | Visual shape of data modules (`Square`, `Rounded`, `Dots`). |
+| `QuietZoneModules` | `int` | `4` | Quiet zone padding around the matrix in module units (clamped `0–8`). |
+| `Size` | `float` | `180` | Square symbol size in device-independent units (clamped `64–640`). |
+| `Status` | `QrCodeStatus` | `QrCodeStatus.Active` | Lifecycle status controlling normal display or scrim overlay (`Loading`, `Expired`, `Scanned`, `Error`). |
+| `Value` | `string?` | `null` | Text, URI, or structured `QrPayload` string encoded into the QR matrix. |
+| `Variant` | `QrCodeVariant` | `QrCodeVariant.Bordered` | Container framing style (`Bordered` card or `Borderless`). |
+| `CenterContent` | `Node?` | `null` | Optional badge or icon `Node` centered over the excavated middle area when `Status` is `Active`. |
+| `OnRefresh` | `Action?` | `null` | Callback invoked when the user clicks **Refresh** or **Retry** on an `Expired` or `Error` overlay. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+
+Public methods on `QrCode`:
+
+| Method | Return | Description |
+| --- | --- | --- |
+| `EncodeCurrent()` | `QrEncodeResult` | Encodes `Value` with effective ECC and version bounds and returns the resulting matrix or error. |
+| `ToSvg()` | `string?` | Exports the current QR symbol (including module/finder shapes and colors) as an SVG string, or `null` if invalid. |
+| `ToPng(QrPngOptions? options = null)` | `byte[]?` | Exports the current QR symbol as pure-.NET PNG bytes, or `null` if invalid. |
 
 ## Supporting types
 
@@ -107,33 +167,33 @@ Public properties and callbacks on `QrCode`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Left` | `0` |  |
-| `Center` | `1` |  |
-| `Right` | `2` |  |
+| `Left` | `0` | Aligns `Caption` to the left edge of the QR code stage. |
+| `Center` | `1` | Centers `Caption` beneath the QR code stage (default). |
+| `Right` | `2` | Aligns `Caption` to the right edge of the QR code stage. |
 
 ### `QrCodeStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Active` | `0` |  |
-| `Loading` | `1` |  |
-| `Expired` | `2` |  |
-| `Scanned` | `3` |  |
-| `Error` | `4` |  |
+| `Active` | `0` | Renders the scannable QR symbol with no status overlay. |
+| `Loading` | `1` | Covers the stage with a loading overlay while the token is being generated. |
+| `Expired` | `2` | Indicates the session QR has expired and displays an optional **Refresh** button. |
+| `Scanned` | `3` | Displays a confirmation overlay indicating the QR code was scanned. |
+| `Error` | `4` | Indicates encoding failure or invalid state and displays an optional **Retry** button. |
 
 ### `QrCodeVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Bordered` | `0` |  |
-| `Borderless` | `1` |  |
+| `Bordered` | `0` | Wraps the QR code in a padded Arc surface card with border and resting shadow. |
+| `Borderless` | `1` | Renders only the QR code surface and optional caption without outer card chrome. |
 
 ### `QrColorScheme` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
 | `Scannable` | `0` | High-contrast dark modules on a white surface in both light and dark themes. |
-| `Adaptive` | `1` | Follows active theme Foreground and Surface tokens. |
+| `Adaptive` | `1` | Follows active theme `Foreground` and `Surface` tokens. |
 
 ### `QrErrorCorrectionLevel` (enum)
 
@@ -142,32 +202,32 @@ Public properties and callbacks on `QrCode`:
 | `Low` | `0` | Recovers approximately 7% of codewords. |
 | `Medium` | `1` | Recovers approximately 15% of codewords (default). |
 | `Quartile` | `2` | Recovers approximately 25% of codewords. |
-| `High` | `3` | Recovers approximately 30% of codewords; recommended with centered icons. |
+| `High` | `3` | Recovers approximately 30% of codewords; automatically enforced when `CenterContent` is present and `BoostErrorCorrection` is `true`. |
 
 ### `QrFinderShape` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Auto` | `0` |  |
-| `Square` | `1` |  |
-| `Rounded` | `2` |  |
-| `Circle` | `3` |  |
+| `Auto` | `0` | Automatically matches the geometry of `ModuleShape`. |
+| `Square` | `1` | Sharp right-angled 7×7 corner finder patterns. |
+| `Rounded` | `2` | Softly rounded concentric corner finder patterns. |
+| `Circle` | `3` | Concentric circular ring corner finder patterns. |
 
 ### `QrModuleShape` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Square` | `0` |  |
-| `Rounded` | `1` |  |
-| `Dots` | `2` |  |
+| `Square` | `0` | Crisp square modules snapped to eliminate hairline seams on high-DPI displays (default). |
+| `Rounded` | `1` | Individually rounded rectangular modules. |
+| `Dots` | `2` | Circular dot modules sized to preserve optical contrast. |
 
 ## Related
 
-- [Carousel](/arc/carousel): Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
-- [Image compare](/arc/image-compare): Interactive draggable before/after split comparison frame.
-- [Page viewer](/arc/page-viewer): Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
-- [Image annotator](/arc/image-annotator): Document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.
-- [Barcode](/arc/barcode): Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.
+- [Barcode](/arc/barcode): Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar).
+- [Data Matrix](/arc/data-matrix): Compact ISO/IEC 16022 ECC 200 2D barcode generator.
+- [Barcode scanner input](/arc/barcode-scanner-input): HID wedge burst scanner input with validation and scan history.
+- [Copy button](/arc/copy-button): Same-device clipboard copy action for tokens and URLs.
+- [Code block](/arc/code-block): Readable syntax-highlighted snippets and secrets.
 
 ## Source
 

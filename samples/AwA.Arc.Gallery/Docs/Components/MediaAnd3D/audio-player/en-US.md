@@ -1,26 +1,28 @@
 ---
 title: "Audio player"
-summary: "Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts."
+summary: "Native AVFoundation and PCM/WAV audio player with cover art, interactive amplitude waveform scrubbing, playlist controls, loop, volume bar, mute toggle, and keyboard shortcuts."
 ---
 
 <Demo name="Night Ferry Playlist — Audible AudioPlayer" />
 
 ## When to use
 
-`AudioPlayer` — Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
+`AudioPlayer` provides a self-contained audio playback deck backed by `IAudioPlayer` (`ArcAudio.CreatePlayer()` uses AVFoundation on macOS and `SimulatedAudioBackend` in headless/CI environments). It combines optional album artwork (`Cover` bitmap or custom vector `DrawCover`), track title/subtitle metadata, previous/next playlist buttons, play/pause transport, an interactive PCM WAV peak waveform scrubber, volume slider, mute and loop toggles, and keyboard shortcuts.
 
-- Use when you need native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
-- **Developer and ops consoles**: embed live terminal emulation, PDF inspection, or native media playback directly in desktop apps.
-- **Interactive 3D product previews**: load glTF/GLB assets with orbit camera controls, raycast picking, and lighting presets.
-- **Synchronized caption and waveform playback**: review audio or video assets with frame-accurate seeking and keyboard shortcuts.
+- **Podcast, voiceover, and music playlists**: wire `OnPrevious` and `OnNext` to step through multi-track queues with custom vector or bitmap cover art.
+- **Audio asset review and QA**: load uncompressed WAV byte buffers via `AudioSource.FromBytes` so `AudioPlayer` extracts authentic 48-bar amplitude peaks (`WavFile.ComputePeaks`) for visual drag-to-scrubbing.
+- **Compact inline audio rows**: set `ShowWaveform="false"` and `DefaultLoop="true"` to collapse the waveform into a sleek 12 px progress scrubber bar inside cards, chat attachments, or inspectors.
+- **Voice message and AI speech playback**: play generated audio clips with elapsed/duration readouts and zero-rebuild surface invalidation during playback ticks.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Video playback with synchronized captions and chapters**: use [Video player](/arc/video-player).
+- **Recording microphone audio**: use [Voice recorder](/arc/voice-recorder).
+- **Minimal music widget synced to an external streaming card**: use [Now playing](/arc/now-playing) or [Speech player](/arc/speech-player) for spoken narration controls.
 
 ## Usage
 
-Install `AwAUI.Arc.Audio` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Audio` and register Arc theme tokens and audio controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Audio
@@ -33,21 +35,70 @@ AwA.Arc.Audio.ArcAudioControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Audio
+
+<AudioPlayer Title="Harbor lights"
+             Subtitle="Low Static · Night ferry"
+             Source="@_trackSource"
+             ShowWaveform="true"
+             DefaultLoop="false"
+             Width="480"
+             OnPrevious="@PrevTrack"
+             OnNext="@NextTrack" />
+```
+
+### Programmatic C# usage
+
+Create an `AudioSource` via `AudioSource.FromBytes`, `AudioSource.FromFile`, or `AudioSource.FromUri`, or pass a custom `IAudioPlayer` to `Player`:
+
+```csharp
+using AwA.Arc.Audio;
+
+var player = new AudioPlayer
+{
+    Source = AudioSource.FromBytes(wavBytes),
+    Title = "Harbor lights",
+    Subtitle = "Low Static · Night ferry",
+    DrawCover = (dc, bounds) => PaintAlbumArt(dc, bounds),
+    OnPrevious = PrevTrack,
+    OnNext = NextTrack,
+    OnStateChanged = state => LogPlayback(state),
+    Width = 580f,
+};
+```
+
 ## Examples
 
 ### Compact Scrubber Bar
 
-Minimal audio player with ShowWaveform = false and DefaultLoop = true for compact inline playback rows.
+Set `ShowWaveform="false"` and `DefaultLoop="true"` for a minimal inline playback row using a compact track scrubber bar instead of the 48-bar amplitude waveform.
 
 <Demo name="Compact Scrubber Bar" />
 
-## Anatomy and states
+```xml
+@using AwA.Arc.Audio
 
-`AudioPlayer` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+<AudioPlayer Title="Slow orbit"
+             Subtitle="Low Static · Compact bar"
+             Source="@_loopSource"
+             ShowWaveform="false"
+             DefaultLoop="true"
+             Width="520" />
+```
+
+### Anatomy and states
+
+1. **Cover tile (optional)**: `48 × 48` rounded `DrawingSurface` rendered when `DrawCover` or `Cover` is provided.
+2. **Transport & metadata**: optional previous/next playlist buttons (shown when `OnPrevious` / `OnNext` are assigned), accent circular play/pause toggle (`arc-audio-play`), and truncated `Title` / `Subtitle` labels.
+3. **Time, volume & loop cluster**: monospace `MM:SS / MM:SS` elapsed and duration readout, mute/volume percentage toggle (`arc-audio-mute`), `54 px` drag-to-adjust volume bar (`arc-audio-volume`), and `Loop` toggle (`arc-audio-loop`).
+4. **Waveform or scrubber surface (`arc-audio-waveform`)**: `40 px` tall 48-bar PCM peak visualizer when `ShowWaveform="true"`, or a `12 px` rounded track with circular thumb when `false`; supports pointer capture and continuous scrubbing.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AudioPlayer` merges `Class` onto the root panel container (`rounded-panel`, `border-border`, `bg-surface`, `shadow-resting`) via `TailwindMerge.Cn` and forwards unmatched attributes through `Rest`. `data-state` reflects the lowercase `AudioPlaybackState`.
 
 ### Design tokens
 
@@ -55,23 +106,28 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+Playback progress redraws only the waveform/scrubber and volume `DrawingSurface` elements via `InvalidatePaint()`, avoiding full DOM rebuilds between second boundaries. Transport and toggle state changes snap cleanly across all `ArcThemeManager.MotionLevel` settings.
+
 ## Accessibility and keyboard
 
-- Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
-- Renders optional cover art, track title/subtitle, prev/next playlist navigation, play/pause, authentic PCM WAV peak waveform drag-scrubber, elapsed/duration readout, interactive volume bar, mute toggle, loop toggle, and keyboard shortcuts.
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **ARIA attributes**: the play/pause button exposes dynamic `aria-label="Play"` / `"Pause"`; use `Rest` to provide an `aria-label` on the player container when multiple players appear on one page.
+- **Keyboard shortcuts**: focus the player root (`TabIndex="0"`) to toggle playback and seek in 5-second increments.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
+| `Space` | Toggles between Play and Pause when the player container has focus. |
+| `ArrowLeft` | Seeks backward by `5` seconds. |
+| `ArrowRight` | Seeks forward by `5` seconds. |
+| `Tab` / `Shift+Tab` | Moves focus between transport, mute, and loop buttons. |
 
 ## Responsive and performance notes
 
-- **Performance**: Renders optional cover art, track title/subtitle, prev/next playlist navigation, play/pause, authentic PCM WAV peak waveform drag-scrubber, elapsed/duration readout, interactive volume bar, mute toggle, loop toggle, and keyboard shortcuts.
+- **Low-allocation playback ticks**: `OnPlayerTick` calls `InvalidateWaveSurface()` directly on the `DrawingSurfaceElement` and only increments `_revision` when whole-second elapsed/duration text changes.
+- **Clamped width**: `Width` is clamped to `260–1200` logical pixels (`460` default).
 
 ## API reference
 
@@ -79,21 +135,21 @@ Public properties and callbacks on `AudioPlayer`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Cover` | `Bitmap?` | `null` | Controls the cover setting. |
-| `DefaultLoop` | `bool` | `false` | Controls the default loop behavior or state. |
-| `Player` | `IAudioPlayer?` | `null` | Controls the player setting. |
-| `ShowWaveform` | `bool` | `true` | Renders real PCM WAV amplitude peak bars with drag-to-scrub support. |
-| `Source` | `AudioSource?` | `null` | Audio source loaded from memory bytes, local file or URI. |
-| `Subtitle` | `string?` | `null` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string?` | `null` | Primary title displayed by the component. |
-| `Width` | `float` | `460` | Width of the component or drawing surface, in device-independent units. |
-| `DrawCover` | `Action<DrawingContext, Rect>?` | `null` | Invoked when the draw cover event occurs; inspect the delegate signature for its event payload. |
-| `OnNext` | `Action?` | `null` | Invoked when the next event occurs; inspect the delegate signature for its event payload. |
-| `OnPrevious` | `Action?` | `null` | Invoked when the previous event occurs; inspect the delegate signature for its event payload. |
-| `OnStateChanged` | `Action<AudioPlaybackState>?` | `null` | Invoked after state changes; inspect the delegate signature for the updated value or event payload. |
+| `Cover` | `Bitmap?` | `null` | Optional `48 × 48` cover bitmap rendered in the track header when `DrawCover` is `null`. |
+| `DefaultLoop` | `bool` | `false` | Initializes `ActivePlayer.IsLooping` when the player first attaches. |
+| `Player` | `IAudioPlayer?` | `null` | Optional external `IAudioPlayer` instance; if `null`, `AudioPlayer` creates and owns one via `ArcAudio.CreatePlayer()`. |
+| `ShowWaveform` | `bool` | `true` | Renders 48-bar PCM WAV amplitude peak scrubbers (`40 px` tall) instead of a flat progress bar (`12 px`). |
+| `Source` | `AudioSource?` | `null` | Audio media loaded from bytes, file path, or URI; automatically loads when changed. |
+| `Subtitle` | `string?` | `null` | Secondary artist or status text shown beneath `Title` (defaults to `player.State`). |
+| `Title` | `string?` | `null` | Track title displayed in the header (defaults to `"Audio Track"`). |
+| `Width` | `float` | `460` | Outer player width in device-independent units (clamped `260–1200`). |
+| `DrawCover` | `Action<DrawingContext, Rect>?` | `null` | Custom vector drawing callback for the `48 × 48` cover tile (takes precedence over `Cover`). |
+| `OnNext` | `Action?` | `null` | Optional callback rendering and handling the next-track transport button. |
+| `OnPrevious` | `Action?` | `null` | Optional callback rendering and handling the previous-track transport button. |
+| `OnStateChanged` | `Action<AudioPlaybackState>?` | `null` | Invoked whenever the underlying player's `AudioPlaybackState` changes. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActivePlayer` | `IAudioPlayer` | `—` | Underlying playback engine (AVFoundation on macOS, SimulatedAudioBackend in CI). |
+| `ActivePlayer` | `IAudioPlayer` | `—` | Active playback engine (`Player` if provided, otherwise the component-owned `ArcAudio.CreatePlayer()` instance). |
 
 ## Supporting types
 
@@ -101,21 +157,23 @@ Public properties and callbacks on `AudioPlayer`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` |  |
-| `Loading` | `1` |  |
-| `Paused` | `2` |  |
-| `Playing` | `3` |  |
-| `Ended` | `4` |  |
-| `Failed` | `5` |  |
+| `Idle` | `0` | Player has been initialized with no active playback session. |
+| `Loading` | `1` | Audio source is currently being opened or buffered. |
+| `Paused` | `2` | Media is loaded and paused at the current position. |
+| `Playing` | `3` | Audio is actively playing and advancing `Position`. |
+| `Ended` | `4` | Playback reached the end of the track (when not looping). |
+| `Failed` | `5` | Media loading or decoding encountered an error. |
 
 ### `AudioSource` (class)
 
+Abstract media source descriptor created via `AudioSource.FromUri(Uri uri)`, `AudioSource.FromFile(string path)`, or `AudioSource.FromBytes(ReadOnlyMemory<byte> data, string mediaType = "audio/wav")`.
+
 ## Related
 
-- [Terminal](/arc/terminal-view): High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
-- [PDF viewer](/arc/pdf-viewer): Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
-- [Video player](/arc/video-player): Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
-- [Graphics 3D](/arc/graphics-3d): GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- [Video player](/arc/video-player): Zero-copy Metal/AVFoundation video surface and player with captions and chapters.
+- [Now playing](/arc/now-playing): Compact media metadata and playback card.
+- [Speech player](/arc/speech-player): Spoken audio playback card tailored for AI voice output.
+- [Voice recorder](/arc/voice-recorder): Microphone audio capture with live waveform visualization.
 
 ## Source
 

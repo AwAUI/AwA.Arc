@@ -1,26 +1,28 @@
 ---
 title: "Terminal"
-summary: "High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting."
+summary: "High-performance VT100/ANSI/xterm terminal emulator with SGR TrueColor, ASCII GlyphRun batching, Unicode/CJK wide glyphs, OSC hyperlinks, shell integration, IME composition, and row-cache painting."
 ---
 
 <Demo name="VT100 / xterm Terminal Emulator" />
 
 ## When to use
 
-`TerminalView` — High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
+`TerminalView` renders a full VT100/ANSI/xterm terminal surface on AwAUI's retained `DrawingSurface`, backed by any `ITerminalBackend` (defaulting to the pure-managed `ManagedVtBackend` or a live PTY bridge). It supports 16/256/TrueColor SGR attributes, ASCII `GlyphRun` batching alongside Unicode/CJK wide-glyph shaping, vector box-drawing custom glyphs, alternate screen buffers, scrollback search, text selection, IME preedit tracking, and OSC 2 / 8 / 52 / 133 protocols.
 
-- Use when you need high-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
-- **Developer and ops consoles**: embed live terminal emulation, PDF inspection, or native media playback directly in desktop apps.
-- **Interactive 3D product previews**: load glTF/GLB assets with orbit camera controls, raycast picking, and lighting presets.
-- **Synchronized caption and waveform playback**: review audio or video assets with frame-accurate seeking and keyboard shortcuts.
+- **IDE and developer workbench panes**: set `ShowBorder="false"` and `FillContainer="true"` to dock a live shell, REPL, or build runner seamlessly inside `DockLayout` or `ResizablePanels`.
+- **Operations and SSH consoles**: wire `OnData` to your PTY or SSH stream, handle OSC 8 clickable links (`OnLinkClick`), and inspect command phases via OSC 133 `OnShellCommand`.
+- **CI logs, test runners, and structured CLI dashboards**: feed ANSI streams into `ManagedVtBackend` for crisp vector box-drawing tables, curly underlines, and zero-flicker `TerminalRowCache` repaints.
+- **Multilingual terminal input**: track OS IME composition candidates directly at the active cursor cell through `TextInputClient` (`ITextInputClient`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Typing animated demo scripts or read-only terminal transcripts**: use [Typewriter terminal](/arc/typewriter-terminal) or [Code block](/arc/code-block).
+- **Editing source files with syntax highlighting and line numbers**: use [Code editor](/arc/code-editor).
+- **Log inspection tables with filtering and column sorting**: use [Table](/arc/table) or [Data grid](/arc/data-grid).
 
 ## Usage
 
-Install `AwAUI.Arc.Terminal` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Terminal` and register Arc theme tokens and terminal controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Terminal
@@ -33,13 +35,56 @@ AwA.Arc.Terminal.ArcTerminalControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui` usage
 
-`TerminalView` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Terminal
+
+<TerminalView Backend="@_vt"
+              ShowHeader="true"
+              ShowBorder="true"
+              FontSize="13"
+              LineHeight="1.25"
+              Width="760"
+              Height="340"
+              OnData="@SendBytesToPty"
+              OnLinkClick="@OpenTerminalLink" />
+```
+
+### Programmatic C# usage
+
+Create a `ManagedVtBackend` (or custom `ITerminalBackend`), feed VT/ANSI sequences, listen to `OnData`, `OnViewportSizeChanged`, `OnShellCommand`, and `OnClipboardRequested`, or drive clipboard/IME methods imperatively:
+
+```csharp
+using AwA.Arc.Terminal;
+
+var vt = new ManagedVtBackend(columns: 78, rows: 16);
+vt.Feed("\x1b]2;AwA Terminal\x07\x1b[32mPASS\x1b[0m Ready\r\n");
+
+var terminal = new TerminalView
+{
+    Backend = vt,
+    ShowHeader = true,
+    EnableClipboardShortcuts = true,
+    AllowOsc52ClipboardWrite = true,
+    Width = 760f,
+    Height = 340f,
+    OnData = bytes => WriteToPty(bytes),
+    OnViewportSizeChanged = (cols, rows) => ResizePty(cols, rows),
+    OnTitleChanged = title => UpdatePaneTitle(title),
+    OnShellCommand = ev => TrackCommandPhase(ev.Phase, ev.ExitCode),
+};
+```
+
+### Anatomy and states
+
+1. **Optional title header (`ShowHeader`)**: displays the OSC 2 window title updated by the terminal backend alongside status chrome.
+2. **Retained terminal grid surface**: paints background cells, selection highlights, search highlights, vector box-drawing glyphs (`CustomGlyphs`), text runs, underlines/strikethroughs, cursor shapes (`CursorBarWidth`, `CursorBlink`, `UnfocusedCursorStyle`), and `ImeCompositionText` preedit overlays.
+3. **Framing (`ShowBorder` & `FillContainer`)**: `ShowBorder="true"` (default) frames the view in a rounded panel border; set `ShowBorder="false"` and `FillContainer="true"` to embed flat inside split IDE panels.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`TerminalView` merges `Class` onto the root container and forwards unmatched attributes through `Rest`. Exposes `ActiveBackend`, `Metrics`, `RowCache`, `TextInputClient`, and `IsImeComposing` for programmatic inspection and testing.
 
 ### Design tokens
 
@@ -47,15 +92,28 @@ Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
+## Motion
+
+Cursor blinking honors `CursorBlink` (`Off`, `On`, or `Program`), and per-row dirty tracking ensures only changed terminal rows repaint on output without layout shifts across `ArcThemeManager.MotionLevel` settings.
+
 ## Accessibility and keyboard
 
-- Supports SGR 16/256/TrueColor, native GPU/AwAUI.Text monospace rendering with ASCII GlyphRun batching and full Unicode/CJK shaping, row caching, box-drawing custom glyphs, cursor shapes, decorations, selection, search highlights, keyboard encoding, and IME composition preview.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Contrast enforcement**: set `MinimumContrastRatio` (for example `4.5`) so ANSI foreground colors automatically adjust luminance against cell backgrounds to maintain readable contrast.
+- **Native IME & keyboard encoding**: `TextInputClient` keeps OS IME candidate windows aligned with the active cursor cell, while `OnSurfaceKeyDown`/`OnSurfaceKeyUp` encode VT, Win32-input-mode, and Kitty keyboard protocol sequences.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Cmd+C` (macOS) / `Ctrl+Shift+C` (Windows/Linux) | Copies the active terminal selection via `CopySelectionAsync()` when `EnableClipboardShortcuts` is `true`. |
+| `Cmd+V` (macOS) / `Ctrl+Shift+V` (Windows/Linux) | Pastes clipboard text via `PasteFromClipboardAsync()` when `EnableClipboardShortcuts` is `true`. |
+| Printable keys / `Ctrl` / `Alt` / Navigation keys | Encodes VT/xterm/Kitty key sequences and emits raw bytes through `OnData`. |
+| IME composition keys | Routed through `TextInputClient` (`UpdateImeComposition` / `CommitImeText`) without duplicate keystrokes. |
 
 ## Responsive and performance notes
 
-- **Performance**: High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
-- **Performance**: Supports SGR 16/256/TrueColor, native GPU/AwAUI.Text monospace rendering with ASCII GlyphRun batching and full Unicode/CJK shaping, row caching, box-drawing custom glyphs, cursor shapes, decorations, selection, search highlights, keyboard encoding, and IME composition preview.
+- **Row-level dirty caching & GlyphRun batching**: `TerminalRowCache` tracks row hashes to skip clean rows, while contiguous ASCII spans batch into `GlyphRun` draw calls with `[ThreadStatic]` rect/line scratch lists.
+- **Dynamic grid resizing**: when `FillContainer="true"` (or `Width`/`Height` is `<= 0` or `NaN`), `TerminalView` computes `(cols, rows)` from the measured surface box and `CellMetrics`, raising `OnViewportSizeChanged(cols, rows)`.
 
 ## API reference
 
@@ -63,45 +121,45 @@ Public properties and callbacks on `TerminalView`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AllowOsc52ClipboardWrite` | `bool` | `true` | When (default), OSC 52 clipboard write payloads are written to Clipboard. |
-| `Backend` | `ITerminalBackend?` | `null` | Terminal engine (e.g. ManagedVtBackend or PTY bridge). |
-| `BoldIsBright` | `bool` | `false` | Controls the bold is bright behavior or state. |
-| `CursorBarWidth` | `float` | `2` | Controls the cursor bar width setting. |
-| `CursorBlink` | `TerminalCursorBlink` | `TerminalCursorBlink.Program` | Selects the cursor blink mode or option. |
-| `CursorTextColor` | `Color?` | `null` | Controls the cursor text color setting. |
-| `CustomGlyphs` | `bool` | `true` | Controls the custom glyphs behavior or state. |
-| `EnableClipboardShortcuts` | `bool` | `true` | Enables built-in clipboard shortcuts using Clipboard (`Cmd+C`/`Cmd+V` on macOS; `Ctrl+Shift+C`/`Ctrl+Shift+V` on Windows/Linux). |
-| `FillContainer` | `bool` | `false` | When (or when Width/Height is NaN or <= 0), expands the terminal surface to fill its parent container dynamically. |
-| `FontFamily` | `string` | `"ui-monospace, SFMono-Regular, Menlo, monospace"` | Text value controlling the component's font family content. |
-| `FontSize` | `float` | `13` | Controls the font size setting. |
-| `ForwardBackendOutput` | `bool` | `false` | When , protocol replies raised by an externally provided Backend via OutputReady are forwarded to OnData. Replies from the internally owned default backend are always forwarded. |
-| `Height` | `float` | `400` | Height of the component or drawing surface, in device-independent units. |
-| `ImeCompositionText` | `string?` | `null` | Text value controlling the component's ime composition text content. |
-| `IsFocused` | `bool` | `true` | Controls whether the component is in the focused state. |
-| `LineHeight` | `double` | `1.25` | Controls the line height setting. |
-| `LinkForeground` | `Color?` | `null` | Controls the link foreground setting. |
-| `MinimumContrastRatio` | `double` | `1` | Controls the minimum contrast ratio setting. |
-| `Padding` | `float` | `8` | Controls the padding setting. |
-| `ShowBorder` | `bool` | `true` | When (default), wraps the terminal in a rounded panel border. Set to to embed flat and borderless inside IDE panels. |
-| `ShowHeader` | `bool` | `false` | Displays the OSC 2 terminal title bar and status chrome. |
-| `TextBlink` | `bool` | `true` | Controls the text blink behavior or state. |
-| `UnfocusedCursorStyle` | `TerminalUnfocusedCursorStyle` | `TerminalUnfocusedCursorStyle.Hollow` | Selects the unfocused cursor style mode or option. |
-| `Width` | `float` | `720` | Width of the component or drawing surface, in device-independent units. |
-| `HoveredLink` | `IReadOnlyList<CellSpan>?` | `null` | Collection or structured hovered link data consumed by the component. |
-| `OnBell` | `Action?` | `null` | Invoked when the bell event occurs; inspect the delegate signature for its event payload. |
-| `OnClipboardRequested` | `Action<TerminalClipboardRequest>?` | `null` | Raised when the backend receives an OSC 52 clipboard write or query request. |
-| `OnData` | `Action<byte[]>?` | `null` | Callback receiving encoded VT keystrokes and committed IME text. |
-| `OnLinkClick` | `Action<string>?` | `null` | Invoked when the link click event occurs; inspect the delegate signature for its event payload. |
-| `OnShellCommand` | `Action<TerminalShellCommandEvent>?` | `null` | Raised when the backend receives OSC 133 shell integration markers (A/B/C/D). |
-| `OnTitleChanged` | `Action<string>?` | `null` | Invoked after title changes; inspect the delegate signature for the updated value or event payload. |
-| `OnViewportSizeChanged` | `Action<int, int>?` | `null` | Raised whenever the measured terminal grid dimensions `(cols, rows)` derived from the surface content box and real font CellMetrics change. |
+| `AllowOsc52ClipboardWrite` | `bool` | `true` | Automatically writes OSC 52 clipboard payloads to `PlatformServices.Clipboard`. |
+| `Backend` | `ITerminalBackend?` | `null` | Terminal engine (`ManagedVtBackend` or custom PTY bridge); created internally when `null`. |
+| `BoldIsBright` | `bool` | `false` | Renders bold standard-palette text using bright ANSI color indices (`8–15`). |
+| `CursorBarWidth` | `float` | `2` | Stroke thickness in logical pixels for bar-style cursors. |
+| `CursorBlink` | `TerminalCursorBlink` | `TerminalCursorBlink.Program` | Cursor blink policy (`Off`, `On`, or `Program`-controlled via DECSET). |
+| `CursorTextColor` | `Color?` | `null` | Optional override color for text drawn underneath a solid block cursor. |
+| `CustomGlyphs` | `bool` | `true` | Draws crisp geometric box-drawing, block-element, and powerline glyphs directly. |
+| `EnableClipboardShortcuts` | `bool` | `true` | Enables `Cmd+C`/`Cmd+V` (macOS) and `Ctrl+Shift+C`/`Ctrl+Shift+V` (Windows/Linux). |
+| `FillContainer` | `bool` | `false` | Expands the terminal surface dynamically to fill its parent container bounds. |
+| `FontFamily` | `string` | `"ui-monospace, SFMono-Regular, Menlo, monospace"` | Monospace font stack used to measure `CellMetrics` and shape glyphs. |
+| `FontSize` | `float` | `13` | Font size in logical pixels. |
+| `ForwardBackendOutput` | `bool` | `false` | Forwards protocol replies from an external `Backend.OutputReady` event to `OnData`. |
+| `Height` | `float` | `400` | Explicit terminal height in device-independent units (ignored when `FillContainer` is `true`). |
+| `ImeCompositionText` | `string?` | `null` | Optional externally supplied IME preedit text rendered at the cursor position. |
+| `IsFocused` | `bool` | `true` | Controls focused vs unfocused cursor appearance when native focus is not active. |
+| `LineHeight` | `double` | `1.25` | Line-height multiplier applied to font metrics to compute `CellHeight`. |
+| `LinkForeground` | `Color?` | `null` | Optional highlight color applied to hovered OSC 8 hyperlinks. |
+| `MinimumContrastRatio` | `double` | `1` | Minimum WCAG contrast ratio (`1.0–21.0`) enforced between cell foreground and background. |
+| `Padding` | `float` | `8` | Inner padding around the terminal character grid in logical pixels. |
+| `ShowBorder` | `bool` | `true` | Wraps the terminal in a rounded panel border; set `false` for flush IDE panes. |
+| `ShowHeader` | `bool` | `false` | Displays the OSC 2 terminal title bar above the grid. |
+| `TextBlink` | `bool` | `true` | Enables rendering of SGR blink attributes. |
+| `UnfocusedCursorStyle` | `TerminalUnfocusedCursorStyle` | `TerminalUnfocusedCursorStyle.Hollow` | Cursor appearance when the terminal loses focus (`None`, `Hollow`, or `Solid`). |
+| `Width` | `float` | `720` | Explicit terminal width in device-independent units (ignored when `FillContainer` is `true`). |
+| `HoveredLink` | `IReadOnlyList<CellSpan>?` | `null` | Highlighted cell spans for the currently hovered OSC 8 hyperlink. |
+| `OnBell` | `Action?` | `null` | Invoked when the backend receives an ASCII BEL (`\x07`) control character. |
+| `OnClipboardRequested` | `Action<TerminalClipboardRequest>?` | `null` | Raised when the backend receives an OSC 52 clipboard write or query sequence. |
+| `OnData` | `Action<byte[]>?` | `null` | Callback receiving encoded VT keystrokes, pasted text, and committed IME bytes. |
+| `OnLinkClick` | `Action<string>?` | `null` | Invoked with the target URI when the user clicks an OSC 8 hyperlink. |
+| `OnShellCommand` | `Action<TerminalShellCommandEvent>?` | `null` | Raised when OSC 133 shell integration markers (`A`/`B`/`C`/`D`) arrive. |
+| `OnTitleChanged` | `Action<string>?` | `null` | Invoked when an OSC 0/2 title sequence updates the terminal title. |
+| `OnViewportSizeChanged` | `Action<int, int>?` | `null` | Raised whenever measured `(cols, rows)` grid dimensions change. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveBackend` | `ITerminalBackend` | `not extracted` | Read-only active backend state exposed by the component. |
-| `IsImeComposing` | `bool` | `not extracted` | Read-only is ime composing state exposed by the component. |
-| `Metrics` | `CellMetrics` | `not extracted` | Read-only metrics state exposed by the component. |
+| `ActiveBackend` | `ITerminalBackend` | `—` | Read-only active backend (`Backend` if assigned, otherwise the owned `ManagedVtBackend`). |
+| `IsImeComposing` | `bool` | `false` | Read-only flag indicating an active OS IME preedit session. |
+| `Metrics` | `CellMetrics` | `—` | Read-only resolved monospace cell dimensions and text baseline offsets. |
 | `RowCache` | `TerminalRowCache` | `—` | Per-row dirty-check cache minimizing software/GPU repaints. |
-| `TextInputClient` | `ITextInputClient` | `not extracted` | Read-only text input client state exposed by the component. |
+| `TextInputClient` | `ITextInputClient` | `—` | Read-only native IME bridge wired to the terminal surface. |
 
 ## Supporting types
 
@@ -109,76 +167,76 @@ Public properties and callbacks on `TerminalView`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CellWidth` | `float` | `—` | Numeric value supplied by the consuming application. |
-| `CellHeight` | `float` | `—` | Numeric value supplied by the consuming application. |
-| `Baseline` | `float` | `—` | Numeric value supplied by the consuming application. |
-| `UnderlineY` | `float` | `—` | Numeric value supplied by the consuming application. |
-| `StrikethroughY` | `float` | `—` | Numeric value supplied by the consuming application. |
-| `StrokeThickness` | `float` | `—` | Numeric value supplied by the consuming application. |
+| `CellWidth` | `float` | `—` | Width of a single monospace column cell in logical pixels. |
+| `CellHeight` | `float` | `—` | Height of a single terminal row in logical pixels. |
+| `Baseline` | `float` | `—` | Distance from the top of the cell to the text baseline. |
+| `UnderlineY` | `float` | `—` | Vertical offset for SGR underline strokes. |
+| `StrikethroughY` | `float` | `—` | Vertical offset for SGR strikethrough strokes. |
+| `StrokeThickness` | `float` | `—` | Line thickness used for underlines, strikethroughs, and box drawing. |
 
 ### `CellSpan` (struct)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Row` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `StartColumn` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `EndColumn` | `int` | `—` | Numeric value supplied by the consuming application. |
+| `Row` | `int` | `—` | Zero-based row index of the cell span. |
+| `StartColumn` | `int` | `—` | Inclusive starting column index. |
+| `EndColumn` | `int` | `—` | Exclusive or inclusive ending column index of the span. |
 
 ### `TerminalClipboardRequest` (struct)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Selection` | `string` | `—` | Text data supplied by the consuming application. |
-| `Text` | `string?` | `—` | Text data supplied by the consuming application. |
-| `IsQuery` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Selection` | `string` | `—` | Clipboard target selector from the OSC 52 sequence (e.g. `"c"` or `"p"`). |
+| `Text` | `string?` | `—` | Decoded UTF-8 payload to write to the clipboard when `IsQuery` is `false`. |
+| `IsQuery` | `bool` | `—` | True when the remote program requested a clipboard read (`?`) rather than a write. |
 
 ### `TerminalCursorBlink` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Off` | `0` |  |
-| `On` | `1` |  |
-| `Program` | `2` |  |
+| `Off` | `0` | Disables cursor blinking regardless of VT sequences. |
+| `On` | `1` | Keeps cursor blinking enabled continuously. |
+| `Program` | `2` | Defers cursor blinking state to VT DECSET `12` control sequences (default). |
 
 ### `TerminalRowCache` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Hits` | `long` | `—` | Numeric value supplied by the consuming application. |
-| `Misses` | `long` | `—` | Numeric value supplied by the consuming application. |
-| `Count` | `int` | `—` | Numeric value supplied by the consuming application. |
+| `Hits` | `long` | `0` | Number of row paint checks satisfied by cached row state. |
+| `Misses` | `long` | `0` | Number of rows requiring repaint due to content or style changes. |
+| `Count` | `int` | `0` | Number of row entries currently retained in the cache. |
 
 ### `TerminalShellCommandEvent` (struct)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Phase` | `TerminalShellCommandPhase` | `—` | Structured data supplied by the consuming application. |
-| `ExitCode` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `RawPayload` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Phase` | `TerminalShellCommandPhase` | `—` | OSC 133 lifecycle phase (`A`, `B`, `C`, or `D`). |
+| `ExitCode` | `int?` | `—` | Optional process exit code reported on `CommandFinished` (`OSC 133;D`). |
+| `RawPayload` | `string?` | `—` | Raw parameter payload carried inside the OSC 133 sequence. |
 
 ### `TerminalShellCommandPhase` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `PromptStart` | `0` |  |
-| `CommandStart` | `1` |  |
-| `CommandExecuted` | `2` |  |
-| `CommandFinished` | `3` |  |
+| `PromptStart` | `0` | Shell prompt began (`OSC 133;A`). |
+| `CommandStart` | `1` | User command input began after the prompt (`OSC 133;B`). |
+| `CommandExecuted` | `2` | Command execution started and output is streaming (`OSC 133;C`). |
+| `CommandFinished` | `3` | Command finished executing with an optional `ExitCode` (`OSC 133;D`). |
 
 ### `TerminalUnfocusedCursorStyle` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` |  |
-| `Hollow` | `1` |  |
-| `Solid` | `2` |  |
+| `None` | `0` | Hides the cursor completely when the terminal does not have focus. |
+| `Hollow` | `1` | Draws an outlined hollow block cursor when unfocused (default). |
+| `Solid` | `2` | Keeps a filled block cursor visible even when unfocused. |
 
 ## Related
 
-- [PDF viewer](/arc/pdf-viewer): Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
-- [Audio player](/arc/audio-player): Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
-- [Video player](/arc/video-player): Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
-- [Graphics 3D](/arc/graphics-3d): GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- [Typewriter terminal](/arc/typewriter-terminal): Animated replay terminal for product walkthroughs and scripted output.
+- [Code editor](/arc/code-editor): Syntax-highlighted editable source buffer.
+- [Code block](/arc/code-block): Read-only code snippet container with copy trigger.
+- [PDF viewer](/arc/pdf-viewer): Multi-page PDF viewer with search, outline, and text selection.
 
 ## Source
 

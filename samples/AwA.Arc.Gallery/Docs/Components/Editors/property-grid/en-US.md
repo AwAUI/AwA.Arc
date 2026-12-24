@@ -1,26 +1,29 @@
 ---
 title: "Property grid"
-summary: "Categorized AOT-safe property inspector with typed inline editors and description bar."
+summary: "Categorized NativeAOT-safe property inspector with typed inline editors, instant search, validation badges, draggable column splitter, and live description bar."
 ---
 
 <Demo name="Interactive PropertyGrid" />
 
 ## When to use
 
-`PropertyGrid` — Categorized AOT-safe property inspector with typed inline editors and description bar.
+`PropertyGrid` inspects and edits structured object or configuration properties in a two-column label/editor grid with zero runtime reflection. Properties can be supplied declaratively via `Items` (`PropertyGridItem` descriptors) or bound directly to domain objects using `IPropertyGridSource` / `PropertyGridObjectBinding<T>`, complete with category grouping, alphabetical sorting, instant search filtering, nested child hierarchies, validation feedback, and a live description bar.
 
-- Use when you need categorized AOT-safe property inspector with typed inline editors and description bar.
-- **Technical authoring and code review**: view or edit source code, diffs, formulas, or streaming Markdown with syntax highlighting.
-- **Structured metadata and uploads**: inspect typed properties, upload attachments, or capture freehand signatures inline.
-- **Conversational AI workspaces**: stream rich assistant replies alongside tool outputs, citations, and inline actions.
+- **Designers, CAD palettes, and scene inspectors**: inspect position, alignment, padding, radius, color tint, flags, and nested sub-objects with typed inline editors (`Text`, `Number`, `Boolean`, `Choice`, `SearchableChoice`, `Color`, `Slider`, `Date`, `DateTime`, `Flags`, `FilePath`, `List`, and `ReadOnly`).
+- **Workspace and runtime configuration editors**: group settings under collapsible categories with per-property modified indicator dots, single-row reset-to-default, and a toolbar **Reset All** button (`ShowResetAll`).
+- **Compact telemetry and diagnostics panels**: set `Density = PropertyGridDensity.Compact` (30 px rows) and `ReadOnly = true` to display live runtime metrics cleanly without allocating a full data grid.
+- **Domain-specific inline controls**: plug in `CustomEditor` (`Func<PropertyGridEditorContext, Node?>`) matched by `EditorKey` or item metadata to render quick-preset bars or bespoke widgets inside specific rows.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Single-pass user forms such as sign-up, onboarding, or checkout**: compose dedicated [Form](/arc/form), [Input](/arc/input), [Select](/arc/select), and [Checkbox](/arc/checkbox) fields with explicit validation layouts.
+- **Multi-row datasets comparing the same schema across many records**: use [Table](/arc/table) or [Data grid](/arc/data-grid).
+- **Hierarchical file or tree browsers without inline property editors**: use [Tree view](/arc/tree-view) or [Tree table](/arc/tree-table).
+- **General collapsible content sections**: use [Accordion](/arc/accordion).
 
 ## Usage
 
-Install `AwAUI.Arc` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc` and register Arc theme tokens and extra controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc
@@ -36,62 +39,103 @@ ArcTheme.Attach(root);
 ### Declarative `.awaui` usage
 
 ```xml
-<PropertyGrid Title="Surface Inspector" Items="@_items" PropertyChanged="Apply" />
+@using AwA.Arc
+
+<PropertyGrid Title="Surface Inspector"
+              Items="@_items"
+              SortMode="PropertyGridSortMode.Categorized"
+              ShowSearch="true"
+              ShowDescription="true"
+              PropertyChanged="@ApplyProperty" />
 ```
 
-## Examples
+### Imperative C# usage with `PropertyGridItem`
+
+```csharp
+using AwA.Arc;
+
+var inspector = new PropertyGrid
+{
+    Title = "Surface Inspector",
+    Items =
+    [
+        new("title", "Title", PropertyGridKind.Text, "Arc Surface Card", "General",
+            "Heading displayed inside the preview card.", DefaultValue: "Arc Surface Card"),
+        new("visible", "Visible", PropertyGridKind.Boolean, true, "General",
+            "Controls whether the preview card is shown.", DefaultValue: true),
+        new("align", "Alignment", PropertyGridKind.Choice, "Center", "Layout",
+            "Horizontal alignment.", DefaultValue: "Center", Choices: ["Start", "Center", "End"]),
+        new("padding", "Padding", PropertyGridKind.Slider, 20.0, "Layout",
+            "Inner spacing in logical pixels.", DefaultValue: 20.0, Min: 8, Max: 36, Step: 2, Unit: "px"),
+        new("accent", "Accent tint", PropertyGridKind.Color, "#2F6BFF", "Appearance",
+            "Hex color applied to the accent bar.", DefaultValue: "#2F6BFF"),
+    ],
+    PropertyChanged = (key, value) => Apply(key, value),
+};
+```
 
 ### Custom editor factory & compact telemetry
 
-Supply CustomEditor to inject domain-specific inline editors (such as a quick preset bar) alongside Compact read-only runtime metrics.
+Supply `CustomEditor` to intercept rows (for example by `context.Item.EditorKey`) and return domain-specific inline editors such as a quick-preset pill bar, or switch `Density` to `PropertyGridDensity.Compact` with `ReadOnly = true` for dense runtime telemetry views.
 
 <Demo name="Custom editor factory & compact telemetry" />
 
-## Anatomy and states
+### Reflection-free object binding (`IPropertyGridSource`)
 
-### Interaction states
+For strongly typed view models or `INotifyPropertyChanged` objects without reflection (100% NativeAOT-safe), use `PropertyGridObjectBinding<T>` and pass it to `Source`:
 
-- **Read-only** (`ReadOnly`): keeps values selectable and visible while blocking edits.
-- **Selected**: marks the active item with semantic accent/foreground tokens and keyboard focus tracking.
+```csharp
+var binding = new PropertyGridObjectBinding<CanvasSettings>(settings,
+[
+    new()
+    {
+        Key = "width",
+        Label = "Width",
+        Kind = PropertyGridKind.Number,
+        Category = "Layout",
+        DefaultValue = 800.0,
+        Getter = s => s.Width,
+        Setter = (s, v) => s.Width = Convert.ToDouble(v),
+    },
+]);
 
-### Composition and shell properties
+var grid = new PropertyGrid { Source = binding };
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### Anatomy and layout behavior
+
+1. **Toolbar**: optional `Title`, validation error summary badge (`ErrorCount`), **Categorized / Alphabetical** sort toggle (`ShowSortToggle`), Expand/Collapse All action, and **Reset All** (`ShowResetAll`).
+2. **Search bar** (`ShowSearch`): instant filtering with match counter (`TotalMatchedCount`) and clear action.
+3. **Rows & draggable splitter**: two-column grid (`DefaultLabelWidth` 140 px, `MinLabelWidth` 64 px, `MinEditorWidth` 96 px). Dragging the column splitter updates widths imperatively with zero DOM rebuilds (`BuildCount` remains constant).
+4. **Validation & modified indicators**: per-item `Validate` and global `Validator` surface inline danger styling and feed `ValidationErrors` / `ErrorCount`; edited values differing from `DefaultValue` show a modified indicator dot.
+5. **Description bar** (`ShowDescription`): shows the selected property's label, `TypeName` badge, and `Description` help text.
 
 ### Design tokens
 
-Tokens referenced by this component and its package stylesheet:
+Tokens referenced by this component and its stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- High-performance 1:1 Arc property inspector with Categorized and Alphabetical sort modes, instant search filtering, lazy collapsible categories & nested child rows with rotating chevrons, reflection-free IPropertyGridSource / PropertyGridObjectBinding{T} support, validation callbacks with inline error rendering & toolbar summary badge, toolbar Reset All button, imperative zero-rebuild draggable label/value column splitter, typed inline editors (including searchable dropdown, Date/DateTime, Flags, FilePath, and List), custom editor factory, per-property modified dot, keyboard row navigation, live description bar, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Category and nested-row chevrons rotate smoothly on expand/collapse, and switch/hover states transition cleanly while respecting `ArcThemeManager.MotionLevel` and `MotionLevelOverride` (**Full**, **Reduced**, or **Off**).
+- Dragging the column splitter updates column widths imperatively at frame rate with zero `Build()` re-executions.
 
 ## Accessibility and keyboard
 
-- High-performance 1:1 Arc property inspector with Categorized and Alphabetical sort modes, instant search filtering, lazy collapsible categories & nested child rows with rotating chevrons, reflection-free IPropertyGridSource / PropertyGridObjectBinding{T} support, validation callbacks with inline error rendering & toolbar summary badge, toolbar Reset All button, imperative zero-rebuild draggable label/value column splitter, typed inline editors (including searchable dropdown, Date/DateTime, Flags, FilePath, and List), custom editor factory, per-property modified dot, keyboard row navigation, live description bar, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
-- **Semantic roles**: `alert`.
+- **Semantic roles**: `alert` (validation error summary).
 - **ARIA attributes**: `aria-expanded`, `aria-hidden`, `aria-invalid`, `aria-label`, `aria-live`, `aria-orientation`, `aria-pressed`, `aria-valuemin`, `aria-valuenow`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Every row exposes its label, expansion state, and validation status; invalid rows report both danger styling and descriptive error text.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Performance**: High-performance 1:1 Arc property inspector with Categorized and Alphabetical sort modes, instant search filtering, lazy collapsible categories & nested child rows with rotating chevrons, reflection-free IPropertyGridSource / PropertyGridObjectBinding{T} support, validation callbacks with inline error rendering & toolbar summary badge, toolbar Reset All button, imperative zero-rebuild draggable label/value column splitter, typed inline editors (including searchable dropdown, Date/DateTime, Flags, FilePath, and List), custom editor factory, per-property modified dot, keyboard row navigation, live description bar, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
+| `ArrowDown` / `ArrowUp` | Moves row selection to the next or previous visible entry or category header. |
+| `Home` / `End` | Jumps to the first or last visible row. |
+| `ArrowRight` | Expands a collapsed category or nested parent row. |
+| `ArrowLeft` | Collapses an expanded category or nested parent row. |
+| `Enter` / `Space` | Activates the focused category header or inline editor control. |
 
 ## API reference
 
@@ -99,48 +143,48 @@ Public properties and callbacks on `PropertyGrid`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Categorized` | `bool` | `true` | Groups properties under collapsible category headers (default true). Used as the initial sort mode when SortMode is null. |
-| `DefaultExpandNested` | `bool` | `false` | When true, nested Children start expanded. |
-| `DefaultLabelWidth` | `double` | `140` | Initial label column width in pixels; drag the column splitter to resize with zero DOM rebuilds. |
-| `Density` | `PropertyGridDensity?` | `null` | Regular (40px rows) or Compact (30px rows); follows ArcThemeManager density when null. |
-| `EmptyText` | `string` | `"No matching properties."` | Message shown when there are no properties or nothing matches the search query. |
-| `FilterText` | `string?` | `null` | Controlled search filter text. When null, managed internally. |
+| `Categorized` | `bool` | `true` | Groups properties under collapsible category headers when `SortMode` is null. |
+| `DefaultExpandNested` | `bool` | `false` | When true, nested `Children` start expanded. |
+| `DefaultLabelWidth` | `double` | `140` | Initial label column width in logical pixels. |
+| `Density` | `PropertyGridDensity?` | `null` | `Regular` (40 px rows) or `Compact` (30 px rows); follows `ArcThemeManager` density when null. |
+| `EmptyText` | `string` | `"No matching properties."` | Message shown when no properties exist or match the filter. |
+| `FilterText` | `string?` | `null` | Controlled search filter text; managed internally when null. |
 | `LabelWidth` | `double?` | `null` | Controlled label column width in logical pixels. |
-| `MinEditorWidth` | `double` | `96` | Minimum editor column width in logical pixels (AwA.Arc default: 96px). |
-| `MinLabelWidth` | `double` | `64` | Minimum label column width in logical pixels (AwA.Arc default: 64px). |
-| `MiscCategoryText` | `string` | `"General"` | Category name assigned to properties with an empty category (default `"General"`). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides ArcThemeManager motion (Full, Reduced, or Off) for chevron and switch transitions. |
-| `ReadOnly` | `bool` | `false` | Disables all inline editors. |
+| `MinEditorWidth` | `double` | `96` | Minimum editor column width in logical pixels. |
+| `MinLabelWidth` | `double` | `64` | Minimum label column width in logical pixels. |
+| `MiscCategoryText` | `string` | `"General"` | Category name assigned to items with an empty `Category`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, or `Off`). |
+| `ReadOnly` | `bool` | `false` | Disables all inline editors and reset actions. |
 | `SearchPlaceholder` | `string` | `"Search properties..."` | Placeholder text for the search input. |
 | `SelectedKey` | `string?` | `null` | Controlled selected property key. |
-| `ShowDescription` | `bool` | `true` | Displays the bottom description bar with selected property name, type badge, and help copy. |
-| `ShowResetAll` | `bool` | `true` | Shows the Reset All button in the toolbar (default true). |
-| `ShowSearch` | `bool` | `true` | Displays the instant search filter bar with match count and clear button. |
+| `ShowDescription` | `bool` | `true` | Displays the bottom description bar for the selected property. |
+| `ShowResetAll` | `bool` | `true` | Shows the Reset All button in the toolbar. |
+| `ShowSearch` | `bool` | `true` | Displays the instant search filter bar with match count. |
 | `ShowSortToggle` | `bool` | `true` | Displays the Categorized / Alphabetical segmented toggle and Expand/Collapse All button. |
-| `SortMode` | `PropertyGridSortMode?` | `null` | Controlled Categorized or Alphabetical ordering (defaults to Categorized). |
-| `Source` | `IPropertyGridSource?` | `null` | Optional reflection-free IPropertyGridSource adapter (wins over Items). |
+| `SortMode` | `PropertyGridSortMode?` | `null` | Controlled `Categorized` or `Alphabetical` ordering. |
+| `Source` | `IPropertyGridSource?` | `null` | Reflection-free `IPropertyGridSource` adapter (takes precedence over `Items`). |
 | `Title` | `string?` | `null` | Optional inspector header title. |
-| `Items` | `IReadOnlyList<PropertyGridItem>` | `[]` | AOT-safe descriptors supporting Text, Number, Boolean, Choice, Color, Slider, and ReadOnly. |
-| `CustomEditor` | `Func<PropertyGridEditorContext, Node>?` | `null` | Optional custom inline editor factory invoked before built-in editors. |
+| `Items` | `IReadOnlyList<PropertyGridItem>` | `[]` | AOT-safe property descriptors used when `Source` is null. |
+| `CustomEditor` | `Func<PropertyGridEditorContext, Node?>?` | `null` | Optional custom inline editor factory invoked before built-in editors. |
 | `FilterTextChanged` | `Action<string>?` | `null` | Invoked when the search query changes. |
 | `LabelWidthChanged` | `Action<double>?` | `null` | Invoked when the user finishes dragging or resets the column splitter. |
-| `OnBrowseFile` | `Action<PropertyGridItem, Action<string>>?` | `null` | Optional browse handler for FilePath rows without an item-level OnBrowse. |
-| `OnReady` | `Action<PropertyGrid>?` | `null` | Invoked once when the component is mounted for programmatic control or test inspection. |
-| `PropertyChanged` | `Action<string, object>?` | `null` | Invoked when any property value is edited or reset to its DefaultValue. |
+| `OnBrowseFile` | `Action<PropertyGridItem, Action<string>>?` | `null` | Optional browse handler for `FilePath` rows without an item-level `OnBrowse`. |
+| `OnReady` | `Action<PropertyGrid>?` | `null` | Invoked once after mounting for programmatic control or inspection. |
+| `PropertyChanged` | `Action<string, object?>?` | `null` | Invoked when any property value is edited or reset to its `DefaultValue`. |
 | `SelectedKeyChanged` | `Action<string>?` | `null` | Invoked when a property row is selected. |
 | `SortModeChanged` | `Action<PropertyGridSortMode>?` | `null` | Invoked when the sort mode changes. |
-| `Validator` | `Func<PropertyGridItem, object, string>?` | `null` | Optional global validation callback invoked for each property in addition to Validate. |
+| `Validator` | `Func<PropertyGridItem, object?, string?>?` | `null` | Optional global validation callback invoked in addition to item `Validate`. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveSelectedKey` | `string?` | `not extracted` | Read-only active selected key state exposed by the component. |
-| `ActiveSortMode` | `PropertyGridSortMode` | `not extracted` | Read-only active sort mode state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Number of Build executions (remains constant during imperative splitter drags). |
-| `CurrentLabelWidth` | `double` | `not extracted` | Read-only current label width state exposed by the component. |
-| `ErrorCount` | `int` | `not extracted` | Read-only error count state exposed by the component. |
-| `ProjectionCount` | `int` | `not extracted` | Read-only projection count state exposed by the component. |
-| `RealizedRowCount` | `int` | `not extracted` | Read-only realized row count state exposed by the component. |
-| `TotalMatchedCount` | `int` | `not extracted` | Read-only total matched count state exposed by the component. |
-| `ValidationErrors` | `IReadOnlyDictionary<string, string>` | `not extracted` | Read-only validation errors state exposed by the component. |
+| `ActiveSelectedKey` | `string?` | `read-only` | Currently active selected property key. |
+| `ActiveSortMode` | `PropertyGridSortMode` | `read-only` | Effective sort mode (`Categorized` or `Alphabetical`). |
+| `BuildCount` | `int` | `read-only` | Number of `Build` executions (constant during imperative splitter drags). |
+| `CurrentLabelWidth` | `double` | `read-only` | Current label column width in logical pixels. |
+| `ErrorCount` | `int` | `read-only` | Count of active validation errors across properties. |
+| `ProjectionCount` | `int` | `read-only` | Number of category/search/sort projection passes executed. |
+| `RealizedRowCount` | `int` | `read-only` | Count of realized DOM property rows (excludes collapsed rows). |
+| `TotalMatchedCount` | `int` | `read-only` | Total properties matching the active filter (including collapsed rows). |
+| `ValidationErrors` | `IReadOnlyDictionary<string, string>` | `read-only` | Snapshot of active validation error messages keyed by property `Key`. |
 
 ## Supporting types
 
@@ -149,86 +193,86 @@ Public properties and callbacks on `PropertyGrid`:
 | Member | Value | Description |
 | --- | --- | --- |
 | `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Reduced` | `1` | Reduced motion: quick crossfades without spatial springs. |
+| `Off` | `2` | Instant transitions with animations disabled. |
 
 ### `PropertyGridDensity` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Regular` | `0` |  |
-| `Compact` | `1` |  |
+| `Regular` | `0` | Standard row density (40 px row height). |
+| `Compact` | `1` | Dense telemetry row density (30 px row height). |
 
 ### `PropertyGridEditorContext` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Item` | `PropertyGridItem` | `—` | Structured data supplied by the consuming application. |
-| `Value` | `object?` | `—` | Primary value carried by the model. |
-| `IsReadOnly` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `IsModified` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `SetValue` | `Action<object>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `ResetValue` | `Action` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Item` | `PropertyGridItem` | `—` | Descriptor of the row currently being built. |
+| `Value` | `object?` | `—` | Current effective value of the property. |
+| `IsReadOnly` | `bool` | `—` | True when either the grid or the item is read-only. |
+| `IsModified` | `bool` | `—` | True when the current value differs from `Item.DefaultValue`. |
+| `SetValue` | `Action<object>` | `—` | Callback to commit a new value for this row. |
+| `ResetValue` | `Action` | `—` | Callback to restore `Item.DefaultValue` for this row. |
 
 ### `PropertyGridItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Key` | `string` | `—` | Text data supplied by the consuming application. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Kind` | `PropertyGridKind` | `—` | Structured data supplied by the consuming application. |
-| `Value` | `object?` | `—` | Primary value carried by the model. |
-| `Category` | `string` | `—` | Text data supplied by the consuming application. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
-| `DefaultValue` | `object?` | `—` | Structured data supplied by the consuming application. |
-| `Choices` | `IReadOnlyList<string>?` | `—` | Collection data supplied by the consuming application. |
-| `Min` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Max` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Step` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Unit` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ReadOnly` | `bool` | `—` | Disables all inline editors. |
-| `TypeName` | `string?` | `—` | Optional explicit type label displayed in the bottom description bar (e.g. `"Vector2"`, `"Color"`). |
-| `EditorKey` | `string?` | `—` | Optional custom editor key passed through PropertyGridEditorContext. |
-| `Order` | `int` | `—` | Optional display order within a category (default 0 preserves declaration order). |
-| `Children` | `IReadOnlyList<PropertyGridItem>?` | `—` | Optional nested sub-object or collection child property descriptors. |
-| `DefaultExpanded` | `bool` | `—` | When true, nested Children start expanded. |
-| `Validate` | `Func<object, string>?` | `—` | Optional validation callback returning an error message when invalid, or null when valid. |
-| `FileFilter` | `string?` | `—` | Optional file filter hint used by FilePath. |
+| `Key` | `string` | `—` | Unique property identifier passed to callbacks and validation maps. |
+| `Label` | `string` | `—` | Human-readable label displayed in the left column. |
+| `Kind` | `PropertyGridKind` | `—` | Built-in inline editor kind rendered in the right column. |
+| `Value` | `object?` | `null` | Initial or current value for the property. |
+| `Category` | `string` | `"General"` | Category header name used when `SortMode` is `Categorized`. |
+| `Description` | `string?` | `null` | Help copy shown in the bottom description bar when selected. |
+| `DefaultValue` | `object?` | `null` | Baseline value used for modified-dot detection and Reset actions. |
+| `Choices` | `IReadOnlyList<string>?` | `null` | Option list for `Choice`, `SearchableChoice`, and `Flags` editors. |
+| `Min` | `double` | `0` | Minimum numeric bound for `Number` and `Slider` editors. |
+| `Max` | `double` | `100` | Maximum numeric bound for `Number` and `Slider` editors. |
+| `Step` | `double` | `1` | Step increment for `Number` and `Slider` editors. |
+| `Unit` | `string?` | `null` | Optional unit suffix displayed next to numeric/slider values (e.g. `"px"`). |
+| `ReadOnly` | `bool` | `false` | Disables editing for this individual row. |
+| `TypeName` | `string?` | `null` | Optional explicit type badge displayed in the bottom description bar. |
+| `EditorKey` | `string?` | `null` | Optional custom editor key inspected inside `CustomEditor`. |
+| `Order` | `int` | `0` | Optional sort order within a category (0 preserves declaration order). |
+| `Children` | `IReadOnlyList<PropertyGridItem>?` | `null` | Optional nested child property descriptors for sub-objects or collections. |
+| `DefaultExpanded` | `bool` | `false` | When true, nested `Children` start expanded. |
+| `Validate` | `Func<object?, string?>?` | `null` | Optional validation callback returning an error message or null when valid. |
+| `FileFilter` | `string?` | `null` | Optional file filter hint used by `PropertyGridKind.FilePath`. |
 
 ### `PropertyGridKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Text` | `0` |  |
-| `Number` | `1` |  |
-| `Boolean` | `2` |  |
-| `Choice` | `3` |  |
-| `Color` | `4` |  |
-| `Slider` | `5` |  |
-| `ReadOnly` | `6` | Disables all inline editors. |
-| `SearchableChoice` | `7` |  |
-| `Date` | `8` |  |
-| `DateTime` | `9` |  |
-| `Flags` | `10` |  |
-| `FilePath` | `11` |  |
-| `List` | `12` |  |
+| `Text` | `0` | Single-line text input editor. |
+| `Number` | `1` | Numeric input with optional bounds, step, and unit suffix. |
+| `Boolean` | `2` | Toggle switch editor. |
+| `Choice` | `3` | Dropdown select editor over `Choices`. |
+| `Color` | `4` | Color swatch and hex color picker editor. |
+| `Slider` | `5` | Range slider paired with numeric readout. |
+| `ReadOnly` | `6` | Non-editable formatted text display. |
+| `SearchableChoice` | `7` | Filterable combobox/select editor for long `Choices` lists. |
+| `Date` | `8` | Date picker editor. |
+| `DateTime` | `9` | Combined date and time editor. |
+| `Flags` | `10` | Multi-select bitmask/flag chip editor over `Choices`. |
+| `FilePath` | `11` | File path input paired with an `OnBrowse` / `OnBrowseFile` trigger button. |
+| `List` | `12` | Expandable list/collection editor with item rows. |
 
 ### `PropertyGridSortMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Categorized` | `0` |  |
-| `Alphabetical` | `1` |  |
+| `Categorized` | `0` | Groups rows beneath collapsible category headers. |
+| `Alphabetical` | `1` | Displays all matching properties in a flat alphabetical list. |
 
 ## Related
 
-- [Markdown](/arc/markdown): Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
-- [Chat thread](/arc/chat-thread): Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
-- [Code editor](/arc/code-editor): Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
-- [Diff editor](/arc/diff-editor): Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
-- [Token text editor](/arc/token-text-editor): Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+- [Input](/arc/input), [Number field](/arc/number-field), [Switch](/arc/switch), [Select](/arc/select), [Color picker](/arc/color-picker), and [Date picker](/arc/date-picker): Individual form primitives for hand-crafted forms.
+- [Table](/arc/table) and [Data grid](/arc/data-grid): Multi-row tabular comparisons across records.
+- [Tree view](/arc/tree-view) and [Tree table](/arc/tree-table): Hierarchical navigation and multi-column trees.
+- [Accordion](/arc/accordion): Collapsible grouped content panels.
 
 ## Source
 
 - `src/AwA.Arc.Extras/Editors/PropertyGrid.cs`
+- `src/AwA.Arc.Extras/Editors/PropertyGrid/PropertyGridAdapter.cs`
 - NuGet package: `AwAUI.Arc`
