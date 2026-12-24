@@ -15,8 +15,6 @@ namespace AwA.Arc.BlocksAndMobile.Tests;
 [Collection("BlocksAndMobile")]
 public sealed class AppBlockBehaviorTests
 {
-    // ---- Priority 1 ----
-
     [Fact]
     public void LiveCheckout_EmptyFormShowsVisibleError_PlanCardsAreButtons_AndNoEmptyAddonPlaceholders()
     {
@@ -125,9 +123,12 @@ public sealed class AppBlockBehaviorTests
         Assert.NotEmpty(rows);
         Assert.Contains("Tue, May 12", rows[0].TextContent, StringComparison.Ordinal);
         Assert.Contains("Best match", rows[0].TextContent, StringComparison.Ordinal);
+
+        ClearAndType(host, FindInputs(host).First(), "1 hour 30 min with Priya");
+        Assert.Contains("90 min", VisibleText(host.Root.RootElement), StringComparison.Ordinal);
     }
 
-    // ---- Priority 2 ----
+    // ---- Remaining App and Marketing blocks ----
 
     [Fact]
     public void CheckoutSummary_RespectsCustomProps_AndLocksPromoRemovalDuringAndAfterPayment()
@@ -466,9 +467,15 @@ public sealed class AppBlockBehaviorTests
         Assert.NotNull(host.FindButtonByText("Save"));
         Assert.Contains("4 digits", VisibleText(host.Root.RootElement), StringComparison.OrdinalIgnoreCase);
 
-        // Valid 4 digits must keep Visa (not force Mastercard).
+        // A month past December is refused like a malformed date.
         inputs = FindInputs(host);
         ClearAndType(host, inputs[0], "8888");
+        ClearAndType(host, inputs[^1], "13/29");
+        host.Click(host.FindButtonByText("Save")!);
+        Assert.Contains("MM/YY", VisibleText(host.Root.RootElement), StringComparison.Ordinal);
+
+        // Valid 4 digits must keep Visa (not force Mastercard).
+        ClearAndType(host, FindInputs(host)[^1], "09/28");
         host.Click(host.FindButtonByText("Save")!);
 
         string visible = VisibleText(host.Root.RootElement);
@@ -586,8 +593,6 @@ public sealed class AppBlockBehaviorTests
         host.Click(host.FindButtonByText("Sign out")!);
         Assert.DoesNotContain("Session active", VisibleText(host.Root.RootElement), StringComparison.Ordinal);
     }
-
-    // ---- Priority 3 ----
 
     [Fact]
     public void ReleaseReadiness_ClickingCheckTitleTogglesManualGate()

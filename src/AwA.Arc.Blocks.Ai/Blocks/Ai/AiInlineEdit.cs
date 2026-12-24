@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using AwA.Arc.Primitives;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
@@ -105,6 +106,11 @@ public sealed partial class AiInlineEdit : Component
 
         void ApplyPreset(string presetName, string rewrite)
         {
+            // The next rewrite starts from the passage as reviewed: accepted edits stay, the rest keep their original words.
+            if (_hunkDecisions.Count > 0)
+            {
+                _baseText.Value = ReviewedText(diff);
+            }
             _instruction.Value = presetName;
             _proposedText.Value = rewrite;
             _hunkDecisions.Clear();
@@ -294,6 +300,31 @@ public sealed partial class AiInlineEdit : Component
                 },
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
+    }
+
+    private string ReviewedText(WordDiffResult diff)
+    {
+        var text = new StringBuilder();
+        int hunk = 0;
+        for (int i = 0; i < diff.Segments.Count; i++)
+        {
+            var segment = diff.Segments[i];
+            if (segment.Kind == WordDiffKind.Equal)
+            {
+                text.Append(segment.Text);
+                continue;
+            }
+
+            // Same grouping as Build: a deletion and the insertion right after it are one hunk.
+            string deleted = segment.Kind == WordDiffKind.Delete ? segment.Text : "";
+            string inserted = segment.Kind == WordDiffKind.Insert ? segment.Text : "";
+            if (deleted.Length > 0 && i + 1 < diff.Segments.Count && diff.Segments[i + 1].Kind == WordDiffKind.Insert)
+            {
+                inserted = diff.Segments[++i].Text;
+            }
+            text.Append(_hunkDecisions.GetValueOrDefault(hunk++) ? inserted : deleted);
+        }
+        return text.ToString();
     }
 
     private static string SynthesizeRewrite(string instruction)

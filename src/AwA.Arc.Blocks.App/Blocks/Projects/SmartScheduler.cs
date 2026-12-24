@@ -254,13 +254,11 @@ public sealed partial class SmartScheduler : Component
         int duration = 45;
         var minMatch = Regex.Match(lower, @"\b(\d{1,3})\s*(?:min|mins|minute|minutes|m)\b");
         var hrMatch = Regex.Match(lower, @"\b(\d{1,2})\s*(?:hr|hrs|hour|hours|h)\b");
-        if (minMatch.Success && int.TryParse(minMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int mins))
+        if (minMatch.Success || hrMatch.Success)
         {
-            duration = Math.Clamp(mins, 15, 120);
-        }
-        else if (hrMatch.Success && int.TryParse(hrMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hrs))
-        {
-            duration = Math.Clamp(hrs * 60, 15, 120);
+            int minutes = minMatch.Success ? int.Parse(minMatch.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            int hours = hrMatch.Success ? int.Parse(hrMatch.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            duration = Math.Clamp(hours * 60 + minutes, 15, 120);
         }
 
         bool mentionsAfternoon = lower.Contains("afternoon", StringComparison.Ordinal) || Regex.IsMatch(lower, @"\bpm\b");

@@ -80,7 +80,7 @@ public sealed partial class MetricExplorer : Component
             {
                 Key = tab.Value,
                 Class = BlockParts.Cn(
-                    "flex flex-col gap-1 rounded-panel border px-4 py-3 text-left transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "flex flex-col items-stretch gap-1 rounded-panel border px-4 py-3 text-left transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     active ? "border-accent bg-accent-subtle/40" : "border-border bg-surface-raised hover:border-border-strong"),
                 OnClick = _ =>
                 {

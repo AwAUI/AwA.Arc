@@ -340,8 +340,7 @@ public sealed partial class MrrWaterfall : Component
     {
         var el = _surfaceRef.Current;
         if (el is null || steps.Length == 0) return;
-        var box = el.BoundingRect;
-        if (!box.IsFinite || box.Width <= 1f) box = el.GetBoundingClientRect();
+        var box = el.GetBoundingClientRect();
         if (!box.IsFinite || box.Width <= 1f) return;
 
         const float padX = 16f;

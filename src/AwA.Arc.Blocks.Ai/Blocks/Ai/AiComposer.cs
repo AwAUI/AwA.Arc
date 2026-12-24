@@ -39,7 +39,10 @@ public sealed partial class AiComposer : Component
     private IDisposable? _uploadTimer;
 
     public int MaxCharacters { get; set; } = 4000;
+    /// <summary>Invoked with the prompt exactly as the person wrote it.</summary>
     public Action<string>? OnSend { get; set; }
+    /// <summary>Invoked with the prompt and the enabled tools (<c>Web</c>, <c>Code</c>, <c>Files</c>).</summary>
+    public Action<string, IReadOnlyList<string>>? OnSendWithTools { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -291,10 +294,10 @@ public sealed partial class AiComposer : Component
                                     if (_toolWeb.Peek()) enabledTools.Add("Web");
                                     if (_toolCode.Peek()) enabledTools.Add("Code");
                                     if (_toolFiles.Peek()) enabledTools.Add("Files");
-                                    string baseText = (string.Join(' ', _tokens) + " " + prompt).Trim();
+                                    string text = (string.Join(' ', _tokens) + " " + prompt).Trim();
                                     string payload = enabledTools.Count > 0
-                                        ? $"{baseText} [tools: {string.Join(", ", enabledTools)}]"
-                                        : baseText;
+                                        ? $"{text} [tools: {string.Join(", ", enabledTools)}]"
+                                        : text;
                                     _lastSent.Value = payload;
                                     if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
                                     {
@@ -310,7 +313,8 @@ public sealed partial class AiComposer : Component
                                         _generating.Value = false;
                                         _announcement.Value = "Response ready.";
                                     }
-                                    OnSend?.Invoke(payload);
+                                    OnSend?.Invoke(text);
+                                    OnSendWithTools?.Invoke(text, enabledTools);
                                 },
                                 Children = [BlockParts.Glyph(ArcIcons.SendHorizontal, "size-3.5 mr-1"), new UIText("Send")],
                             },

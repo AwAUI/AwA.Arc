@@ -70,9 +70,9 @@ public sealed partial class StatsBand : Component
             var tileBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "w-full text-left p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                    "w-full text-left p-5 flex flex-col items-stretch justify-between gap-3 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                     grid
-                        ? (active ? "border-0 bg-accent-subtle" : "border-0 bg-surface hover:bg-surface-muted")
+                        ? (active ? "border-0 bg-surface-muted" : "border-0 bg-surface hover:bg-surface-muted")
                         : (active ? "rounded-panel border border-accent bg-accent-subtle/20" : "rounded-panel border border-transparent bg-transparent hover:bg-surface-muted/40")),
                 OnClick = _ => _focusedId.Value = capturedId,
                 OnFocus = _ => _focusedId.Value = capturedId,

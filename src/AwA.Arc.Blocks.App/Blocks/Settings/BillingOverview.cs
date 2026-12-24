@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
@@ -279,7 +280,8 @@ public sealed partial class BillingOverview : Component
         }
 
         string expiry = _cardExpiryDraft.Value.Trim();
-        if (expiry.Length != 5 || expiry[2] != '/' || !char.IsDigit(expiry[0]) || !char.IsDigit(expiry[1]) || !char.IsDigit(expiry[3]) || !char.IsDigit(expiry[4]))
+        if (expiry.Length != 5 || expiry[2] != '/' || !char.IsDigit(expiry[0]) || !char.IsDigit(expiry[1]) || !char.IsDigit(expiry[3]) || !char.IsDigit(expiry[4])
+            || int.Parse(expiry[..2], CultureInfo.InvariantCulture) is < 1 or > 12)
         {
             _cardError.Value = "Enter a valid expiry date in MM/YY format.";
             return;

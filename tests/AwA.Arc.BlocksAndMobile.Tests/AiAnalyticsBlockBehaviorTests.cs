@@ -154,7 +154,8 @@ public sealed class AiAnalyticsBlockBehaviorTests
     {
         string? sentPayload = null;
         using var host = new BlocksAndMobileHost(width: 1024f, height: 840f);
-        host.Mount(new AiComposer { OnSend = p => sentPayload = p });
+        IReadOnlyList<string>? sentTools = null;
+        host.Mount(new AiComposer { OnSend = p => sentPayload = p, OnSendWithTools = (_, tools) => sentTools = tools });
 
         // Initially att-2 is uploading; advancing Clock completes upload automatically
         Assert.Contains("Uploading 64%", host.Root.RootElement.TextContent, StringComparison.Ordinal);
@@ -174,9 +175,8 @@ public sealed class AiAnalyticsBlockBehaviorTests
         host.Click(sendBtn!);
 
         Assert.NotNull(sentPayload);
-        Assert.Contains("Code", sentPayload!, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Files", sentPayload!, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Web", sentPayload!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tools:", sentPayload!, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["Code", "Files"], sentTools);
 
         // Should enter Streaming then finish automatically via Root.Clock
         Assert.Contains("Streaming", host.Root.RootElement.TextContent, StringComparison.Ordinal);
@@ -356,6 +356,19 @@ public sealed class AiAnalyticsBlockBehaviorTests
         string afterFollowUp = host.Root.RootElement.TextContent;
         Assert.Contains("layout shifts", afterFollowUp, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Arc Design System Benchmarks", afterFollowUp, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AiInlineEdit_NextRewriteStartsFromTheAcceptedPassage()
+    {
+        using var host = new BlocksAndMobileHost(width: 1024f, height: 900f);
+        host.Mount(new AiInlineEdit());
+        host.Click(host.FindButtonByText("Shorter")!);
+        Assert.DoesNotContain("0 pending of 0", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        host.Click(host.FindButtonByText("Accept all")!);
+        // The passage already is the short version, so asking for it again changes nothing.
+        host.Click(host.FindButtonByText("Shorter")!);
+        Assert.Contains("0 pending of 0", host.Root.RootElement.TextContent, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -126,7 +126,7 @@ public sealed partial class TeamShowcase : Component
             var cardBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "arc-mkt-card w-full text-left rounded-panel border p-4 flex flex-col gap-3 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "arc-mkt-card w-full text-left rounded-panel border p-4 flex flex-col items-stretch gap-3 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     open ? "border-accent bg-accent-subtle/25 shadow-resting" : "border-border bg-surface-raised hover:border-border-strong"),
                 OnClick = _ => _revealedId.Value = open ? null : capturedId,
                 Children = cardChildren,

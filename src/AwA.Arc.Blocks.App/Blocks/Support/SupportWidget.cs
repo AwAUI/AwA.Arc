@@ -265,7 +265,7 @@ public sealed partial class SupportWidget : Component
                     string aid = art.Id;
                     var artBtn = new UIButton
                     {
-                        Class = "arc-app-row flex w-full flex-col gap-1 rounded-panel border border-border bg-surface-raised hover:border-border-strong p-3 text-left cursor-pointer",
+                        Class = "arc-app-row flex w-full flex-col items-stretch gap-1 rounded-panel border border-border bg-surface-raised hover:border-border-strong p-3 text-left cursor-pointer",
                         OnClick = _ => _readingArticleId.Value = aid,
                         Children =
                         [
