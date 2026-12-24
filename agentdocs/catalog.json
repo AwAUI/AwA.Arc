@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-24T09:43:53.2183150Z",
-  "version": "0.3.6",
+  "generatedAt": "2026-12-24T10:58:45.9063590Z",
+  "version": "0.3.7",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -96436,6 +96436,14 @@
       "implementationNotes": "Workspace navigation sidebar with workspace switcher, sections, nested pages and unread counts. It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips; nested pages open by height.",
       "api": [
         {
+          "name": "IsShortcutEnabled",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Whether the \u0060[\u0060 key folds and unfolds the sidebar. Turn it off when the app uses that key itself."
+        },
+        {
           "name": "Sections",
           "type": "IReadOnlyList\u003CSidebarSection\u003E",
           "defaultValue": "2 items",
@@ -97704,6 +97712,14 @@
       "childrenItems": [],
       "implementationNotes": "Mail sidebar with Compose action, folders with unread counts, colored labels and a storage meter. It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips.",
       "api": [
+        {
+          "name": "IsShortcutEnabled",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Whether the \u0060[\u0060 key folds and unfolds the sidebar. Turn it off when the app uses that key itself."
+        },
         {
           "name": "StorageTotalGb",
           "type": "double",
