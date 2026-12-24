@@ -25,6 +25,11 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
+  <!-- 页面宿主没有 wasi:sockets：裁掉 StreamMark 图片下载的 SocketsHttpHandler 分支，否则 markdown bundle 无法启动 -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="AwA.Arc.StreamMark.UseSocketsHttpHandler" Value="false" Trim="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" AdditionalProperties="ArcGalleryBundle=$(ArcGalleryBundle)" />
     <PackageReference Include="AwAUI.Platform" />
