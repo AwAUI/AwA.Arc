@@ -1133,8 +1133,9 @@ internal sealed class BlockParser
                 continue;
             }
 
-            // 12. 脚注定义 [^label]: ...（仅文档顶层，且不打断段落）
-            if (_profile.EnableFootnotes && !interruptingPara && container == _document
+            // 12. 脚注定义 [^label]: ...（仅文档顶层；不打断普通段落，但可直接结束上一条脚注定义）
+            var endsFootnoteDef = _openStack.Count > 1 && _openStack[1] is FootnoteDefNode;
+            if (_profile.EnableFootnotes && (!interruptingPara || endsFootnoteDef) && container == _document
                 && rest[0] == '[' && BlockMatchers.TryMatchFootnoteOpen(rest, out var fnLabel, out var fnBodyStart))
             {
                 CloseUnmatchedIfNeeded(ref closeUnmatchedPending, matchedDepth, source, references, affectedTopKeys, ref container);
