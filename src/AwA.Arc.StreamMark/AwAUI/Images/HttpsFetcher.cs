@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 
@@ -22,8 +23,28 @@ public sealed class HttpsFetcher : IImageFetcher, IDisposable
         _ownsClient = true;
     }
 
-    private static HttpMessageHandler CreatePlatformHandler() =>
-        OperatingSystem.IsBrowser() ? new HttpClientHandler() : CreateDefaultHandler();
+    /// <summary>
+    /// 是否使用 <see cref="SocketsHttpHandler"/>；在浏览器与 WASI 中默认关闭，改用平台自带的 HTTP 实现。
+    /// <para>
+    /// 这是裁剪开关而不只是运行时判断：NetWasm 目标平台是 WASI，但页面宿主没有 wasi:sockets，只要 <see cref="SocketsHttpHandler"/>
+    /// 可达，整个模块就无法实例化。NetWasm 页面应用须在项目中把 <see cref="SocketsSwitch"/> 设为 false（Trim="true"），
+    /// 见 samples/AwA.Arc.Gallery.NetWasm。
+    /// </para>
+    /// </summary>
+    [FeatureSwitchDefinition(SocketsSwitch)]
+    internal static bool UseSocketsHttpHandler =>
+        AppContext.TryGetSwitch(SocketsSwitch, out bool enabled) ? enabled : !OperatingSystem.IsBrowser() && !OperatingSystem.IsWasi();
+
+    internal const string SocketsSwitch = "AwA.Arc.StreamMark.UseSocketsHttpHandler";
+
+    private static HttpMessageHandler CreatePlatformHandler()
+    {
+        if (UseSocketsHttpHandler)
+        {
+            return CreateDefaultHandler();
+        }
+        return new HttpClientHandler();
+    }
 
     public static SocketsHttpHandler CreateDefaultHandler() => new()
     {
