@@ -37,15 +37,17 @@ public sealed class GalleryDocMarkdownTests
     private static void AssertOneLine(ArcTestHost host, params string[] chips)
     {
         float lastRight = 0f;
-        float? top = null;
+        float? middle = null;
         foreach (string chip in chips)
         {
             var el = host.FindAll(e => e.Tag is "span" or "button" && e.TextContent == chip).First();
             var r = el.GetBoundingClientRect();
             Assert.True(r.Width > 0f && r.Height is > 0f and < 30f, $"'{chip}' should be a one-line box, got {r}.");
             Assert.True(r.X > lastRight, $"'{chip}' should follow the text before it, got {r} after x={lastRight}.");
-            Assert.True(top is null || Math.Abs(r.Y - top.Value) < 6f, $"'{chip}' left the line: y={r.Y}, line y={top}.");
-            top ??= r.Y;
+            // Boxes differ in height (a chip hugs its glyphs, bold text spans the line), so compare their middles.
+            float y = r.Y + r.Height / 2f;
+            Assert.True(middle is null || Math.Abs(y - middle.Value) < 8f, $"'{chip}' left the 28px line: {r}, line middle y={middle}.");
+            middle ??= y;
             lastRight = r.X + r.Width;
         }
     }
