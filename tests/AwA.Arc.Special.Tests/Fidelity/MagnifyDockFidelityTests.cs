@@ -201,14 +201,20 @@ public sealed class MagnifyDockFidelityTests
             Assert.Same(itemsBefore[i], itemsMid[i]);
         }
 
-        string? tf3 = itemsBefore[3].GetStyleOverride("transform");
-        Assert.NotNull(tf3);
-        Assert.Contains("scale(1.8", tf3, StringComparison.Ordinal);
+        Assert.Equal(1.8f, itemsBefore[3].VisualOverride.ScaleX, 0.005f);
+        Assert.Equal(1.8f, itemsBefore[3].VisualOverride.ScaleY, 0.005f);
+        Assert.Null(itemsBefore[3].GetStyleOverride("transform"));
+        var grown = itemsBefore[3].GetBoundingClientRect();
+        Assert.Equal(48f * 1.8f, grown.Width, 0.5f);
+        Assert.Equal(item3Rect.Bottom, grown.Bottom, 0.1f);
 
-        // Tooltip for item 3 is visible and positioned via transform
+        // Tooltip for item 3 is visible and centred above the grown icon
         Assert.Equal("true", tooltipsBefore[3].GetAttribute("data-visible"));
+        Assert.Equal("visible", tooltipsBefore[3].GetStyleOverride("visibility"));
         Assert.Equal("1", tooltipsBefore[3].GetStyleOverride("opacity"));
-        Assert.NotNull(tooltipsBefore[3].GetStyleOverride("transform"));
+        var tip = tooltipsBefore[3].GetBoundingClientRect();
+        Assert.Equal(grown.Center.X, tip.Center.X, 0.5f);
+        Assert.True(tip.Bottom < grown.Top, $"Expected tooltip above icon, got {tip.Bottom} vs {grown.Top}");
         Assert.Equal("false", tooltipsBefore[0].GetAttribute("data-visible"));
 
         // Move pointer away -> smoothly settles back to rest with zero DOM rebuilds
@@ -219,8 +225,9 @@ public sealed class MagnifyDockFidelityTests
         }
 
         Assert.Same(shelfBefore, host.FindBySlot("arc-magnify-dock-shelf"));
-        Assert.Null(itemsBefore[3].GetStyleOverride("transform"));
+        Assert.False(itemsBefore[3].HasVisualOverride);
         Assert.Equal("false", tooltipsBefore[3].GetAttribute("data-visible"));
+        Assert.Equal("hidden", tooltipsBefore[3].GetStyleOverride("visibility"));
         Assert.Empty(host.Diagnostics);
     }
 
@@ -263,10 +270,7 @@ public sealed class MagnifyDockFidelityTests
             host.AdvanceClock(16);
         }
 
-        string? midHopTf = items[1].GetStyleOverride("transform");
-        Assert.NotNull(midHopTf);
-        Assert.Contains("translate(", midHopTf, StringComparison.Ordinal);
-        Assert.Contains(", -", midHopTf, StringComparison.Ordinal);
+        Assert.True(items[1].VisualOverride.TranslateY < -1f, $"Expected icon lifted mid-hop, got {items[1].VisualOverride.TranslateY}");
 
         // After all 3 hops complete (~1.3s), icon lands back at rest
         for (int i = 0; i < 90; i++)
@@ -274,7 +278,124 @@ public sealed class MagnifyDockFidelityTests
             host.AdvanceClock(16);
         }
 
-        Assert.Null(items[1].GetStyleOverride("transform"));
+        Assert.False(items[1].HasVisualOverride);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void MagnifyDock_LaunchBounceUnderStillPointer_RunsOnCompositeOnlyFrames()
+    {
+        using var host = new SpecialTestHost(width: 900f, height: 320f);
+        host.Mount(new Div
+        {
+            Class = "flex w-full items-end justify-center p-8",
+            Children = [new MagnifyDock()],
+        });
+
+        var item = host.FindAllBySlot("arc-magnify-dock-item")[3];
+        var center = item.GetBoundingClientRect().Center;
+        host.MoveTo(center);
+        for (int i = 0; i < 90; i++)
+        {
+            host.AdvanceClock(16);
+        }
+        host.ClickAt(center);
+        host.AdvanceClock(16);
+        host.AdvanceClock(16);
+
+        long before = host.Pipeline.PureCompositeFrameCount;
+        float highest = 0f;
+        int moved = 0;
+        for (int i = 0; i < 30; i++)
+        {
+            float last = item.VisualOverride.TranslateY;
+            host.AdvanceClock(16);
+            // The two steps either side of a hop's apex are equally high, so that frame has nothing to draw
+            if (item.VisualOverride.TranslateY != last) moved++;
+            highest = MathF.Min(highest, item.VisualOverride.TranslateY);
+        }
+
+        Assert.True(highest < -20f, $"Expected a visible hop, got {highest}");
+        Assert.True(moved >= 28, $"Expected the icon to move nearly every frame, moved {moved}");
+        Assert.Equal(moved, host.Pipeline.PureCompositeFrameCount - before);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void MagnifyDock_TooltipKeepsItsShadowWhileFadingIn()
+    {
+        using var host = new SpecialTestHost(width: 900f, height: 320f);
+        host.Mount(new Div
+        {
+            Class = "flex w-full items-end justify-center p-8",
+            Children = [new MagnifyDock()],
+        });
+
+        host.MoveTo(host.FindAllBySlot("arc-magnify-dock-item")[3].GetBoundingClientRect().Center);
+        for (int i = 0; i < 5; i++)
+        {
+            host.AdvanceClock(16);
+        }
+
+        var tip = host.FindAllBySlot("arc-magnify-dock-tooltip")[3];
+        Assert.InRange(float.Parse(tip.GetStyleOverride("opacity")!, CultureInfo.InvariantCulture), 0.3f, 0.95f);
+
+        // Beside the pill there is only page background, so any darkening is the pill's own shadow
+        var rect = tip.GetBoundingClientRect();
+        using var bmp = host.RenderBitmap();
+        byte beside = bmp.GetRow((int)rect.Center.Y)[((int)rect.Left - 4) * 4];
+        Assert.True(beside < 255, "Expected the tooltip shadow outside the pill mid-fade.");
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void MagnifyDock_RebuildWhileHovered_KeepsPosesAndResetsReusedElements()
+    {
+        using var host = new SpecialTestHost(width: 900f, height: 320f);
+        static MagnifyDockItem[] Make(bool separatorFirst) =>
+        [
+            separatorFirst ? MagnifyDockItem.Separator("s") : new MagnifyDockItem { Id = "a", Label = "A" },
+            new MagnifyDockItem { Id = "b", Label = "B" },
+            new MagnifyDockItem { Id = "c", Label = "C" },
+            separatorFirst ? new MagnifyDockItem { Id = "d", Label = "D" } : MagnifyDockItem.Separator("s"),
+        ];
+        var items = new State<MagnifyDockItem[]>(Make(false));
+        var label = new State<string>("One");
+        host.Mount(() => new Div
+        {
+            Class = "flex w-full items-end justify-center p-8",
+            Children = [new MagnifyDock { Items = items.Value, Label = label.Value }],
+        });
+
+        var icons = host.FindAllBySlot("arc-magnify-dock-item");
+        host.MoveTo(icons[1].GetBoundingClientRect().Center);
+        for (int i = 0; i < 90; i++)
+        {
+            host.AdvanceClock(16);
+        }
+        var hovered = icons[1].GetBoundingClientRect();
+
+        // A rebuild that changes nothing about the row keeps the grown icon and its tooltip exactly in place
+        label.Value = "Two";
+        host.Frame();
+        Assert.Equal("Two", host.FindBySlot("arc-magnify-dock")!.GetAttribute("aria-label"));
+        Assert.Equal(hovered, host.FindAllBySlot("arc-magnify-dock-item")[1].GetBoundingClientRect());
+        Assert.Single(host.FindAllBySlot("arc-magnify-dock-tooltip"), static t => t.GetAttribute("data-visible") == "true");
+
+        // Same slot count, but elements now stand for other slots: after settling, nothing keeps an old pose
+        items.Value = Make(true);
+        host.Frame();
+        host.MoveTo(new Point(4f, 4f));
+        for (int i = 0; i < 90; i++)
+        {
+            host.AdvanceClock(16);
+        }
+        Assert.All(host.FindAllBySlot("arc-magnify-dock-item"), static e => Assert.False(e.HasVisualOverride));
+        Assert.All(host.FindAllBySlot("arc-magnify-dock-tooltip"), static e =>
+        {
+            Assert.Equal("false", e.GetAttribute("data-visible"));
+            Assert.NotEqual("visible", e.GetStyleOverride("visibility"));
+        });
         Assert.Empty(host.Diagnostics);
     }
 
@@ -333,9 +454,7 @@ public sealed class MagnifyDockFidelityTests
             host.AdvanceClock(16);
         }
 
-        string? focusedTf = items[3].GetStyleOverride("transform");
-        Assert.NotNull(focusedTf);
-        Assert.Contains("scale(1.8", focusedTf, StringComparison.Ordinal);
+        Assert.Equal(1.8f, items[3].VisualOverride.ScaleX, 0.005f);
         Assert.Equal("true", tooltips[3].GetAttribute("data-visible"));
 
         // Enter launches focused icon
@@ -367,7 +486,7 @@ public sealed class MagnifyDockFidelityTests
             host.AdvanceClock(16);
         }
 
-        Assert.Null(items[2].GetStyleOverride("transform"));
+        Assert.False(items[2].HasVisualOverride);
         Assert.Equal("true", tooltips[2].GetAttribute("data-visible"));
         Assert.Equal("1", tooltips[2].GetStyleOverride("opacity"));
         Assert.Empty(host.Diagnostics);
@@ -647,7 +766,7 @@ public sealed class MagnifyDockFidelityTests
 
             var px = PixelSize.FromSize(pipeline.Viewport, scale);
             using var target = (BitmapRenderTarget)backend.CreateOffscreenTarget(px, scale);
-            target.Render(pipeline.Frame, new RenderOptions(ArcThemeManager.PeekTokens().Background));
+            target.Render(pipeline.Frame, new RenderOptions(ArcThemeManager.PeekTokens().Background, visualSlots: pipeline.VisualSlots));
             File.WriteAllBytes(outputPath, AwAUI.Imaging.PngCodec.Encode(target.Bitmap));
             Assert.Empty(diagnostics);
         }

@@ -55,7 +55,7 @@ internal sealed class SpreadsheetTestHost : IDisposable
         Frame();
         var px = PixelSize.FromSize(Pipeline.Viewport, Pipeline.Scale);
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, Pipeline.Scale);
-        target.Render(Pipeline.Frame, new RenderOptions(clear ?? Color.White));
+        target.Render(Pipeline.Frame, new RenderOptions(clear ?? Color.White, visualSlots: Pipeline.VisualSlots));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;
