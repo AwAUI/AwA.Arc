@@ -13,15 +13,18 @@ namespace AwA.Arc.Blocks;
 /// <summary>Floating corner support widget with Home (article search & popular guides), Messages (live team chat), History tabs, and collapse toggle.</summary>
 public sealed partial class SupportWidget : Component
 {
-    private sealed record HelpArticle(string Id, string Title, string Summary, string ReadTime);
+    private sealed record HelpArticle(string Id, string Title, string Summary, string ReadTime, string Body);
     private sealed record ChatMessage(string Id, string Sender, bool FromUser, string Body, string Time);
     private sealed record PastTicket(string Id, string Subject, string Status, string UpdatedAt);
 
     private static readonly HelpArticle[] Articles =
     [
-        new("ar1", "Configure custom domains & TLS", "Point CNAME/TXT records and verify HTTPS certificates.", "3m read"),
-        new("ar2", "Rotate API keys without downtime", "Create overlapping secrets and revoke old tokens safely.", "2m read"),
-        new("ar3", "Set up SAML SSO & team roles", "Connect Okta or Entra ID and map workspace permissions.", "5m read"),
+        new("ar1", "Configure custom domains & TLS", "Point CNAME/TXT records and verify HTTPS certificates.", "3m read",
+            "1. Open Settings → Domains and add your hostname.\n2. Create the TXT verification record and point your CNAME to edge.arc-dns.net.\n3. Click Verify DNS records to issue an automatic Let's Encrypt TLS 1.3 certificate."),
+        new("ar2", "Rotate API keys without downtime", "Create overlapping secrets and revoke old tokens safely.", "2m read",
+            "1. Generate a replacement key under Developer → API Keys.\n2. Deploy the new secret to your environment variables and verify traffic.\n3. Revoke the superseded key once active requests drop to zero."),
+        new("ar3", "Set up SAML SSO & team roles", "Connect Okta or Entra ID and map workspace permissions.", "5m read",
+            "1. Upload your IdP metadata XML in Security Settings.\n2. Map directory groups to Admin, Editor, or Viewer roles.\n3. Test login in a private window before enforcing SSO for all members."),
     ];
 
     private static readonly PastTicket[] Tickets =
@@ -68,6 +71,15 @@ public sealed partial class SupportWidget : Component
             return BlockParts.Style(launcher, "arc-block-support-widget", "inline-flex", Class, Rest);
         }
 
+        var closeBtn = new UIButton
+        {
+            Class = "inline-flex size-7 items-center justify-center rounded-control text-background/80 hover:bg-background/15 hover:text-background cursor-pointer",
+            OnClick = _ => _open.Value = false,
+            Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+        };
+        closeBtn.Attributes["type"] = "button";
+        closeBtn.Attributes["aria-label"] = "Close support widget";
+
         // Top widget header
         var widgetHeader = new Div
         {
@@ -96,12 +108,7 @@ public sealed partial class SupportWidget : Component
                         },
                     ],
                 },
-                new UIButton
-                {
-                    Class = "inline-flex size-7 items-center justify-center rounded-control text-background/80 hover:bg-background/15 hover:text-background cursor-pointer",
-                    OnClick = _ => _open.Value = false,
-                    Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
-                },
+                closeBtn,
             ],
         };
 
@@ -144,6 +151,7 @@ public sealed partial class SupportWidget : Component
                             {
                                 Value = _chatDraft.Value,
                                 ValueChanged = v => _chatDraft.Value = v,
+                                OnSubmit = _ => SendMessage(),
                                 Placeholder = "Write a message...",
                                 Size = ControlSize.Small,
                                 Class = "flex-1",
@@ -153,6 +161,7 @@ public sealed partial class SupportWidget : Component
                                 Variant = ButtonVariant.Primary,
                                 Size = ControlSize.Small,
                                 OnClick = _ => SendMessage(),
+                                Rest = new AttributeDictionary { ["aria-label"] = "Send message" },
                                 Children = [BlockParts.Glyph(ArcIcons.Send, "size-3.5")],
                             },
                         ],
@@ -197,57 +206,106 @@ public sealed partial class SupportWidget : Component
         }
         else
         {
-            string q = _articleQuery.Value.Trim();
-            var matched = string.IsNullOrEmpty(q)
-                ? Articles
-                : Articles.Where(a => a.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || a.Summary.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var readingArticle = !string.IsNullOrEmpty(_readingArticleId.Value)
+                ? Articles.FirstOrDefault(a => string.Equals(a.Id, _readingArticleId.Value, StringComparison.Ordinal))
+                : null;
 
-            var artNodes = new NodeList();
-            foreach (var art in matched)
+            if (readingArticle is not null)
             {
-                string aid = art.Id;
-                bool reading = string.Equals(_readingArticleId.Value, aid, StringComparison.Ordinal);
-                var artBtn = new UIButton
+                var paragraphs = new NodeList();
+                foreach (string line in readingArticle.Body.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    Class = BlockParts.Cn(
-                        "arc-app-row flex w-full flex-col gap-1 rounded-panel border p-3 text-left cursor-pointer",
-                        reading ? "border-accent bg-accent-subtle/20" : "border-border bg-surface-raised hover:border-border-strong"),
-                    OnClick = _ => _readingArticleId.Value = reading ? null : aid,
+                    paragraphs.Add(new Div { Class = "text-xs text-secondary leading-relaxed", Children = [new UIText(line)] });
+                }
+
+                bodyContent = new Div
+                {
+                    Class = "flex flex-col gap-3 p-4 min-h-[240px]",
                     Children =
                     [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            Class = "self-start -ml-2",
+                            OnClick = _ => _readingArticleId.Value = null,
+                            Children = [BlockParts.Glyph(ArcIcons.ArrowLeft, "size-3.5"), new UIText("Back to guides")],
+                        },
                         new Div
                         {
                             Class = "flex items-center justify-between gap-2",
                             Children =
                             [
-                                new Span { Class = "text-xs font-semibold text-foreground", Children = [AppBlockHelpers.HighlightText(art.Title, q)] },
-                                new Span { Class = "text-[10px] text-muted shrink-0", Children = [new UIText(art.ReadTime)] },
+                                new Span { Class = "text-sm font-semibold text-foreground", Children = [new UIText(readingArticle.Title)] },
+                                new Span { Class = "text-[10px] text-muted shrink-0", Children = [new UIText(readingArticle.ReadTime)] },
                             ],
                         },
-                        new Span { Class = "text-[11px] text-secondary leading-relaxed", Children = [new UIText(art.Summary)] },
+                        new Div { Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3", Children = paragraphs },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            Class = "w-full justify-center",
+                            OnClick = _ => _tab.Value = "messages",
+                            Children = [BlockParts.Glyph(ArcIcons.MessageSquare, "size-3.5"), new UIText("Still need help? Ask support")],
+                        },
                     ],
                 };
-                artBtn.Attributes["type"] = "button";
-                artNodes.Add(artBtn);
             }
-
-            bodyContent = new Div
+            else
             {
-                Class = "flex flex-col gap-3 p-4 min-h-[240px]",
-                Children =
-                [
-                    new Div { Class = "text-sm font-semibold text-foreground", Children = [new UIText(Greeting)] },
-                    new SearchField
+                string q = _articleQuery.Value.Trim();
+                var matched = string.IsNullOrEmpty(q)
+                    ? Articles
+                    : Articles.Where(a => a.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || a.Summary.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+                var artNodes = new NodeList();
+                foreach (var art in matched)
+                {
+                    string aid = art.Id;
+                    var artBtn = new UIButton
                     {
-                        Value = _articleQuery.Value,
-                        ValueChanged = v => _articleQuery.Value = v,
-                        Placeholder = "Search help articles...",
-                        Size = ControlSize.Small,
-                    },
-                    new Span { Class = "text-[11px] font-semibold uppercase tracking-wide text-muted", Children = [new UIText("Popular guides")] },
-                    new Div { Class = "flex flex-col gap-2", Children = artNodes },
-                ],
-            };
+                        Class = "arc-app-row flex w-full flex-col gap-1 rounded-panel border border-border bg-surface-raised hover:border-border-strong p-3 text-left cursor-pointer",
+                        OnClick = _ => _readingArticleId.Value = aid,
+                        Children =
+                        [
+                            new Div
+                            {
+                                Class = "flex items-center justify-between gap-2",
+                                Children =
+                                [
+                                    new Span { Class = "text-xs font-semibold text-foreground", Children = [AppBlockHelpers.HighlightText(art.Title, q)] },
+                                    new Span { Class = "text-[10px] text-muted shrink-0", Children = [new UIText(art.ReadTime)] },
+                                ],
+                            },
+                            new Span { Class = "text-[11px] text-secondary leading-relaxed", Children = [new UIText(art.Summary)] },
+                        ],
+                    };
+                    artBtn.Attributes["type"] = "button";
+                    artNodes.Add(artBtn);
+                }
+
+                bodyContent = new Div
+                {
+                    Class = "flex flex-col gap-3 p-4 min-h-[240px]",
+                    Children =
+                    [
+                        new Div { Class = "text-sm font-semibold text-foreground", Children = [new UIText(Greeting)] },
+                        new SearchField
+                        {
+                            Value = _articleQuery.Value,
+                            ValueChanged = v => _articleQuery.Value = v,
+                            OnSubmit = _ => { if (matched.Length > 0) _readingArticleId.Value = matched[0].Id; },
+                            Placeholder = "Search help articles...",
+                            Size = ControlSize.Small,
+                        },
+                        new Span { Class = "text-[11px] font-semibold uppercase tracking-wide text-muted", Children = [new UIText("Popular guides")] },
+                        matched.Length > 0
+                            ? new Div { Class = "flex flex-col gap-2", Children = artNodes }
+                            : new Div { Class = "text-xs text-muted py-3 text-center", Children = [new UIText("No matching guides found.")] },
+                    ],
+                };
+            }
         }
 
         // Bottom tab bar

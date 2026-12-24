@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
@@ -29,6 +30,7 @@ public sealed partial class SettingsCommand : Component
     private readonly State<string> _query = new("");
     private readonly State<List<SettingItem>> _items = new(DefaultItems());
     private readonly State<string?> _status = new((string?)null);
+    private readonly Ref<Element> _rootRef = new();
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -183,6 +185,34 @@ public sealed partial class SettingsCommand : Component
             new BlockAnnouncer { Message = _status.Value },
         };
 
-        return BlockParts.Shell("arc-block-settings-command", Class, Rest, body, "max-w-2xl w-full");
+        var root = BlockParts.Shell("arc-block-settings-command", Class, Rest, body, "max-w-2xl w-full");
+        root.Ref = _rootRef;
+        root.OnKeyDown = HandleKeyDown;
+        return root;
+    }
+
+    private void HandleKeyDown(KeyEvent e)
+    {
+        bool primary = (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != 0;
+        if (primary && (string.Equals(e.Key, ",", StringComparison.Ordinal) || e.PhysicalKey == PhysicalKey.Comma))
+        {
+            if (_rootRef.Current is { } rootEl && FindSearchInput(rootEl) is { } input)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                input.Focus();
+            }
+        }
+    }
+
+    private static Element? FindSearchInput(Element el)
+    {
+        if (el is InputElement) return el;
+        foreach (var child in el.Children)
+        {
+            var found = FindSearchInput(child);
+            if (found is not null) return found;
+        }
+        return null;
     }
 }

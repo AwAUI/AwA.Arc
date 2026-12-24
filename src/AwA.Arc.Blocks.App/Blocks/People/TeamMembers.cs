@@ -17,6 +17,7 @@ public sealed partial class TeamMembers : Component
 
     private readonly State<List<MemberRow>> _members = new(DefaultMembers());
     private readonly State<string> _inviteEmail = new("");
+    private readonly State<string?> _inviteError = new((string?)null);
     private readonly State<string> _search = new("");
     private readonly State<string> _roleFilter = new("All");
     private readonly State<string?> _confirmRemoveId = new((string?)null);
@@ -73,34 +74,49 @@ public sealed partial class TeamMembers : Component
             ArcIcons.Users);
 
         // Quick invite + search bar
+        var inviteNodes = new NodeList
+        {
+            new Div
+            {
+                Class = "flex items-center gap-2",
+                Children =
+                [
+                    new ArcInput
+                    {
+                        Value = _inviteEmail.Value,
+                        ValueChanged = v => { _inviteEmail.Value = v; _inviteError.Value = null; },
+                        OnSubmit = _ => { if (all.Count < SeatLimit) QuickInvite(); },
+                        Invalid = !string.IsNullOrEmpty(_inviteError.Value),
+                        Placeholder = "Quick invite by email...",
+                        InputType = "email",
+                        Size = ControlSize.Small,
+                        Class = "flex-1",
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Primary,
+                        Size = ControlSize.Small,
+                        Disabled = all.Count >= SeatLimit,
+                        OnClick = _ => QuickInvite(),
+                        Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5"), new UIText("Invite")],
+                    },
+                ],
+            },
+        };
+        if (!string.IsNullOrEmpty(_inviteError.Value))
+        {
+            inviteNodes.Add(new Div { Class = "text-xs text-danger", Children = [new UIText(_inviteError.Value)] });
+        }
+
         var toolbar = new Div
         {
-            Class = "flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-muted/30 px-5 py-3.5 flex-wrap",
+            Class = "flex items-start justify-between gap-3 border-b border-border-subtle bg-surface-muted/30 px-5 py-3.5 flex-wrap",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center gap-2 flex-1 min-w-[240px]",
-                    Children =
-                    [
-                        new ArcInput
-                        {
-                            Value = _inviteEmail.Value,
-                            ValueChanged = v => _inviteEmail.Value = v,
-                            Placeholder = "Quick invite by email...",
-                            InputType = "email",
-                            Size = ControlSize.Small,
-                            Class = "flex-1",
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Primary,
-                            Size = ControlSize.Small,
-                            Disabled = all.Count >= SeatLimit,
-                            OnClick = _ => QuickInvite(),
-                            Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5"), new UIText("Invite")],
-                        },
-                    ],
+                    Class = "flex flex-col gap-1 flex-1 min-w-[240px]",
+                    Children = inviteNodes,
                 },
                 new Div
                 {
@@ -189,6 +205,7 @@ public sealed partial class TeamMembers : Component
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
                                 OnClick = _ => _confirmRemoveId.Value = mid,
+                                Rest = new AttributeDictionary { ["aria-label"] = "Remove " + m.Name },
                                 Children = [BlockParts.Glyph(ArcIcons.Trash2, "size-3.5 text-muted")],
                             },
                         ],
@@ -286,7 +303,23 @@ public sealed partial class TeamMembers : Component
     private void QuickInvite()
     {
         string email = _inviteEmail.Value.Trim();
-        if (string.IsNullOrEmpty(email) || !email.Contains('@', StringComparison.Ordinal)) return;
+        int at = email.IndexOf('@', StringComparison.Ordinal);
+        bool valid = at > 0 && at < email.Length - 1 && !email.Contains(' ', StringComparison.Ordinal) && email.IndexOf('.', at + 1) > at + 1;
+        if (!valid)
+        {
+            const string msg = "Enter a valid email address to invite.";
+            _inviteError.Value = msg;
+            _notice.Value = msg;
+            return;
+        }
+        if (_members.Value.Any(m => string.Equals(m.Email, email, StringComparison.OrdinalIgnoreCase)))
+        {
+            string msg = email + " is already in this workspace.";
+            _inviteError.Value = msg;
+            _notice.Value = msg;
+            return;
+        }
+        _inviteError.Value = null;
         int id = ++_seq;
         string name = email.Split('@')[0];
         var next = new List<MemberRow>(_members.Value)

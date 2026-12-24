@@ -15,6 +15,11 @@ public sealed partial class ProfilePage : Component
     private readonly State<string> _role = new("Staff Systems Engineer");
     private readonly State<string> _location = new("San Francisco, CA");
     private readonly State<string> _bio = new("Building cross-platform UI runtimes, accessible design systems, and low-latency edge APIs.");
+    private readonly State<string> _draftName = new("Maya Lin");
+    private readonly State<string> _draftRole = new("Staff Systems Engineer");
+    private readonly State<string> _draftLocation = new("San Francisco, CA");
+    private readonly State<string> _draftBio = new("Building cross-platform UI runtimes, accessible design systems, and low-latency edge APIs.");
+    private readonly State<string?> _editError = new((string?)null);
     private readonly State<string> _tab = new("activity");
     private readonly State<bool> _editing = new(false);
     private readonly State<string?> _savedBanner = new((string?)null);
@@ -49,29 +54,35 @@ public sealed partial class ProfilePage : Component
                         },
                     ],
                 },
-                new ArcButton
-                {
-                    Variant = editing ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                    Size = ControlSize.Small,
-                    OnClick = _ =>
+                editing
+                    ? new Div
                     {
-                        if (editing)
-                        {
-                            _editing.Value = false;
-                            _savedBanner.Value = "Profile updated for " + _name.Value;
-                        }
-                        else
-                        {
-                            _editing.Value = true;
-                            _savedBanner.Value = null;
-                        }
+                        Class = "flex items-center gap-2",
+                        Children =
+                        [
+                            new ArcButton
+                            {
+                                Variant = ButtonVariant.Ghost,
+                                Size = ControlSize.Small,
+                                OnClick = _ => CancelEdit(),
+                                Children = [new UIText("Cancel")],
+                            },
+                            new ArcButton
+                            {
+                                Variant = ButtonVariant.Primary,
+                                Size = ControlSize.Small,
+                                OnClick = _ => SaveEdit(),
+                                Children = [BlockParts.Glyph(ArcIcons.Check, "size-3.5"), new UIText("Save profile")],
+                            },
+                        ],
+                    }
+                    : new ArcButton
+                    {
+                        Variant = ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        OnClick = _ => BeginEdit(),
+                        Children = [BlockParts.Glyph(ArcIcons.Pencil, "size-3.5"), new UIText("Edit profile")],
                     },
-                    Children =
-                    [
-                        BlockParts.Glyph(editing ? ArcIcons.Check : ArcIcons.Pencil, "size-3.5"),
-                        new UIText(editing ? "Save profile" : "Edit profile"),
-                    ],
-                },
             ],
         };
 
@@ -80,26 +91,30 @@ public sealed partial class ProfilePage : Component
         {
             leftCol.Add(AppBlockHelpers.FieldLabel("Display name", new ArcInput
             {
-                Value = _name.Value,
-                ValueChanged = v => _name.Value = v,
+                Value = _draftName.Value,
+                ValueChanged = v => { _draftName.Value = v; _editError.Value = null; },
+                OnSubmit = _ => SaveEdit(),
+                Invalid = !string.IsNullOrEmpty(_editError.Value),
                 Size = ControlSize.Small,
-            }));
+            }, error: _editError.Value));
             leftCol.Add(AppBlockHelpers.FieldLabel("Title", new ArcInput
             {
-                Value = _role.Value,
-                ValueChanged = v => _role.Value = v,
+                Value = _draftRole.Value,
+                ValueChanged = v => _draftRole.Value = v,
+                OnSubmit = _ => SaveEdit(),
                 Size = ControlSize.Small,
             }));
             leftCol.Add(AppBlockHelpers.FieldLabel("Location", new ArcInput
             {
-                Value = _location.Value,
-                ValueChanged = v => _location.Value = v,
+                Value = _draftLocation.Value,
+                ValueChanged = v => _draftLocation.Value = v,
+                OnSubmit = _ => SaveEdit(),
                 Size = ControlSize.Small,
             }));
             leftCol.Add(AppBlockHelpers.FieldLabel("Bio", new ArcTextarea
             {
-                Value = _bio.Value,
-                ValueChanged = v => _bio.Value = v,
+                Value = _draftBio.Value,
+                ValueChanged = v => _draftBio.Value = v,
                 Rows = 3,
             }));
         }
@@ -187,7 +202,54 @@ public sealed partial class ProfilePage : Component
         });
         body.Add(new BlockAnnouncer { Message = _savedBanner.Value });
 
-        return BlockParts.Shell("arc-block-profile-page", Class, Rest, body);
+        var shell = BlockParts.Shell("arc-block-profile-page", Class, Rest, body);
+        shell.OnKeyDown = e =>
+        {
+            if (_editing.Peek() && string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+            {
+                e.PreventDefault();
+                CancelEdit();
+            }
+        };
+        return shell;
+    }
+
+    private void BeginEdit()
+    {
+        _draftName.Value = _name.Peek();
+        _draftRole.Value = _role.Peek();
+        _draftLocation.Value = _location.Peek();
+        _draftBio.Value = _bio.Peek();
+        _editError.Value = null;
+        _savedBanner.Value = null;
+        _editing.Value = true;
+    }
+
+    private void CancelEdit()
+    {
+        _draftName.Value = _name.Peek();
+        _draftRole.Value = _role.Peek();
+        _draftLocation.Value = _location.Peek();
+        _draftBio.Value = _bio.Peek();
+        _editError.Value = null;
+        _editing.Value = false;
+    }
+
+    private void SaveEdit()
+    {
+        string nextName = _draftName.Value.Trim();
+        if (string.IsNullOrEmpty(nextName))
+        {
+            _editError.Value = "Display name cannot be empty.";
+            return;
+        }
+        _name.Value = nextName;
+        _role.Value = _draftRole.Value.Trim();
+        _location.Value = _draftLocation.Value.Trim();
+        _bio.Value = _draftBio.Value.Trim();
+        _editError.Value = null;
+        _editing.Value = false;
+        _savedBanner.Value = "Profile updated for " + nextName;
     }
 
     private static Div ProjectCard(string name, string role, string status, BadgeVariant variant, double progress) =>

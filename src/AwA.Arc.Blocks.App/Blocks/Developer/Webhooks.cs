@@ -22,6 +22,7 @@ public sealed partial class Webhooks : Component
     private readonly State<string?> _selectedDeliveryId = new("d2");
     private readonly State<bool> _adding = new(false);
     private readonly State<string> _newUrl = new("https://hooks.northstar.dev/arc-events");
+    private readonly State<string?> _urlError = new((string?)null);
     private readonly State<string?> _newSecret = new((string?)null);
     private readonly State<string?> _notice = new((string?)null);
     private int _seq = 3;
@@ -81,10 +82,12 @@ public sealed partial class Webhooks : Component
                             AppBlockHelpers.FieldLabel("Endpoint URL", new ArcInput
                             {
                                 Value = _newUrl.Value,
-                                ValueChanged = v => _newUrl.Value = v,
+                                ValueChanged = v => { _newUrl.Value = v; _urlError.Value = null; },
+                                OnSubmit = _ => AddEndpoint(),
+                                Invalid = !string.IsNullOrEmpty(_urlError.Value),
                                 Placeholder = "https://your-service.com/webhooks",
                                 Size = ControlSize.Small,
-                            }),
+                            }, error: _urlError.Value),
                         ],
                     },
                     new ArcButton
@@ -172,23 +175,28 @@ public sealed partial class Webhooks : Component
                 bool ok = d.StatusCode is >= 200 and < 300;
                 bool isSel = activeDelivery is not null && string.Equals(activeDelivery.Id, did, StringComparison.Ordinal);
 
-                deliveryRows.Add(new Div
+                // Separate selectable button from sibling Retry button to avoid nested buttons while keeping rows keyboard-reachable.
+                var selectBtn = new UIButton
                 {
-                    Class = BlockParts.Cn(
-                        "arc-app-row flex items-center justify-between gap-2 border-b border-border-subtle px-4 py-2.5 last:border-b-0 cursor-pointer",
-                        isSel ? "bg-accent-subtle/20" : "hover:bg-surface-muted/40"),
+                    Class = "flex flex-1 items-center gap-2 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
                     OnClick = _ => _selectedDeliveryId.Value = did,
                     Children =
                     [
-                        new Div
-                        {
-                            Class = "flex items-center gap-2 min-w-0",
-                            Children =
-                            [
-                                new Badge { Key = "code-" + did, Variant = ok ? BadgeVariant.Success : BadgeVariant.Danger, Children = [new UIText(d.StatusCode.ToString(CultureInfo.InvariantCulture))] },
-                                new Span { Class = "font-mono text-xs text-foreground truncate", Children = [new UIText(d.EventName)] },
-                            ],
-                        },
+                        new Badge { Key = "code-" + did, Variant = ok ? BadgeVariant.Success : BadgeVariant.Danger, Children = [new UIText(d.StatusCode.ToString(CultureInfo.InvariantCulture))] },
+                        new Span { Class = "font-mono text-xs text-foreground truncate", Children = [new UIText(d.EventName)] },
+                    ],
+                };
+                selectBtn.Attributes["type"] = "button";
+                selectBtn.Attributes["aria-pressed"] = isSel ? "true" : "false";
+
+                deliveryRows.Add(new Div
+                {
+                    Class = BlockParts.Cn(
+                        "arc-app-row flex items-center justify-between gap-2 border-b border-border-subtle px-4 py-2.5 last:border-b-0",
+                        isSel ? "bg-accent-subtle/20" : "hover:bg-surface-muted/40"),
+                    Children =
+                    [
+                        selectBtn,
                         new Div
                         {
                             Class = "flex items-center gap-2 shrink-0",
@@ -252,7 +260,12 @@ public sealed partial class Webhooks : Component
     private void AddEndpoint()
     {
         string url = _newUrl.Value.Trim();
-        if (string.IsNullOrEmpty(url)) return;
+        if (string.IsNullOrEmpty(url) || (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+        {
+            _urlError.Value = "Enter a valid http:// or https:// endpoint URL.";
+            return;
+        }
+        _urlError.Value = null;
         int id = ++_seq;
         string epId = "ep" + id.ToString(CultureInfo.InvariantCulture);
         var next = new List<WebhookEndpoint>(_endpoints.Value)
@@ -268,10 +281,31 @@ public sealed partial class Webhooks : Component
 
     private void RetryDelivery(string did)
     {
-        _deliveries.Value = _deliveries.Value.Select(d =>
-            string.Equals(d.Id, did, StringComparison.Ordinal)
-                ? d with { StatusCode = 200, LatencyMs = 94, Timestamp = "Just now", ResponseJson = "{\"ok\":true,\"retried\":true}" }
-                : d).ToList();
+        string? targetEndpointId = null;
+        var updatedDeliveries = _deliveries.Value.Select(d =>
+        {
+            if (!string.Equals(d.Id, did, StringComparison.Ordinal)) return d;
+            targetEndpointId = d.EndpointId;
+            return d with { StatusCode = 200, LatencyMs = 94, Timestamp = "Just now", ResponseJson = "{\"ok\":true,\"retried\":true}" };
+        }).ToList();
+
+        _deliveries.Value = updatedDeliveries;
+        _selectedDeliveryId.Value = did;
+
+        if (!string.IsNullOrEmpty(targetEndpointId))
+        {
+            var epDeliveries = updatedDeliveries.Where(d => string.Equals(d.EndpointId, targetEndpointId, StringComparison.Ordinal)).ToList();
+            int total = epDeliveries.Count;
+            int succeeded = epDeliveries.Count(d => d.StatusCode is >= 200 and < 300);
+            double newRate = total > 0 ? Math.Round(succeeded * 100.0 / total, 1) : 100.0;
+            bool healthy = newRate >= 95.0;
+
+            _endpoints.Value = _endpoints.Value.Select(ep =>
+                string.Equals(ep.Id, targetEndpointId, StringComparison.Ordinal)
+                    ? ep with { DeliveryRatePct = Math.Max(ep.DeliveryRatePct, newRate), Healthy = healthy }
+                    : ep).ToList();
+        }
+
         _notice.Value = "Retried delivery succeeded with HTTP 200";
     }
 }

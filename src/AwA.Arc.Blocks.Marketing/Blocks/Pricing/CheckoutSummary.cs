@@ -58,13 +58,15 @@ public sealed partial class CheckoutSummary : Component
         double tax = taxable * TaxRate;
         double total = taxable + tax;
 
+        double seatPortion = Math.Round(BaseSubtotal * 0.75, 2);
+        double addonPortion = Math.Round(BaseSubtotal - seatPortion, 2);
         var items = new Div
         {
             Class = "flex flex-col gap-2.5 pb-4 border-b border-border-subtle text-xs",
             Children =
             [
-                LineItem("AwA.Arc Pro Annual Seat × 2", "$180.00"),
-                LineItem("GradientMesh Studio Add-on", "$60.00"),
+                LineItem("AwA.Arc Pro Annual Seat × 2", BlockParts.FormatCurrency(seatPortion, "$", 2)),
+                LineItem("GradientMesh Studio Add-on", BlockParts.FormatCurrency(addonPortion, "$", 2)),
             ],
         };
 
@@ -85,6 +87,7 @@ public sealed partial class CheckoutSummary : Component
                             {
                                 Value = _promoInput.Value,
                                 ValueChanged = v => { _promoInput.Value = v; _promoError.Value = null; },
+                                OnSubmit = _ => { if (_payState.Peek() == CheckoutPayState.Ready) ApplyPromo(); },
                                 Placeholder = "Try SAVE20 or ARC10",
                                 Size = ControlSize.Small,
                                 Disabled = payState != CheckoutPayState.Ready,
@@ -105,6 +108,24 @@ public sealed partial class CheckoutSummary : Component
 
         if (!string.IsNullOrEmpty(applied))
         {
+            bool locked = payState != CheckoutPayState.Ready;
+            var removeBtn = new UIButton
+            {
+                Class = BlockParts.Cn(
+                    "inline-flex items-center text-success",
+                    locked ? "opacity-40 cursor-not-allowed" : "hover:opacity-75 cursor-pointer"),
+                Disabled = locked,
+                OnClick = _ =>
+                {
+                    if (_payState.Peek() != CheckoutPayState.Ready) return;
+                    _appliedPromo.Value = null;
+                    _announcement.Value = "Removed promo code " + applied;
+                },
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+            };
+            removeBtn.Attributes["type"] = "button";
+            removeBtn.Attributes["aria-label"] = "Remove promo code " + applied;
+
             promoSection.Add(new Div
             {
                 Class = "flex items-center justify-between rounded-control border border-success/40 bg-success-subtle px-3 py-1.5 text-xs text-success font-medium",
@@ -119,16 +140,7 @@ public sealed partial class CheckoutSummary : Component
                             new UIText(applied + " applied (" + ((int)Math.Round(discountRate * 100)).ToString(CultureInfo.InvariantCulture) + "% off)"),
                         ],
                     },
-                    new UIButton
-                    {
-                        Class = "inline-flex items-center text-success hover:opacity-75 cursor-pointer",
-                        OnClick = _ =>
-                        {
-                            _appliedPromo.Value = null;
-                            _announcement.Value = "Removed promo code " + applied;
-                        },
-                        Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
-                    },
+                    removeBtn,
                 ],
             });
         }
@@ -155,7 +167,8 @@ public sealed partial class CheckoutSummary : Component
                 ],
             });
         }
-        totalsChildren.Add(LineItem("Estimated tax (8.5%)", BlockParts.FormatCurrency(tax, "$", 2)));
+        string taxPct = (TaxRate * 100.0).ToString("0.##", CultureInfo.InvariantCulture);
+        totalsChildren.Add(LineItem("Estimated tax (" + taxPct + "%)", BlockParts.FormatCurrency(tax, "$", 2)));
         totalsChildren.Add(new Div
         {
             Class = "flex items-center justify-between pt-3 mt-1 border-t border-border-subtle text-base font-semibold text-foreground",

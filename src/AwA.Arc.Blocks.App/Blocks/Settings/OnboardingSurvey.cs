@@ -53,30 +53,53 @@ public sealed partial class OnboardingSurvey : Component
 
         if (done)
         {
+            string noteText = _note.Value.Trim();
+            var summaryChildren = new NodeList
+            {
+                new Div
+                {
+                    Class = "flex size-12 items-center justify-center rounded-pill bg-success-subtle text-success",
+                    Children = [BlockParts.Glyph(ArcIcons.CircleCheck, "size-6")],
+                },
+                new Div { Class = "text-base font-semibold text-foreground", Children = [new UIText("Thanks for sharing!")] },
+                new Div
+                {
+                    Class = "text-xs text-secondary max-w-sm leading-relaxed",
+                    Children = [new UIText("We configured templates for " + _role.Value + " focusing on " + (_goals.Value.Count > 0 ? string.Join(", ", _goals.Value) : "general workflows") + ".")],
+                },
+            };
+
+            if (!string.IsNullOrEmpty(noteText))
+            {
+                summaryChildren.Add(new Div
+                {
+                    Class = "w-full max-w-sm rounded-panel border border-border-subtle bg-surface-muted/40 px-3.5 py-2.5 text-left text-xs text-secondary",
+                    Children =
+                    [
+                        new Div { Class = "text-[11px] font-semibold text-muted mb-0.5", Children = [new UIText("Your note")] },
+                        new Div { Class = "text-foreground", Children = [new UIText(noteText)] },
+                    ],
+                });
+            }
+
+            summaryChildren.Add(new ArcButton
+            {
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                OnClick = _ =>
+                {
+                    _step.Value = 0;
+                    _role.Value = "Engineering";
+                    _goals.Value = new HashSet<string>(["Design systems", "Developer tools"], StringComparer.Ordinal);
+                    _note.Value = "";
+                },
+                Children = [new UIText("Retake survey")],
+            });
+
             body.Add(new Div
             {
                 Class = "flex flex-col items-center gap-3 p-6 text-center",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex size-12 items-center justify-center rounded-pill bg-success-subtle text-success",
-                        Children = [BlockParts.Glyph(ArcIcons.CircleCheck, "size-6")],
-                    },
-                    new Div { Class = "text-base font-semibold text-foreground", Children = [new UIText("Thanks for sharing!")] },
-                    new Div
-                    {
-                        Class = "text-xs text-secondary max-w-sm leading-relaxed",
-                        Children = [new UIText("We configured templates for " + _role.Value + " focusing on " + (_goals.Value.Count > 0 ? string.Join(", ", _goals.Value) : "general workflows") + ".")],
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Secondary,
-                        Size = ControlSize.Small,
-                        OnClick = _ => _step.Value = 0,
-                        Children = [new UIText("Retake survey")],
-                    },
-                ],
+                Children = summaryChildren,
             });
         }
         else

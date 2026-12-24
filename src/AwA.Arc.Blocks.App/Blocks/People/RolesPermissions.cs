@@ -26,7 +26,7 @@ public sealed partial class RolesPermissions : Component
     ];
 
     private readonly State<List<RoleDef>> _roles = new(DefaultRoles());
-    private readonly State<int> _dirtyCount = new(0);
+    private readonly State<List<RoleDef>> _savedRoles = new(DefaultRoles());
     private readonly State<string?> _status = new((string?)null);
     private int _copySeq = 1;
 
@@ -48,7 +48,8 @@ public sealed partial class RolesPermissions : Component
     protected override Node Build()
     {
         var roles = _roles.Value;
-        int dirty = _dirtyCount.Value;
+        var savedRoles = _savedRoles.Value;
+        int dirty = CountChanges(roles, savedRoles);
 
         var header = BlockParts.HeaderBar(
             "Roles & permissions",
@@ -116,6 +117,7 @@ public sealed partial class RolesPermissions : Component
                                 Checked = granted,
                                 Disabled = role.Locked,
                                 CheckedChanged = v => ToggleGrant(rid, pid, v),
+                                Rest = new AttributeDictionary { ["aria-label"] = role.Name + ": " + perm.Label },
                             },
                         ],
                     });
@@ -154,8 +156,7 @@ public sealed partial class RolesPermissions : Component
                                 Size = ControlSize.Small,
                                 OnClick = _ =>
                                 {
-                                    _roles.Value = DefaultRoles();
-                                    _dirtyCount.Value = 0;
+                                    _roles.Value = CloneRoles(_savedRoles.Peek());
                                     _status.Value = "Discarded permission changes";
                                 },
                                 Children = [new UIText("Discard")],
@@ -166,7 +167,7 @@ public sealed partial class RolesPermissions : Component
                                 Size = ControlSize.Small,
                                 OnClick = _ =>
                                 {
-                                    _dirtyCount.Value = 0;
+                                    _savedRoles.Value = CloneRoles(_roles.Peek());
                                     _status.Value = "Saved updated role permissions";
                                 },
                                 Children = [BlockParts.Glyph(ArcIcons.Check, "size-3.5"), new UIText("Save matrix")],
@@ -200,7 +201,6 @@ public sealed partial class RolesPermissions : Component
             else next.Remove(permId);
             return r with { Grants = next };
         }).ToList();
-        _dirtyCount.Value++;
     }
 
     private void DuplicateEditorRole()
@@ -214,7 +214,37 @@ public sealed partial class RolesPermissions : Component
             new HashSet<string>(editor.Grants, StringComparer.Ordinal));
         var next = new List<RoleDef>(_roles.Value) { copy };
         _roles.Value = next;
-        _dirtyCount.Value++;
         _status.Value = "Duplicated Editor into " + copy.Name;
+    }
+
+    private static List<RoleDef> CloneRoles(List<RoleDef> source)
+        => source.Select(r => r with { Grants = new HashSet<string>(r.Grants, StringComparer.Ordinal) }).ToList();
+
+    private static int CountChanges(List<RoleDef> current, List<RoleDef> saved)
+    {
+        var savedById = saved.ToDictionary(r => r.Id, StringComparer.Ordinal);
+        int changes = 0;
+        foreach (var role in current)
+        {
+            if (!savedById.TryGetValue(role.Id, out var baseline))
+            {
+                changes++;
+                continue;
+            }
+            foreach (string g in role.Grants)
+            {
+                if (!baseline.Grants.Contains(g)) changes++;
+            }
+            foreach (string g in baseline.Grants)
+            {
+                if (!role.Grants.Contains(g)) changes++;
+            }
+        }
+        var currentIds = new HashSet<string>(current.Select(r => r.Id), StringComparer.Ordinal);
+        foreach (var role in saved)
+        {
+            if (!currentIds.Contains(role.Id)) changes++;
+        }
+        return changes;
     }
 }

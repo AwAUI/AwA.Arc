@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -66,43 +67,61 @@ public sealed partial class StatsBand : Component
             if (active) focused = s;
             string capturedId = s.Id;
 
-            tiles.Add(new Div
+            var tileBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors",
+                    "w-full text-left p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                     grid
-                        ? (active ? "bg-accent-subtle/25" : "bg-surface hover:bg-surface-muted/40")
-                        : (active ? "rounded-panel border border-accent bg-accent-subtle/20" : "rounded-panel border border-transparent hover:bg-surface-muted/40")),
+                        ? (active ? "border-0 bg-accent-subtle" : "border-0 bg-surface hover:bg-surface-muted")
+                        : (active ? "rounded-panel border border-accent bg-accent-subtle/20" : "rounded-panel border border-transparent bg-transparent hover:bg-surface-muted/40")),
                 OnClick = _ => _focusedId.Value = capturedId,
+                OnFocus = _ => _focusedId.Value = capturedId,
                 OnPointerEnter = _ => _focusedId.Value = capturedId,
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex items-center justify-between gap-2",
+                        Class = "w-full flex items-center justify-between gap-2",
                         Children =
                         [
                             new Span { Class = "text-xs font-medium text-secondary", Children = [new UIText(s.Label)] },
-                            new Badge { Variant = BadgeVariant.Success, Children = [new UIText(s.Delta)] },
+                            new Badge { Key = "bdg-" + s.Id, Variant = BadgeVariant.Success, Children = [new UIText(s.Delta)] },
                         ],
                     },
                     new AnimatedCounter
                     {
+                        Key = "cnt-" + s.Id,
                         Value = s.Value,
                         Format = s.Format,
                         Prefix = s.Prefix,
                         Suffix = s.Suffix,
+                        AnimateOnView = true,
                         Class = "text-3xl font-bold tracking-tight text-foreground tabular-nums",
                     },
-                    new Sparkline { Values = s.Trend, Width = 140f, Height = 30f, ShowArea = true, ShowEndDot = true },
+                    new Sparkline
+                    {
+                        Key = "sp-" + s.Id,
+                        Values = s.Trend,
+                        Width = 140f,
+                        Height = 30f,
+                        ShowArea = true,
+                        ShowEndDot = true,
+                        AnimateOnMount = true,
+                        IsInteractive = false,
+                        Rest = new AttributeDictionary { ["aria-hidden"] = "true" },
+                    },
                 ],
-            });
+            };
+            tileBtn.Attributes["type"] = "button";
+            tileBtn.Attributes["aria-pressed"] = active ? "true" : "false";
+            tiles.Add(tileBtn);
         }
 
+        // gap-px over bg-border-subtle draws crisp row & column hairlines across 1-col, 2x2, and 4-col layouts.
         var bandContainer = grid
             ? new Div
             {
-                Class = "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-subtle border-b border-border-subtle",
+                Class = "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-border-subtle border-b border-border-subtle",
                 Children = tiles,
             }
             : new Div

@@ -71,6 +71,13 @@ public sealed partial class ReleaseReadiness : Component
         foreach (var chk in checks)
         {
             string cid = chk.Id;
+            bool canToggle = !(shipped || chk.Automated);
+            bool nextPassed = !chk.Passed;
+            void ToggleCheck(bool v)
+            {
+                _checks.Value = checks.Select(x => string.Equals(x.Id, cid, StringComparison.Ordinal) ? x with { Passed = v } : x).ToList();
+            }
+
             checkRows.Add(new Div
             {
                 Class = "flex items-center justify-between gap-3 border-b border-border-subtle px-5 py-3 last:border-b-0 flex-wrap",
@@ -85,15 +92,14 @@ public sealed partial class ReleaseReadiness : Component
                             {
                                 Key = "chk-" + cid,
                                 Checked = chk.Passed,
-                                Disabled = shipped || chk.Automated,
-                                CheckedChanged = v =>
-                                {
-                                    _checks.Value = checks.Select(x => string.Equals(x.Id, cid, StringComparison.Ordinal) ? x with { Passed = v } : x).ToList();
-                                },
+                                Disabled = !canToggle,
+                                CheckedChanged = ToggleCheck,
+                                Rest = new AttributeDictionary { ["aria-label"] = chk.Title },
                             },
                             new Div
                             {
-                                Class = "flex flex-col min-w-0",
+                                Class = BlockParts.Cn("flex flex-col min-w-0", canToggle ? "cursor-pointer select-none" : null),
+                                OnClick = canToggle ? _ => ToggleCheck(nextPassed) : null,
                                 Children =
                                 [
                                     new Div

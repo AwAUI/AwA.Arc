@@ -44,16 +44,27 @@ public sealed partial class PricingCalculator : Component
         {
             var tier = Tiers[i];
             bool isRec = tier.Id == recommendedId;
-            bool isChosen = tier.Id == chosen;
+            bool exceedsLimit = seats > tier.MaxRecommendedSeats;
+            bool isChosen = tier.Id == chosen && !exceedsLimit;
             double perSeat = Math.Round(tier.PerSeatMonthly * mult, 2);
             double monthlyTotal = Math.Round(perSeat * seats);
             string capturedId = tier.Id;
+
+            var badges = new NodeList
+            {
+                new Badge { Key = "price-" + tier.Id, Variant = BadgeVariant.Outline, Children = [new UIText(BlockParts.FormatCurrency(perSeat, "$", 0) + "/seat")] },
+            };
+            if (isRec)
+            {
+                badges.Add(new Badge { Key = "rec-" + tier.Id, Variant = BadgeVariant.Accent, ShowDot = true, Children = [new UIText("Recommended")] });
+            }
 
             cards.Add(new Div
             {
                 Class = BlockParts.Cn(
                     "arc-mkt-card rounded-panel border p-5 flex flex-col justify-between gap-4",
-                    isRec ? "border-accent bg-accent-subtle/25 shadow-raised" : "border-border bg-surface-raised"),
+                    isRec ? "border-accent bg-accent-subtle/25 shadow-raised" : "border-border bg-surface-raised",
+                    exceedsLimit ? "opacity-70" : null),
                 Children =
                 [
                     new Div
@@ -63,13 +74,11 @@ public sealed partial class PricingCalculator : Component
                         [
                             new Div
                             {
-                                Class = "flex items-center justify-between gap-2",
+                                Class = "flex items-center justify-between gap-2 flex-wrap",
                                 Children =
                                 [
                                     new Span { Class = "text-base font-semibold text-foreground", Children = [new UIText(tier.Name)] },
-                                    isRec
-                                        ? new Badge { Variant = BadgeVariant.Accent, ShowDot = true, Children = [new UIText("Recommended")] }
-                                        : new Badge { Variant = BadgeVariant.Outline, Children = [new UIText(BlockParts.FormatCurrency(perSeat, "$", 0) + "/seat")] },
+                                    new Div { Class = "flex items-center gap-1.5 flex-wrap", Children = badges },
                                 ],
                             },
                             new Div { Class = "text-xs text-secondary", Children = [new UIText(tier.Summary)] },
@@ -78,7 +87,7 @@ public sealed partial class PricingCalculator : Component
                                 Class = "flex items-baseline gap-1.5 pt-2",
                                 Children =
                                 [
-                                    new AnimatedCounter { Value = monthlyTotal, Prefix = "$", Format = "N0", Class = "text-3xl font-bold tracking-tight text-foreground tabular-nums" },
+                                    new AnimatedCounter { Key = "tot-" + tier.Id, Value = monthlyTotal, Prefix = "$", Format = "N0", Class = "text-3xl font-bold tracking-tight text-foreground tabular-nums" },
                                     new Span { Class = "text-xs text-muted", Children = [new UIText("/ mo (" + seats.ToString(CultureInfo.InvariantCulture) + " seats)")] },
                                 ],
                             },
@@ -86,10 +95,12 @@ public sealed partial class PricingCalculator : Component
                     },
                     new Button
                     {
+                        Key = "btn-" + tier.Id,
                         Variant = isRec ? ButtonVariant.Primary : ButtonVariant.Secondary,
                         Class = "w-full justify-center",
-                        OnClick = _ => _chosenTier.Value = capturedId,
-                        Children = [new UIText(isChosen ? "Selected ✓" : "Choose " + tier.Name)],
+                        Disabled = exceedsLimit,
+                        OnClick = _ => { if (!exceedsLimit) _chosenTier.Value = capturedId; },
+                        Children = [new UIText(exceedsLimit ? tier.Name + " (max " + tier.MaxRecommendedSeats.ToString(CultureInfo.InvariantCulture) + " seats)" : isChosen ? "Selected ✓" : "Choose " + tier.Name)],
                     },
                 ],
             });
@@ -120,7 +131,23 @@ public sealed partial class PricingCalculator : Component
                             Max = 100,
                             Step = 1,
                             Value = seats,
-                            ValueChanged = v => _seats.Value = v,
+                            ValueChanged = v =>
+                            {
+                                _seats.Value = v;
+                                int nextSeats = Math.Clamp((int)Math.Round(v), 1, 100);
+                                string? currentChoice = _chosenTier.Peek();
+                                if (currentChoice is not null)
+                                {
+                                    for (int t = 0; t < Tiers.Length; t++)
+                                    {
+                                        if (Tiers[t].Id == currentChoice && nextSeats > Tiers[t].MaxRecommendedSeats)
+                                        {
+                                            _chosenTier.Value = null;
+                                            break;
+                                        }
+                                    }
+                                }
+                            },
                         },
                     ],
                 },

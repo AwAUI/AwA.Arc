@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -82,11 +83,11 @@ public sealed partial class TeamShowcase : Component
             {
                 new Div
                 {
-                    Class = "flex items-start justify-between gap-3",
+                    Class = "w-full flex items-start justify-between gap-3",
                     Children =
                     [
-                        new Avatar { Name = member.Name, Size = ControlSize.Large, Status = member.Status },
-                        new Badge { Variant = open ? BadgeVariant.Accent : BadgeVariant.Outline, Children = [new UIText(member.Department)] },
+                        new Avatar { Key = "av-" + member.Id, Name = member.Name, Size = ControlSize.Large, Status = member.Status },
+                        new Badge { Key = "dp-" + member.Id, Variant = open ? BadgeVariant.Accent : BadgeVariant.Outline, Children = [new UIText(member.Department)] },
                     ],
                 },
                 new Div
@@ -122,14 +123,17 @@ public sealed partial class TeamShowcase : Component
                 });
             }
 
-            cards.Add(new Div
+            var cardBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "arc-mkt-card rounded-panel border p-4 flex flex-col gap-3 cursor-pointer",
+                    "arc-mkt-card w-full text-left rounded-panel border p-4 flex flex-col gap-3 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     open ? "border-accent bg-accent-subtle/25 shadow-resting" : "border-border bg-surface-raised hover:border-border-strong"),
                 OnClick = _ => _revealedId.Value = open ? null : capturedId,
                 Children = cardChildren,
-            });
+            };
+            cardBtn.Attributes["type"] = "button";
+            cardBtn.Attributes["aria-expanded"] = open ? "true" : "false";
+            cards.Add(cardBtn);
         }
 
         var summaryBadge = new Badge

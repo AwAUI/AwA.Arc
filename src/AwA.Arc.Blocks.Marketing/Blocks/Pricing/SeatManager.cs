@@ -34,7 +34,7 @@ public sealed partial class SeatManager : Component
         new("oliver@acme.dev", "Engineer", "2 days ago"),
         new("priya@acme.dev", "Designer", "5 hours ago"),
     ]);
-    private readonly State<PendingSeatInvite?> _lastRevoked = new((PendingSeatInvite?)null);
+    private readonly State<List<PendingSeatInvite>> _revokedStack = new(() => new List<PendingSeatInvite>());
     private readonly State<string> _announcement = new("");
 
     public double PricePerSeatMonthly { get; set; } = 29.0;
@@ -81,13 +81,16 @@ public sealed partial class SeatManager : Component
                         [
                             new Button
                             {
+                                Key = "resend-" + email,
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
+                                Disabled = inv.Resent,
                                 OnClick = _ => ResendInvite(email),
                                 Children = [new UIText(inv.Resent ? "Sent ✓" : "Resend")],
                             },
                             new Button
                             {
+                                Key = "revoke-" + email,
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
                                 OnClick = _ => RevokeInvite(email),
@@ -99,13 +102,23 @@ public sealed partial class SeatManager : Component
             });
         }
 
-        var undoBar = _lastRevoked.Value is { } revoked
+        var revokedStack = _revokedStack.Value;
+        Node? undoBar = revokedStack.Count > 0
             ? new Div
             {
                 Class = "rounded-control border border-warning/40 bg-warning-subtle px-3 py-2 flex items-center justify-between gap-2 text-xs",
                 Children =
                 [
-                    new Span { Class = "text-foreground", Children = [new UIText("Revoked invite for " + revoked.Email)] },
+                    new Span
+                    {
+                        Class = "text-foreground",
+                        Children =
+                        [
+                            new UIText(revokedStack.Count == 1
+                                ? "Revoked invite for " + revokedStack[^1].Email
+                                : "Revoked invite for " + revokedStack[^1].Email + " (" + revokedStack.Count.ToString(CultureInfo.InvariantCulture) + " revoked)"),
+                        ],
+                    },
                     new Button
                     {
                         Variant = ButtonVariant.Secondary,
@@ -115,7 +128,7 @@ public sealed partial class SeatManager : Component
                     },
                 ],
             }
-            : new Div();
+            : null;
 
         var seatControls = new Div
         {
@@ -147,6 +160,7 @@ public sealed partial class SeatManager : Component
                                     Size = ControlSize.Small,
                                     Disabled = targetSeats <= usedSeats,
                                     OnClick = _ => _pendingSeatDelta.Value = effectiveDelta - 1,
+                                    Rest = new AttributeDictionary { ["aria-label"] = "Decrease seats" },
                                     Children = [BlockParts.Glyph(ArcIcons.Minus, "size-3.5")],
                                 },
                                 new Span { Class = "w-10 text-center text-base font-semibold text-foreground tabular-nums", Children = [new UIText(targetSeats.ToString(CultureInfo.InvariantCulture))] },
@@ -155,6 +169,7 @@ public sealed partial class SeatManager : Component
                                     Variant = ButtonVariant.Secondary,
                                     Size = ControlSize.Small,
                                     OnClick = _ => _pendingSeatDelta.Value = effectiveDelta + 1,
+                                    Rest = new AttributeDictionary { ["aria-label"] = "Increase seats" },
                                     Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5")],
                                 },
                             ],
@@ -251,7 +266,7 @@ public sealed partial class SeatManager : Component
                                 invites.Count > 0
                                     ? new Div { Class = "flex flex-col", Children = inviteRows }
                                     : new Div { Class = "text-xs text-muted py-2", Children = [new UIText("No pending invitations.")] },
-                                undoBar,
+                                undoBar ?? new Span(),
                             ],
                         },
                         new BlockAnnouncer { Message = _announcement.Value },
@@ -263,11 +278,21 @@ public sealed partial class SeatManager : Component
     private void ResendInvite(string email)
     {
         var cur = _invites.Peek();
+        bool changed = false;
         var next = new List<PendingSeatInvite>(cur.Count);
         for (int i = 0; i < cur.Count; i++)
         {
-            next.Add(cur[i].Email == email ? cur[i] with { Resent = true } : cur[i]);
+            if (cur[i].Email == email && !cur[i].Resent)
+            {
+                next.Add(cur[i] with { Resent = true });
+                changed = true;
+            }
+            else
+            {
+                next.Add(cur[i]);
+            }
         }
+        if (!changed) return;
         _invites.Value = next;
         _announcement.Value = "Resent invite to " + email;
     }
@@ -276,21 +301,29 @@ public sealed partial class SeatManager : Component
     {
         var cur = _invites.Peek();
         var next = new List<PendingSeatInvite>(cur.Count);
+        PendingSeatInvite? removed = null;
         for (int i = 0; i < cur.Count; i++)
         {
-            if (cur[i].Email == email) _lastRevoked.Value = cur[i];
+            if (cur[i].Email == email) removed = cur[i];
             else next.Add(cur[i]);
         }
+        if (removed is null) return;
         _invites.Value = next;
+        var nextStack = new List<PendingSeatInvite>(_revokedStack.Peek()) { removed };
+        _revokedStack.Value = nextStack;
         _announcement.Value = "Revoked invite for " + email;
     }
 
     private void UndoRevoke()
     {
-        if (_lastRevoked.Peek() is not { } item) return;
+        var stack = _revokedStack.Peek();
+        if (stack.Count == 0) return;
+        var item = stack[^1];
+        var nextStack = new List<PendingSeatInvite>(stack.Count - 1);
+        for (int i = 0; i < stack.Count - 1; i++) nextStack.Add(stack[i]);
         var next = new List<PendingSeatInvite>(_invites.Peek()) { item };
         _invites.Value = next;
-        _lastRevoked.Value = null;
+        _revokedStack.Value = nextStack;
         _announcement.Value = "Restored invite for " + item.Email;
     }
 }

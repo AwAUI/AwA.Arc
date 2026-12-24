@@ -83,6 +83,7 @@ public sealed partial class LoginSplit : Component
                 Subtitle = "Sign in to manage projects, keys, and deployments.",
                 Class = "border-0 shadow-none max-w-none",
                 OnSignedIn = email => _signedInUser.Value = email,
+                OnSignedOut = () => _signedInUser.Value = null,
             },
         };
 

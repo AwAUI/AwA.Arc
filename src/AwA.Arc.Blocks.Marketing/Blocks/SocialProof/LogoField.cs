@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -56,10 +57,10 @@ public sealed partial class LogoField : Component
             var c = list[i];
             bool selected = c.Id == active.Id;
             string capturedId = c.Id;
-            wall.Add(new Div
+            var logoBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "arc-mkt-card rounded-panel border px-4 py-5 flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center",
+                    "arc-mkt-card w-full rounded-panel border px-4 py-5 flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     selected ? "border-accent bg-accent-subtle/25 shadow-resting" : "border-border bg-surface-raised hover:border-border-strong"),
                 OnClick = _ => _selectedId.Value = capturedId,
                 Children =
@@ -75,7 +76,10 @@ public sealed partial class LogoField : Component
                     },
                     new Span { Class = "text-[11px] text-muted", Children = [new UIText(c.Industry)] },
                 ],
-            });
+            };
+            logoBtn.Attributes["type"] = "button";
+            logoBtn.Attributes["aria-pressed"] = selected ? "true" : "false";
+            wall.Add(logoBtn);
         }
 
         var caseCard = new Div

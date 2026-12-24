@@ -33,28 +33,63 @@ public sealed partial class SeatMap : Component
         "A3", "A4", "A5", "B2", "B5", "B6", "C1", "C4", "C7", "D3", "D4", "E6", "E8", "F2", "F7",
     ];
 
+    private static readonly SeatItem[] DefaultSeats = BuildDefaultSeats();
+
+    private static SeatItem[] BuildDefaultSeats()
+    {
+        var list = new List<SeatItem>(DefaultRows.Length * 8);
+        for (int r = 0; r < DefaultRows.Length; r++)
+        {
+            string row = DefaultRows[r];
+            string tierId = r < 2 ? "vip" : (r < 4 ? "std" : "bal");
+            for (int col = 1; col <= 8; col++)
+            {
+                string id = row + col.ToString(CultureInfo.InvariantCulture);
+                list.Add(new SeatItem(id, row, col, tierId, DefaultTaken.Contains(id)));
+            }
+        }
+        return list.ToArray();
+    }
+
+    private const int DefaultHoldSeconds = 600;
+
     private readonly State<HashSet<string>> _selected = new(() => new HashSet<string>(StringComparer.Ordinal) { "B3", "B4" });
     private readonly State<string> _announcement = new("");
     private readonly State<bool> _reserved = new(false);
+    private readonly State<int> _holdSecondsRemaining = new(DefaultHoldSeconds);
+    private IDisposable? _holdTimer;
 
     public string VenueTitle { get; set; } = "Arc Design Keynote · Main Hall";
     public string EventSubtitle { get; set; } = "Fri, Nov 14 · 7:30 PM · Up to 6 seats per order";
+    public IReadOnlyList<SeatTier>? Tiers { get; set; }
+    public IReadOnlyList<SeatItem>? Seats { get; set; }
     public int MaxSelection { get; set; } = 6;
     public double ServiceFeePerSeat { get; set; } = 12.5;
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override void OnUnmount()
+    {
+        StopHoldTimer();
+    }
+
     protected override Node Build()
     {
+        var tiers = Tiers is { Count: > 0 } ? Tiers : DefaultTiers;
+        var seats = Seats is { Count: > 0 } ? Seats : DefaultSeats;
+        var seatLookup = new Dictionary<string, SeatItem>(seats.Count, StringComparer.Ordinal);
+        for (int i = 0; i < seats.Count; i++) seatLookup[seats[i].Id] = seats[i];
+
         var selected = _selected.Value;
         bool reserved = _reserved.Value;
+        int holdSeconds = _holdSecondsRemaining.Value;
         int maxSel = Math.Max(1, MaxSelection);
 
         // Tier legend
         var legendItems = new NodeList();
-        for (int i = 0; i < DefaultTiers.Length; i++)
+        for (int i = 0; i < tiers.Count; i++)
         {
-            var tier = DefaultTiers[i];
+            var tier = tiers[i];
             legendItems.Add(new Div
             {
                 Class = "inline-flex items-center gap-2 text-xs text-secondary",
@@ -82,28 +117,43 @@ public sealed partial class SeatMap : Component
             Children = [new UIText("Stage")],
         };
 
-        // Seat rows
-        var rowsList = new NodeList();
-        for (int r = 0; r < DefaultRows.Length; r++)
+        // Group seats by row preserving declaration order.
+        var rowOrder = new List<string>();
+        var rowGroups = new Dictionary<string, List<SeatItem>>(StringComparer.Ordinal);
+        for (int i = 0; i < seats.Count; i++)
         {
-            string rowLabel = DefaultRows[r];
-            string tierId = r < 2 ? "vip" : (r < 4 ? "std" : "bal");
-            var tier = FindTier(tierId);
+            var seat = seats[i];
+            if (!rowGroups.TryGetValue(seat.Row, out var group))
+            {
+                group = new List<SeatItem>();
+                rowGroups[seat.Row] = group;
+                rowOrder.Add(seat.Row);
+            }
+            group.Add(seat);
+        }
+
+        var rowsList = new NodeList();
+        for (int r = 0; r < rowOrder.Count; r++)
+        {
+            string rowLabel = rowOrder[r];
+            var rowSeats = rowGroups[rowLabel];
 
             var seatButtons = new NodeList
             {
                 new Span { Class = "w-5 text-xs font-semibold text-muted text-center shrink-0", Children = [new UIText(rowLabel)] },
             };
 
-            for (int col = 1; col <= 8; col++)
+            for (int c = 0; c < rowSeats.Count; c++)
             {
-                if (col == 5)
+                if (rowSeats.Count >= 8 && c == rowSeats.Count / 2)
                 {
                     seatButtons.Add(new Span { Class = "w-4 shrink-0" }); // Center aisle
                 }
 
-                string seatId = rowLabel + col.ToString(CultureInfo.InvariantCulture);
-                bool isTaken = DefaultTaken.Contains(seatId);
+                var seat = rowSeats[c];
+                var tier = FindTier(tiers, seat.TierId);
+                string seatId = seat.Id;
+                bool isTaken = seat.Taken;
                 bool isSel = selected.Contains(seatId);
 
                 string seatClass = isTaken
@@ -116,7 +166,7 @@ public sealed partial class SeatMap : Component
                 {
                     Class = seatClass,
                     OnClick = isTaken ? null : _ => ToggleSeat(seatId, tier, maxSel),
-                    Children = [new UIText(col.ToString(CultureInfo.InvariantCulture))],
+                    Children = [new UIText(seat.Number.ToString(CultureInfo.InvariantCulture))],
                 };
                 btn.Attributes["type"] = "button";
                 btn.Attributes["aria-label"] = "Seat " + seatId + ", " + tier.Label + ", " + (isTaken ? "Taken" : (isSel ? "Selected" : "Available"));
@@ -128,15 +178,19 @@ public sealed partial class SeatMap : Component
             rowsList.Add(new Div { Class = "flex items-center justify-center gap-1.5", Children = seatButtons });
         }
 
-        // Compute totals and selected chips
-        var sortedSelected = new List<string>(selected);
+        // Compute totals and selected chips (ignore any default ids not in custom seat list).
+        var sortedSelected = new List<string>();
+        foreach (string id in selected)
+        {
+            if (seatLookup.ContainsKey(id)) sortedSelected.Add(id);
+        }
         sortedSelected.Sort(StringComparer.Ordinal);
         double ticketsSubtotal = 0;
         var chips = new NodeList();
         for (int i = 0; i < sortedSelected.Count; i++)
         {
             string id = sortedSelected[i];
-            var tier = TierForSeat(id);
+            var tier = FindTier(tiers, seatLookup[id].TierId);
             ticketsSubtotal += tier.Price;
             string capturedId = id;
             var chip = new UIButton
@@ -194,11 +248,11 @@ public sealed partial class SeatMap : Component
                 reserved
                     ? new Div
                     {
-                        Class = "rounded-control border border-success/40 bg-success-subtle px-3 py-2 text-xs text-success font-medium flex items-center gap-2",
+                        Class = "rounded-control border border-success/40 bg-success-subtle px-3 py-2 text-xs text-success font-medium flex items-center gap-2 tabular-nums",
                         Children =
                         [
                             BlockParts.Glyph(ArcIcons.CircleCheck, "size-4 shrink-0"),
-                            new UIText("Held " + sortedSelected.Count.ToString(CultureInfo.InvariantCulture) + " seat(s) for 10:00."),
+                            new UIText("Held " + sortedSelected.Count.ToString(CultureInfo.InvariantCulture) + " seat(s) for " + FormatCountdown(holdSeconds) + "."),
                         ],
                     }
                     : new Button
@@ -206,11 +260,7 @@ public sealed partial class SeatMap : Component
                         Variant = ButtonVariant.Primary,
                         Disabled = sortedSelected.Count == 0,
                         Class = "w-full justify-center",
-                        OnClick = _ =>
-                        {
-                            _reserved.Value = true;
-                            _announcement.Value = "Reserved " + sortedSelected.Count.ToString(CultureInfo.InvariantCulture) + " seats totaling " + BlockParts.FormatCurrency(total, "$", 2);
-                        },
+                        OnClick = _ => StartHold(sortedSelected.Count, total),
                         Children = [new UIText("Reserve seats")],
                     },
                 sortedSelected.Count > 0
@@ -221,6 +271,7 @@ public sealed partial class SeatMap : Component
                         Class = "w-full justify-center",
                         OnClick = _ =>
                         {
+                            StopHoldTimer();
                             _selected.Value = new HashSet<string>(StringComparer.Ordinal);
                             _reserved.Value = false;
                             _announcement.Value = "Cleared seat selection.";
@@ -261,9 +312,53 @@ public sealed partial class SeatMap : Component
             ]);
     }
 
+    private void StartHold(int count, double total)
+    {
+        StopHoldTimer();
+        _holdSecondsRemaining.Value = DefaultHoldSeconds;
+        _reserved.Value = true;
+        _announcement.Value = "Reserved " + count.ToString(CultureInfo.InvariantCulture) + " seats totaling " + BlockParts.FormatCurrency(total, "$", 2);
+        ScheduleHoldTick();
+    }
+
+    private void ScheduleHoldTick()
+    {
+        if (!IsMounted || !_reserved.Peek() || Root?.Clock is not { } clock) return;
+        _holdTimer = clock.Schedule(TimeSpan.FromSeconds(1), () =>
+        {
+            _holdTimer = null;
+            if (!IsMounted || !_reserved.Peek()) return;
+            int next = _holdSecondsRemaining.Peek() - 1;
+            if (next <= 0)
+            {
+                _holdSecondsRemaining.Value = 0;
+                _reserved.Value = false;
+                _announcement.Value = "Seat hold expired.";
+                return;
+            }
+            _holdSecondsRemaining.Value = next;
+            ScheduleHoldTick();
+        });
+    }
+
+    private void StopHoldTimer()
+    {
+        _holdTimer?.Dispose();
+        _holdTimer = null;
+    }
+
+    private static string FormatCountdown(int totalSeconds)
+    {
+        int clamped = Math.Max(0, totalSeconds);
+        int mins = clamped / 60;
+        int secs = clamped % 60;
+        return mins.ToString("00", CultureInfo.InvariantCulture) + ":" + secs.ToString("00", CultureInfo.InvariantCulture);
+    }
+
     private void ToggleSeat(string seatId, SeatTier tier, int maxSel)
     {
         var next = new HashSet<string>(_selected.Peek(), StringComparer.Ordinal);
+        StopHoldTimer();
         _reserved.Value = false;
         if (next.Remove(seatId))
         {
@@ -288,30 +383,20 @@ public sealed partial class SeatMap : Component
         var next = new HashSet<string>(_selected.Peek(), StringComparer.Ordinal);
         if (next.Remove(seatId))
         {
+            StopHoldTimer();
             _selected.Value = next;
             _reserved.Value = false;
             _announcement.Value = "Removed seat " + seatId;
         }
     }
 
-    private static SeatTier FindTier(string id)
+    private static SeatTier FindTier(IReadOnlyList<SeatTier> tiers, string id)
     {
-        for (int i = 0; i < DefaultTiers.Length; i++)
+        for (int i = 0; i < tiers.Count; i++)
         {
-            if (DefaultTiers[i].Id == id) return DefaultTiers[i];
+            if (tiers[i].Id == id) return tiers[i];
         }
-        return DefaultTiers[1];
-    }
-
-    private static SeatTier TierForSeat(string seatId)
-    {
-        if (seatId.Length == 0) return DefaultTiers[1];
-        return seatId[0] switch
-        {
-            'A' or 'B' => DefaultTiers[0],
-            'C' or 'D' => DefaultTiers[1],
-            _ => DefaultTiers[2],
-        };
+        return tiers[0];
     }
 
     private static Div SummaryRow(string label, string value) => new()

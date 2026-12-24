@@ -18,7 +18,7 @@ public sealed partial class ImportWizard : Component
     private sealed record ValidationIssue(string Id, int RowNum, string Field, string Value, string Reason, string SuggestedFix, bool Fixed);
 
     private readonly State<int> _step = new(0); // 0=upload, 1=map, 2=validate, 3=import
-    private readonly State<string> _selectedFile = new("customers_q3_export.csv");
+    private readonly State<IReadOnlyList<DroppedFileInfo>> _files = new([new DroppedFileInfo("customers_q3_export.csv", 18_420, "text/csv")]);
     private readonly State<List<ColumnMap>> _mappings = new(
     [
         new("full_name", "Name", 99),
@@ -40,6 +40,8 @@ public sealed partial class ImportWizard : Component
     protected override Node Build()
     {
         int step = _step.Value;
+        var files = _files.Value;
+        string? selectedFileName = files.Count > 0 ? files[0].Name : null;
         var issues = _issues.Value;
         int remainingIssues = issues.Count(i => !i.Fixed);
 
@@ -53,8 +55,8 @@ public sealed partial class ImportWizard : Component
 
         var header = BlockParts.HeaderBar(
             "CSV import wizard",
-            "Import customers from " + _selectedFile.Value,
-            new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText("120 rows detected")] },
+            selectedFileName is not null ? "Import customers from " + selectedFileName : "Select a CSV file to begin",
+            new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText(selectedFileName is not null ? "120 rows detected" : "No file loaded")] },
             ArcIcons.FileSpreadsheet);
 
         var body = new NodeList
@@ -93,9 +95,12 @@ public sealed partial class ImportWizard : Component
                         Accept = ".csv",
                         Multiple = false,
                         Title = "Drop a CSV file here or select a sample",
-                        Subtitle = "UTF-8 CSV up to 25 MB · Currently loaded: " + _selectedFile.Value,
-                        Files = [new DroppedFileInfo(_selectedFile.Value, 18_420, "text/csv")],
-                        OnBrowseClick = () => _selectedFile.Value = "workspace_contacts_2026.csv",
+                        Subtitle = selectedFileName is not null
+                            ? "UTF-8 CSV up to 25 MB · Currently loaded: " + selectedFileName
+                            : "UTF-8 CSV up to 25 MB · No file currently loaded",
+                        Files = files,
+                        FilesChanged = next => _files.Value = next,
+                        OnBrowseClick = () => _files.Value = [new DroppedFileInfo("workspace_contacts_2026.csv", 24_810, "text/csv")],
                     },
                     new Div { Class = "text-xs font-semibold text-muted uppercase tracking-wide", Children = [new UIText("Preview (first 3 rows)")] },
                     new ArcTable { Columns = previewCols, Rows = previewRows },
@@ -235,8 +240,10 @@ public sealed partial class ImportWizard : Component
         else
         {
             int batches = _importedBatches.Value;
+            int skippedRows = remainingIssues;
+            int importableRows = Math.Max(0, 120 - skippedRows);
             bool finished = batches >= 4;
-            int importedRows = batches * 30;
+            int importedRows = finished ? importableRows : Math.Min(importableRows, batches * 30);
             body.Add(new Div
             {
                 Class = "flex flex-col gap-4 p-5",
@@ -245,10 +252,12 @@ public sealed partial class ImportWizard : Component
                     new ArcProgress
                     {
                         Value = importedRows,
-                        Max = 120,
+                        Max = Math.Max(1, importableRows),
                         Tone = finished ? ProgressTone.Success : ProgressTone.Accent,
                         ShowLabel = true,
-                        Label = finished ? "Import complete (120 / 120 rows)" : "Importing batch " + batches.ToString(CultureInfo.InvariantCulture) + " of 4...",
+                        Label = finished
+                            ? "Import complete (" + importedRows.ToString(CultureInfo.InvariantCulture) + " / " + importableRows.ToString(CultureInfo.InvariantCulture) + " rows)"
+                            : "Importing batch " + batches.ToString(CultureInfo.InvariantCulture) + " of 4...",
                     },
                     new Div
                     {
@@ -257,15 +266,17 @@ public sealed partial class ImportWizard : Component
                         [
                             BlockParts.KpiTile("Imported", importedRows.ToString(CultureInfo.InvariantCulture), positive: true),
                             BlockParts.KpiTile("Cleaned cells", issues.Count(i => i.Fixed).ToString(CultureInfo.InvariantCulture)),
-                            BlockParts.KpiTile("Skipped", "0"),
+                            BlockParts.KpiTile("Skipped", skippedRows.ToString(CultureInfo.InvariantCulture)),
                         ],
                     },
                     finished
                         ? new Alert
                         {
                             Tone = AlertTone.Success,
-                            Title = "120 records imported successfully",
-                            Description = "All contacts from " + _selectedFile.Value + " are now searchable in your workspace.",
+                            Title = importedRows.ToString(CultureInfo.InvariantCulture) + " records imported successfully",
+                            Description = skippedRows > 0
+                                ? "Contacts from " + (selectedFileName ?? "CSV") + " are searchable (" + skippedRows.ToString(CultureInfo.InvariantCulture) + " invalid row(s) skipped)."
+                                : "All contacts from " + (selectedFileName ?? "CSV") + " are now searchable in your workspace.",
                         }
                         : new Div
                         {
@@ -304,11 +315,13 @@ public sealed partial class ImportWizard : Component
                     {
                         Variant = ButtonVariant.Primary,
                         Size = ControlSize.Small,
+                        Disabled = step == 0 && selectedFileName is null,
                         OnClick = _ =>
                         {
                             int nextStep = step + 1;
                             _step.Value = nextStep;
-                            if (nextStep == 3 && _importedBatches.Value == 0) _importedBatches.Value = 4;
+                            // Start at batch 1 so the user can step through remaining batches.
+                            if (nextStep == 3 && _importedBatches.Value == 0) _importedBatches.Value = 1;
                         },
                         Children = [new UIText(step == 2 ? "Start import" : "Continue"), BlockParts.Glyph(ArcIcons.ArrowRight, "size-3.5")],
                     }

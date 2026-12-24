@@ -33,6 +33,7 @@ public sealed partial class FeedbackBoard : Component
     private readonly State<bool> _suggesting = new(false);
     private readonly State<string> _newTitle = new("");
     private readonly State<string> _newDesc = new("");
+    private readonly State<string?> _proposalError = new((string?)null);
     private int _seq = 5;
 
     public string? Class { get; set; }
@@ -63,15 +64,15 @@ public sealed partial class FeedbackBoard : Component
 
         if (string.Equals(sort, "newest", StringComparison.Ordinal))
         {
-            filtered.Sort((a, b) => a.DaysAgo.CompareTo(b.DaysAgo));
+            filtered = filtered.OrderBy(a => a.DaysAgo).ThenBy(a => a.Id, StringComparer.Ordinal).ToList();
         }
         else if (string.Equals(sort, "trending", StringComparison.Ordinal))
         {
-            filtered.Sort((a, b) => b.TrendScore.CompareTo(a.TrendScore));
+            filtered = filtered.OrderByDescending(a => a.TrendScore).ThenBy(a => a.Id, StringComparer.Ordinal).ToList();
         }
         else
         {
-            filtered.Sort((a, b) => b.Votes.CompareTo(a.Votes));
+            filtered = filtered.OrderByDescending(a => a.Votes).ThenBy(a => a.Id, StringComparer.Ordinal).ToList();
         }
 
         var selected = filtered.FirstOrDefault(i => string.Equals(i.Id, _selectedId.Value, StringComparison.Ordinal))
@@ -101,10 +102,12 @@ public sealed partial class FeedbackBoard : Component
                     AppBlockHelpers.FieldLabel("Feature title", new ArcInput
                     {
                         Value = _newTitle.Value,
-                        ValueChanged = v => _newTitle.Value = v,
+                        ValueChanged = v => { _newTitle.Value = v; _proposalError.Value = null; },
+                        OnSubmit = _ => AddProposal(),
+                        Invalid = !string.IsNullOrEmpty(_proposalError.Value),
                         Placeholder = "Short, descriptive proposal...",
                         Size = ControlSize.Small,
-                    }),
+                    }, error: _proposalError.Value),
                     AppBlockHelpers.FieldLabel("Details", new ArcInput
                     {
                         Value = _newDesc.Value,
@@ -170,7 +173,12 @@ public sealed partial class FeedbackBoard : Component
                 Class = BlockParts.Cn(
                     "flex w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-control border py-2 text-xs font-semibold cursor-pointer",
                     voted ? "border-accent bg-accent-subtle text-accent" : "border-border bg-surface text-secondary hover:border-border-strong"),
-                OnClick = _ => ToggleVote(fid),
+                OnClick = e =>
+                {
+                    // Prevent upvote click from bubbling into row selection.
+                    e.StopPropagation();
+                    ToggleVote(fid);
+                },
                 Children =
                 [
                     BlockParts.Glyph(ArcIcons.ChevronUp, "size-3.5"),
@@ -178,6 +186,8 @@ public sealed partial class FeedbackBoard : Component
                 ],
             };
             voteBtn.Attributes["type"] = "button";
+            voteBtn.Attributes["aria-pressed"] = voted ? "true" : "false";
+            voteBtn.Attributes["aria-label"] = (voted ? "Remove vote for " : "Upvote ") + item.Title;
 
             listCol.Add(new Div
             {
@@ -229,13 +239,12 @@ public sealed partial class FeedbackBoard : Component
                     new Div { Class = "text-sm font-semibold text-foreground", Children = [new UIText(selected.Title)] },
                     new Div { Class = "text-xs text-secondary leading-relaxed", Children = [new UIText(selected.Description)] },
                     new Div { Class = "border-t border-border-subtle pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted", Children = [new UIText("Discussion")] },
-                    selected.Comments.Count > 0
-                        ? new CommentThread
-                        {
-                            Comments = selected.Comments,
-                            OnReply = (_, replyText) => AddReply(selected.Id, replyText),
-                        }
-                        : new Div { Class = "text-xs text-muted", Children = [new UIText("No comments yet.")] },
+                    new CommentThread
+                    {
+                        Key = "ct-" + selected.Id,
+                        Comments = selected.Comments,
+                        OnReply = (_, replyText) => AddReply(selected.Id, replyText),
+                    },
                 ],
             };
 
@@ -271,7 +280,12 @@ public sealed partial class FeedbackBoard : Component
     private void AddProposal()
     {
         string title = _newTitle.Value.Trim();
-        if (string.IsNullOrEmpty(title)) return;
+        if (string.IsNullOrEmpty(title))
+        {
+            _proposalError.Value = "Enter a feature title before submitting.";
+            return;
+        }
+        _proposalError.Value = null;
         int id = ++_seq;
         string fid = "fb" + id.ToString(CultureInfo.InvariantCulture);
         var entry = new FeedbackItem(fid, title, string.IsNullOrWhiteSpace(_newDesc.Value) ? "Community submitted proposal." : _newDesc.Value.Trim(), "Planned", "You", 1, 0, 99, []);
