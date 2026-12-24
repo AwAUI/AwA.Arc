@@ -2,6 +2,38 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.8] - 2026-12-25
+
+**AwA.Arc 0.3.8 补丁版**，修复用到 `StreamMark` 的 NetWasm 页面应用无法启动的问题；降低 `MagnifyDock`、`TextShimmer` 与终端的运行开销；同步更新 `agentdocs/` 至 `0.3.8`。没有公开 API 变化。
+
+### 修复
+
+- **StreamMark（NetWasm 页面应用）**：图片下载用到的 `SocketsHttpHandler` 会让编译结果依赖浏览器没有的 `wasi:sockets`，整个应用因此无法启动。现在可以在编译时移除它，改用平台自带的 HTTP 实现。直接或通过 `Markdown`、`Chat`、`A2UI` 间接用到 StreamMark 的 NetWasm 页面应用，需要在项目文件中加入：
+
+  ```xml
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="AwA.Arc.StreamMark.UseSocketsHttpHandler" Value="false" Trim="true" />
+  </ItemGroup>
+  ```
+
+  桌面应用不需要改动，行为不变。
+
+### 性能
+
+- **MagnifyDock**：图标与提示标签改由 visual slot 移动，不再每帧生成 CSS 字符串；底座只在位置或高光变化时重绘。
+- **TextShimmer**：循环扫光改用共享时钟，不再让窗口一直按显示器刷新率出帧；所在标签页隐藏时停止，重新显示后继续。
+- **终端**：回滚缓冲改为环形缓冲并复用丢弃的行，写满后每输出一行不再搬移整个缓冲。
+
+### Gallery
+
+- 文档正文的行内代码、加粗与链接随文字换行，不再各占一行。
+- 语言选择在不同网页包之间保留，刷新后仍然有效；切换到中文后，字体下载完成前已显示的文字不再是方块。
+- `/arc/sidebar` 这类不带网页包名的短地址会打开正确的页面。
+
+### 已知问题
+
+- **MagnifyDock**：配合 AwAUI 0.3.16 与 0.3.17，在采用软件渲染、只重画变化区域的窗口中，动画过程中可能有个别帧漏画图标顶部，或在磨砂底座上出现浅色竖向色带。原因在引擎，修复将随后续 AwAUI 版本提供。GPU 渲染的窗口通常整帧重画，预计不受影响，但尚未在真实硬件上验证。
+
 ## [0.3.7] - 2026-12-24
 
 **AwA.Arc 0.3.7 补丁版**，修复 TreeView、JsonViewer、TreeTable 展开后内容消失，以及另外 9 个组件动画结束后没有停在最终状态的问题；侧栏补齐折叠与展开动画；修复约 55 个组件和页面块的功能缺陷；同步更新 `agentdocs/` 至 `0.3.7`。

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Surfaces`
 - Gallery: https://awaui.com/arc/ai/magnify-dock
 - Canonical markdown: https://awaui.com/arc/components/magnify-dock.md
-- Generated from AwA.Arc `0.3.7`
+- Generated from AwA.Arc `0.3.8`
 
 ## Agent selection contract
 
@@ -89,19 +89,19 @@ One app launcher entry (or divider separator when IsSeparator is true) inside Ma
 
 ## Implementation notes
 
-A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride.
+A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout).
 
 ## Accessibility and interaction
 
-- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride.
+- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout).
 
 ## Motion
 
-- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride.
+- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout).
 
 ## Responsive and platform behavior
 
-- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride.
+- A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching `TKCode.Arc.MagnifyDock` and `MagnifyDockModel`), with a dynamically expanding frosted-glass shelf (DrawBackdrop + 1px specular rim), bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout).
 
 ## Performance
 
@@ -138,4 +138,4 @@ new MagnifyDock();
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.7. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.8. Do not edit this file directly; update the generator or its curated metadata.

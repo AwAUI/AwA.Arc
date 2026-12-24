@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-24T10:58:45.9063590Z",
-  "version": "0.3.7",
+  "generatedAt": "2026-12-24T18:13:07.4324510Z",
+  "version": "0.3.8",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -62120,7 +62120,7 @@
         "Subtle animated shimmer treatment for AI status and loading headlines.",
         "A 7-stop bell-shaped linear-gradient highlight band (BandSpreadEm = 2.2em, BandAngleDeg = 15\u00B0) glides across an OKLab-mixed muted base (BaseMix = 12%), pauses briefly between passes (32% of sweep duration), glides off smoothly when IsActive turns false, pauses/resumes in place via IsPaused / Pause / Play, and transitions text updates with a blur-rise swap and Morph width spring.",
         "Rendered on a retained DrawingSurface with cached TextLayouts so animation frames trigger zero DOM rebuilds (BuildCount strictly constant across frames) and stop the UIClock immediately when paused, settled, under Reduced/Off motion, or unmounted.",
-        "Set IsActive = false as soon as work finishes so any band in flight glides smoothly off and the clock stops."
+        "The endless sweep ticks on the shared ArcCoalescedClock together with spinners and streamed text, so a status line does not hold the window at the display\u0027s refresh rate; swaps, glide-off and settle run on every frame."
       ],
       "responsive": [
         "Rendered on a retained DrawingSurface with cached TextLayouts so animation frames trigger zero DOM rebuilds (BuildCount strictly constant across frames) and stop the UIClock immediately when paused, settled, under Reduced/Off motion, or unmounted."
@@ -62141,7 +62141,7 @@
         "wave-text"
       ],
       "childrenItems": [],
-      "implementationNotes": "P21 calm angled light band sweeping continuously across a short status line, ported 1:1 from official \u0060TKCode.Arc/TextEffects/TextShimmer\u0060. A 7-stop bell-shaped linear-gradient highlight band (BandSpreadEm = 2.2em, BandAngleDeg = 15\u00B0) glides across an OKLab-mixed muted base (BaseMix = 12%), pauses briefly between passes (32% of sweep duration), glides off smoothly when IsActive turns false, pauses/resumes in place via IsPaused / Pause / Play, and transitions text updates with a blur-rise swap and Morph width spring. Rendered on a retained DrawingSurface with cached TextLayouts so animation frames trigger zero DOM rebuilds (BuildCount strictly constant across frames) and stop the UIClock immediately when paused, settled, under Reduced/Off motion, or unmounted.",
+      "implementationNotes": "P21 calm angled light band sweeping continuously across a short status line, ported 1:1 from official \u0060TKCode.Arc/TextEffects/TextShimmer\u0060. A 7-stop bell-shaped linear-gradient highlight band (BandSpreadEm = 2.2em, BandAngleDeg = 15\u00B0) glides across an OKLab-mixed muted base (BaseMix = 12%), pauses briefly between passes (32% of sweep duration), glides off smoothly when IsActive turns false, pauses/resumes in place via IsPaused / Pause / Play, and transitions text updates with a blur-rise swap and Morph width spring. Rendered on a retained DrawingSurface with cached TextLayouts so animation frames trigger zero DOM rebuilds (BuildCount strictly constant across frames) and stop the UIClock immediately when paused, settled, under Reduced/Off motion, or unmounted. The endless sweep ticks on the shared ArcCoalescedClock together with spinners and streamed text, so a status line does not hold the window at the display\u0027s refresh rate; swaps, glide-off and settle run on every frame. A shimmer hidden under \u0060display:none\u0060 (a kept-alive tab) does not tick at all and resumes when it is painted again.",
       "guidance": "Keep shimmer copy to one short active status line (\u0027Reading 14 files...\u0027, \u0027Drafting a plan...\u0027). Set IsActive = false as soon as work finishes so any band in flight glides smoothly off and the clock stops.",
       "api": [
         {
@@ -120556,13 +120556,13 @@
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [
-        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride."
+        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout)."
       ],
       "motion": [
-        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride."
+        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout)."
       ],
       "responsive": [
-        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride."
+        "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout)."
       ],
       "performance": [],
       "aiNotes": [
@@ -120577,7 +120577,7 @@
         "orbit-menu"
       ],
       "childrenItems": [],
-      "implementationNotes": "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetStyleOverride.",
+      "implementationNotes": "A macOS-inspired desktop app dock whose icons swell in a smooth spring-damped raised-cosine bell wave under the pointer or keyboard focus (matching \u0060TKCode.Arc.MagnifyDock\u0060 and \u0060MagnifyDockModel\u0060), with a dynamically expanding frosted-glass shelf (DrawBackdrop \u002B 1px specular rim), bottom-anchored icon scaling \u0026amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill, running-app indicator dots, divider separators, and roving-tabindex keyboard navigation \u2014 all animated with ZERO per-frame DOM rebuilds via DrawingSurface and imperative SetVisualOverride (no per-frame style strings, cascade or layout).",
       "api": [
         {
           "name": "Gap",
