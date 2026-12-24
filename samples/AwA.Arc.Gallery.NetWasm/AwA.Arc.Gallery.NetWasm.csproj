@@ -85,6 +85,8 @@
     <Content Include="wwwroot/index.html" Link="index.html" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="wwwroot/main.mjs" Link="main.mjs" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../AwA.Arc.Gallery/Assets/Graphics3D/Dafeiyu.glb" Link="Assets/Graphics3D/Dafeiyu.glb" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../AwA.Arc.Gallery/Assets/Fonts/NotoSansSC-Subset.otf" Link="Assets/Fonts/NotoSansSC-Subset.otf" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../AwA.Arc.Gallery/Docs/**/*.md" Link="gallery-docs/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../agentdocs/**" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

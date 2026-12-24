@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.JavaScript;
 using System.Threading.Tasks;
 using AwA.Arc.Fonts;
 using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.Docs;
 using AwA.Arc.Gallery.NetWasm.Bridge;
 using AwAUI.Browser;
 using AwAUI.Browser.Interop;
@@ -21,12 +22,15 @@ namespace AwA.Arc.Gallery.NetWasm;
 public static partial class Program
 {
     const string FontResourceName = "AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf";
+    const string CjkFontAssetPath = "Assets/Fonts/NotoSansSC-Subset.otf";
     static readonly string[] SansGenericFamilies = ["sans-serif", "system-ui", "ui-sans-serif", "serif"];
     static readonly string[] MonoGenericFamilies = ["monospace", "ui-monospace"];
 
     static IDisposable? s_session;
     static RenderBackend? s_backend;
     static BrowserVsyncClock? s_clock;
+    static FontCollection? s_fonts;
+    static Task? s_cjkFontTask;
 
     [JSExport("onClockRaf")]
     public static void OnClockRaf() => BrowserVsyncClock.DispatchRaf();
@@ -55,6 +59,7 @@ public static partial class Program
         string? page = ResolvePageFromPath(pathname) ?? QueryParam(search, "page");
 
         var textEngine = CreateTextEngine();
+        GalleryDocs.LanguageFontLoader = EnsureLocaleFontAsync;
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
         var window = platform.AttachCanvas("app", new BrowserWindowOptions
         {
@@ -152,6 +157,35 @@ public static partial class Program
             fonts.SetGenericFamily(family, "Geist");
         foreach (string family in MonoGenericFamilies)
             fonts.SetGenericFamily(family, "Geist Mono");
+        s_fonts = fonts;
+        s_cjkFontTask = null;
         return new DefaultTextEngine(fonts);
+    }
+
+    static Task EnsureLocaleFontAsync(string language)
+    {
+        if (!string.Equals(language, GalleryDocLanguages.ZhCn, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+        return s_cjkFontTask ??= LoadCjkFontOnceAsync();
+    }
+
+    static async Task LoadCjkFontOnceAsync()
+    {
+        try
+        {
+            byte[] bytes = await GalleryAssets.LoadBytesAsync(CjkFontAssetPath);
+            if (bytes.Length > 0 && s_fonts is { } fonts)
+            {
+                fonts.Register(bytes);
+                GalleryDocs.FontVersion.Value = GalleryDocs.FontVersion.Peek() + 1;
+            }
+        }
+        catch
+        {
+            // Allow retry on next switch if the network request failed transiently.
+            s_cjkFontTask = null;
+        }
     }
 }
