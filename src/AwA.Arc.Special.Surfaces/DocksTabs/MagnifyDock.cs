@@ -36,7 +36,8 @@ public sealed class MagnifyDockItem
 /// with a dynamically expanding frosted-glass shelf (<see cref="DrawingContext.DrawBackdrop"/> + 1px specular rim),
 /// bottom-anchored icon scaling &amp; reflow, spring-animated 3-hop launch bounce, floating tooltip pill,
 /// running-app indicator dots, divider separators, and roving-tabindex keyboard navigation — all animated
-/// with ZERO per-frame DOM rebuilds via <see cref="DrawingSurface"/> and imperative <see cref="Element.SetStyleOverride"/>.
+/// with ZERO per-frame DOM rebuilds via <see cref="DrawingSurface"/> and imperative <see cref="Element.SetVisualOverride"/>
+/// (no per-frame style strings, cascade or layout).
 /// </summary>
 public sealed partial class MagnifyDock : Component
 {
@@ -67,10 +68,12 @@ public sealed partial class MagnifyDock : Component
     private bool _usingDefaultItems = true;
     private Ref<Element>[] _itemRefs = [];
     private Ref<Element>[] _tooltipRefs = [];
-    private string?[] _appliedItemTransforms = [];
-    private string?[] _appliedTooltipTransforms = [];
-    private string?[] _appliedTooltipOpacities = [];
-    private bool[] _appliedTooltipVisible = [];
+
+    // Row geometry the shelf was last painted with; a launch bounce leaves it unchanged, so those frames skip the repaint.
+    private double[] _shelfCenters = [];
+    private double _shelfSheenX = double.NaN;
+    private double _shelfSheenAlpha = double.NaN;
+    private int _buildVersion;
 
     private double _rowOrigin;
     private double _rowLeft;
@@ -251,12 +254,13 @@ public sealed partial class MagnifyDock : Component
         _rowOrigin = (_dockWidth - _model.RestWidth) * 0.5;
         _rowLeft = _model.Layout();
 
-        // Sync poses & repaint shelf after mount or prop/theme changes
+        // Poses live on the elements, not in the markup, so re-apply them after every build
+        _buildVersion++;
         UseEffect(() =>
         {
             ApplyPoses();
             return null;
-        }, items.Count, baseSize, gap, shelfPadding, maxMag, reach, NoBackdrop, ReduceTransparency, tokens.IsDark, tokens.MotionLevel);
+        }, _buildVersion);
 
         float bleed = MagnifyDockShelfPainter.SurfaceBleed;
         var shelfSurface = new DrawingSurface(ctx =>
@@ -308,20 +312,11 @@ public sealed partial class MagnifyDock : Component
             var item = items[i];
             if (item.IsSeparator)
             {
-                _appliedItemTransforms[i] = null;
-                _appliedTooltipTransforms[i] = null;
-                _appliedTooltipOpacities[i] = null;
-                _appliedTooltipVisible[i] = false;
                 continue;
             }
 
             int idx = i;
             double restLeft = _rowOrigin + _model.RestCenter(i) - baseSize * 0.5;
-            double dx = _model.Center(i) - _model.RestCenter(i);
-            double sc = _model.Scale(i);
-            double lift = _model.Lift(i);
-            string? initialTransform = FormatItemTransform(dx, sc, lift);
-            _appliedItemTransforms[i] = initialTransform;
 
             Color? tileAccent = item.AccentColor ?? (usingDefault ? DefaultItemColor(tokens, i) : null);
             string tileBgCss;
@@ -351,9 +346,8 @@ public sealed partial class MagnifyDock : Component
                 glyphColor = item.ForegroundColor ?? tokens.Foreground;
             }
 
-            string transformDecl = initialTransform is not null ? $" transform: {initialTransform};" : "";
             string tileStyle = FormattableString.Invariant(
-                $"position: absolute; left: {restLeft:0.##}px; bottom: {_effectiveIconBottom:0.##}px; width: {baseSize:0.##}px; height: {baseSize:0.##}px; border-radius: {tileRadius:0.##}px; background: {tileBgCss}; border: {tileBorderCss}; box-shadow: {tileShadowCss}; color: {ArcSpecialParts.CssColor(glyphColor)}; transform-origin: 50% 100%;{transformDecl}");
+                $"position: absolute; left: {restLeft:0.##}px; bottom: {_effectiveIconBottom:0.##}px; width: {baseSize:0.##}px; height: {baseSize:0.##}px; border-radius: {tileRadius:0.##}px; background: {tileBgCss}; border: {tileBorderCss}; box-shadow: {tileShadowCss}; color: {ArcSpecialParts.CssColor(glyphColor)};");
 
             Node iconInner = item.Content ?? new AwAUI.UI.Svg(item.Glyph ?? ArcIcons.Sparkles)
             {
@@ -387,21 +381,9 @@ public sealed partial class MagnifyDock : Component
             tile.Attributes["data-running"] = IsItemRunningAt(i) ? "true" : "false";
             itemsLayer.Children.Add(tile);
 
-            // Pre-mounted floating label pill (repositioned imperatively via transform + opacity with zero DOM rebuilds)
-            bool tipVisible = i == _labelIndex && _labelOpacity > 0.01 && !string.IsNullOrEmpty(item.Label);
-            string? tipTf = tipVisible ? _appliedTooltipTransforms[i] : null;
-            bool tipShownNow = tipVisible && tipTf is not null;
-            string tipOpacityStr = tipShownNow
-                ? FormattableString.Invariant($"{Math.Clamp(_labelOpacity, 0.0, 1.0):0.###}")
-                : "0";
-            _appliedTooltipOpacities[i] = tipOpacityStr;
-            _appliedTooltipVisible[i] = tipShownNow;
-
-            string tipStyle = tipShownNow
-                ? FormattableString.Invariant(
-                    $"padding: 4px 10px; border-radius: {tokens.RadiusPill:0}px; font-size: {tokens.TypeXS:0}px; line-height: 1.35; box-shadow: {tokens.ShadowFloating}; transform: {tipTf}; opacity: {tipOpacityStr}; visibility: visible;")
-                : FormattableString.Invariant(
-                    $"padding: 4px 10px; border-radius: {tokens.RadiusPill:0}px; font-size: {tokens.TypeXS:0}px; line-height: 1.35; box-shadow: {tokens.ShadowFloating}; opacity: 0; visibility: hidden;");
+            // Pre-mounted floating label pill (ApplyPoses shows, moves and fades it with zero DOM rebuilds)
+            string tipStyle = FormattableString.Invariant(
+                $"padding: 4px 10px; border-radius: {tokens.RadiusPill:0}px; font-size: {tokens.TypeXS:0}px; line-height: 1.35; box-shadow: {tokens.ShadowFloating}; visibility: hidden;");
 
             var pill = new Div
             {
@@ -412,7 +394,7 @@ public sealed partial class MagnifyDock : Component
             };
             pill.Attributes["data-slot"] = "arc-magnify-dock-tooltip";
             pill.Attributes["data-item-index"] = i.ToString(CultureInfo.InvariantCulture);
-            pill.Attributes["data-visible"] = tipShownNow ? "true" : "false";
+            pill.Attributes["data-visible"] = "false";
             pill.Attributes["aria-hidden"] = "true";
             tooltipsLayer.Children.Add(pill);
         }
@@ -444,10 +426,6 @@ public sealed partial class MagnifyDock : Component
         }
         _itemRefs = itemRefs;
         _tooltipRefs = tipRefs;
-        _appliedItemTransforms = new string?[count];
-        _appliedTooltipTransforms = new string?[count];
-        _appliedTooltipOpacities = new string?[count];
-        _appliedTooltipVisible = new bool[count];
     }
 
     private void HandlePointerMove(PointerEvent e)
@@ -746,16 +724,7 @@ public sealed partial class MagnifyDock : Component
             if (_model.IsSeparator(i)) continue;
             if (_itemRefs[i].Current is not { } itemEl) continue;
 
-            double dx = _model.Center(i) - _model.RestCenter(i);
-            double scale = _model.Scale(i);
-            double lift = _model.Lift(i);
-            string? tf = FormatItemTransform(dx, scale, lift);
-
-            if (!string.Equals(_appliedItemTransforms[i], tf, StringComparison.Ordinal))
-            {
-                _appliedItemTransforms[i] = tf;
-                itemEl.SetStyleOverride("transform", tf);
-            }
+            ApplyItemPose(itemEl, _model.Center(i) - _model.RestCenter(i), _model.Scale(i), _model.Lift(i));
         }
 
         // 2. Update floating hover / focus tooltip pill with ZERO DOM rebuilds
@@ -767,6 +736,8 @@ public sealed partial class MagnifyDock : Component
             if (_model.IsSeparator(i)) continue;
             if (_tooltipRefs[i].Current is not { } pillEl) continue;
 
+            // The element's own override is the record of what is shown, so it stays right when elements are reused
+            bool shown = pillEl.GetStyleOverride("visibility") == "visible";
             string labelText = i < _activeItems.Count ? _activeItems[i].Label : "";
             bool shouldShow = i == activeLabel && labelOpacity > 0.01 && !string.IsNullOrEmpty(labelText);
 
@@ -787,49 +758,62 @@ public sealed partial class MagnifyDock : Component
                 double px = centerX - pillW * 0.5;
                 double py = iconTop - gapAbove - pillH;
 
-                string tf = FormattableString.Invariant($"translate({px:0.##}px, {py:0.##}px)");
-                string op = FormattableString.Invariant($"{Math.Clamp(labelOpacity, 0.0, 1.0):0.###}");
-
-                if (!_appliedTooltipVisible[i]
-                    || !string.Equals(_appliedTooltipTransforms[i], tf, StringComparison.Ordinal)
-                    || !string.Equals(_appliedTooltipOpacities[i], op, StringComparison.Ordinal))
+                pillEl.SetVisualOverride(new VisualProps { TranslateX = (float)px, TranslateY = (float)py });
+                // Fade with CSS opacity: a translucent visual slot is clipped to the border box and would drop the shadow
+                pillEl.SetStyleOverride("opacity", labelOpacity >= 1.0 ? "1" : FormattableString.Invariant($"{labelOpacity:0.###}"));
+                if (!shown)
                 {
-                    _appliedTooltipVisible[i] = true;
-                    _appliedTooltipTransforms[i] = tf;
-                    _appliedTooltipOpacities[i] = op;
-                    pillEl.SetStyleOverrides([
-                        new("transform", tf),
-                        new("opacity", op),
-                        new("visibility", "visible"),
-                    ]);
+                    pillEl.SetStyleOverride("visibility", "visible");
                     pillEl.SetAttributeOverride("data-visible", "true");
                 }
             }
-            else if (_appliedTooltipVisible[i])
+            else if (shown)
             {
-                _appliedTooltipVisible[i] = false;
-                _appliedTooltipOpacities[i] = "0";
-                pillEl.SetStyleOverrides([
-                    new("opacity", "0"),
-                    new("visibility", "hidden"),
-                ]);
+                pillEl.SetStyleOverride("visibility", "hidden");
                 pillEl.SetAttributeOverride("data-visible", "false");
+                pillEl.ClearVisualOverride();
             }
         }
 
-        // 3. Repaint frosted-glass shelf, divider rules, and running indicator dots
-        InvalidateShelf();
+        // 3. Repaint frosted-glass shelf, divider rules, and running indicator dots, only when they moved
+        if (ShelfPoseChanged()) InvalidateShelf();
+    }
+
+    /// <summary>Whether the row or sheen differs from the last call; records the current one.</summary>
+    private bool ShelfPoseChanged()
+    {
+        int count = _model.Count;
+        bool changed = _shelfCenters.Length != count || _shelfSheenX != _sheenX || _shelfSheenAlpha != _sheenAlpha;
+        if (_shelfCenters.Length != count) _shelfCenters = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            double center = _model.Center(i);
+            changed |= _shelfCenters[i] != center;
+            _shelfCenters[i] = center;
+        }
+        _shelfSheenX = _sheenX;
+        _shelfSheenAlpha = _sheenAlpha;
+        return changed;
     }
 
     private void InvalidateShelf() => (_shelfSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
-    private static string? FormatItemTransform(double dx, double scale, double lift)
+    /// <summary>Moves and scales an icon about its bottom centre; at rest the override is removed.</summary>
+    private static void ApplyItemPose(Element el, double dx, double scale, double lift)
     {
         if (Math.Abs(dx) < 0.005 && Math.Abs(scale - 1.0) < 0.0005 && Math.Abs(lift) < 0.005)
         {
-            return null;
+            el.ClearVisualOverride();
+            return;
         }
-        return FormattableString.Invariant($"translate({dx:0.##}px, {-lift:0.##}px) scale({scale:0.####})");
+        el.SetVisualOverride(new VisualProps
+        {
+            TranslateX = (float)dx,
+            TranslateY = (float)-lift,
+            ScaleX = (float)scale,
+            ScaleY = (float)scale,
+            OriginY = 1f,
+        });
     }
 
     private static Color DefaultItemColor(ArcDesignTokens tokens, int index) => (index % 5) switch
