@@ -54,7 +54,8 @@ var byName = BlockRegistry.Create("AiComposer");
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
 | `MaxCharacters` | `int` | `4000` | `set` | `configuration` | Controls the max characters setting. |
-| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the send event occurs; inspect the delegate signature for its event payload. |
+| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked with the prompt exactly as the person wrote it. |
+| `OnSendWithTools` | `Action<string, IReadOnlyList<string>>?` | `null` | `set` | `callback` | Invoked with the prompt and the enabled tools (`Web`, `Code`, `Files`). |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 

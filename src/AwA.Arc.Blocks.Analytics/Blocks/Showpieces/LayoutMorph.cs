@@ -58,6 +58,7 @@ public sealed partial class LayoutMorph : Component
     private IReadOnlyList<MorphCardItem> _items = DefaultItems;
     private LayoutMorphPose[] _fromPoses = [];
     private LayoutMorphPose[] _targetPoses = [];
+    private LayoutMorphPose?[] _homePoses = [];
     private LayoutMorphPose[] _currentPoses = [];
     private ShowpieceSpringChannel[] _progress = [];
     private ShowpieceSpringChannel[] _lift = [];
@@ -208,6 +209,7 @@ public sealed partial class LayoutMorph : Component
 
         _fromPoses[index] = baked;
         _targetPoses[index] = openPose;
+        _homePoses[index] = null;
         _delays[index] = 0;
         _travel[index] = 0;
         _travelDx[index] = 0;
@@ -246,6 +248,7 @@ public sealed partial class LayoutMorph : Component
 
         _fromPoses[idx] = _currentPoses[idx];
         _targetPoses[idx] = LayoutMorphEngine.Bake(_arrangedScratch[idx], _currentCamera, _scrollY, 0);
+        _homePoses[idx] = Animates ? _arrangedScratch[idx] : null;
         _delays[idx] = 0;
         _travel[idx] = 0;
         _travelDx[idx] = 0;
@@ -297,6 +300,7 @@ public sealed partial class LayoutMorph : Component
         int n = src.Count;
         _fromPoses = new LayoutMorphPose[n];
         _targetPoses = new LayoutMorphPose[n];
+        _homePoses = new LayoutMorphPose?[n];
         _currentPoses = new LayoutMorphPose[n];
         _progress = new ShowpieceSpringChannel[n];
         _lift = new ShowpieceSpringChannel[n];
@@ -358,6 +362,7 @@ public sealed partial class LayoutMorph : Component
             _startsScratch[i] = _currentPoses[i].Center;
         }
         _fromCamera = _currentCamera;
+        Array.Clear(_homePoses);
 
         LayoutMorphEngine.Arrange(mode, metrics, _aspectsScratch.AsSpan(0, n), _front.Value, _targetPoses, out _targetCamera, out _scrollRange);
 
@@ -460,6 +465,13 @@ public sealed partial class LayoutMorph : Component
                 moving = true;
                 _currentPoses[i] = LayoutMorphPose.Lerp(_fromPoses[i], _targetPoses[i], _progress[i].Value);
             }
+            else if (_progress[i].Value >= 1.0 && _opened != i && _homePoses[i] is { } home)
+            {
+                // The return flight ends on a camera-baked pose; resting on it would apply the camera twice.
+                _targetPoses[i] = home;
+                _currentPoses[i] = home;
+                _homePoses[i] = null;
+            }
             else if (_progress[i].Value >= 1.0 && _opened != i && !_currentPoses[i].UsesCamera)
             {
                 // Card finished returning from open detail back to world
@@ -481,6 +493,7 @@ public sealed partial class LayoutMorph : Component
         for (int i = 0; i < n; i++) _aspectsScratch[i] = _items[i].AspectRatio;
 
         LayoutMorphEngine.Arrange(mode, metrics, _aspectsScratch.AsSpan(0, n), front, _targetPoses, out _targetCamera, out _scrollRange);
+        Array.Clear(_homePoses);
         _currentCamera = _targetCamera;
         for (int i = 0; i < n; i++)
         {
@@ -962,22 +975,27 @@ public sealed partial class LayoutMorph : Component
         if (!_dragging && _opened < 0)
         {
             int hit = HitTestCard(local);
-            if (hit != _hovered)
-            {
-                if (_hovered >= 0 && _hovered < _lift.Length)
-                {
-                    if (Animates) _lift[_hovered].SpringTo(0, ShowpieceSprings.MorphLift);
-                    else _lift[_hovered].Jump(0);
-                }
-                _hovered = hit;
-                if (_hovered >= 0 && _hovered < _lift.Length)
-                {
-                    if (Animates) _lift[_hovered].SpringTo(1, ShowpieceSprings.MorphLift);
-                    else _lift[_hovered].Jump(1);
-                }
-                StartOrInvalidate();
-            }
+            SetHovered(hit);
         }
+    }
+
+    private void OnStagePointerLeave(PointerEvent e) => SetHovered(-1);
+
+    private void SetHovered(int hit)
+    {
+        if (hit == _hovered) return;
+        if (_hovered >= 0 && _hovered < _lift.Length)
+        {
+            if (Animates) _lift[_hovered].SpringTo(0, ShowpieceSprings.MorphLift);
+            else _lift[_hovered].Jump(0);
+        }
+        _hovered = hit;
+        if (_hovered >= 0 && _hovered < _lift.Length)
+        {
+            if (Animates) _lift[_hovered].SpringTo(1, ShowpieceSprings.MorphLift);
+            else _lift[_hovered].Jump(1);
+        }
+        StartOrInvalidate();
     }
 
     private void OnStagePointerUp(PointerEvent e)
@@ -1096,6 +1114,7 @@ public sealed partial class LayoutMorph : Component
             OnPointerDown = OnStagePointerDown,
             OnPointerMove = OnStagePointerMove,
             OnPointerUp = OnStagePointerUp,
+            OnPointerLeave = OnStagePointerLeave,
             OnWheel = OnStageWheel,
             OnKeyDown = OnStageKeyDown,
         };

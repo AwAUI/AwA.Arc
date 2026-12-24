@@ -298,7 +298,8 @@ public sealed partial class ExplodedView : Component
         int activeStop = ExplodedViewProgress.StopAt(_progress.Value, count);
         int focusedLayer = ExplodedViewProgress.LayerAt(activeStop, count);
         string? explicitId = _activeLayerId.Peek();
-        if (focusedLayer < 0 && !string.IsNullOrEmpty(explicitId) && spread > 0.2)
+        // At rest the chosen layer wins: opening on a layer stops at 75%, which is another layer's stretch of the story.
+        if ((focusedLayer < 0 || !_progress.IsMoving) && !string.IsNullOrEmpty(explicitId) && spread > 0.2)
         {
             for (int i = 0; i < count; i++)
                 if (string.Equals(layers[i].Id, explicitId, StringComparison.OrdinalIgnoreCase)) { focusedLayer = i; break; }

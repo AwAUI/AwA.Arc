@@ -56,6 +56,7 @@ var byName = BlockRegistry.Create("SignIn");
 | `Subtitle` | `string` | `"Enter your workspace credentials to continue."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
 | `Title` | `string` | `"Sign in to your account"` | `set` | `configuration` | Primary title displayed by the component. |
 | `OnSignedIn` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the signed in event occurs; inspect the delegate signature for its event payload. |
+| `OnSignedOut` | `Action?` | `null` | `set` | `callback` | Invoked when the signed out event occurs; inspect the delegate signature for its event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 

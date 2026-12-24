@@ -57,6 +57,7 @@ var byName = BlockRegistry.Create("TwoFactorSetup");
 | `Issuer` | `string` | `"ArcCloud"` | `set` | `configuration` | Text value controlling the component's issuer content. |
 | `TotpSecret` | `string` | `"JBSW Y3DP EHPK 3PXP"` | `set` | `configuration` | Text value controlling the component's totp secret content. |
 | `RecoveryCodes` | `IReadOnlyList<string>` | `8 items` | `set` | `data` | Collection or structured recovery codes data consumed by the component. |
+| `OnDone` | `Action?` | `null` | `set` | `callback` | Invoked from Done, once the recovery codes are confirmed as saved. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 

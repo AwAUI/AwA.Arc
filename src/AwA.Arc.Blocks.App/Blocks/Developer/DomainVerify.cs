@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
@@ -24,6 +25,8 @@ public sealed partial class DomainVerify : Component
     private readonly State<string> _domain = new("docs.northstar.dev");
     private readonly State<string> _domainDraft = new("docs.northstar.dev");
     private readonly State<int> _checkPass = new(0); // 0=initial, 1=partial issues, 2=all verified + SSL
+    private readonly State<int> _recheckCount = new(0);
+    private readonly State<string?> _domainError = new((string?)null);
     private readonly State<List<DnsRecord>> _records = new(BuildRecords("docs.northstar.dev", 0));
 
     public string? Class { get; set; }
@@ -82,23 +85,19 @@ public sealed partial class DomainVerify : Component
                         AppBlockHelpers.FieldLabel("Domain name", new ArcInput
                         {
                             Value = _domainDraft.Value,
-                            ValueChanged = v => _domainDraft.Value = v,
+                            ValueChanged = v => { _domainDraft.Value = v; _domainError.Value = null; },
+                            OnSubmit = _ => UpdateDomain(),
+                            Invalid = !string.IsNullOrEmpty(_domainError.Value),
                             Placeholder = "docs.yourdomain.com",
                             Size = ControlSize.Small,
-                        }),
+                        }, error: _domainError.Value),
                     ],
                 },
                 new ArcButton
                 {
                     Variant = ButtonVariant.Secondary,
                     Size = ControlSize.Small,
-                    OnClick = _ =>
-                    {
-                        string next = string.IsNullOrWhiteSpace(_domainDraft.Value) ? "docs.northstar.dev" : _domainDraft.Value.Trim();
-                        _domain.Value = next;
-                        _checkPass.Value = 0;
-                        _records.Value = BuildRecords(next, 0);
-                    },
+                    OnClick = _ => UpdateDomain(),
                     Children = [new UIText("Update domain")],
                 },
                 new ArcButton
@@ -107,9 +106,18 @@ public sealed partial class DomainVerify : Component
                     Size = ControlSize.Small,
                     OnClick = _ =>
                     {
-                        int nextPass = Math.Min(2, _checkPass.Value + 1);
-                        _checkPass.Value = nextPass;
-                        _records.Value = BuildRecords(domain, nextPass);
+                        if (_checkPass.Value >= 2)
+                        {
+                            _recheckCount.Value++;
+                            _records.Value = BuildRecords(domain, 2);
+                        }
+                        else
+                        {
+                            int nextPass = Math.Min(2, _checkPass.Value + 1);
+                            _checkPass.Value = nextPass;
+                            _recheckCount.Value = 0;
+                            _records.Value = BuildRecords(domain, nextPass);
+                        }
                     },
                     Children = [BlockParts.Glyph(ArcIcons.RefreshCw, "size-3.5"), new UIText(allVerified ? "Re-check DNS" : "Verify DNS records")],
                 },
@@ -184,6 +192,10 @@ public sealed partial class DomainVerify : Component
 
         if (allVerified)
         {
+            int rechecks = _recheckCount.Value;
+            string recheckSuffix = rechecks > 0
+                ? " Re-checked DNS (#" + rechecks.ToString(CultureInfo.InvariantCulture) + "): all 3 records remain healthy."
+                : "";
             body.Add(new Div
             {
                 Class = "p-5 pt-2",
@@ -193,14 +205,34 @@ public sealed partial class DomainVerify : Component
                     {
                         Tone = AlertTone.Success,
                         Title = "Domain verified & TLS certificate issued",
-                        Description = "https://" + domain + " is live with Let's Encrypt TLS 1.3 and automatic renewal.",
+                        Description = "https://" + domain + " is live with Let's Encrypt TLS 1.3 and automatic renewal." + recheckSuffix,
                     },
                 ],
             });
         }
 
-        body.Add(new BlockAnnouncer { Message = allVerified ? "Domain verified and SSL certificate issued" : null });
+        string? announcement = allVerified
+            ? (_recheckCount.Value > 0
+                ? "Re-checked DNS (#" + _recheckCount.Value.ToString(CultureInfo.InvariantCulture) + "): all records valid"
+                : "Domain verified and SSL certificate issued")
+            : null;
+        body.Add(new BlockAnnouncer { Message = announcement });
 
         return BlockParts.Shell("arc-block-domain-verify", Class, Rest, body);
+    }
+
+    private void UpdateDomain()
+    {
+        string next = _domainDraft.Value.Trim();
+        if (string.IsNullOrEmpty(next) || !next.Contains('.', StringComparison.Ordinal) || next.Contains(' ', StringComparison.Ordinal))
+        {
+            _domainError.Value = "Enter a valid domain name such as docs.yourdomain.com.";
+            return;
+        }
+        _domainError.Value = null;
+        _domain.Value = next;
+        _checkPass.Value = 0;
+        _recheckCount.Value = 0;
+        _records.Value = BuildRecords(next, 0);
     }
 }

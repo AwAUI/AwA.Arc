@@ -121,7 +121,8 @@ public sealed partial class GalleryPageView : Component
         };
 
         // 3. Install command + Ready status pill + Copy snippet button (exact ArcGallery BuildUsage)
-        string installCmd = $"dotnet add package {entry.Package}";
+        // NuGet ids carry the AwAUI prefix, assembly names do not (Directory.Build.targets).
+        string installCmd = "dotnet add package " + entry.Package.Replace("AwA.Arc", "AwAUI.Arc", StringComparison.Ordinal);
         var installBox = new Div
         {
             Class = "inline-flex h-9 items-center gap-2 rounded-control border border-border-subtle bg-surface-muted pl-3 pr-1",

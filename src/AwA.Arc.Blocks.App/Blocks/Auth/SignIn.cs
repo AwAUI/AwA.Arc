@@ -20,6 +20,7 @@ public sealed partial class SignIn : Component
     public string Title { get; set; } = "Sign in to your account";
     public string Subtitle { get; set; } = "Enter your workspace credentials to continue.";
     public Action<string>? OnSignedIn { get; set; }
+    public Action? OnSignedOut { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -48,7 +49,11 @@ public sealed partial class SignIn : Component
                             {
                                 Variant = ButtonVariant.Secondary,
                                 Size = ControlSize.Small,
-                                OnClick = _ => _signedIn.Value = false,
+                                OnClick = _ =>
+                                {
+                                    _signedIn.Value = false;
+                                    OnSignedOut?.Invoke();
+                                },
                                 Children = [BlockParts.Glyph(ArcIcons.LogOut, "size-3.5"), new UIText("Sign out")],
                             },
                         ],

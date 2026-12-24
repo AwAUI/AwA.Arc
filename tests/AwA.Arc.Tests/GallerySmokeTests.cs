@@ -77,7 +77,7 @@ public sealed class GallerySmokeTests
         host.ClickAt(new Point(atlasRect.X + 36f, atlasRect.Y + 65f));
         Assert.Contains("On this page", host.Root.RootElement.TextContent, StringComparison.Ordinal);
         Assert.Contains("Implemented", host.Root.RootElement.TextContent, StringComparison.Ordinal);
-        Assert.Contains("dotnet add package AwA.Arc", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Assert.Contains("dotnet add package AwAUI.Arc", host.Root.RootElement.TextContent, StringComparison.Ordinal);
         Assert.Contains("API reference", host.Root.RootElement.TextContent, StringComparison.Ordinal);
 
         using var pageBmp = host.RenderBitmap();

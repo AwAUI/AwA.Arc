@@ -23,6 +23,7 @@ public sealed partial class SpendAlert : Component
         new("a3", 100, "Email + Slack + Webhook", true),
     ]);
     private readonly State<string> _newPct = new("90");
+    private readonly State<string?> _ruleError = new((string?)null);
     private int _seq = 4;
 
     public string? Class { get; set; }
@@ -62,7 +63,7 @@ public sealed partial class SpendAlert : Component
         {
             if (!r.Enabled) continue;
             var tick = new Div { Class = "absolute top-0 bottom-0 w-0.5 bg-foreground/60" };
-            tick.Style = "left: " + Math.Clamp(r.Percent, 2, 98).ToString(CultureInfo.InvariantCulture) + "%";
+            tick.Style = "left: " + Math.Clamp(r.Percent, 1, 99).ToString(CultureInfo.InvariantCulture) + "%";
             barChildren.Add(tick);
         }
 
@@ -92,6 +93,7 @@ public sealed partial class SpendAlert : Component
                                 Key = "en-" + rid,
                                 Checked = rule.Enabled,
                                 CheckedChanged = v => _rules.Value = rules.Select(x => string.Equals(x.Id, rid, StringComparison.Ordinal) ? x with { Enabled = v } : x).ToList(),
+                                Rest = new AttributeDictionary { ["aria-label"] = "Toggle " + rule.Percent.ToString(CultureInfo.InvariantCulture) + "% alert" },
                             },
                             new Span { Class = "text-xs font-semibold text-foreground tabular-nums", Children = [new UIText(rule.Percent.ToString(CultureInfo.InvariantCulture) + "% (" + BlockParts.FormatCurrency(budget * rule.Percent / 100.0) + ")")] },
                             new Span { Class = "text-xs text-muted", Children = [new UIText(rule.Channel)] },
@@ -104,6 +106,7 @@ public sealed partial class SpendAlert : Component
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
                         OnClick = _ => _rules.Value = rules.Where(x => !string.Equals(x.Id, rid, StringComparison.Ordinal)).ToList(),
+                        Rest = new AttributeDictionary { ["aria-label"] = "Remove " + rule.Percent.ToString(CultureInfo.InvariantCulture) + "% alert" },
                         Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5 text-muted")],
                     },
                 ],
@@ -161,28 +164,38 @@ public sealed partial class SpendAlert : Component
             ],
         });
 
-        content.Add(new Div
+        var addSection = new NodeList
         {
-            Class = "flex items-center gap-2 flex-wrap",
-            Children =
-            [
-                new ArcInput
-                {
-                    Value = _newPct.Value,
-                    ValueChanged = v => _newPct.Value = v,
-                    Placeholder = "Threshold %",
-                    Size = ControlSize.Small,
-                    Class = "w-32",
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Secondary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => AddRule(),
-                    Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5"), new UIText("Add threshold")],
-                },
-            ],
-        });
+            new Div
+            {
+                Class = "flex items-center gap-2 flex-wrap",
+                Children =
+                [
+                    new ArcInput
+                    {
+                        Value = _newPct.Value,
+                        ValueChanged = v => { _newPct.Value = v; _ruleError.Value = null; },
+                        OnSubmit = _ => AddRule(),
+                        Invalid = !string.IsNullOrEmpty(_ruleError.Value),
+                        Placeholder = "Threshold % (5–100)",
+                        Size = ControlSize.Small,
+                        Class = "w-40",
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        OnClick = _ => AddRule(),
+                        Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5"), new UIText("Add threshold")],
+                    },
+                ],
+            },
+        };
+        if (!string.IsNullOrEmpty(_ruleError.Value))
+        {
+            addSection.Add(new Div { Class = "text-xs text-danger", Children = [new UIText(_ruleError.Value)] });
+        }
+        content.Add(new Div { Class = "flex flex-col gap-1.5", Children = addSection });
 
         return BlockParts.Shell(
             "arc-block-spend-alert",
@@ -191,14 +204,23 @@ public sealed partial class SpendAlert : Component
             [
                 header,
                 new Div { Class = "flex flex-col gap-4 p-5", Children = content },
-                new BlockAnnouncer { Message = crossed is not null ? "Budget alert threshold crossed" : null },
+                new BlockAnnouncer { Message = !string.IsNullOrEmpty(_ruleError.Value) ? _ruleError.Value : (crossed is not null ? "Budget alert threshold crossed" : null) },
             ]);
     }
 
     private void AddRule()
     {
-        if (!int.TryParse(_newPct.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct)) return;
-        pct = Math.Clamp(pct, 5, 200);
+        if (!int.TryParse(_newPct.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct) || pct < 5 || pct > 100)
+        {
+            _ruleError.Value = "Enter a whole percentage between 5 and 100.";
+            return;
+        }
+        if (_rules.Value.Any(r => r.Percent == pct))
+        {
+            _ruleError.Value = "An alert at " + pct.ToString(CultureInfo.InvariantCulture) + "% already exists.";
+            return;
+        }
+        _ruleError.Value = null;
         int id = ++_seq;
         var next = new List<AlertRule>(_rules.Value)
         {

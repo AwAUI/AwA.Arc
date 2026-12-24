@@ -43,7 +43,9 @@ public sealed partial class MrrWaterfall : Component
     private readonly State<string> _period = new("q2");
     private readonly State<string> _unit = new("usd");
     private readonly State<string> _selectedStepId = new("expansion");
+    private readonly State<string?> _hoveredStepId = new((string?)null);
     private readonly State<string> _announcement = new("");
+    private readonly Ref<Element> _surfaceRef = new();
 
     public string Title { get; set; } = "MRR waterfall";
     public string Subtitle { get; set; } = "Bridge from starting MRR to ending MRR. Select any bar to inspect contributing accounts.";
@@ -57,6 +59,7 @@ public sealed partial class MrrWaterfall : Component
         string unit = _unit.Value;
         var steps = BuildPeriodSteps(period);
         string selId = _selectedStepId.Value;
+        string? hoveredId = _hoveredStepId.Value;
         var selected = steps.FirstOrDefault(s => string.Equals(s.Id, selId, StringComparison.Ordinal)) ?? steps[1];
 
         double starting = steps[0].AmountUsd;
@@ -167,8 +170,9 @@ public sealed partial class MrrWaterfall : Component
 
                 Color fill = st.IsTotal ? totalCol : (st.AmountUsd >= 0 ? posCol : negCol);
                 bool isSel = string.Equals(st.Id, selected.Id, StringComparison.Ordinal);
+                bool isHov = string.Equals(st.Id, hoveredId, StringComparison.Ordinal);
                 var rr = new RoundRect(new Rect(x, yTop, barW, h), 5f);
-                dc.FillRoundRect(rr, isSel ? fill : ArcColor.WithOpacity(fill, 0.72));
+                dc.FillRoundRect(rr, isSel ? fill : ArcColor.WithOpacity(fill, isHov ? 0.90 : 0.72));
                 if (isSel)
                 {
                     dc.StrokeRoundRect(rr, focusCol, new Stroke(2f));
@@ -178,12 +182,19 @@ public sealed partial class MrrWaterfall : Component
             }
         })
         {
+            Ref = _surfaceRef,
             Width = 540f,
             Height = 230f,
-            PaintVersion = HashCode.Combine(selected.Id, unit, steps.Length),
+            PaintVersion = HashCode.Combine(period, selected.Id, hoveredId, unit, steps.Length),
             ClipToBounds = true,
             Style = "width: 100%; height: 230px;",
-            Class = "block select-none",
+            Class = "block select-none cursor-pointer",
+            OnPointerMove = e => HandleCanvasPointer(e, steps, starting, unit, select: false),
+            OnPointerLeave = _ =>
+            {
+                if (_hoveredStepId.Peek() is not null) _hoveredStepId.Value = null;
+            },
+            OnClick = e => HandleCanvasPointer(e, steps, starting, unit, select: true),
         };
 
         // Clickable step selector row directly under the bars
@@ -227,6 +238,7 @@ public sealed partial class MrrWaterfall : Component
             var acc = selected.Accounts[i];
             acctRows.Add(new Div
             {
+                Key = acc.Account,
                 Class = "flex items-start justify-between gap-2 rounded-control border border-border bg-surface p-3",
                 Children =
                 [
@@ -241,6 +253,7 @@ public sealed partial class MrrWaterfall : Component
                     },
                     new Badge
                     {
+                        Key = "badge-" + acc.Account,
                         Variant = acc.DeltaUsd >= 0 ? BadgeVariant.Success : BadgeVariant.Danger,
                         Children = [new UIText((acc.DeltaUsd >= 0 ? "+" : "") + BlockParts.FormatCurrency(acc.DeltaUsd))],
                     },
@@ -323,6 +336,31 @@ public sealed partial class MrrWaterfall : Component
             ]);
     }
 
+    private void HandleCanvasPointer(PointerEvent e, MrrWaterfallStep[] steps, double starting, string unit, bool select)
+    {
+        var el = _surfaceRef.Current;
+        if (el is null || steps.Length == 0) return;
+        var box = el.GetBoundingClientRect();
+        if (!box.IsFinite || box.Width <= 1f) return;
+
+        const float padX = 16f;
+        float pw = MathF.Max(1f, box.Width - padX * 2f);
+        float relX = e.Position.X - (box.Left + padX);
+        int idx = Math.Clamp((int)MathF.Floor(relX / (pw / steps.Length)), 0, steps.Length - 1);
+        var step = steps[idx];
+
+        if (!string.Equals(_hoveredStepId.Peek(), step.Id, StringComparison.Ordinal))
+        {
+            _hoveredStepId.Value = step.Id;
+        }
+
+        if (select)
+        {
+            _selectedStepId.Value = step.Id;
+            _announcement.Value = step.Label + ": " + FormatStepValue(step, starting, unit);
+        }
+    }
+
     private static string FormatStepValue(MrrWaterfallStep step, double starting, string unit)
     {
         if (unit == "pct")
@@ -340,13 +378,13 @@ public sealed partial class MrrWaterfall : Component
 
     private static MrrWaterfallStep[] BuildPeriodSteps(string period)
     {
-        double m = period switch { "q1" => 0.88, "fy" => 3.4, _ => 1.0 };
-        double start = Math.Round(340_000 * m);
-        double newBiz = Math.Round(64_000 * m);
-        double expand = Math.Round(42_500 * m);
-        double react = Math.Round(11_200 * m);
-        double contract = -Math.Round(14_800 * m);
-        double churn = -Math.Round(24_700 * m);
+        // Distinct per-period mixes so switching periods changes bar geometry rather than uniformly rescaling
+        var (start, newBiz, expand, react, contract, churn, m) = period switch
+        {
+            "q1" => (310_000.0, 44_000.0, 26_500.0, 7_800.0, -19_200.0, -29_100.0, 0.85),
+            "fy" => (890_000.0, 295_000.0, 218_000.0, 48_500.0, -52_000.0, -84_500.0, 3.4),
+            _ => (340_000.0, 64_000.0, 42_500.0, 11_200.0, -14_800.0, -24_700.0, 1.0),
+        };
         double end = start + newBiz + expand + react + contract + churn;
 
         return

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 using ArcSelect = AwA.Arc.Select;
 using UIButton = AwAUI.UI.Button;
@@ -8,7 +9,7 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Documentation sidebar with version switcher, live page search, collapsible sections and nested pages, and active page indicator.</summary>
+/// <summary>Documentation sidebar with version switcher, live page search, active page highlight, and sections and nested pages that open by height.</summary>
 public sealed partial class DocsSidebar : Component
 {
     public sealed record DocsSection(string Id, string Title, IReadOnlyList<BlockNavItem> Pages);
@@ -115,28 +116,38 @@ public sealed partial class DocsSidebar : Component
                 Class = "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted hover:text-foreground cursor-pointer",
                 OnClick = _ =>
                 {
-                    var next = new HashSet<string>(collapsed, StringComparer.Ordinal);
-                    if (!next.Add(secId)) next.Remove(secId);
-                    _collapsedSections.Value = next;
+                    _collapsedSections.Value = SidebarParts.Toggled(collapsed, secId);
                 },
                 Children =
                 [
                     new UIText(sec.Title),
-                    BlockParts.Glyph(isCollapsed ? ArcIcons.ChevronRight : ArcIcons.ChevronDown, "size-3.5"),
+                    SidebarParts.Chevron(!isCollapsed),
                 ],
             };
             secHeader.Attributes["type"] = "button";
-            navContent.Add(secHeader);
+            secHeader.Attributes["aria-expanded"] = isCollapsed ? "false" : "true";
 
-            if (!isCollapsed)
+            var pageList = new NodeList();
+            foreach (var page in matchingPages)
             {
-                var pageList = new NodeList();
-                foreach (var page in matchingPages)
-                {
-                    pageList.Add(RenderPageItem(page, activeId, query, expanded, 0));
-                }
-                navContent.Add(new Div { Class = "flex flex-col gap-0.5 mb-3", Children = pageList });
+                pageList.Add(RenderPageItem(page, activeId, query, expanded, 0));
             }
+            navContent.Add(new Div
+            {
+                Key = "section-" + secId,
+                Class = "flex flex-col",
+                Children =
+                [
+                    secHeader,
+                    new ArcSpringDisclosure
+                    {
+                        Key = "pages",
+                        IsOpen = !isCollapsed,
+                        Spring = ArcSpring.Quick,
+                        Children = [new Div { Class = "flex flex-col gap-0.5 pb-3", Children = pageList }],
+                    },
+                ],
+            });
         }
 
         if (matchCount == 0)
@@ -190,7 +201,7 @@ public sealed partial class DocsSidebar : Component
         }
         if (hasChildren)
         {
-            rowChildren.Add(BlockParts.Glyph(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight, "size-3.5 text-muted shrink-0"));
+            rowChildren.Add(SidebarParts.Chevron(isExpanded));
         }
 
         string itemId = item.Id;
@@ -200,15 +211,13 @@ public sealed partial class DocsSidebar : Component
                 "arc-app-row flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs cursor-pointer outline-none",
                 depth > 0 ? "pl-7" : null,
                 isActive
-                    ? "bg-accent-subtle text-accent font-semibold border-l-2 border-accent"
+                    ? "bg-accent-subtle text-accent font-semibold"
                     : "text-secondary hover:bg-surface-muted hover:text-foreground"),
             OnClick = _ =>
             {
                 if (hasChildren)
                 {
-                    var next = new HashSet<string>(expanded, StringComparer.Ordinal);
-                    if (!next.Add(itemId)) next.Remove(itemId);
-                    _expandedGroups.Value = next;
+                    _expandedGroups.Value = SidebarParts.Toggled(expanded, itemId);
                 }
                 _activePageId.Value = itemId;
                 ActivePageChanged?.Invoke(itemId);
@@ -218,17 +227,32 @@ public sealed partial class DocsSidebar : Component
         btn.Attributes["type"] = "button";
         btn.Attributes["aria-current"] = isActive ? "page" : "false";
 
-        if (!hasChildren || !isExpanded)
+        if (!hasChildren)
         {
             return btn;
         }
 
-        var group = new NodeList { btn };
+        btn.Attributes["aria-expanded"] = isExpanded ? "true" : "false";
+        var pages = new NodeList();
         foreach (var child in item.Children!)
         {
-            group.Add(RenderPageItem(child, activeId, query, expanded, depth + 1));
+            pages.Add(RenderPageItem(child, activeId, query, expanded, depth + 1));
         }
-        return new Div { Class = "flex flex-col gap-0.5", Children = group };
+        return new Div
+        {
+            Key = "group-" + itemId,
+            Class = "flex flex-col",
+            Children =
+            [
+                btn,
+                new ArcSpringDisclosure
+                {
+                    IsOpen = isExpanded,
+                    Spring = ArcSpring.Quick,
+                    Children = [new Div { Class = "flex flex-col gap-0.5 pt-0.5", Children = pages }],
+                },
+            ],
+        };
     }
 
     private static List<BlockNavItem> FilterPages(IReadOnlyList<BlockNavItem> pages, string query)

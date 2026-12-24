@@ -16,6 +16,7 @@ public sealed partial class InvitePeople : Component
     public sealed record PendingInvite(string Id, string Name, string Email, string Role, string SentAt);
 
     private readonly State<string> _emailDraft = new("");
+    private readonly State<string?> _emailError = new((string?)null);
     private readonly State<string> _roleDraft = new("Editor");
     private readonly State<List<PendingInvite>> _pending = new(
     [
@@ -60,11 +61,13 @@ public sealed partial class InvitePeople : Component
                         AppBlockHelpers.FieldLabel("Email address", new ArcInput
                         {
                             Value = _emailDraft.Value,
-                            ValueChanged = v => _emailDraft.Value = v,
+                            ValueChanged = v => { _emailDraft.Value = v; _emailError.Value = null; },
+                            OnSubmit = _ => { if (totalUsed < SeatLimit) SendInvite(_emailDraft.Value, null, _roleDraft.Value); },
+                            Invalid = !string.IsNullOrEmpty(_emailError.Value),
                             Placeholder = "teammate@company.com",
                             InputType = "email",
                             Size = ControlSize.Small,
-                        }),
+                        }, error: _emailError.Value),
                     ],
                 },
                 AppBlockHelpers.FieldLabel("Role", new ArcSelect
@@ -213,11 +216,23 @@ public sealed partial class InvitePeople : Component
     private void SendInvite(string rawEmail, string? name, string role)
     {
         string email = rawEmail.Trim();
-        if (string.IsNullOrEmpty(email) || !email.Contains('@', StringComparison.Ordinal))
+        int at = email.IndexOf('@', StringComparison.Ordinal);
+        bool valid = at > 0 && at < email.Length - 1 && !email.Contains(' ', StringComparison.Ordinal) && email.IndexOf('.', at + 1) > at + 1;
+        if (!valid)
         {
-            _notice.Value = "Enter a valid email address to invite.";
+            const string msg = "Enter a valid email address to invite.";
+            _emailError.Value = msg;
+            _notice.Value = msg;
             return;
         }
+        if (_pending.Value.Any(p => string.Equals(p.Email, email, StringComparison.OrdinalIgnoreCase)))
+        {
+            string msg = email + " already has a pending invite.";
+            _emailError.Value = msg;
+            _notice.Value = msg;
+            return;
+        }
+        _emailError.Value = null;
         int id = ++_seq;
         string displayName = string.IsNullOrWhiteSpace(name) ? email.Split('@')[0] : name;
         var next = new List<PendingInvite>(_pending.Value.Count + 1)

@@ -1732,6 +1732,21 @@ public sealed class ArcComponentTests
         Assert.Equal(0, selectedRow);
     }
 
+    private sealed class RecordingClipboard : Clipboard
+    {
+        public string? Text { get; private set; }
+
+        public override ClipboardFormats SupportedFormats => ClipboardFormats.Text;
+
+        public override Task<string?> GetTextAsync() => Task.FromResult(Text);
+
+        public override Task<bool> SetTextAsync(string text)
+        {
+            Text = text;
+            return Task.FromResult(true);
+        }
+    }
+
     [Fact]
     public void CodeBlock_RendersLinesAndCopyFeedbackResetsWithClock()
     {
@@ -1758,7 +1773,10 @@ public sealed class ArcComponentTests
         Assert.Contains("Console.WriteLine(x);", block.TextContent, StringComparison.Ordinal);
 
         var copyBtn = host.FindAll(e => string.Equals(e.GetAttribute("aria-label"), "Copy code", StringComparison.Ordinal)).Single();
+        var clipboard = new RecordingClipboard();
+        host.Root.Input.Clipboard = clipboard;
         host.Click(copyBtn);
+        Assert.Equal("var x = 1;\nConsole.WriteLine(x);", clipboard.Text);
         Assert.Equal("var x = 1;\nConsole.WriteLine(x);", copiedPayload);
         Assert.Contains("Copied", host.FindBySlot("arc-code-block-header")!.TextContent, StringComparison.Ordinal);
 

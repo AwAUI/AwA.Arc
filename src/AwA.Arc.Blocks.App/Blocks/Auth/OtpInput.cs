@@ -80,19 +80,42 @@ public sealed partial class OtpInput : Component
                 Value = digits[idx],
                 Ref = _cellRefs[idx],
                 Class = BlockParts.Cn(
-                    "size-11 rounded-control border text-center font-mono text-base font-semibold text-foreground bg-surface outline-none focus:border-accent focus:ring-2 focus:ring-focus-ring",
+                    // min-w-0: an input in a flex row otherwise keeps its 160px intrinsic width.
+                    "size-11 min-w-0 shrink-0 rounded-control border text-center font-mono text-base font-semibold text-foreground bg-surface outline-none focus:border-accent focus:ring-2 focus:ring-focus-ring",
                     !string.IsNullOrEmpty(_error.Value) ? "border-danger" : "border-border-strong"),
                 OnInput = e => HandleCellInput(idx, e.Value),
                 OnKeyDown = e =>
                 {
-                    if (string.Equals(e.Key, "Backspace", StringComparison.Ordinal) && string.IsNullOrEmpty(digits[idx]) && idx > 0)
+                    switch (e.Key)
                     {
-                        _cellRefs[idx - 1].Current?.Focus();
+                        case "Backspace" when string.IsNullOrEmpty(digits[idx]) && idx > 0:
+                            SetDigit(idx - 1, "");
+                            FocusCell(idx - 1);
+                            break;
+                        case "ArrowLeft":
+                            FocusCell(idx - 1);
+                            break;
+                        case "ArrowRight":
+                            FocusCell(idx + 1);
+                            break;
+                        case "Home":
+                            FocusCell(0);
+                            break;
+                        case "End":
+                            FocusCell(5);
+                            break;
+                        case "Enter":
+                            Verify(code);
+                            break;
+                        default:
+                            return;
                     }
+                    e.PreventDefault();
                 },
             };
             cell.Attributes["inputmode"] = "numeric";
-            cell.Attributes["maxlength"] = "6";
+            // One more than the code, so pasting into a filled cell is not cut short.
+            cell.Attributes["maxlength"] = "7";
             cell.Attributes["aria-label"] = "Digit " + (idx + 1).ToString(CultureInfo.InvariantCulture);
             cells.Add(cell);
         }
@@ -171,32 +194,49 @@ public sealed partial class OtpInput : Component
 
     private void HandleCellInput(int idx, string raw)
     {
-        var next = (string[])_digits.Value.Clone();
+        string old = _digits.Value[idx];
         string clean = "";
         for (int i = 0; i < raw.Length; i++)
         {
             if (char.IsDigit(raw[i])) clean += raw[i];
         }
 
-        if (clean.Length > 1)
+        // The cell's own digit arrives together with what was typed or pasted beside it; drop it.
+        if (old.Length == 1 && clean.Length is 2 or 7)
         {
-            for (int i = 0; i < 6 && i < clean.Length; i++)
-            {
-                next[i] = clean[i].ToString();
-            }
-            _digits.Value = next;
-            _error.Value = null;
+            clean = clean[0] == old[0] ? clean[1..] : clean[^1] == old[0] ? clean[..^1] : clean;
+        }
+
+        if (clean.Length <= 1)
+        {
+            SetDigit(idx, clean);
+            if (clean.Length == 1) FocusCell(idx + 1);
             return;
         }
 
-        next[idx] = clean.Length == 1 ? clean : "";
+        // A full code fills every cell from any of them; a partial one continues from here.
+        int start = clean.Length >= 6 ? 0 : idx;
+        var next = (string[])_digits.Value.Clone();
+        for (int i = 0; i < clean.Length && start + i < 6; i++)
+        {
+            next[start + i] = clean[i].ToString();
+        }
         _digits.Value = next;
         _error.Value = null;
+        FocusCell(Math.Min(start + clean.Length, 5));
+    }
 
-        if (clean.Length == 1 && idx < 5)
-        {
-            _cellRefs[idx + 1].Current?.Focus();
-        }
+    private void SetDigit(int idx, string digit)
+    {
+        var next = (string[])_digits.Value.Clone();
+        next[idx] = digit;
+        _digits.Value = next;
+        _error.Value = null;
+    }
+
+    private void FocusCell(int idx)
+    {
+        if (idx is >= 0 and < 6) _cellRefs[idx].Current?.Focus();
     }
 
     private void FillDemo()

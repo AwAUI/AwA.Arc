@@ -25,6 +25,7 @@ public sealed partial class UsageBilling : Component
     private readonly State<double> _spendLimit = new(900);
     private readonly State<string> _limitDraft = new("900");
     private readonly State<bool> _editingLimit = new(false);
+    private readonly State<string?> _limitError = new((string?)null);
     private readonly State<string?> _notice = new((string?)null);
 
     public double SpendSoFar { get; set; } = 522.40;
@@ -49,29 +50,7 @@ public sealed partial class UsageBilling : Component
             ArcIcons.ChartBar);
 
         Node limitAction = _editingLimit.Value
-            ? new Div
-            {
-                Class = "flex items-center gap-2",
-                Children =
-                [
-                    new ArcInput { Value = _limitDraft.Value, ValueChanged = v => _limitDraft.Value = v, Size = ControlSize.Small, Class = "w-28" },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Primary,
-                        Size = ControlSize.Small,
-                        OnClick = _ =>
-                        {
-                            if (double.TryParse(_limitDraft.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && parsed >= 100)
-                            {
-                                _spendLimit.Value = parsed;
-                                _notice.Value = "Updated monthly spending limit to " + BlockParts.FormatCurrency(parsed);
-                            }
-                            _editingLimit.Value = false;
-                        },
-                        Children = [new UIText("Save")],
-                    },
-                ],
-            }
+            ? BuildLimitEditor()
             : new ArcButton
             {
                 Variant = ButtonVariant.Secondary,
@@ -79,6 +58,7 @@ public sealed partial class UsageBilling : Component
                 OnClick = _ =>
                 {
                     _limitDraft.Value = limit.ToString("0", CultureInfo.InvariantCulture);
+                    _limitError.Value = null;
                     _editingLimit.Value = true;
                 },
                 Children = [BlockParts.Glyph(ArcIcons.Pencil, "size-3.5"), new UIText("Edit limit (" + BlockParts.FormatCurrency(limit) + ")")],
@@ -101,6 +81,7 @@ public sealed partial class UsageBilling : Component
             Children =
             [
                 new Span { Class = "text-xs font-semibold uppercase tracking-wide text-muted", Children = [new UIText("Per-meter breakdown")] },
+                new UsageMeter { Label = "Cycle spend vs hard cap", Used = SpendSoFar, Total = limit, Unit = "USD" },
                 new UsageMeter { Label = "Edge API requests (+$18.40 overage)", Used = 1_180_000, Total = 1_000_000, Unit = "req" },
                 new UsageMeter { Label = "Build minutes", Used = 3_420, Total = 4_000, Unit = "min" },
                 new UsageMeter { Label = "Managed bandwidth", Used = 640_000_000_000, Total = 1_000_000_000_000, FormatBytes = true },
@@ -148,8 +129,63 @@ public sealed partial class UsageBilling : Component
             });
         }
 
-        body.Add(new BlockAnnouncer { Message = _notice.Value });
+        body.Add(new BlockAnnouncer { Message = _limitError.Value ?? _notice.Value });
 
         return BlockParts.Shell("arc-block-usage-billing", Class, Rest, body);
+    }
+
+    private Div BuildLimitEditor()
+    {
+        var nodes = new NodeList
+        {
+            new Div
+            {
+                Class = "flex items-center gap-2",
+                Children =
+                [
+                    new ArcInput
+                    {
+                        Value = _limitDraft.Value,
+                        ValueChanged = v => { _limitDraft.Value = v; _limitError.Value = null; },
+                        OnSubmit = _ => SaveLimit(),
+                        Invalid = !string.IsNullOrEmpty(_limitError.Value),
+                        Size = ControlSize.Small,
+                        Class = "w-28",
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Primary,
+                        Size = ControlSize.Small,
+                        OnClick = _ => SaveLimit(),
+                        Children = [new UIText("Save")],
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = _ => { _editingLimit.Value = false; _limitError.Value = null; },
+                        Children = [new UIText("Cancel")],
+                    },
+                ],
+            },
+        };
+        if (!string.IsNullOrEmpty(_limitError.Value))
+        {
+            nodes.Add(new Div { Class = "text-xs text-danger", Children = [new UIText(_limitError.Value)] });
+        }
+        return new Div { Class = "flex flex-col items-end gap-1", Children = nodes };
+    }
+
+    private void SaveLimit()
+    {
+        if (!double.TryParse(_limitDraft.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || parsed < 100)
+        {
+            _limitError.Value = "Enter a spending limit of at least $100.";
+            return;
+        }
+        _spendLimit.Value = parsed;
+        _limitError.Value = null;
+        _editingLimit.Value = false;
+        _notice.Value = "Updated monthly spending limit to " + BlockParts.FormatCurrency(parsed);
     }
 }

@@ -2749,7 +2749,7 @@ new Div
     Class = "flex flex-wrap items-center gap-3",
     Children =
     [
-        new CopyButton { Text = "dotnet add package AwA.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
+        new CopyButton { Text = "dotnet add package AwAUI.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
         new CopyButton { Text = "sk_live_51H...", Label = "Copy key", CopiedLabel = "Key copied", Size = ControlSize.Medium },
         new CopyButton { Text = "https://arc.awaui.dev", Size = ControlSize.Medium },
     ],
@@ -2762,7 +2762,7 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 @using AwA.Arc
 
 <div class="flex flex-wrap items-center gap-3">
-    <CopyButton Text="dotnet add package AwA.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
+    <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
     <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
     <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
 </div>
@@ -2851,7 +2851,7 @@ new Div
     Class = "flex flex-wrap items-center gap-3",
     Children =
     [
-        new CopyButton { Text = "dotnet add package AwA.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
+        new CopyButton { Text = "dotnet add package AwAUI.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
         new CopyButton { Text = "sk_live_51H...", Label = "Copy key", CopiedLabel = "Key copied", Size = ControlSize.Medium },
         new CopyButton { Text = "https://arc.awaui.dev", Size = ControlSize.Medium },
     ],
@@ -2864,7 +2864,7 @@ new Div
 @using AwA.Arc
 
 <div class="flex flex-wrap items-center gap-3">
-    <CopyButton Text="dotnet add package AwA.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
+    <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
     <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
     <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
 </div>
@@ -37673,7 +37673,7 @@ new CodeBlock
 {
     Language = "bash",
     ShowLineNumbers = false,
-    Code = "dotnet add package AwA.Arc",
+    Code = "dotnet add package AwAUI.Arc",
 };
 ````
 
@@ -37684,7 +37684,7 @@ new CodeBlock
 
 <CodeBlock Language="bash"
            ShowLineNumbers="false"
-           Code="dotnet add package AwA.Arc" />
+           Code="dotnet add package AwAUI.Arc" />
 ````
 
 ## Related
@@ -57224,7 +57224,8 @@ var byName = BlockRegistry.Create("AiComposer");
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
 | `MaxCharacters` | `int` | `4000` | `set` | `configuration` | Controls the max characters setting. |
-| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the send event occurs; inspect the delegate signature for its event payload. |
+| `OnSend` | `Action<string>?` | `null` | `set` | `callback` | Invoked with the prompt exactly as the person wrote it. |
+| `OnSendWithTools` | `Action<string, IReadOnlyList<string>>?` | `null` | `set` | `callback` | Invoked with the prompt and the enabled tools (`Web`, `Code`, `Files`). |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -60913,7 +60914,7 @@ Generated machine-readable agent documentation for AwA.Arc 0.3.6. Do not edit th
 
 # Sidebar
 
-> Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+> Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ## Identity
 
@@ -60928,7 +60929,7 @@ Generated machine-readable agent documentation for AwA.Arc 0.3.6. Do not edit th
 ## Agent selection contract
 
 ### Use this when
-- Use when you need workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- Use when you need workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -61014,7 +61015,7 @@ Public record used by the component API.
 
 ## Implementation notes
 
-Workspace navigation sidebar with workspace switcher, sections, nested pages, unread counts, active indicator, and icon collapse toggle.
+Workspace navigation sidebar with workspace switcher, sections, nested pages and unread counts. It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips; nested pages open by height.
 
 ## Accessibility and interaction
 
@@ -61022,7 +61023,8 @@ Workspace navigation sidebar with workspace switcher, sections, nested pages, un
 
 ## Motion
 
-- Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
+- It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips; nested pages open by height.
 
 ## Responsive and platform behavior
 
@@ -61042,7 +61044,7 @@ Workspace navigation sidebar with workspace switcher, sections, nested pages, un
 
 ### Sidebar
 
-Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ````csharp
 using AwA.Arc.Blocks;
@@ -61192,7 +61194,7 @@ var byName = BlockRegistry.Create("PageHeader");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
 - [Selection toolbar](https://awaui.com/arc/blocks/selection-toolbar.md): A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
@@ -61332,7 +61334,7 @@ var byName = BlockRegistry.Create("CommandPalette");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
 - [Selection toolbar](https://awaui.com/arc/blocks/selection-toolbar.md): A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
@@ -61486,7 +61488,7 @@ var byName = BlockRegistry.Create("NotificationCenter");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Selection toolbar](https://awaui.com/arc/blocks/selection-toolbar.md): A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
@@ -61605,7 +61607,7 @@ var byName = BlockRegistry.Create("SelectionToolbar");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -61758,7 +61760,7 @@ var byName = BlockRegistry.Create("EmptyStates");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -61899,7 +61901,7 @@ var byName = BlockRegistry.Create("SearchResults");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -62008,7 +62010,7 @@ Top-level navigation section in DocsSite.
 
 ## Implementation notes
 
-Documentation sidebar with version switcher, live page search, collapsible sections and nested pages, and active page indicator.
+Documentation sidebar with version switcher, live page search, active page highlight, and sections and nested pages that open by height.
 
 ## Accessibility and interaction
 
@@ -62048,7 +62050,7 @@ var byName = BlockRegistry.Create("DocsSidebar");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -62067,7 +62069,7 @@ Generated machine-readable agent documentation for AwA.Arc 0.3.6. Do not edit th
 
 # Inbox sidebar
 
-> A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+> A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ## Identity
 
@@ -62082,7 +62084,7 @@ Generated machine-readable agent documentation for AwA.Arc 0.3.6. Do not edit th
 ## Agent selection contract
 
 ### Use this when
-- Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+- Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -62159,7 +62161,7 @@ Public record used by the component API.
 
 ## Implementation notes
 
-Mail sidebar with Compose action, folders with unread counts, colored labels, storage meter, and icon-rail collapse toggle.
+Mail sidebar with Compose action, folders with unread counts, colored labels and a storage meter. It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips.
 
 ## Accessibility and interaction
 
@@ -62167,7 +62169,8 @@ Mail sidebar with Compose action, folders with unread counts, colored labels, st
 
 ## Motion
 
-- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+- A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
+- It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips.
 
 ## Responsive and platform behavior
 
@@ -62187,7 +62190,7 @@ Mail sidebar with Compose action, folders with unread counts, colored labels, st
 
 ### Inbox sidebar
 
-A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ````csharp
 using AwA.Arc.Blocks;
@@ -62199,7 +62202,7 @@ var byName = BlockRegistry.Create("InboxSidebar");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -62755,6 +62758,7 @@ var byName = BlockRegistry.Create("TwoFactorSetup");
 | `Issuer` | `string` | `"ArcCloud"` | `set` | `configuration` | Text value controlling the component's issuer content. |
 | `TotpSecret` | `string` | `"JBSW Y3DP EHPK 3PXP"` | `set` | `configuration` | Text value controlling the component's totp secret content. |
 | `RecoveryCodes` | `IReadOnlyList<string>` | `8 items` | `set` | `data` | Collection or structured recovery codes data consumed by the component. |
+| `OnDone` | `Action?` | `null` | `set` | `callback` | Invoked from Done, once the recovery codes are confirmed as saved. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -63666,6 +63670,7 @@ var byName = BlockRegistry.Create("SignIn");
 | `Subtitle` | `string` | `"Enter your workspace credentials to continue."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
 | `Title` | `string` | `"Sign in to your account"` | `set` | `configuration` | Primary title displayed by the component. |
 | `OnSignedIn` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the signed in event occurs; inspect the delegate signature for its event payload. |
+| `OnSignedOut` | `Action?` | `null` | `set` | `callback` | Invoked when the signed out event occurs; inspect the delegate signature for its event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -67796,10 +67801,39 @@ var byName = BlockRegistry.Create("SeatMap");
 | `MaxSelection` | `int` | `6` | `set` | `configuration` | Controls the max selection setting. |
 | `ServiceFeePerSeat` | `double` | `12.5` | `set` | `configuration` | Controls the service fee per seat setting. |
 | `VenueTitle` | `string` | `"Arc Design Keynote · Main Hall"` | `set` | `configuration` | Text value controlling the component's venue title content. |
+| `Seats` | `IReadOnlyList<SeatItem>?` | `null` | `set` | `data` | Collection or structured seats data consumed by the component. |
+| `Tiers` | `IReadOnlyList<SeatTier>?` | `null` | `set` | `data` | Collection or structured tiers data consumed by the component. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
+
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `SeatItem` (record)
+
+A single seat in SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Row` | `string` | `` | Text data supplied by the consuming application. |
+| `Number` | `int` | `` | Numeric value supplied by the consuming application. |
+| `TierId` | `string` | `` | Text data supplied by the consuming application. |
+| `Taken` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `SeatTier` (record)
+
+Price tier definition for SeatMap.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Price` | `double` | `` | Numeric value supplied by the consuming application. |
+| `SwatchClass` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 

@@ -64,10 +64,12 @@ public sealed partial class KpiDrilldown : Component
         {
             var m = metrics[i];
             bool isSelected = string.Equals(m.Id, active.Id, StringComparison.Ordinal);
-            Color stroke = m.DeltaPct >= 0 ? tokens.Series1 : tokens.Danger;
+            bool positive = IsLowerBetter(m) ? m.DeltaPct <= 0 : m.DeltaPct >= 0;
+            Color stroke = positive ? tokens.Series1 : tokens.Danger;
 
             var cardBtn = new UIButton
             {
+                Key = m.Id,
                 Class = BlockParts.Cn(
                     "arc-analytics-surface flex flex-col gap-2.5 rounded-panel border p-4 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     isSelected
@@ -89,7 +91,8 @@ public sealed partial class KpiDrilldown : Component
                             new UIText(m.Label) { Class = "text-xs font-medium text-secondary truncate" },
                             new Badge
                             {
-                                Variant = m.DeltaPct >= 0 ? BadgeVariant.Success : BadgeVariant.Danger,
+                                Key = "badge-" + m.Id,
+                                Variant = positive ? BadgeVariant.Success : BadgeVariant.Danger,
                                 Children = [new UIText(BlockParts.FormatSignedPercent(m.DeltaPct))],
                             },
                         ],
@@ -102,6 +105,7 @@ public sealed partial class KpiDrilldown : Component
                             new UIText(m.FormattedValue) { Class = "text-xl font-semibold tracking-tight text-foreground tabular-nums" },
                             new Sparkline
                             {
+                                Key = "spark-" + m.Id,
                                 Values = m.CurrentSeries,
                                 Width = 92f,
                                 Height = 30f,
@@ -134,10 +138,12 @@ public sealed partial class KpiDrilldown : Component
         string ptLabel = cursor < active.PeriodLabels.Count ? active.PeriodLabels[cursor] : ("P" + (cursor + 1).ToString(CultureInfo.InvariantCulture));
 
         // Breakdown bars
+        bool lowerBetterActive = IsLowerBetter(active);
         var breakdownRows = new NodeList(active.Breakdown.Count);
         for (int i = 0; i < active.Breakdown.Count; i++)
         {
             var b = active.Breakdown[i];
+            bool deltaGood = lowerBetterActive ? b.DeltaPct <= 0 : b.DeltaPct >= 0;
             breakdownRows.Add(new Div
             {
                 Class = "flex flex-col gap-1",
@@ -155,7 +161,7 @@ public sealed partial class KpiDrilldown : Component
                                 Children =
                                 [
                                     new UIText(active.UnitPrefix + BlockParts.FormatCompact(b.Value) + active.UnitSuffix) { Class = "font-semibold text-foreground" },
-                                    new UIText(BlockParts.FormatSignedPercent(b.DeltaPct)) { Class = b.DeltaPct >= 0 ? "text-success font-medium" : "text-danger font-medium" },
+                                    new UIText(BlockParts.FormatSignedPercent(b.DeltaPct)) { Class = deltaGood ? "text-success font-medium" : "text-danger font-medium" },
                                 ],
                             },
                         ],
@@ -219,6 +225,14 @@ public sealed partial class KpiDrilldown : Component
                                     ShowArea = true,
                                     ShowDots = true,
                                     ShowLegend = true,
+                                    OnActiveIndexChanged = idx =>
+                                    {
+                                        if (idx.HasValue)
+                                        {
+                                            int clamped = Math.Clamp(idx.Value, 0, maxIdx);
+                                            if (_cursorIdx.Peek() != clamped) _cursorIdx.Value = clamped;
+                                        }
+                                    },
                                 },
                             ],
                         },
@@ -287,6 +301,10 @@ public sealed partial class KpiDrilldown : Component
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
     }
+
+    private static bool IsLowerBetter(KpiDrilldownMetric m)
+        => string.Equals(m.Id, "churn", StringComparison.OrdinalIgnoreCase)
+            || m.Label.Contains("churn", StringComparison.OrdinalIgnoreCase);
 
     private static readonly string[] Months = ["Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"];
 

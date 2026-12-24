@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
@@ -17,6 +18,7 @@ public sealed partial class TwoFactorSetup : Component
     private readonly State<string> _code = new("");
     private readonly State<string?> _error = new((string?)null);
     private readonly State<bool> _savedCodes = new(false);
+    private readonly State<bool> _done = new(false);
 
     public string AccountEmail { get; set; } = "maya@acme.dev";
     public string Issuer { get; set; } = "ArcCloud";
@@ -26,6 +28,8 @@ public sealed partial class TwoFactorSetup : Component
         "ARC4-91KD", "ARC7-38MX", "ARC2-55QT", "ARC9-10PL",
         "ARC6-72VN", "ARC1-44RW", "ARC8-63ZB", "ARC5-29HY",
     ];
+    /// <summary>Invoked from Done, once the recovery codes are confirmed as saved.</summary>
+    public Action? OnDone { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -206,7 +210,8 @@ public sealed partial class TwoFactorSetup : Component
                                     Size = ControlSize.Small,
                                     OnClick = _ =>
                                     {
-                                        if (_code.Value.Trim().Length != 6)
+                                        string entered = _code.Value.Trim();
+                                        if (entered.Length != 6 || !entered.All(char.IsAsciiDigit))
                                         {
                                             _error.Value = "Enter a 6-digit confirmation code.";
                                             return;
@@ -271,8 +276,16 @@ public sealed partial class TwoFactorSetup : Component
                                     {
                                         Variant = ButtonVariant.Secondary,
                                         Size = ControlSize.Small,
-                                        OnClick = _ => { _step.Value = 0; _code.Value = ""; _savedCodes.Value = false; },
+                                        OnClick = _ => { _step.Value = 0; _code.Value = ""; _savedCodes.Value = false; _done.Value = false; },
                                         Children = [new UIText("Reconfigure")],
+                                    },
+                                    new ArcButton
+                                    {
+                                        Variant = ButtonVariant.Primary,
+                                        Size = ControlSize.Small,
+                                        Disabled = !_savedCodes.Value || _done.Value,
+                                        OnClick = _ => { _done.Value = true; OnDone?.Invoke(); },
+                                        Children = [new UIText(_done.Value ? "All set" : "Done")],
                                     },
                                 ],
                             },

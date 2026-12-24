@@ -49,7 +49,7 @@ new Div
     Class = "flex flex-wrap items-center gap-3",
     Children =
     [
-        new CopyButton { Text = "dotnet add package AwA.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
+        new CopyButton { Text = "dotnet add package AwAUI.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
         new CopyButton { Text = "sk_live_51H...", Label = "Copy key", CopiedLabel = "Key copied", Size = ControlSize.Medium },
         new CopyButton { Text = "https://arc.awaui.dev", Size = ControlSize.Medium },
     ],
@@ -62,7 +62,7 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 @using AwA.Arc
 
 <div class="flex flex-wrap items-center gap-3">
-    <CopyButton Text="dotnet add package AwA.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
+    <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
     <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
     <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
 </div>
@@ -151,7 +151,7 @@ new Div
     Class = "flex flex-wrap items-center gap-3",
     Children =
     [
-        new CopyButton { Text = "dotnet add package AwA.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
+        new CopyButton { Text = "dotnet add package AwAUI.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
         new CopyButton { Text = "sk_live_51H...", Label = "Copy key", CopiedLabel = "Key copied", Size = ControlSize.Medium },
         new CopyButton { Text = "https://arc.awaui.dev", Size = ControlSize.Medium },
     ],
@@ -164,7 +164,7 @@ new Div
 @using AwA.Arc
 
 <div class="flex flex-wrap items-center gap-3">
-    <CopyButton Text="dotnet add package AwA.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
+    <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
     <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
     <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
 </div>

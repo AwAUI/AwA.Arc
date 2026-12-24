@@ -442,7 +442,12 @@ public sealed partial class ActivityTerrain : Component
     private void StartOrInvalidate()
     {
         if (Animates && HasPendingMotion()) EnsureAnimationLoop();
-        else InvalidateSurface();
+        else
+        {
+            // No frame loop runs here, so place and show (or hide) the hover card directly.
+            if (!Animates) AdvanceCard(0);
+            InvalidateSurface();
+        }
     }
 
     private bool HasPendingMotion()
@@ -1781,6 +1786,7 @@ public sealed partial class ActivityTerrain : Component
             ],
         };
         root.Attributes["data-slot"] = "arc-block-activity-terrain";
+        root.Children.Add(new BlockAnnouncer { Message = _announcement.Value });
         ShowpieceHelpers.ApplyRest(root, Rest);
         return root;
     }

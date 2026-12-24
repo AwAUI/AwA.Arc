@@ -5,6 +5,7 @@ using System.Linq;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
+using ArcSelect = AwA.Arc.Select;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -28,6 +29,8 @@ public sealed partial class GoalTracker : Component
     private readonly State<string?> _checkInId = new((string?)null);
     private readonly State<string> _draftValue = new("");
     private readonly State<string> _draftNote = new("");
+    private readonly State<string> _draftConfidence = new("On track");
+    private readonly State<string?> _checkInError = new((string?)null);
     private readonly State<string?> _notice = new((string?)null);
 
     public string PeriodLabel { get; set; } = "Q3 2026 · Week 7 of 12 (58% elapsed)";
@@ -48,7 +51,7 @@ public sealed partial class GoalTracker : Component
 
         double avgProgress = results.Count == 0
             ? 0
-            : results.Average(r => Math.Clamp(r.Current / Math.Max(1, r.Target), 0, 1)) * 100.0;
+            : results.Average(ComputeProgress) * 100.0;
 
         var header = BlockParts.HeaderBar(
             "Q3 Objectives & Key Results",
@@ -68,7 +71,8 @@ public sealed partial class GoalTracker : Component
             foreach (var kr in grp)
             {
                 string kid = kr.Id;
-                double frac = Math.Clamp(kr.Current / Math.Max(1, kr.Target), 0, 1);
+                double frac = ComputeProgress(kr);
+                bool lowerBetter = IsLowerBetter(kr);
                 bool onPace = frac >= kr.ExpectedPaceFraction - 0.05;
                 bool isEditing = string.Equals(editingId, kid, StringComparison.Ordinal);
 
@@ -134,12 +138,15 @@ public sealed partial class GoalTracker : Component
                                             if (isEditing)
                                             {
                                                 _checkInId.Value = null;
+                                                _checkInError.Value = null;
                                             }
                                             else
                                             {
                                                 _checkInId.Value = kid;
                                                 _draftValue.Value = kr.Current.ToString("0.#", CultureInfo.InvariantCulture);
                                                 _draftNote.Value = kr.LatestNote;
+                                                _draftConfidence.Value = kr.Confidence;
+                                                _checkInError.Value = null;
                                             }
                                         },
                                         Children = [new UIText(isEditing ? "Cancel" : "Check in")],
@@ -159,7 +166,9 @@ public sealed partial class GoalTracker : Component
                                 Class = "flex items-center justify-between text-[11px] text-muted tabular-nums",
                                 Children =
                                 [
-                                    new UIText(kr.Current.ToString("0.#", CultureInfo.InvariantCulture) + " / " + kr.Target.ToString("0.#", CultureInfo.InvariantCulture) + " " + kr.Unit + " (" + ((int)(frac * 100)).ToString(CultureInfo.InvariantCulture) + "%)"),
+                                    new UIText(lowerBetter
+                                        ? kr.Current.ToString("0.#", CultureInfo.InvariantCulture) + " " + kr.Unit + " (target ≤ " + kr.Target.ToString("0.#", CultureInfo.InvariantCulture) + " " + kr.Unit + " · " + ((int)Math.Round(frac * 100)).ToString(CultureInfo.InvariantCulture) + "%)"
+                                        : kr.Current.ToString("0.#", CultureInfo.InvariantCulture) + " / " + kr.Target.ToString("0.#", CultureInfo.InvariantCulture) + " " + kr.Unit + " (" + ((int)Math.Round(frac * 100)).ToString(CultureInfo.InvariantCulture) + "%)"),
                                     new UIText("Expected pace: " + ((int)(kr.ExpectedPaceFraction * 100)).ToString(CultureInfo.InvariantCulture) + "%"),
                                 ],
                             },
@@ -183,8 +192,25 @@ public sealed partial class GoalTracker : Component
                                     {
                                         Key = "val-" + kid,
                                         Value = _draftValue.Value,
-                                        ValueChanged = v => _draftValue.Value = v,
+                                        ValueChanged = v => { _draftValue.Value = v; _checkInError.Value = null; },
+                                        OnSubmit = _ => SaveCheckIn(kid),
+                                        Invalid = !string.IsNullOrEmpty(_checkInError.Value),
                                         Size = ControlSize.Small,
+                                    }, error: _checkInError.Value),
+                                ],
+                            },
+                            new Div
+                            {
+                                Class = "w-32",
+                                Children =
+                                [
+                                    AppBlockHelpers.FieldLabel("Confidence", new ArcSelect
+                                    {
+                                        Key = "conf-" + kid,
+                                        Value = _draftConfidence.Value,
+                                        ValueChanged = v => _draftConfidence.Value = v,
+                                        Size = ControlSize.Small,
+                                        Options = [new("On track", "On track"), new("At risk", "At risk"), new("Off track", "Off track")],
                                     }),
                                 ],
                             },
@@ -198,6 +224,7 @@ public sealed partial class GoalTracker : Component
                                         Key = "note-" + kid,
                                         Value = _draftNote.Value,
                                         ValueChanged = v => _draftNote.Value = v,
+                                        OnSubmit = _ => SaveCheckIn(kid),
                                         Size = ControlSize.Small,
                                     }),
                                 ],
@@ -233,20 +260,34 @@ public sealed partial class GoalTracker : Component
             ]);
     }
 
+    private static bool IsLowerBetter(KeyResult kr)
+        => string.Equals(kr.Unit, "ms", StringComparison.OrdinalIgnoreCase);
+
+    private static double ComputeProgress(KeyResult kr)
+    {
+        if (IsLowerBetter(kr))
+        {
+            if (kr.Current <= 0 || kr.Current <= kr.Target) return 1.0;
+            return Math.Clamp(Math.Max(1, kr.Target) / kr.Current, 0, 1);
+        }
+        return Math.Clamp(kr.Current / Math.Max(1, kr.Target), 0, 1);
+    }
+
     private void SaveCheckIn(string kid)
     {
-        if (!double.TryParse(_draftValue.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        if (!double.TryParse(_draftValue.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val) || val < 0)
         {
+            _checkInError.Value = "Enter a valid number.";
             return;
         }
+        string chosenConfidence = _draftConfidence.Value;
         _results.Value = _results.Value.Select(r =>
         {
             if (!string.Equals(r.Id, kid, StringComparison.Ordinal)) return r;
-            double frac = Math.Clamp(val / Math.Max(1, r.Target), 0, 1);
-            string conf = frac >= r.ExpectedPaceFraction - 0.05 ? "On track" : "At risk";
-            return r with { Current = val, LatestNote = _draftNote.Value.Trim(), Confidence = conf };
+            return r with { Current = val, LatestNote = _draftNote.Value.Trim(), Confidence = chosenConfidence };
         }).ToList();
         _checkInId.Value = null;
+        _checkInError.Value = null;
         _notice.Value = "Saved OKR check-in";
     }
 }

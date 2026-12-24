@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
 using ArcSelect = AwA.Arc.Select;
 using ArcTextarea = AwA.Arc.Textarea;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -17,7 +20,9 @@ public sealed partial class WebhookTester : Component
 
     private readonly State<string> _eventType = new("invoice.paid");
     private readonly State<string> _payload = new("{\n  \"id\": \"evt_01J9A4\",\n  \"type\": \"invoice.paid\",\n  \"data\": { \"customer\": \"acme_studio\", \"amount_usd\": 290 }\n}");
+    private readonly State<string?> _payloadError = new((string?)null);
     private readonly State<int> _stage = new(0); // 0=idle, 1=signed, 2=sent, 3=responded
+    private readonly State<string?> _selectedId = new("td1");
     private readonly State<List<TestDelivery>> _history = new(
     [
         new("td1", "deploy.succeeded", 200, 78, "sha256=8f2a...19c0", "{\"ok\":true,\"ack\":\"evt_01J99F\"}"),
@@ -34,7 +39,8 @@ public sealed partial class WebhookTester : Component
         string eventType = _eventType.Value;
         int stage = _stage.Value;
         var history = _history.Value;
-        var latest = history.FirstOrDefault();
+        var inspected = history.FirstOrDefault(h => string.Equals(h.Id, _selectedId.Value, StringComparison.Ordinal))
+            ?? history.FirstOrDefault();
 
         var header = BlockParts.HeaderBar(
             "Webhook tester",
@@ -64,7 +70,7 @@ public sealed partial class WebhookTester : Component
         {
             new("Signed", "X-Arc-Signature", stage >= 1 ? StepStatus.Completed : StepStatus.Pending),
             new("Sent", "POST HTTPS", stage >= 2 ? StepStatus.Completed : StepStatus.Pending),
-            new("Response", latest is not null && stage >= 3 ? "HTTP " + latest.StatusCode.ToString(CultureInfo.InvariantCulture) : "Awaiting", stage >= 3 ? StepStatus.Completed : StepStatus.Pending),
+            new("Response", inspected is not null && stage >= 3 ? "HTTP " + inspected.StatusCode.ToString(CultureInfo.InvariantCulture) : "Awaiting", stage >= 3 ? StepStatus.Completed : StepStatus.Pending),
         };
 
         var leftCol = new Div
@@ -76,10 +82,11 @@ public sealed partial class WebhookTester : Component
                 AppBlockHelpers.FieldLabel("JSON payload", new ArcTextarea
                 {
                     Value = _payload.Value,
-                    ValueChanged = v => _payload.Value = v,
+                    ValueChanged = v => { _payload.Value = v; _payloadError.Value = null; },
+                    Invalid = !string.IsNullOrEmpty(_payloadError.Value),
                     Rows = 6,
                     Class = "font-mono text-xs",
-                }),
+                }, error: _payloadError.Value),
                 new Div
                 {
                     Class = "flex items-center justify-between gap-2 flex-wrap",
@@ -103,20 +110,29 @@ public sealed partial class WebhookTester : Component
         {
             string tid = item.Id;
             bool ok = item.StatusCode is >= 200 and < 300;
-            recentRows.Add(new Div
+            bool isSelected = inspected is not null && string.Equals(inspected.Id, tid, StringComparison.Ordinal);
+
+            var selectBtn = new UIButton
             {
-                Class = "flex items-center justify-between gap-2 border-b border-border-subtle py-2 last:border-b-0",
+                Class = "flex flex-1 items-center gap-2 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
+                OnClick = _ => _selectedId.Value = tid,
                 Children =
                 [
-                    new Div
-                    {
-                        Class = "flex items-center gap-2 min-w-0",
-                        Children =
-                        [
-                            new Badge { Key = "st-" + tid, Variant = ok ? BadgeVariant.Success : BadgeVariant.Danger, Children = [new UIText(item.StatusCode.ToString(CultureInfo.InvariantCulture))] },
-                            new Span { Class = "font-mono text-xs text-foreground truncate", Children = [new UIText(item.EventType)] },
-                        ],
-                    },
+                    new Badge { Key = "st-" + tid, Variant = ok ? BadgeVariant.Success : BadgeVariant.Danger, Children = [new UIText(item.StatusCode.ToString(CultureInfo.InvariantCulture))] },
+                    new Span { Class = "font-mono text-xs text-foreground truncate", Children = [new UIText(item.EventType)] },
+                ],
+            };
+            selectBtn.Attributes["type"] = "button";
+            selectBtn.Attributes["aria-pressed"] = isSelected ? "true" : "false";
+
+            recentRows.Add(new Div
+            {
+                Class = BlockParts.Cn(
+                    "flex items-center justify-between gap-2 border-b border-border-subtle py-2 px-1.5 last:border-b-0 rounded",
+                    isSelected ? "bg-accent-subtle/20" : null),
+                Children =
+                [
+                    selectBtn,
                     new Div
                     {
                         Class = "flex items-center gap-2 shrink-0",
@@ -149,7 +165,7 @@ public sealed partial class WebhookTester : Component
                     Class = "rounded-panel border border-border bg-surface-muted/30 p-3.5",
                     Children = [new Stepper { Steps = stageSteps, ActiveIndex = Math.Max(0, stage - 1) }],
                 },
-                latest is not null
+                inspected is not null
                     ? new Div
                     {
                         Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5",
@@ -160,11 +176,11 @@ public sealed partial class WebhookTester : Component
                                 Class = "flex items-center justify-between gap-2",
                                 Children =
                                 [
-                                    new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Latest response")] },
-                                    new Span { Class = "font-mono text-[11px] text-muted", Children = [new UIText(latest.LatencyMs.ToString(CultureInfo.InvariantCulture) + "ms · " + latest.Signature)] },
+                                    new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Response · " + inspected.EventType)] },
+                                    new Span { Class = "font-mono text-[11px] text-muted", Children = [new UIText(inspected.LatencyMs.ToString(CultureInfo.InvariantCulture) + "ms · " + inspected.Signature)] },
                                 ],
                             },
-                            new JsonViewer { Json = latest.ResponseBody, InitialExpandDepth = 2 },
+                            new JsonViewer { Key = "jv-" + inspected.Id + "-" + inspected.StatusCode.ToString(CultureInfo.InvariantCulture), Json = inspected.ResponseBody, InitialExpandDepth = 2 },
                         ],
                     }
                     : new Div(),
@@ -187,24 +203,69 @@ public sealed partial class WebhookTester : Component
             [
                 header,
                 new Div { Class = "grid grid-cols-1 lg:grid-cols-2 gap-5 p-5", Children = [leftCol, rightCol] },
-                new BlockAnnouncer { Message = stage == 3 && latest is not null ? "Test webhook returned HTTP " + latest.StatusCode.ToString(CultureInfo.InvariantCulture) : null },
+                new BlockAnnouncer { Message = stage == 3 && inspected is not null ? "Test webhook returned HTTP " + inspected.StatusCode.ToString(CultureInfo.InvariantCulture) : _payloadError.Value },
             ]);
     }
 
     private void SendTestEvent()
     {
+        string rawPayload = _payload.Value.Trim();
+        if (string.IsNullOrEmpty(rawPayload))
+        {
+            _payloadError.Value = "Enter a valid JSON payload before sending.";
+            return;
+        }
+
+        string? echoedId = null;
+        string? echoedType = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawPayload);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+                {
+                    echoedId = idProp.GetString();
+                }
+                if (doc.RootElement.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String)
+                {
+                    echoedType = typeProp.GetString();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            _payloadError.Value = "Invalid JSON payload. Check syntax and try again.";
+            return;
+        }
+
+        _payloadError.Value = null;
         int id = ++_seq;
-        string sig = "sha256=" + (0x7a10 + id * 37).ToString("x4", CultureInfo.InvariantCulture) + "...e94a";
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(rawPayload);
+        uint hash = 2166136261u;
+        for (int i = 0; i < payloadBytes.Length; i++)
+        {
+            hash = (hash ^ payloadBytes[i]) * 16777619u;
+        }
+        string sig = "sha256=" + hash.ToString("x8", CultureInfo.InvariantCulture)[..4] + "..." + hash.ToString("x8", CultureInfo.InvariantCulture)[4..];
+        string eventLabel = !string.IsNullOrWhiteSpace(echoedType) ? echoedType! : _eventType.Value;
+        string ackPart = !string.IsNullOrWhiteSpace(echoedId)
+            ? ",\"ack\":\"" + JsonEncodedText.Encode(echoedId!).ToString() + "\""
+            : "";
+        string responseJson = "{\"ok\":true,\"event\":\"" + JsonEncodedText.Encode(eventLabel).ToString() + "\",\"bytes\":" + payloadBytes.Length.ToString(CultureInfo.InvariantCulture) + ackPart + ",\"verified\":true}";
+
+        string newId = "td" + id.ToString(CultureInfo.InvariantCulture);
         var item = new TestDelivery(
-            "td" + id.ToString(CultureInfo.InvariantCulture),
-            _eventType.Value,
+            newId,
+            eventLabel,
             200,
             64 + (id * 11) % 45,
             sig,
-            "{\"ok\":true,\"event\":\"" + _eventType.Value + "\",\"verified\":true}");
+            responseJson);
         var next = new List<TestDelivery>(_history.Value.Count + 1) { item };
         next.AddRange(_history.Value);
         _history.Value = next;
+        _selectedId.Value = newId;
         _stage.Value = 3;
     }
 
@@ -212,8 +273,9 @@ public sealed partial class WebhookTester : Component
     {
         _history.Value = _history.Value.Select(h =>
             string.Equals(h.Id, tid, StringComparison.Ordinal)
-                ? h with { StatusCode = 200, LatencyMs = 82, ResponseBody = "{\"ok\":true,\"retried\":true}" }
+                ? h with { StatusCode = 200, LatencyMs = 82, ResponseBody = "{\"ok\":true,\"event\":\"" + h.EventType + "\",\"retried\":true}" }
                 : h).ToList();
+        _selectedId.Value = tid;
         _stage.Value = 3;
     }
 }

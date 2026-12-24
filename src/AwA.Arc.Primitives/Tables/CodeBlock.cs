@@ -216,6 +216,11 @@ public sealed partial class CodeBlock : Component
 
     private void HandleCopy(string code)
     {
+        if (Root?.Input.Clipboard is { } clipboard)
+        {
+            _ = clipboard.SetTextAsync(code);
+        }
+
         OnCopy?.Invoke(code);
         _copied.Value = true;
         _resetTimer?.Dispose();

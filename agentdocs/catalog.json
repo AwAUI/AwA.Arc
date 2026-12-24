@@ -1,7 +1,7 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-24T03:38:50.2550360Z",
+  "generatedAt": "2026-12-24T09:43:53.2183150Z",
   "version": "0.3.6",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
@@ -2807,8 +2807,8 @@
         {
           "title": "Outline",
           "description": "Copies text to the system clipboard and draws an animated green check confirmation before resetting.",
-          "cSharp": "new Div\n{\n    Class = \u0022flex flex-wrap items-center gap-3\u0022,\n    Children =\n    [\n        new CopyButton { Text = \u0022dotnet add package AwA.Arc\u0022, Label = \u0022Copy\u0022, CopiedLabel = \u0022Copied\u0022, Size = ControlSize.Medium },\n        new CopyButton { Text = \u0022sk_live_51H...\u0022, Label = \u0022Copy key\u0022, CopiedLabel = \u0022Key copied\u0022, Size = ControlSize.Medium },\n        new CopyButton { Text = \u0022https://arc.awaui.dev\u0022, Size = ControlSize.Medium },\n    ],\n};\n",
-          "awaui": "@using AwA.Arc\n\n\u003Cdiv class=\u0022flex flex-wrap items-center gap-3\u0022\u003E\n    \u003CCopyButton Text=\u0022dotnet add package AwA.Arc\u0022 Label=\u0022Copy\u0022 CopiedLabel=\u0022Copied\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n    \u003CCopyButton Text=\u0022sk_live_51H...\u0022 Label=\u0022Copy key\u0022 CopiedLabel=\u0022Key copied\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n    \u003CCopyButton Text=\u0022https://arc.awaui.dev\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n\u003C/div\u003E\n",
+          "cSharp": "new Div\n{\n    Class = \u0022flex flex-wrap items-center gap-3\u0022,\n    Children =\n    [\n        new CopyButton { Text = \u0022dotnet add package AwAUI.Arc\u0022, Label = \u0022Copy\u0022, CopiedLabel = \u0022Copied\u0022, Size = ControlSize.Medium },\n        new CopyButton { Text = \u0022sk_live_51H...\u0022, Label = \u0022Copy key\u0022, CopiedLabel = \u0022Key copied\u0022, Size = ControlSize.Medium },\n        new CopyButton { Text = \u0022https://arc.awaui.dev\u0022, Size = ControlSize.Medium },\n    ],\n};\n",
+          "awaui": "@using AwA.Arc\n\n\u003Cdiv class=\u0022flex flex-wrap items-center gap-3\u0022\u003E\n    \u003CCopyButton Text=\u0022dotnet add package AwAUI.Arc\u0022 Label=\u0022Copy\u0022 CopiedLabel=\u0022Copied\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n    \u003CCopyButton Text=\u0022sk_live_51H...\u0022 Label=\u0022Copy key\u0022 CopiedLabel=\u0022Key copied\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n    \u003CCopyButton Text=\u0022https://arc.awaui.dev\u0022 Size=\u0022ControlSize.Medium\u0022 /\u003E\n\u003C/div\u003E\n",
           "isHero": true
         },
         {
@@ -54946,8 +54946,8 @@
         {
           "title": "Minimal command bar",
           "description": "Disable line numbers for single-line CLI commands while preserving one-click copy feedback.",
-          "cSharp": "new CodeBlock\n{\n    Language = \u0022bash\u0022,\n    ShowLineNumbers = false,\n    Code = \u0022dotnet add package AwA.Arc\u0022,\n};\n",
-          "awaui": "@using AwA.Arc\n\n\u003CCodeBlock Language=\u0022bash\u0022\n           ShowLineNumbers=\u0022false\u0022\n           Code=\u0022dotnet add package AwA.Arc\u0022 /\u003E\n",
+          "cSharp": "new CodeBlock\n{\n    Language = \u0022bash\u0022,\n    ShowLineNumbers = false,\n    Code = \u0022dotnet add package AwAUI.Arc\u0022,\n};\n",
+          "awaui": "@using AwA.Arc\n\n\u003CCodeBlock Language=\u0022bash\u0022\n           ShowLineNumbers=\u0022false\u0022\n           Code=\u0022dotnet add package AwAUI.Arc\u0022 /\u003E\n",
           "isHero": false
         }
       ],
@@ -93340,7 +93340,15 @@
           "defaultValue": "null",
           "access": "set",
           "kind": "callback",
-          "description": "Invoked when the send event occurs; inspect the delegate signature for its event payload."
+          "description": "Invoked with the prompt exactly as the person wrote it."
+        },
+        {
+          "name": "OnSendWithTools",
+          "type": "Action\u003Cstring, IReadOnlyList\u003Cstring\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked with the prompt and the enabled tools (\u0060Web\u0060, \u0060Code\u0060, \u0060Files\u0060)."
         },
         {
           "name": "Class",
@@ -96378,7 +96386,7 @@
       "slug": "sidebar",
       "kind": "block",
       "title": "Sidebar",
-      "description": "Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.",
+      "description": "Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.",
       "section": "Blocks",
       "category": "App shell",
       "className": "Sidebar",
@@ -96400,14 +96408,15 @@
         "awaui sidebar"
       ],
       "whenToUse": [
-        "Use when you need workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons."
+        "Use when you need workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key."
       ],
       "whenNotToUse": [
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [],
       "motion": [
-        "Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons."
+        "Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.",
+        "It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips; nested pages open by height."
       ],
       "responsive": [],
       "performance": [],
@@ -96424,7 +96433,7 @@
         "empty-states"
       ],
       "childrenItems": [],
-      "implementationNotes": "Workspace navigation sidebar with workspace switcher, sections, nested pages, unread counts, active indicator, and icon collapse toggle.",
+      "implementationNotes": "Workspace navigation sidebar with workspace switcher, sections, nested pages and unread counts. It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips; nested pages open by height.",
       "api": [
         {
           "name": "Sections",
@@ -96559,7 +96568,7 @@
       "examples": [
         {
           "title": "Sidebar",
-          "description": "Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.",
+          "description": "Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.",
           "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new Sidebar();\nvar byName = BlockRegistry.Create(\u0022Sidebar\u0022);\n",
           "isHero": true
         }
@@ -97524,7 +97533,7 @@
         "selection-toolbar"
       ],
       "childrenItems": [],
-      "implementationNotes": "Documentation sidebar with version switcher, live page search, collapsible sections and nested pages, and active page indicator.",
+      "implementationNotes": "Documentation sidebar with version switcher, live page search, active page highlight, and sections and nested pages that open by height.",
       "api": [
         {
           "name": "Sections",
@@ -97645,7 +97654,7 @@
       "slug": "inbox-sidebar",
       "kind": "block",
       "title": "Inbox sidebar",
-      "description": "A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.",
+      "description": "A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.",
       "section": "Blocks",
       "category": "App shell",
       "className": "InboxSidebar",
@@ -97668,13 +97677,16 @@
         "awaui inboxsidebar"
       ],
       "whenToUse": [
-        "Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail."
+        "Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key."
       ],
       "whenNotToUse": [
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [],
-      "motion": [],
+      "motion": [
+        "A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.",
+        "It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips."
+      ],
       "responsive": [],
       "performance": [],
       "aiNotes": [
@@ -97690,7 +97702,7 @@
         "selection-toolbar"
       ],
       "childrenItems": [],
-      "implementationNotes": "Mail sidebar with Compose action, folders with unread counts, colored labels, storage meter, and icon-rail collapse toggle.",
+      "implementationNotes": "Mail sidebar with Compose action, folders with unread counts, colored labels and a storage meter. It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips.",
       "api": [
         {
           "name": "StorageTotalGb",
@@ -97817,7 +97829,7 @@
       "examples": [
         {
           "title": "Inbox sidebar",
-          "description": "A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.",
+          "description": "A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.",
           "cSharp": "using AwA.Arc.Blocks;\n\n// Direct instantiation or AOT-safe BlockRegistry lookup:\nvar block = new InboxSidebar();\nvar byName = BlockRegistry.Create(\u0022InboxSidebar\u0022);\n",
           "isHero": true
         }
@@ -98266,6 +98278,14 @@
           "access": "set",
           "kind": "data",
           "description": "Collection or structured recovery codes data consumed by the component."
+        },
+        {
+          "name": "OnDone",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked from Done, once the recovery codes are confirmed as saved."
         },
         {
           "name": "Class",
@@ -99166,6 +99186,14 @@
           "access": "set",
           "kind": "callback",
           "description": "Invoked when the signed in event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnSignedOut",
+          "type": "Action?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the signed out event occurs; inspect the delegate signature for its event payload."
         },
         {
           "name": "Class",
@@ -102681,6 +102709,22 @@
           "description": "Text value controlling the component\u0027s venue title content."
         },
         {
+          "name": "Seats",
+          "type": "IReadOnlyList\u003CSeatItem\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured seats data consumed by the component."
+        },
+        {
+          "name": "Tiers",
+          "type": "IReadOnlyList\u003CSeatTier\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Collection or structured tiers data consumed by the component."
+        },
+        {
           "name": "Class",
           "type": "string?",
           "defaultValue": "null",
@@ -102698,7 +102742,67 @@
         }
       ],
       "supportingComponents": [],
-      "models": [],
+      "models": [
+        {
+          "name": "SeatItem",
+          "kind": "record",
+          "description": "A single seat in SeatMap.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Row",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Number",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "TierId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Taken",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "SeatTier",
+          "kind": "record",
+          "description": "Price tier definition for SeatMap.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "Price",
+              "type": "double",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "SwatchClass",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        }
+      ],
       "examples": [
         {
           "title": "Seat map",

@@ -67,6 +67,27 @@
     transition: background-color 140ms var(--ease-arc-standard), border-color 140ms var(--ease-arc-standard);
   }
 
+  /* Foldable sidebars: text fades ahead of the width spring; sizes and dots follow it on the same Quick curve */
+  .arc-app-fold-fade {
+    transition: opacity 120ms var(--ease-arc-standard);
+  }
+
+  .arc-app-fold-size {
+    transition: height 471ms var(--ease-arc-quick), top 471ms var(--ease-arc-quick), right 471ms var(--ease-arc-quick);
+  }
+
+  .arc-app-fold-label {
+    transition: max-width 471ms var(--ease-arc-quick), margin-left 471ms var(--ease-arc-quick), opacity 120ms var(--ease-arc-standard);
+  }
+
+  .arc-app-fold-dot {
+    transition: opacity 200ms var(--ease-arc-standard), transform 200ms var(--ease-arc-standard);
+  }
+
+  .arc-app-chevron {
+    transition: transform 200ms var(--ease-arc-standard);
+  }
+
   .arc-app-immersive-bg {
     background:
       radial-gradient(120% 80% at 15% 10%, var(--arc-accent-subtle) 0%, transparent 55%),
@@ -174,6 +195,13 @@
   transition: opacity 120ms var(--ease-arc-standard) !important;
 }
 
+[data-arc-motion=reduced] .arc-app-fold-label,
+[data-arc-motion=reduced] .arc-app-fold-dot {
+  transition: opacity 120ms var(--ease-arc-standard) !important;
+}
+
+[data-arc-motion=reduced] .arc-app-fold-size,
+[data-arc-motion=reduced] .arc-app-chevron,
 [data-arc-motion=reduced] .arc-glass-split-input,
 [data-arc-motion=reduced] .arc-glass-split-link {
   transition: none !important;
@@ -196,6 +224,11 @@
 }
 
 [data-arc-motion=off] .arc-app-row,
+[data-arc-motion=off] .arc-app-fold-fade,
+[data-arc-motion=off] .arc-app-fold-size,
+[data-arc-motion=off] .arc-app-fold-label,
+[data-arc-motion=off] .arc-app-fold-dot,
+[data-arc-motion=off] .arc-app-chevron,
 [data-arc-motion=off] .arc-glass-split-input,
 [data-arc-motion=off] .arc-glass-split-link,
 [data-arc-motion=off] .arc-glass-split-reveal {

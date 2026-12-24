@@ -1,6 +1,6 @@
 # Sidebar
 
-> Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+> Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ## Identity
 
@@ -15,7 +15,7 @@
 ## Agent selection contract
 
 ### Use this when
-- Use when you need workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- Use when you need workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -101,7 +101,7 @@ Public record used by the component API.
 
 ## Implementation notes
 
-Workspace navigation sidebar with workspace switcher, sections, nested pages, unread counts, active indicator, and icon collapse toggle.
+Workspace navigation sidebar with workspace switcher, sections, nested pages and unread counts. It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips; nested pages open by height.
 
 ## Accessibility and interaction
 
@@ -109,7 +109,8 @@ Workspace navigation sidebar with workspace switcher, sections, nested pages, un
 
 ## Motion
 
-- Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
+- It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips; nested pages open by height.
 
 ## Responsive and platform behavior
 
@@ -129,7 +130,7 @@ Workspace navigation sidebar with workspace switcher, sections, nested pages, un
 
 ### Sidebar
 
-Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 
 ````csharp
 using AwA.Arc.Blocks;

@@ -27,7 +27,8 @@ public sealed partial class NotificationCenter : Component
         SvgDocument Icon);
 
     private readonly State<string> _tab = new("all");
-    private readonly State<HashSet<string>> _readIds = new(new HashSet<string>(StringComparer.Ordinal) { "n4", "n5" });
+    // Read state chosen here, by id; items not in it follow their own IsUnread.
+    private readonly State<Dictionary<string, bool>> _readById = new(new Dictionary<string, bool>(StringComparer.Ordinal));
     private readonly State<string?> _expandedId = new((string?)null);
     private readonly State<string?> _announcement = new((string?)null);
 
@@ -57,16 +58,17 @@ public sealed partial class NotificationCenter : Component
     protected override Node Build()
     {
         var items = Items ?? Array.Empty<NotificationEntry>();
-        var readIds = _readIds.Value;
+        var readById = _readById.Value;
+        bool IsUnread(NotificationEntry i) => readById.TryGetValue(i.Id, out bool read) ? !read : i.IsUnread;
         string tab = _tab.Value;
         string? expandedId = _expandedId.Value;
 
-        int unreadCount = items.Count(i => !readIds.Contains(i.Id));
+        int unreadCount = items.Count(IsUnread);
         int mentionCount = items.Count(i => i.IsMention);
 
         var filtered = items.Where(i => tab switch
         {
-            "unread" => !readIds.Contains(i.Id),
+            "unread" => IsUnread(i),
             "mentions" => i.IsMention,
             _ => true,
         }).ToList();
@@ -83,8 +85,9 @@ public sealed partial class NotificationCenter : Component
                 Disabled = unreadCount == 0,
                 OnClick = _ =>
                 {
-                    var allRead = new HashSet<string>(items.Select(i => i.Id), StringComparer.Ordinal);
-                    _readIds.Value = allRead;
+                    var next = new Dictionary<string, bool>(readById, StringComparer.Ordinal);
+                    foreach (var i in items) next[i.Id] = true;
+                    _readById.Value = next;
                     _announcement.Value = "Marked all notifications as read";
                 },
                 Children = [BlockParts.Glyph(ArcIcons.CheckCheck, "size-3.5"), new UIText("Mark all read")],
@@ -125,7 +128,7 @@ public sealed partial class NotificationCenter : Component
 
                 foreach (var item in grp)
                 {
-                    bool isUnread = !readIds.Contains(item.Id);
+                    bool isUnread = IsUnread(item);
                     bool isExpanded = string.Equals(expandedId, item.Id, StringComparison.Ordinal);
                     string id = item.Id;
 
@@ -134,7 +137,19 @@ public sealed partial class NotificationCenter : Component
                         Class = "flex items-start gap-3 flex-1 min-w-0",
                         Children =
                         [
-                            new Avatar { Key = "av-" + id, Name = item.Actor, Size = ControlSize.Small },
+                            new Div
+                            {
+                                Class = "relative shrink-0",
+                                Children =
+                                [
+                                    new Avatar { Key = "av-" + id, Name = item.Actor, Size = ControlSize.Small },
+                                    new Div
+                                    {
+                                        Class = BlockParts.Cn("absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-pill border border-border bg-surface", BlockParts.ToneTextClass(item.Tone)),
+                                        Children = [BlockParts.Glyph(item.Icon, "size-2.5")],
+                                    },
+                                ],
+                            },
                             new Div
                             {
                                 Class = "flex flex-col gap-0.5 min-w-0 flex-1",
@@ -168,15 +183,19 @@ public sealed partial class NotificationCenter : Component
                                 Size = ControlSize.Small,
                                 OnClick = _ =>
                                 {
-                                    var next = new HashSet<string>(readIds, StringComparer.Ordinal);
-                                    if (!next.Add(id)) next.Remove(id);
-                                    _readIds.Value = next;
-                                    _announcement.Value = next.Contains(id) ? "Marked read" : "Marked unread";
+                                    _readById.Value = new Dictionary<string, bool>(readById, StringComparer.Ordinal) { [id] = isUnread };
+                                    _announcement.Value = isUnread ? "Marked read" : "Marked unread";
                                 },
                                 Children = [new UIText(isUnread ? "Mark read" : "Unread")],
                             },
                             new UIButton
                             {
+                                Attributes =
+                                {
+                                    ["type"] = "button",
+                                    ["aria-label"] = "Details for " + item.Title,
+                                    ["aria-expanded"] = isExpanded ? "true" : "false",
+                                },
                                 Class = "inline-flex size-7 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
                                 OnClick = _ => _expandedId.Value = isExpanded ? null : id,
                                 Children = [BlockParts.Glyph(isExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown, "size-4")],

@@ -150,6 +150,7 @@ public sealed partial class OfficesMap : Component
             Class = "rounded-panel border border-border-subtle bg-surface-muted/40 p-3 overflow-hidden cursor-pointer select-none",
             OnPointerDown = OnMapPointerDown,
             OnPointerMove = OnMapPointerMove,
+            OnPointerLeave = OnMapPointerLeave,
             Children = [mapSurface],
         };
 
@@ -288,6 +289,15 @@ public sealed partial class OfficesMap : Component
         if (!string.Equals(hit, _hoveredId, StringComparison.Ordinal))
         {
             _hoveredId = hit;
+            InvalidateSurface();
+        }
+    }
+
+    private void OnMapPointerLeave(PointerEvent _)
+    {
+        if (_hoveredId is not null)
+        {
+            _hoveredId = null;
             InvalidateSurface();
         }
     }

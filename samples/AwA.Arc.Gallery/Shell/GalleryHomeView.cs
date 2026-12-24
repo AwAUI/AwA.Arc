@@ -28,7 +28,7 @@ public sealed partial class GalleryHomeView : Component
         var toasts = Toasts ?? new ToastStore();
 
         // 1. Aurora Hero Card (34px radius, border-subtle, arc-aurora-hero gradient wash)
-        const string installCmd = "dotnet add package AwA.Arc";
+        const string installCmd = "dotnet add package AwAUI.Arc";
         var heroCard = new Div
         {
             Class = "arc-aurora-hero w-full rounded-surface border border-border-subtle px-10 py-12 shadow-resting",

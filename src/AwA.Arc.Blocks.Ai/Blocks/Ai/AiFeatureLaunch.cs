@@ -28,9 +28,21 @@ public sealed partial class AiFeatureLaunch : Component
     private readonly State<bool> _showDismiss = new(false);
     private readonly State<string?> _dismissedReason = new((string?)null);
     private readonly State<string> _announcement = new("");
+    private IDisposable? _timer;
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override void OnUnmount()
+    {
+        StopTimer();
+    }
+
+    private void StopTimer()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
 
     protected override Node Build()
     {
@@ -39,6 +51,28 @@ public sealed partial class AiFeatureLaunch : Component
         bool tried = _tried.Value;
         bool showDismiss = _showDismiss.Value;
         string? dismissedReason = _dismissedReason.Value;
+        var motion = ArcThemeManager.MotionLevel;
+        bool isDismissed = !string.IsNullOrEmpty(dismissedReason);
+
+        UseEffect(() =>
+        {
+            StopTimer();
+            if (paused || isDismissed || motion != ArcMotionLevel.Full || Root?.Clock is not { } clock) return null;
+
+            void ScheduleNext()
+            {
+                _timer = clock.Schedule(TimeSpan.FromMilliseconds(1800), () =>
+                {
+                    _timer = null;
+                    if (!IsMounted || _paused.Peek() || !string.IsNullOrEmpty(_dismissedReason.Peek())) return;
+                    _frameIndex.Value = (_frameIndex.Peek() + 1) % s_frames.Length;
+                    ScheduleNext();
+                });
+            }
+
+            ScheduleNext();
+            return StopTimer;
+        }, paused, isDismissed, motion);
 
         if (!string.IsNullOrEmpty(dismissedReason))
         {
@@ -108,8 +142,21 @@ public sealed partial class AiFeatureLaunch : Component
                                     Size = ControlSize.Small,
                                     OnClick = _ =>
                                     {
-                                        _paused.Value = !paused;
-                                        _announcement.Value = paused ? "Preview resumed." : "Preview paused.";
+                                        if (paused)
+                                        {
+                                            _paused.Value = false;
+                                            if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+                                            {
+                                                _frameIndex.Value = (frameIdx + 1) % s_frames.Length;
+                                            }
+                                            _announcement.Value = "Preview resumed.";
+                                        }
+                                        else
+                                        {
+                                            StopTimer();
+                                            _paused.Value = true;
+                                            _announcement.Value = "Preview paused.";
+                                        }
                                     },
                                     Children =
                                     [

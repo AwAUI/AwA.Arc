@@ -861,10 +861,10 @@ public static partial class ComponentDemoRegistry
                                 Class = "flex items-center justify-between gap-3 rounded-control border border-border bg-surface-muted px-3.5 py-2",
                                 Children =
                                 [
-                                    new UIText("dotnet add package AwA.Arc") { Class = "font-mono text-xs text-foreground truncate" },
+                                    new UIText("dotnet add package AwAUI.Arc") { Class = "font-mono text-xs text-foreground truncate" },
                                     new CopyButton
                                     {
-                                        Text = "dotnet add package AwA.Arc",
+                                        Text = "dotnet add package AwAUI.Arc",
                                         Variant = ButtonVariant.Ghost,
                                         Size = ControlSize.Small,
                                         OnCopy = text => toasts.Show("Copied command", text, ToastTone.Success, 2500),
@@ -878,7 +878,7 @@ public static partial class ComponentDemoRegistry
                                 [
                                     new CopyButton
                                     {
-                                        Text = "dotnet add package AwA.Arc",
+                                        Text = "dotnet add package AwAUI.Arc",
                                         Label = "Copy",
                                         CopiedLabel = "Copied",
                                         Variant = ButtonVariant.Secondary,
@@ -911,7 +911,7 @@ public static partial class ComponentDemoRegistry
                         Class = "flex flex-wrap items-center gap-3",
                         Children =
                         [
-                            new CopyButton { Text = "dotnet add package AwA.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
+                            new CopyButton { Text = "dotnet add package AwAUI.Arc", Label = "Copy", CopiedLabel = "Copied", Size = ControlSize.Medium },
                             new CopyButton { Text = "sk_live_51H...", Label = "Copy key", CopiedLabel = "Key copied", Size = ControlSize.Medium },
                             new CopyButton { Text = "https://arc.awaui.dev", Size = ControlSize.Medium },
                         ],
@@ -922,7 +922,7 @@ public static partial class ComponentDemoRegistry
                     @using AwA.Arc
 
                     <div class="flex flex-wrap items-center gap-3">
-                        <CopyButton Text="dotnet add package AwA.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
+                        <CopyButton Text="dotnet add package AwAUI.Arc" Label="Copy" CopiedLabel="Copied" Size="ControlSize.Medium" />
                         <CopyButton Text="sk_live_51H..." Label="Copy key" CopiedLabel="Key copied" Size="ControlSize.Medium" />
                         <CopyButton Text="https://arc.awaui.dev" Size="ControlSize.Medium" />
                     </div>

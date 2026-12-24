@@ -21,6 +21,7 @@ public sealed partial class EnvVariables : Component
     private readonly State<string> _newValue = new("");
     private readonly State<bool> _showImport = new(false);
     private readonly State<string> _importText = new("REDIS_URL=redis://cache.internal:6379\nLOG_LEVEL=info");
+    private readonly State<string?> _importError = new((string?)null);
     private readonly State<bool> _dirty = new(false);
     private readonly State<string?> _status = new((string?)null);
     private int _seq = 5;
@@ -93,10 +94,11 @@ public sealed partial class EnvVariables : Component
                     AppBlockHelpers.FieldLabel("Paste .env lines (KEY=VALUE)", new ArcTextarea
                     {
                         Value = _importText.Value,
-                        ValueChanged = v => _importText.Value = v,
+                        ValueChanged = v => { _importText.Value = v; _importError.Value = null; },
+                        Invalid = !string.IsNullOrEmpty(_importError.Value),
                         Rows = 3,
                         Class = "font-mono text-xs",
-                    }),
+                    }, error: _importError.Value),
                     new Div
                     {
                         Class = "flex justify-end gap-2",
@@ -198,6 +200,7 @@ public sealed partial class EnvVariables : Component
                                                 if (!next.Add(eid)) next.Remove(eid);
                                                 _revealedIds.Value = next;
                                             },
+                                            Rest = new AttributeDictionary { ["aria-label"] = (isRevealed ? "Hide " : "Reveal ") + entry.Key },
                                             Children = [BlockParts.Glyph(isRevealed ? ArcIcons.EyeOff : ArcIcons.Eye, "size-3.5")],
                                         }
                                         : new Span(),
@@ -224,6 +227,7 @@ public sealed partial class EnvVariables : Component
                                     _dirty.Value = true;
                                     _status.Value = "Removed " + entry.Key;
                                 },
+                                Rest = new AttributeDictionary { ["aria-label"] = "Delete " + entry.Key },
                                 Children = [BlockParts.Glyph(ArcIcons.Trash2, "size-3.5 text-danger")],
                             },
                         ],
@@ -275,26 +279,35 @@ public sealed partial class EnvVariables : Component
 
     private void ImportEnvText()
     {
-        string[] lines = _importText.Value.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = _importText.Value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         var next = new List<EnvEntry>(_entries.Value);
         int added = 0;
         foreach (string raw in lines)
         {
-            int eq = raw.IndexOf('=', StringComparison.Ordinal);
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+            if (trimmed.StartsWith("export ", StringComparison.Ordinal))
+            {
+                trimmed = trimmed["export ".Length..].TrimStart();
+            }
+            int eq = trimmed.IndexOf('=', StringComparison.Ordinal);
             if (eq <= 0) continue;
-            string k = raw[..eq].Trim();
-            string v = raw[(eq + 1)..].Trim();
+            string k = trimmed[..eq].Trim();
+            string v = trimmed[(eq + 1)..].Trim();
             if (string.IsNullOrEmpty(k)) continue;
             int id = ++_seq;
             next.Add(new("e" + id.ToString(CultureInfo.InvariantCulture), k, v, true, true, true, true));
             added++;
         }
+        if (added == 0)
+        {
+            _importError.Value = "No valid KEY=VALUE lines found (comment lines starting with # are ignored).";
+            return;
+        }
+        _importError.Value = null;
         _entries.Value = next;
         _showImport.Value = false;
-        if (added > 0)
-        {
-            _dirty.Value = true;
-            _status.Value = "Imported " + added.ToString(CultureInfo.InvariantCulture) + " variable(s) from .env";
-        }
+        _dirty.Value = true;
+        _status.Value = "Imported " + added.ToString(CultureInfo.InvariantCulture) + " variable(s) from .env";
     }
 }
