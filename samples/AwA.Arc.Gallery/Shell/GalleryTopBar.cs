@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.Docs;
 using AwAUI.Controls.Primitives;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -105,10 +106,23 @@ public sealed partial class GalleryTopBar : Component
             isDark ? "Switch to light mode" : "Switch to dark mode",
             _ => GalleryAppearancePanel.SetDark(Root, !isDark));
 
+        string currentLang = GalleryDocs.CurrentLanguage.Value;
+        var langToggle = new UIButton
+        {
+            Class = "inline-flex h-9 min-w-10 items-center justify-center rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            OnClick = _ => GalleryDocs.CurrentLanguage.Value = GalleryDocLanguages.Toggle(GalleryDocs.CurrentLanguage.Peek()),
+            Children = [new UIText(GalleryDocLanguages.DisplayCode(currentLang))],
+        };
+        langToggle.Attributes["type"] = "button";
+        langToggle.Attributes["aria-label"] = currentLang == GalleryDocLanguages.ZhCn
+            ? "Switch documentation language to English"
+            : "将文档语言切换为简体中文";
+        langToggle.Attributes["title"] = langToggle.Attributes["aria-label"]!;
+
         var rightCluster = new Div
         {
             Class = "flex items-center gap-2 justify-end",
-            Children = [searchBtn, appearancePopover, darkToggle],
+            Children = [searchBtn, langToggle, appearancePopover, darkToggle],
         };
 
         // 3-column grid: brand left, nav centered across full bar (matches uiarc.dev / ArcGallery), tools right

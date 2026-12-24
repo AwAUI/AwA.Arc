@@ -127,6 +127,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Docs/**/*.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Docs/%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="Assets/Graphics3D/Dafeiyu.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Graphics3D/Dafeiyu.glb" />
     <Content Include="Assets/Video/*.webp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
     <Content Include="Assets/Video/*.vtt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />

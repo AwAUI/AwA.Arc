@@ -20,6 +20,8 @@ public sealed partial class GalleryToc : Component
     public Action? OnBackToTop { get; set; }
     public Action<string>? OnOpenExternal { get; set; }
     public string? UiArcSlug { get; set; }
+    public string HeadingText { get; set; } = "On this page";
+    public string BackToTopText { get; set; } = "Back to top";
 
     protected override Node Build()
     {
@@ -86,7 +88,7 @@ public sealed partial class GalleryToc : Component
             OnClick = _ => OnBackToTop?.Invoke(),
             Children =
             [
-                new UIText("Back to top"),
+                new UIText(BackToTopText),
                 Glyph(ArcIcons.ArrowUp, "size-3 pointer-events-none"),
             ],
         };
@@ -98,7 +100,7 @@ public sealed partial class GalleryToc : Component
             Class = "gallery-toc-rail w-[196px] shrink-0 flex-col pt-9 pr-8",
             Children =
             [
-                new UIText("On this page") { Class = "mb-2.5 text-[13px] font-medium text-foreground" },
+                new UIText(HeadingText) { Class = "mb-2.5 text-[13px] font-medium text-foreground" },
                 new Div
                 {
                     Class = "relative flex flex-col border-l border-border-subtle",
