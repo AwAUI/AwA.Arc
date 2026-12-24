@@ -1,4 +1,5 @@
 using System;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.UI;
 
@@ -18,6 +19,9 @@ namespace AwA.Arc;
 /// Rendered on a retained <see cref="DrawingSurface"/> with cached <see cref="AwAUI.Text.TextLayout"/>s so
 /// animation frames trigger <b>zero</b> DOM rebuilds (<see cref="BuildCount"/> strictly constant across frames)
 /// and stop the <see cref="UIClock"/> immediately when paused, settled, under Reduced/Off motion, or unmounted.
+/// The endless sweep ticks on the shared <see cref="Motion.ArcCoalescedClock"/> together with spinners and streamed text, so a
+/// status line does not hold the window at the display's refresh rate; swaps, glide-off and settle run on every frame. A shimmer
+/// hidden under <c>display:none</c> (a kept-alive tab) does not tick at all and resumes when it is painted again.
 /// </para>
 /// </summary>
 public sealed partial class TextShimmer : Component
@@ -29,6 +33,8 @@ public sealed partial class TextShimmer : Component
     private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private bool _loopOnSharedClock;
+    private bool _suspendedWhileHidden;
     private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -411,6 +417,11 @@ public sealed partial class TextShimmer : Component
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
+        if (_suspendedWhileHidden && _engine.IsMoving)
+        {
+            EnsureLoop();
+        }
+
         var tokens = ArcThemeManager.PeekTokens();
         _renderer.Paint(
             ctx.DrawingContext,
@@ -471,13 +482,36 @@ public sealed partial class TextShimmer : Component
 
     private void EnsureLoop()
     {
-        if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
+        if (!IsMounted || Root is not { Clock: { } clock } root)
         {
             return;
         }
-        _lastTickTime = clock.Now;
-        _hasLastTickTime = true;
-        _loopTimer = clock.ScheduleFrame(_frameTick ??= OnTick);
+
+        _suspendedWhileHidden = false;
+        if (_loopTimer is not null)
+        {
+            // A swap or settle that starts mid-sweep must not wait for the next shared tick.
+            if (!_loopOnSharedClock || !_engine.IsTransitioning)
+            {
+                return;
+            }
+            _loopTimer.Dispose();
+        }
+        else
+        {
+            _lastTickTime = clock.Now;
+            _hasLastTickTime = true;
+        }
+        ScheduleTick(root, clock);
+    }
+
+    private void ScheduleTick(UIRoot root, UIClock clock)
+    {
+        _frameTick ??= OnTick;
+        _loopOnSharedClock = !_engine.IsTransitioning;
+        _loopTimer = _loopOnSharedClock
+            ? ArcCoalescedClock.ScheduleOnce(root, _frameTick)
+            : clock.ScheduleFrame(_frameTick);
     }
 
     private void StopLoop()
@@ -485,13 +519,24 @@ public sealed partial class TextShimmer : Component
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;
+        _suspendedWhileHidden = false;
     }
 
     private void OnTick()
     {
         _loopTimer = null;
-        if (!IsMounted || Root?.Clock is not { } clock)
+        if (!IsMounted || Root is not { Clock: { } clock } root)
         {
+            return;
+        }
+
+        if (_surfaceRef.Current is { IsRendered: false })
+        {
+            // Nothing is on screen. Drop the recorded surface instead of scheduling another tick: showing it again then has to
+            // call PaintSurface, which starts the loop where it stopped.
+            _hasLastTickTime = false;
+            _suspendedWhileHidden = true;
+            InvalidateSurfacePaint();
             return;
         }
 
@@ -509,22 +554,25 @@ public sealed partial class TextShimmer : Component
         if (dt <= 0.0001) dt = 1.0 / 60.0;
         else if (dt > TextShimmerEngine.MaxFrameDt) dt = TextShimmerEngine.MaxFrameDt;
 
+        bool transitioning = _engine.IsTransitioning;
+        double sweep = _engine.Sweep;
         bool moving = _engine.Step(dt, out bool layoutChanged);
 
         if (layoutChanged)
         {
             InvalidateSurfaceLayout();
         }
-        else
+        else if (transitioning || _engine.Sweep != sweep)
         {
+            // Between two passes the band rests off the text and nothing changes.
             InvalidateSurfacePaint();
         }
 
         SyncLeadingSampleAttribute(ArcThemeManager.PeekTokens());
 
-        if (moving && Root?.Clock is { } nextClock)
+        if (moving)
         {
-            _loopTimer = nextClock.ScheduleFrame(_frameTick ??= OnTick);
+            ScheduleTick(root, clock);
         }
     }
 }

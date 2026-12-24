@@ -95,7 +95,8 @@ public sealed partial class TextShimmerFidelityTests
         // EXTREME PERF: ZERO DOM rebuilds and ZERO layout re-measures across 120+ animation frames!
         Assert.Equal(buildsAfterMount, shimmer.BuildCount);
         Assert.Equal(measuresAfterMount, shimmer.MeasureCount);
-        Assert.True(shimmer.PaintCount > paintsAfterMount + 40, $"Expected >40 surface paints, got {shimmer.PaintCount - paintsAfterMount}");
+        // The sweep ticks on the shared 33ms clock and rests between passes, so 124 frames (~2s) repaint far less than 124 times.
+        Assert.InRange(shimmer.PaintCount - paintsAfterMount, 30, 62);
 
         // Verify visible rendered pixels on DrawingSurface
         var bg = ArcThemeManager.Tokens.Background;
@@ -138,8 +139,8 @@ public sealed partial class TextShimmerFidelityTests
         Assert.True(shimmer.IsSweeping);
         Assert.True(shimmer.IsAnimating);
         Assert.Equal(midSweep, shimmer.Sweep, 6);
-        host.AdvanceClock(16);
-        Assert.True(shimmer.Sweep > midSweep, "Sweep must advance smoothly from paused phase.");
+        for (int f = 0; f < 3; f++) host.AdvanceClock(16);
+        Assert.InRange(shimmer.Sweep, midSweep + 0.001, midSweep + 0.06);
         Assert.Equal(buildsAfterMount, shimmer.BuildCount);
 
         // Deactivate mid-flight: band glides off smoothly while Settle animates 0 -> 1, then clock stops!
@@ -195,6 +196,56 @@ public sealed partial class TextShimmerFidelityTests
         host.Frame();
         Assert.Equal("Drafting a plan...", host.FindBySlot("arc-text-shimmer")!.TextContent);
         for (int f = 0; f < 25; f++) host.AdvanceClock(16);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void LabelSwap_DuringTheSweep_RunsOnEveryFrame()
+    {
+        using var host = new ArcTestHost(width: 520f, height: 140f);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        var shimmer = new TextShimmer { Text = "Thinking", Class = "text-lg font-semibold" };
+        host.Mount(new Div { Class = "p-6 bg-background", Children = [shimmer] });
+        for (int f = 0; f < 30; f++) host.AdvanceClock(16);
+
+        shimmer.SetText("Reading the whole repository...");
+        int paints = shimmer.PaintCount;
+        for (int f = 0; f < 8; f++) host.AdvanceClock(16);
+
+        Assert.True(shimmer.PaintCount - paints >= 7, $"A swap must not drop to the shared cadence, got {shimmer.PaintCount - paints} paints in 8 frames.");
+    }
+
+    [Fact]
+    public void HiddenShimmer_StopsTicking_AndResumesWhereItStoppedWhenShownAgain()
+    {
+        using var host = new ArcTestHost(width: 480f, height: 140f);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        var hidden = new State<bool>(false);
+        TextShimmer? shimmer = null;
+        host.Mount(new TestShell(() =>
+        {
+            var s = new TextShimmer { Text = "Thinking", Class = "text-lg font-semibold" };
+            shimmer ??= s;
+            return new Div { Style = hidden.Value ? "display:none" : "display:block", Children = [s] };
+        }));
+        for (int f = 0; f < 40; f++) host.AdvanceClock(16);
+        Assert.True(shimmer!.IsAnimating);
+
+        hidden.Value = true;
+        for (int f = 0; f < 6; f++) host.AdvanceClock(16);
+        Assert.False(shimmer.IsAnimating, "A shimmer under display:none must not hold the clock.");
+        double sweep = shimmer.Sweep;
+        int paints = shimmer.PaintCount;
+        for (int f = 0; f < 60; f++) host.AdvanceClock(16);
+        Assert.Equal(sweep, shimmer.Sweep);
+        Assert.Equal(paints, shimmer.PaintCount);
+
+        hidden.Value = false;
+        for (int f = 0; f < 4; f++) host.AdvanceClock(16);
+        Assert.True(shimmer.IsAnimating, "Showing it again must restart the sweep.");
+        Assert.InRange(shimmer.Sweep, sweep, sweep + 0.08);
+        for (int f = 0; f < 12; f++) host.AdvanceClock(16);
+        Assert.True(shimmer.Sweep > sweep + 0.05);
         Assert.Empty(host.Diagnostics);
     }
 

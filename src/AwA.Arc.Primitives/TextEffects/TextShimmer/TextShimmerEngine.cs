@@ -396,14 +396,16 @@ internal sealed class TextShimmerEngine
         && !_glide.IsRunning
         && _current is { Text.Length: > 0 };
 
-    /// <summary>True when any motion (sweep, glide-off, settle, label swap, or width spring) requires ticking.</summary>
-    internal bool IsMoving =>
-        IsSweeping
-        || _glide.IsRunning
+    /// <summary>True while one-off motion runs (glide-off, settle, label swap, or width spring), as opposed to the endless sweep.</summary>
+    internal bool IsTransitioning =>
+        _glide.IsRunning
         || _settle.IsRunning
         || _width.IsRunning
         || (_current is { Presence.IsRunning: true })
         || _leaving.Count > 0;
+
+    /// <summary>True when any motion (sweep, glide-off, settle, label swap, or width spring) requires ticking.</summary>
+    internal bool IsMoving => IsSweeping || IsTransitioning;
 
     internal bool HasWidthSpring => _width.IsInitialized;
     internal double CurrentAnimatedWidth => _width.Current;
