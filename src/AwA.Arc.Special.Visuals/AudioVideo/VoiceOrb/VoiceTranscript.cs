@@ -386,8 +386,9 @@ public sealed partial class VoiceTranscript : Component
                 if (e >= 0.999)
                 {
                     _enterBorn = double.NaN;
-                    currEl.SetStyleOverride("opacity", null);
-                    currEl.SetStyleOverride("transform", null);
+                    // Rest values, not null: the block keeps the start frame it was built with until the next rebuild.
+                    currEl.SetStyleOverride("opacity", "1");
+                    currEl.SetStyleOverride("transform", "none");
                 }
                 else
                 {
@@ -395,7 +396,7 @@ public sealed partial class VoiceTranscript : Component
                     currEl.SetStyleOverride("opacity", e.ToString("0.###", CultureInfo.InvariantCulture));
                     currEl.SetStyleOverride("transform", full
                         ? FormattableString.Invariant($"translateY({y:0.##}px)")
-                        : null);
+                        : "none");
                 }
             }
         }
@@ -443,9 +444,9 @@ public sealed partial class VoiceTranscript : Component
                 slot.Born = double.NegativeInfinity;
                 if (el is not null)
                 {
-                    el.SetStyleOverride("opacity", null);
-                    el.SetStyleOverride("transform", null);
-                    el.SetStyleOverride("filter", null);
+                    el.SetStyleOverride("opacity", "1");
+                    el.SetStyleOverride("transform", "none");
+                    el.SetStyleOverride("filter", "none");
                 }
                 continue;
             }
@@ -460,7 +461,7 @@ public sealed partial class VoiceTranscript : Component
                     double rise = WordRise * (1.0 - e);
                     double blur = WordBlur * (1.0 - e);
                     el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({rise:0.##}px)"));
-                    el.SetStyleOverride("filter", blur > 0.05 ? FormattableString.Invariant($"blur({blur:0.##}px)") : null);
+                    el.SetStyleOverride("filter", blur > 0.05 ? FormattableString.Invariant($"blur({blur:0.##}px)") : "none");
                 }
             }
         }

@@ -379,7 +379,8 @@ public sealed partial class TicketTear : Component
     {
         if (_stubRef.Current is { } stubEl)
         {
-            stubEl.SetStyleOverride("pointer-events", null);
+            // Explicit values here and for the stub content: a rebuild while the stub is gone bakes its hidden state into the nodes.
+            stubEl.SetStyleOverride("pointer-events", "auto");
             stubEl.SetAttributeOverride("tabindex", "0");
             stubEl.SetAttributeOverride("aria-disabled", null);
             stubEl.SetAttributeOverride("data-dragging", "false");
@@ -410,7 +411,7 @@ public sealed partial class TicketTear : Component
         try
         {
             // Ensure live content is visible during isolated transparent capture.
-            contentEl.SetStyleOverride("opacity", null);
+            contentEl.SetStyleOverride("opacity", "1");
             contentEl.SetStyleOverride("clip-path", null);
             float scale = MathF.Max(2f, (Root?.Pipeline as RenderPipeline)?.Scale ?? 2f);
             _snapshot = contentEl.CaptureSubtreeSnapshot(scale: scale, clear: Color.Transparent);
@@ -467,7 +468,7 @@ public sealed partial class TicketTear : Component
                 {
                     // Fallback when snapshot capture is unavailable: clip live DOM content below hinge.
                     double hinge = _geometry is { } g ? g.SnapHinge(_motion.Front) : 0.0;
-                    contentEl.SetStyleOverride("opacity", null);
+                    contentEl.SetStyleOverride("opacity", "1");
                     contentEl.SetStyleOverride("clip-path", hinge > 0.0
                         ? FormattableString.Invariant($"inset({hinge:0.##}px 0px 0px 0px)")
                         : null);
@@ -481,7 +482,7 @@ public sealed partial class TicketTear : Component
             else
             {
                 double fresh = _motion.FreshOpacity;
-                contentEl.SetStyleOverride("opacity", fresh < 0.999 ? fresh.ToString("0.###", CultureInfo.InvariantCulture) : null);
+                contentEl.SetStyleOverride("opacity", fresh < 0.999 ? fresh.ToString("0.###", CultureInfo.InvariantCulture) : "1");
                 contentEl.SetStyleOverride("clip-path", null);
             }
         }

@@ -212,14 +212,7 @@ internal sealed partial class ArcBottomSheetPanel : Component
             return null;
         }, open);
 
-        double dragY = _dragOffsetY.Peek();
         bool dragging = _dragging.Value;
-
-        // Continuous scrim opacity: dims linearly as user drags sheet downward toward dismissal
-        double dismissScale = Math.Max(120.0, _sheetHeightAtStart);
-        double scrimAlpha = dragY > 0.5
-            ? Math.Clamp(1.0 - dragY / dismissScale, 0.0, 1.0)
-            : 1.0;
 
         var pill = new Div
         {
@@ -309,19 +302,15 @@ internal sealed partial class ArcBottomSheetPanel : Component
         attrs["data-arc-bottom-sheet"] = "true";
 
         var overlayAttrs = ArcParts.AttributesFor("arc-bottom-sheet-backdrop", OverlayClass, null, null);
-        if (scrimAlpha < 0.999)
-        {
-            overlayAttrs["style"] = FormattableString.Invariant($"opacity: {scrimAlpha:0.###};");
-        }
 
         var overlay = new DialogPrimitive.Overlay { Attributes = overlayAttrs };
 
         string? heightStyle = hasDetents
             ? FormattableString.Invariant($"height: {(Math.Clamp(detents![detentIdx], 0.15, 0.95) * 100.0):0.##}vh; ")
             : null;
-        string transformStyle = Math.Abs(dragY) > 0.05
-            ? FormattableString.Invariant($"transform: translateY({dragY:0.##}px);")
-            : "transform: translateY(0px);";
+        // Always the rest state: the live drag offset and scrim dimming are applied by ApplyDragOffsetOverride. Baking them in
+        // here would leave the sheet at the release offset, because nothing rebuilds once the spring settles.
+        const string transformStyle = "transform: translateY(0px);";
 
         var sheet = new Div
         {

@@ -1477,7 +1477,8 @@ public sealed partial class StretchRefresh : Component
         // 1. Sheet vertical translation
         if (_sheetRef.Current is { } sheetEl)
         {
-            sheetEl.SetStyleOverride("transform", y > 0.01 ? FormattableString.Invariant($"translateY({y:0.##}px)") : null);
+            // "none", not null: new items rebuild the sheet while it is still pulled down, which bakes that offset into the node.
+            sheetEl.SetStyleOverride("transform", y > 0.01 ? FormattableString.Invariant($"translateY({y:0.##}px)") : "none");
         }
 
         // 2. Sheet peel corner radius & top shadow

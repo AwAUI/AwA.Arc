@@ -1874,6 +1874,8 @@ internal sealed class SourceCardsHeightEngine
     public void SetTarget(double height, ArcMotionLevel level, bool animate)
     {
         height = Math.Max(0.0, height);
+        // The rebuild that follows a state change syncs again without animating; it must not cancel the motion already under way.
+        if (!animate && IsAnimating(level) && Math.Abs(_spring.Target - height) < 0.25) return;
         if (!_spring.IsInitialized || !animate || level != ArcMotionLevel.Full)
         {
             _spring.Jump(height);

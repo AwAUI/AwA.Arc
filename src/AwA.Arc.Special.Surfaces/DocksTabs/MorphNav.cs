@@ -2574,9 +2574,10 @@ public sealed partial class MorphNav : Component
             }
             else
             {
-                nameWrapEl.SetStyleOverride("max-width", null);
+                nameWrapEl.SetStyleOverride("max-width", "none");
             }
-            nameWrapEl.SetStyleOverride("opacity", op < 0.999 ? op.ToString("0.###", CultureInfo.InvariantCulture) : null);
+            // Explicit rest values: a rebuild while the name is folded away bakes max-width 0 and opacity 0 into the node.
+            nameWrapEl.SetStyleOverride("opacity", op < 0.999 ? op.ToString("0.###", CultureInfo.InvariantCulture) : "1");
         }
 
         // Triggers height, padding, and chevron angles
