@@ -106,11 +106,17 @@ public sealed partial class GalleryTopBar : Component
             isDark ? "Switch to light mode" : "Switch to dark mode",
             _ => GalleryAppearancePanel.SetDark(Root, !isDark));
 
+        _ = GalleryDocs.FontVersion.Value;
         string currentLang = GalleryDocs.CurrentLanguage.Value;
         var langToggle = new UIButton
         {
             Class = "inline-flex h-9 min-w-10 items-center justify-center rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = _ => GalleryDocs.CurrentLanguage.Value = GalleryDocLanguages.Toggle(GalleryDocs.CurrentLanguage.Peek()),
+            OnClick = e =>
+            {
+                string nextLang = GalleryDocLanguages.Toggle(GalleryDocs.CurrentLanguage.Peek());
+                GalleryDocs.CurrentLanguage.Value = nextLang;
+                _ = GalleryDocs.EnsureLanguageFontAsync(nextLang);
+            },
             Children = [new UIText(GalleryDocLanguages.DisplayCode(currentLang))],
         };
         langToggle.Attributes["type"] = "button";

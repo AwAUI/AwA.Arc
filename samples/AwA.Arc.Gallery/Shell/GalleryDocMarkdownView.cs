@@ -38,7 +38,6 @@ internal static class GalleryDocMarkdownView
         var renderedDemoSet = new HashSet<int>();
         var anchors = new Dictionary<string, Ref<Element>>(StringComparer.OrdinalIgnoreCase);
         bool renderedApi = false;
-        var uiText = GalleryDocText.For(page.ActualLanguage);
 
         if (page.IsFallback)
         {
@@ -207,9 +206,6 @@ internal static class GalleryDocMarkdownView
                 }
             }
         }
-
-        // Keep any unused variable clean
-        _ = uiText;
 
         return new RenderResult(
             new Div { Class = "flex w-full flex-col", Children = nodes },

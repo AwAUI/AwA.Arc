@@ -58,6 +58,7 @@ public sealed partial class GalleryPageView : Component
     {
         var entry = Entry ?? GalleryCatalog.AllComponents[0];
         var toasts = Toasts ?? new ToastStore();
+        _ = GalleryDocs.FontVersion.Value;
         string requestedLang = GalleryDocLanguages.Normalize(GalleryDocs.CurrentLanguage.Value);
         var uiText = GalleryDocText.For(requestedLang);
 

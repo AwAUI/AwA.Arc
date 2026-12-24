@@ -11,7 +11,7 @@ namespace AwA.Arc.Gallery.Docs;
 
 /// <summary>
 /// Lazy, AOT-safe documentation loader and Markdown block parser for <c>AwA.Arc.Gallery</c>.
-/// Reads <c>Docs/&lt;Section&gt;/&lt;Category&gt;/&lt;slug&gt;/&lt;lang&gt;.md</c> on demand from disk (Desktop / tests /
+/// Reads <c>gallery-docs/&lt;Section&gt;/&lt;Category&gt;/&lt;slug&gt;/&lt;lang&gt;.md</c> on demand from disk (Desktop / tests /
 /// single-file publish) or via <see cref="GalleryAssets.NetworkLoader"/> (NetWasm), caching pages behind
 /// <see cref="WeakReference{T}"/> so inactive pages can be reclaimed by GC.
 /// </summary>
@@ -23,21 +23,37 @@ public static partial class GalleryDocs
     /// <summary>Active documentation language (<c>en-US</c> or <c>zh-CN</c>). Observable inside <c>Component.Build()</c>.</summary>
     public static State<string> CurrentLanguage { get; } = new(GalleryDocLanguages.EnUs);
 
+    /// <summary>Incremented when an on-demand language font finishes registering (e.g. CJK subset in NetWasm).</summary>
+    public static State<int> FontVersion { get; } = new(0);
+
+    /// <summary>Optional async hook registered by browser/WASM hosts to lazily load locale fonts (e.g. CJK for zh-CN).</summary>
+    public static Func<string, Task>? LanguageFontLoader { get; set; }
+
+    /// <summary>Triggers on-demand locale font loading if the host registered <see cref="LanguageFontLoader"/>.</summary>
+    public static async Task EnsureLanguageFontAsync(string? language)
+    {
+        string normalized = GalleryDocLanguages.Normalize(language);
+        if (LanguageFontLoader is { } loader)
+        {
+            await loader(normalized);
+        }
+    }
+
     /// <summary>Computes the canonical relative path for an entry's Markdown file.</summary>
     public static string GetRelativePath(GalleryEntry entry, string language)
     {
         string lang = GalleryDocLanguages.Normalize(language);
         if (entry.IsDoc)
         {
-            return $"Docs/Guides/{entry.Slug}/{lang}.md";
+            return $"gallery-docs/Guides/{entry.Slug}/{lang}.md";
         }
         string categoryFolder = entry.CategoryCode.Replace('.', '/');
         if (!categoryFolder.StartsWith(entry.SectionCode + "/", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(categoryFolder, entry.SectionCode, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Docs/{entry.SectionCode}/{categoryFolder}/{entry.Slug}/{lang}.md";
+            return $"gallery-docs/{entry.SectionCode}/{categoryFolder}/{entry.Slug}/{lang}.md";
         }
-        return $"Docs/{categoryFolder}/{entry.Slug}/{lang}.md";
+        return $"gallery-docs/{categoryFolder}/{entry.Slug}/{lang}.md";
     }
 
     /// <summary>Synchronously loads and parses a doc page when available on local disk (Desktop / tests).</summary>
@@ -87,6 +103,7 @@ public static partial class GalleryDocs
     public static async Task<GalleryDocPage?> GetAsync(GalleryEntry entry, string? language = null)
     {
         string requested = GalleryDocLanguages.Normalize(language ?? CurrentLanguage.Peek());
+        await EnsureLanguageFontAsync(requested);
         string cacheKey = $"{entry.Slug}|{requested}";
         lock (s_gate)
         {
@@ -134,7 +151,19 @@ public static partial class GalleryDocs
         try
         {
             string fullPath = Path.Combine(AppContext.BaseDirectory, relativePath);
-            return File.Exists(fullPath) ? File.ReadAllText(fullPath, Encoding.UTF8) : null;
+            if (File.Exists(fullPath))
+            {
+                return File.ReadAllText(fullPath, Encoding.UTF8);
+            }
+            if (relativePath.StartsWith("gallery-docs/", StringComparison.OrdinalIgnoreCase))
+            {
+                string fallbackPath = Path.Combine(AppContext.BaseDirectory, "Docs/" + relativePath["gallery-docs/".Length..]);
+                if (File.Exists(fallbackPath))
+                {
+                    return File.ReadAllText(fallbackPath, Encoding.UTF8);
+                }
+            }
+            return null;
         }
         catch
         {
