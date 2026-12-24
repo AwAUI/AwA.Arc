@@ -12,6 +12,8 @@ const BUNDLE_LABELS = {
 let activeApp = null;
 let activeBundle = null;
 let switching = false;
+let starting = false;
+let redirected = false;
 
 function resolveBundleFromLocation() {
     const trimmed = location.pathname.replace(/^\/+|\/+$/g, '');
@@ -101,8 +103,15 @@ async function mountBundle(bundle) {
             },
         });
 
-        await app.start();
-        hideOverlay();
+        starting = true;
+        redirected = false;
+        try {
+            await app.start();
+        } finally {
+            starting = false;
+        }
+        // The page belongs to another bundle: keep the overlay, __awauiSwitchBundle mounts that one next.
+        if (!redirected) hideOverlay();
     } catch (err) {
         console.error(`Failed to start AwA.Arc bundle "${target}":`, err);
         const text = document.getElementById('loading-text');
@@ -111,13 +120,19 @@ async function mountBundle(bundle) {
 }
 
 globalThis.__awauiSwitchBundle = (bundle, slug, dark) => {
-    if (switching) return;
+    // A bundle asking to be replaced while it starts is a redirect, which can happen inside a popstate mount too.
+    const redirect = starting;
+    if (switching && !redirect) return;
     switching = true;
+    redirected = redirect;
     const target = VALID_BUNDLES.has(bundle) ? bundle : 'core';
     const nextPath = slug ? `/arc/${target}/${encodeURIComponent(slug)}` : `/arc`;
     const nextSearch = dark ? '?dark=1' : '';
-    history.pushState(null, '', `${nextPath}${nextSearch}`);
+    // Replacing on redirect keeps Back from returning to the short link and bouncing forward again.
+    history[redirect ? 'replaceState' : 'pushState'](null, '', `${nextPath}${nextSearch}`);
     setTimeout(async () => {
+        // The popstate mount that asked for this redirect has just cleared the flag.
+        switching = true;
         try {
             await mountBundle(target);
         } finally {

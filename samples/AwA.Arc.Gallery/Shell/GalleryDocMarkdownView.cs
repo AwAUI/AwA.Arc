@@ -279,7 +279,8 @@ internal static class GalleryDocMarkdownView
 
     /// <summary>
     /// Renders inline Markdown (<c>`code`</c>, <c>**bold**</c>, <c>*italic*</c>, <c>[text](url)</c>)
-    /// as compact flex-wrapped nodes without allocations for plain paragraphs.
+    /// as inline content that wraps like ordinary text. Plain runs are <see cref="TextNode"/>s: <c>Text</c> is a
+    /// block-level element, so using it here would put every run and every code chip on a line of its own.
     /// </summary>
     private static NodeList RenderInlines(string text, Action<GalleryRoute>? onNavigate, Action<string>? onOpenExternal)
     {
@@ -296,7 +297,7 @@ internal static class GalleryDocMarkdownView
         {
             if (end > plainStart)
             {
-                nodes.Add(new UIText(text[plainStart..end]));
+                nodes.Add(new TextNode(text[plainStart..end]));
             }
         }
 
@@ -315,7 +316,7 @@ internal static class GalleryDocMarkdownView
                     nodes.Add(new Span
                     {
                         Class = "inline rounded-[calc(var(--arc-radius-control)*0.33)] bg-surface-muted px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-foreground",
-                        Children = [new UIText(code)],
+                        Children = [new TextNode(code)],
                     });
                     i = close + 1;
                     plainStart = i;

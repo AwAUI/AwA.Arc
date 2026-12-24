@@ -58,6 +58,13 @@ public static partial class Program
             || search.IndexOf("theme=dark", StringComparison.OrdinalIgnoreCase) >= 0;
         string? page = ResolvePageFromPath(pathname) ?? QueryParam(search, "page");
 
+        // A short link such as /arc/sidebar names no bundle, so main.mjs loads Core. Hand over to the bundle that owns the
+        // page before mounting anything; Core only has a placeholder for it.
+        if (page is not null && GalleryBundleRouter.TrySwitchForSlug(page, dark))
+        {
+            return;
+        }
+
         var textEngine = CreateTextEngine();
         GalleryDocs.LanguageFontLoader = EnsureLocaleFontAsync;
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);

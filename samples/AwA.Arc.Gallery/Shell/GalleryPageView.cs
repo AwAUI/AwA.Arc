@@ -191,8 +191,10 @@ public sealed partial class GalleryPageView : Component
             var capturedDoc = doc;
             var capturedEntry = entry;
             var capturedSpec = spec;
+            // Keyed: the doc arrives after the first render, and an unkeyed button would morph "Copy code" into "Copy page".
             rightActions.Add(new CopyButton
             {
+                Key = "copy-page",
                 Text = capturedDoc.BuildCopyMarkdown(capturedEntry, capturedSpec),
                 Label = uiText.CopyPage,
                 CopiedLabel = uiText.Copied,
@@ -213,6 +215,7 @@ public sealed partial class GalleryPageView : Component
             : $"<{entry.ClassName} />";
         rightActions.Add(new CopyButton
         {
+            Key = "copy-code",
             Text = firstCode,
             Label = uiText.CopyCode,
             CopiedLabel = uiText.Copied,
