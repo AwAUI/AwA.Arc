@@ -111,12 +111,7 @@ public sealed partial class GalleryTopBar : Component
         var langToggle = new UIButton
         {
             Class = "inline-flex h-9 min-w-10 items-center justify-center rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = e =>
-            {
-                string nextLang = GalleryDocLanguages.Toggle(GalleryDocs.CurrentLanguage.Peek());
-                GalleryDocs.CurrentLanguage.Value = nextLang;
-                _ = GalleryDocs.EnsureLanguageFontAsync(nextLang);
-            },
+            OnClick = _ => GalleryDocs.SetLanguage(GalleryDocLanguages.Toggle(GalleryDocs.CurrentLanguage.Peek())),
             Children = [new UIText(GalleryDocLanguages.DisplayCode(currentLang))],
         };
         langToggle.Attributes["type"] = "button";

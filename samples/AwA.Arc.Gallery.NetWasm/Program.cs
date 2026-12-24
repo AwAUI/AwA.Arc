@@ -68,6 +68,10 @@ public static partial class Program
 
         var textEngine = CreateTextEngine();
         GalleryDocs.LanguageFontLoader = EnsureLocaleFontAsync;
+        GalleryDocs.LanguageSaver = static language => BrowserInterop.SaveLanguage(language);
+        string language = GalleryDocLanguages.Normalize(BrowserInterop.GetSavedLanguage());
+        GalleryDocs.CurrentLanguage.Value = language;
+        Task languageFont = GalleryDocs.EnsureLanguageFontAsync(language);
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
         var window = platform.AttachCanvas("app", new BrowserWindowOptions
         {
@@ -78,6 +82,9 @@ public static partial class Program
         s_backend = useWebGL
             ? await WebGLRenderer.CreateAsync(window.Handle, preferGpu: true).ConfigureAwait(true)
             : new SoftwareRenderBackend();
+
+        // The loading overlay is still up: wait for the font rather than show a page of empty boxes first.
+        await languageFont.ConfigureAwait(true);
 
         s_clock?.Dispose();
         s_clock = new BrowserVsyncClock();

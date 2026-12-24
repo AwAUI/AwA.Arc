@@ -23,6 +23,12 @@ internal static partial class BrowserInterop
     [JSImport("getLocationPathname", ModuleName)]
     public static partial string GetLocationPathname();
 
+    [JSImport("getSavedLanguage", ModuleName)]
+    public static partial string GetSavedLanguage();
+
+    [JSImport("saveLanguage", ModuleName)]
+    public static partial void SaveLanguage(string language);
+
     [JSImport("pushRoutePath", ModuleName)]
     public static partial void PushRoutePath(string path);
 

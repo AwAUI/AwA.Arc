@@ -29,6 +29,18 @@ public static partial class GalleryDocs
     /// <summary>Optional async hook registered by browser/WASM hosts to lazily load locale fonts (e.g. CJK for zh-CN).</summary>
     public static Func<string, Task>? LanguageFontLoader { get; set; }
 
+    /// <summary>Optional host hook that stores the reader's choice, so the next bundle or visit can start in it.</summary>
+    public static Action<string>? LanguageSaver { get; set; }
+
+    /// <summary>Switches the documentation language on the reader's request: stores it and loads its font if needed.</summary>
+    public static void SetLanguage(string? language)
+    {
+        string normalized = GalleryDocLanguages.Normalize(language);
+        CurrentLanguage.Value = normalized;
+        LanguageSaver?.Invoke(normalized);
+        _ = EnsureLanguageFontAsync(normalized);
+    }
+
     /// <summary>Triggers on-demand locale font loading if the host registered <see cref="LanguageFontLoader"/>.</summary>
     public static async Task EnsureLanguageFontAsync(string? language)
     {
