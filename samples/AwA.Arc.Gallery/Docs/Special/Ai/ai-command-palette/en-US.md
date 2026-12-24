@@ -1,26 +1,27 @@
 ---
 title: "AI command"
-summary: "Natural-language AI action command bar."
+summary: "A dual-mode Cmd+K search and Ask AI command palette: filter pages and actions with fuzzy prefix matching, or press Tab to ask the model and stream cited answers with inline [n] citations and executable follow-up actions."
 ---
 
 <Demo name="Interactive Search & Ask AI command palette" />
 
 ## When to use
 
-`AiCommandPalette` — Natural-language AI action command bar.
+`AiCommandPalette` combines fast workspace command search with natural-language Q&A in one fixed-height surface. Typing filters your pages and actions with word-prefix matching and tabular keycaps; pressing `Tab` (or clicking the gliding `Ask AI` pill) turns the query into a question for your model, streaming a cited answer in place with interactive `[n]` source chips and executable follow-up actions (`Create issue in Linear`, `Open doc`) right inside the list.
 
-- Use when you need natural-language AI action command bar.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Global command bar (`Cmd+K` / `Ctrl+K`)**: Let users jump directly to workspace pages, run commands, or ask workspace questions from one unified entry point.
+- **Zero-result AI fallback**: When no navigation item matches the query, the fallback row (`"Ask AI about “…”"`) seamlessly hands the query to `Ask AI` mode.
+- **Actionable AI answers**: Pair streamed answers and clickable `[n]` source citations with async follow-up actions (`AiCommandPaletteAction.Run`) that show inline spinners, stroke-drawn checks, or retry prompts on failure.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Multi-turn conversational threads**: Use [AI chat](/arc/ai-chat) or [Chat thread](/arc/chat-thread) when users ask follow-ups in an ongoing conversation; `AiCommandPalette` answers one question at a time.
+- **Pure navigation without AI**: Use [Command palette](/arc/command-palette) when you only need local command search and shortcuts without `Ask AI` mode.
+- **Inline form-field autocomplete**: Use [Combobox](/arc/combobox) or [Search field](/arc/search-field) for single-field value selection.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,27 +34,77 @@ AwA.Arc.Special.Ai.ArcSpecialAiWritingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+In `.awaui` markup, mount `<AiCommandPalette>` with an elevated shadow when placed inside a popover or modal host:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<AiCommandPalette
+    ModelName="Claude Sonnet"
+    DefaultMode="AiCommandPaletteMode.Search"
+    IsElevated="true"
+    ResultsHeight="392" />
+```
+
+In C#, supply `Items`, `SuggestedQuestions`, and an async `Responder` (calling `SetSources` and `Append` on `AiCommandPaletteAskContext`—note there is no separate dialog wrapper; set `IsElevated = true` inside [Dialog](/arc/dialog) or [Popover](/arc/popover)):
+
+```csharp
+var palette = new AiCommandPalette
+{
+    ModelName = "Claude Sonnet",
+    Items = commands,
+    SuggestedQuestions = ["Why did billing webhook retries spike?", "Where is invoice export configured?"],
+    OnItemInvoked = item => Navigate(item.Id),
+    OnSourceSelected = (source, fromCitation) => OpenSource(source),
+    Responder = async ctx =>
+    {
+        var reply = await aiService.AskAsync(ctx.Question, ctx.CancellationToken);
+        ctx.SetSources(reply.Sources);
+        await foreach (var delta in reply.Stream)
+        {
+            ctx.Append(delta);
+        }
+        return new AiCommandPaletteAnswer
+        {
+            Actions =
+            [
+                new AiCommandPaletteAction(
+                    "issue",
+                    "Create issue in Linear",
+                    "Created issue",
+                    Meta: "ENG",
+                    Mark: ArcIcons.CircleDot,
+                    Run: ct => CreateIssueAsync(ctx.Question, ct)),
+            ],
+        };
+    },
+};
+```
+
+### Anatomy
+
+1. **Top input bar**: Morphing Search / Ask AI glyph, focus-retaining text input (`UIInput`), and a gliding pill mode switcher (`Search` / `Ask AI`, 160 ms ease).
+2. **Fixed-height results stage (`ResultsHeight`, default `392 px`)**: Crossfades in place (`100 ms` out / `160 ms` in + 2 px rise) across three views—ranked Search rows with a 130 ms gliding active highlight, Ask AI suggested questions, or the streaming answer view—without ever resizing the palette.
+3. **Answer view**: 1.4 s OKLCH thinking shimmer, fading numbered source chips, word-paced streamed answer with bidirectional hover/focus `[n]` citations, `Copy` → `Check` and `Regenerate` buttons, and executable follow-up action rows.
+4. **40 px footer**: Model mark and name on the left paired with crossfading context-sensitive keyboard shortcut hints on the right.
 
 ### Ask AI mode with suggested questions
 
-Starting directly in Ask AI mode displays curated workspace questions. Press Enter or click any suggestion to stream a cited answer with interactive [n] citations and one-click follow-up actions.
-
 <Demo name="Ask AI mode with suggested questions" />
+
+Set `DefaultMode="AiCommandPaletteMode.Ask"` (or `Mode` for controlled mode) to open directly in Ask AI mode with curated `SuggestedQuestions`. Pressing `Enter` or clicking any suggestion starts `Responder` (or `AnswerProvider` / `Simulation`), and `Ask(question)`, `SetMode(mode)`, `SetQuery(query)`, `Reset()`, `Move(delta)`, `PressEnter()`, `PressTab()`, `PressEscape()`, `CopyAnswer()`, `RegenerateAnswer()`, and `StopWalkthroughForGood()` are available imperatively.
+
+When `Items` and `Responder` are unset, pass `Simulation` (`AiCommandPaletteSimulation`) and optional `AutoPlay="true"` to run a deterministic workspace walkthrough that halts permanently on the first pointer or key interaction.
 
 ### Compact width & Reduced motion
 
-Below 540 px the footer automatically hides the ↑ ↓ Navigate hint to keep keyboard hints legible. Under Reduced motion, streaming reveals in large 24-word steps without per-chunk fades.
-
 <Demo name="Compact width & Reduced motion" />
 
-## Anatomy and states
-
-`AiCommandPalette` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+`AiCommandPalette` fills its container up to 680 px. Below 540 px width, the footer automatically drops the `↑ ↓ Navigate` hint so remaining shortcuts stay legible and source chips wrap cleanly. Under `ArcMotionLevel.Reduced`, streaming reveals in 24-word steps without per-chunk fades, highlight glides snap cleanly, and the simulated walkthrough stays off.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AiCommandPalette` supports standard AwAUI composition hooks: `Class` merges utility classes onto the root container, `Rest` forwards unmatched attributes, and `Ref` exposes the mounted `Element`.
 
 ### Design tokens
 
@@ -63,36 +114,25 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Dual-mode Search & Ask AI command palette engineered on retained DrawingSurface layers driven by a single UIClock loop with strictly 0 per-frame DOM rebuilds and 0 idle timers: Top bar with morphing Search / Ask AI glyph, focus-retaining UIInput, and gliding pill mode switcher (`160 ms` EaseStandard).
-- Ranked fuzzy/word-prefix search with query match highlights, group headings, tabular keycaps, `130 ms` gliding active row highlight (instant jump on query change), and `Ask AI about “…”` fallback row.
-- Ask AI streaming answer view: `1.4 s` OKLCH thinking shimmer, `160 ms` fading numbered source chips, word-paced streaming (`3–7 words / 34 ms` with `140 ms` per-batch fades; `24 words / 240 ms` under Reduced/Off), interactive inline `[n]` citations with bidirectional partner hover lighting, Copy → Check (`1.9 s`) & Regenerate actions, error/retry state, and animated follow-up action rows (spinner → stroke-drawn check / alert).
-- Full keyboard workflow (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`), optional looping walkthrough (AutoPlay), Light/Dark OKLCH parity, `Full / Reduced / Off` motion compliance, and 100% backward compatibility.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Mode & highlight glides**: The `Search` / `Ask AI` pill glides over 160 ms and the active Search row highlight glides over 130 ms (jumping directly when the query text changes).
+- **View crossfades**: Switching between results, suggested questions, and the streamed answer crossfades in place (`100 ms` out / `160 ms` in + 2 px rise) inside the fixed `ResultsHeight`.
+- **Streamed answer & actions**: Answers stream in 3–7 word batches every 34 ms with 140 ms per-batch fades (24 words / 240 ms under `Reduced` or `Off`); follow-up actions animate from a spinner to a stroke-drawn check or alert icon, and Copy morphs to Check for 1.9 s.
+- **Theme & clock compliance**: Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) and `MotionLevelOverride`, driven through AwAUI's `UIClock`.
 
 ## Accessibility and keyboard
 
-- Dual-mode Search & Ask AI command palette engineered on retained DrawingSurface layers driven by a single UIClock loop with strictly 0 per-frame DOM rebuilds and 0 idle timers: Top bar with morphing Search / Ask AI glyph, focus-retaining UIInput, and gliding pill mode switcher (`160 ms` EaseStandard).
-- Responsive `40 px` footer with model mark + crossfading context-sensitive keyboard shortcut hints (hiding Navigate below `540 px`).
-- Full keyboard workflow (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`), optional looping walkthrough (AutoPlay), Light/Dark OKLCH parity, `Full / Reduced / Off` motion compliance, and 100% backward compatibility.
-- **ARIA attributes**: `aria-hidden`, `aria-live`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Input-retained focus**: Focus stays inside the search/ask input while `ArrowUp`/`ArrowDown` update the active row selection, keeping typing uninterrupted.
+- **Bidirectional citation pairing**: Inline `[n]` citation buttons and source chips carry descriptive `aria-label` values (`SourceName`) and highlight their partner on hover or focus.
+- **Polite live announcements**: Questions, finished answers, action completions, and simulated runs (`"Simulated, nothing was sent"`) announce via `aria-live="polite"`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Tab` / `Shift+Tab` | Moves keyboard focus forward or backward through focusable controls. |
-
-## Responsive and performance notes
-
-- **Responsive**: Fixed-height results stage (ResultsHeight, default `392 px`) that never resizes while typing, switching modes, or streaming, crossfading views in place (`100 ms` out / `160 ms` in + `2 px` rise).
-- **Responsive**: Ask AI streaming answer view: `1.4 s` OKLCH thinking shimmer, `160 ms` fading numbered source chips, word-paced streaming (`3–7 words / 34 ms` with `140 ms` per-batch fades; `24 words / 240 ms` under Reduced/Off), interactive inline `[n]` citations with bidirectional partner hover lighting, Copy → Check (`1.9 s`) & Regenerate actions, error/retry state, and animated follow-up action rows (spinner → stroke-drawn check / alert).
-- **Responsive**: Responsive `40 px` footer with model mark + crossfading context-sensitive keyboard shortcut hints (hiding Navigate below `540 px`).
+| `ArrowUp` / `ArrowDown` | Moves active selection through search results, suggested questions, or follow-up actions (wrapping at ends). |
+| `Enter` | Invokes the selected command, asks the typed or suggested question, runs a follow-up action, or retries a failed answer/action. |
+| `Tab` | Toggles between `Search` and `Ask AI` mode (turning a Search query directly into an Ask AI question). |
+| `Escape` | Returns from `Ask AI` to `Search` (cancelling active streaming), clears a non-empty Search query, or raises `OnCloseRequested` when empty. |
 
 ## API reference
 
@@ -100,29 +140,29 @@ Public properties and callbacks on `AiCommandPalette`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoPlay` | `bool?` | `null` | Plays a looping walkthrough under Full motion until first user input. |
-| `DefaultMode` | `AiCommandPaletteMode` | `Search` | Initial palette mode (Search or Ask). |
-| `IsElevated` | `bool` | `false` | Applies floating elevation shadow for dialog/popover presentation. |
-| `Labels` | `AiCommandPaletteLabels` | `AiCommandPaletteLabels` | Label and localization strings consumed by the component. |
-| `Mode` | `AiCommandPaletteMode?` | `null` | Optional initial/controlled mode override. |
-| `ModelName` | `string` | `"Claude Sonnet"` | Model name shown in the footer and answer header. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme motion level (Full, Reduced, Off). |
-| `Query` | `string?` | `null` | Optional initial query text. |
-| `ResultsHeight` | `float` | `392` | Fixed results viewport height in px; never resizes while typing or streaming. |
+| `AutoPlay` | `bool?` | `null` | Plays a looping walkthrough under `Full` motion until first user pointer/key interaction. |
+| `DefaultMode` | `AiCommandPaletteMode` | `Search` | Initial palette mode (`Search` or `Ask`). |
+| `IsElevated` | `bool` | `false` | Applies floating elevation shadow for dialog or popover presentation. |
+| `Labels` | `AiCommandPaletteLabels` | `Default` | Localization strings and formatters consumed by the component. |
+| `Mode` | `AiCommandPaletteMode?` | `null` | Optional controlled mode override (`Search` or `Ask`). |
+| `ModelName` | `string` | `"Claude Sonnet"` | Model name displayed in the footer and answer header. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme motion level (`Full`, `Reduced`, `Off`). |
+| `Query` | `string?` | `null` | Optional initial or controlled query text. |
+| `ResultsHeight` | `float` | `392` | Fixed results viewport height in logical px; never resizes while typing or streaming. |
 | `Simulation` | `AiCommandPaletteSimulation?` | `null` | Deterministic simulated workspace for demos, prototypes, and tests. |
-| `Items` | `IReadOnlyList<AiCommandPaletteItem>?` | `null` | Searchable command & navigation items; falls back to Simulation or default items. |
-| `SuggestedQuestions` | `IReadOnlyList<string>?` | `null` | Questions shown when Ask AI is open and empty. |
-| `AnswerProvider` | `Func<string, string>?` | `null` | Legacy synchronous answer provider; used when Responder is null. |
+| `Items` | `IReadOnlyList<AiCommandPaletteItem>?` | `null` | Searchable command and navigation items; falls back to `Simulation` or default items. |
+| `SuggestedQuestions` | `IReadOnlyList<string>?` | `null` | Questions shown when `Ask AI` is open with an empty query. |
+| `AnswerProvider` | `Func<string, string>?` | `null` | Synchronous answer provider used when `Responder` is `null`. |
 | `OnActionCompleted` | `Action<AiCommandPaletteAction>?` | `null` | Raised when a suggested follow-up action completes. |
-| `OnActionCompletedDetail` | `Action<AiCommandPaletteAction, string>?` | `null` | Raised when a suggested follow-up action finishes, with the final result label. |
-| `OnCloseRequested` | `Action?` | `null` | Raised when Escape is pressed on an empty Search query. |
-| `OnCopyAnswer` | `Action<string>?` | `null` | Raised when the user copies the plain-text answer (citations stripped). |
+| `OnActionCompletedDetail` | `Action<AiCommandPaletteAction, string>?` | `null` | Raised when a follow-up action finishes, including the final result label. |
+| `OnCloseRequested` | `Action?` | `null` | Raised when `Escape` is pressed on an empty `Search` query. |
+| `OnCopyAnswer` | `Action<string>?` | `null` | Raised with plain-text answer (citations stripped) when copied. |
 | `OnItemInvoked` | `Action<AiCommandPaletteItem>?` | `null` | Raised when a command row is activated. |
-| `OnModeChanged` | `Action<AiCommandPaletteMode>?` | `null` | Raised when switching between Search and Ask AI. |
-| `OnReady` | `Action<AiCommandPalette>?` | `null` | Called once mounted so callers/tests can invoke imperative APIs directly. |
+| `OnModeChanged` | `Action<AiCommandPaletteMode>?` | `null` | Raised when switching between `Search` and `Ask`. |
+| `OnReady` | `Action<AiCommandPalette>?` | `null` | Invoked once on mount with the mounted `AiCommandPalette` instance. |
 | `OnSourceSelected` | `Action<AiCommandPaletteSource, bool>?` | `null` | Raised when a source chip or inline `[n]` citation is selected: `(source, fromCitation)`. |
-| `Responder` | `Func<AiCommandPaletteAskContext, Task<AiCommandPaletteAnswer>>?` | `null` | Async streaming responder with SetSources/Append and follow-up actions. |
-| `Class` | `string?` | `null` | Additional CSS classes merged onto the root container. |
+| `Responder` | `Func<AiCommandPaletteAskContext, Task<AiCommandPaletteAnswer>>?` | `null` | Async streaming responder supporting `SetSources`, `Append`, and follow-up actions. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -131,121 +171,121 @@ Public properties and callbacks on `AiCommandPalette`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Optional stable source identifier. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `DoneLabel` | `string` | `—` | Text data supplied by the consuming application. |
-| `Meta` | `string?` | `—` | Quiet detail shown after the label (e.g. "ENG · Billing"). |
-| `Mark` | `SvgDocument?` | `—` | Optional 13px stroked glyph for the source chip; null shows a document glyph. |
-| `Run` | `Func<CancellationToken, Task<string>>?` | `—` | Optional async execution delegate. Resolve with a done label (or null to use DoneLabel); throw to enter Failed (Enter retries). |
-| `RunningLabel` | `string?` | `—` | Optional label shown while running; null uses Running. |
-| `ErrorLabel` | `string?` | `—` | Optional label shown on failure; null uses ActionFailed. |
-| `DoneMeta` | `string?` | `—` | Optional meta text once done (e.g. "Simulated, nothing was sent"). |
+| `Id` | `string` | `—` | Stable action identifier. |
+| `Label` | `string` | `—` | Action row label displayed beneath the answer. |
+| `DoneLabel` | `string` | `—` | Fallback label displayed once `Run` completes without returning custom text. |
+| `Meta` | `string?` | `null` | Quiet detail shown after the label (e.g., `"ENG · Billing"`). |
+| `Mark` | `SvgDocument?` | `null` | Optional 16 px stroked icon shown before the action label. |
+| `Run` | `Func<CancellationToken, Task<string>>?` | `null` | Optional async execution delegate returning a done label; throwing enters Failed (retryable on `Enter`). |
+| `RunningLabel` | `string?` | `null` | Optional custom label while running; `null` uses `Labels.Running`. |
+| `ErrorLabel` | `string?` | `null` | Optional custom label on failure; `null` uses `Labels.ActionFailed`. |
+| `DoneMeta` | `string?` | `null` | Optional meta text displayed once done (e.g., `"Simulated, nothing was sent"`). |
 
 ### `AiCommandPaletteAnswer` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Text` | `string?` | `—` | Plain text answer with `[n]` citations; used only when nothing was appended. |
-| `Sources` | `IReadOnlyList<AiCommandPaletteSource>?` | `—` | Cited sources; used only when none were set early via SetSources. |
-| `Actions` | `IReadOnlyList<AiCommandPaletteAction>?` | `—` | Follow-up actions listed beneath the answer. |
+| `Text` | `string?` | `null` | Full plain-text answer with `[n]` citations; used when nothing was streamed via `Append`. |
+| `Sources` | `IReadOnlyList<AiCommandPaletteSource>?` | `null` | Cited sources; used when none were set early via `SetSources`. |
+| `Actions` | `IReadOnlyList<AiCommandPaletteAction>?` | `null` | Follow-up actions listed beneath the answer. |
 
 ### `AiCommandPaletteAskContext` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Question` | `string` | `—` | The trimmed question. |
-| `CancellationToken` | `CancellationToken` | `—` | Cancelled when the user asks again, switches back to Search, or unmounts the palette. |
+| `Question` | `string` | `—` | Trimmed question submitted by the user. |
+| `CancellationToken` | `CancellationToken` | `—` | Cancelled if the user asks again, switches back to `Search`, or unmounts. |
 
 ### `AiCommandPaletteItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Optional stable source identifier. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Group` | `string` | `—` | Text data supplied by the consuming application. |
-| `Meta` | `string?` | `—` | Quiet detail shown after the label (e.g. "ENG · Billing"). |
-| `Shortcut` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Keywords` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Icon` | `SvgDocument?` | `—` | Optional 16px stroked icon glyph; null renders a subtle command or circle glyph. |
-| `IsSuggested` | `bool` | `—` | When any item in the list sets IsSuggested, only suggested items show on an empty query. |
-| `Execute` | `Action?` | `—` | Optional direct callback executed when the item is invoked. |
+| `Id` | `string` | `—` | Stable command or navigation item identifier. |
+| `Label` | `string` | `—` | Primary item title shown in the results list. |
+| `Group` | `string` | `—` | Section heading grouping related items. |
+| `Meta` | `string?` | `null` | Quiet secondary context shown beside the label. |
+| `Shortcut` | `string?` | `null` | Keyboard shortcut rendered as tabular keycaps on the right. |
+| `Keywords` | `string?` | `null` | Additional search terms matched during word-prefix filtering. |
+| `Icon` | `SvgDocument?` | `null` | Optional 16 px stroked icon glyph; `null` renders a subtle default mark. |
+| `IsSuggested` | `bool` | `false` | When any item sets `IsSuggested`, only suggested items display on an empty query. |
+| `Execute` | `Action?` | `null` | Optional direct callback executed when the item is invoked. |
 
 ### `AiCommandPaletteLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PaletteName` | `string` | `—` | The accessible name of the palette. |
-| `SearchPlaceholder` | `string` | `—` | The input placeholder in Search mode. |
-| `AskPlaceholder` | `string` | `—` | The input placeholder in Ask AI mode. |
-| `SearchMode` | `string` | `—` | The Search half of the mode toggle. |
-| `AskMode` | `string` | `—` | The Ask AI half of the mode toggle. |
-| `AskAbout` | `Func<string, string>` | `—` | The fallback row that asks the model about the query: "Ask AI about “billing”". |
-| `AskGroup` | `string` | `—` | The section heading over the row that asks the model. |
-| `DefaultGroup` | `string` | `—` | The heading of rows that have no group. |
-| `NoResults` | `Func<string, string>` | `—` | The line shown when nothing matches the query. |
-| `SuggestedQuestions` | `string` | `—` | The heading over the suggested questions. |
-| `Thinking` | `string` | `—` | The status while the model works, before any text arrives. |
-| `SuggestedActions` | `string` | `—` | The heading over the suggested actions under an answer. |
-| `AnswerFailed` | `string` | `—` | The title line of an answer that failed. |
-| `Retry` | `string` | `—` | The row that asks the failed question again. |
-| `Running` | `Func<string, string>` | `—` | An action's label while it runs, from its label: "Create issue in Linear…". |
-| `Done` | `string` | `—` | An action's label once done when it returned nothing. |
-| `ActionFailed` | `string` | `—` | An action's label after a failure. |
-| `Simulated` | `string` | `—` | What a simulated action reports as meta once done: nothing was sent. |
-| `SourceName` | `Func<int, string, string>` | `—` | Accessible name of a citation or chip: "Source 2: billing-api #1893". |
-| `AnsweredBy` | `Func<string, string>` | `—` | Accessible name of the model: "Answered by Claude Sonnet". |
+| `PaletteName` | `string` | `"Command palette"` | Accessible name of the command palette container. |
+| `SearchPlaceholder` | `string` | `—` | Input placeholder in `Search` mode. |
+| `AskPlaceholder` | `string` | `—` | Input placeholder in `Ask` mode. |
+| `SearchMode` | `string` | `"Search"` | Label for the Search segment of the mode switcher. |
+| `AskMode` | `string` | `"Ask AI"` | Label for the Ask AI segment of the mode switcher. |
+| `AskAbout` | `Func<string, string>` | `—` | Fallback row formatter (`"Ask AI about “billing”"`). |
+| `AskGroup` | `string` | `"Ask AI"` | Section heading above the fallback Ask AI row. |
+| `DefaultGroup` | `string` | `"Results"` | Section heading for items without an explicit `Group`. |
+| `NoResults` | `Func<string, string>` | `—` | Message displayed when no items match the query. |
+| `SuggestedQuestions` | `string` | `"Suggested questions"` | Section heading above suggested questions in Ask AI mode. |
+| `Thinking` | `string` | `"Searching your workspace"` | Shimmering status text before the first streamed answer token arrives. |
+| `SuggestedActions` | `string` | `"Suggested actions"` | Section heading above follow-up actions beneath an answer. |
+| `AnswerFailed` | `string` | `"Couldn't answer"` | Title line when `Responder` throws an exception. |
+| `Retry` | `string` | `"Try again"` | Action row label to retry a failed question. |
+| `Running` | `Func<string, string>` | `—` | Running action label formatter (`"Create issue in Linear…"`). |
+| `Done` | `string` | `"Done"` | Fallback action done label when `Run` returns null or empty. |
+| `ActionFailed` | `string` | `"Failed"` | Fallback label when an action's `Run` delegate throws. |
+| `Simulated` | `string` | `"Simulated, nothing was sent"` | Meta/announcement text indicating a simulated action or answer. |
+| `SourceName` | `Func<int, string, string>` | `—` | Accessible name formatter for source chips and citations (`"Source 2: billing-api #1893"`). |
+| `AnsweredBy` | `Func<string, string>` | `—` | Accessible label formatter for the credited model (`"Answered by Claude Sonnet"`). |
 
 ### `AiCommandPaletteMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Search` | `0` | The query filters the pages and actions. |
-| `Ask` | `1` | The query is a question for the model; the answer streams in the palette. |
+| `Search` | `0` | Query filters local `Items` with ranked word-prefix matching. |
+| `Ask` | `1` | Query is sent as a question to `Responder` and streamed in place. |
 
 ### `AiCommandPaletteSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Items` | `IReadOnlyList<AiCommandPaletteItem>?` | `—` | Pages and actions to search. |
-| `Questions` | `IReadOnlyList<string>?` | `—` | Suggested questions offered in Ask AI when empty; the walkthrough asks the first. |
-| `Answers` | `IReadOnlyList<AiCommandPaletteSimulationAnswer>?` | `—` | Canned answers matched by keyword prefixes. |
-| `SearchQuery` | `string?` | `—` | Query typed during the looping walkthrough before switching to Ask AI. |
+| `Items` | `IReadOnlyList<AiCommandPaletteItem>?` | `null` | Simulated workspace pages and commands. |
+| `Questions` | `IReadOnlyList<string>?` | `null` | Simulated suggested questions offered when `Ask AI` is empty. |
+| `Answers` | `IReadOnlyList<AiCommandPaletteSimulationAnswer>?` | `null` | Canned answers matched by keyword prefixes. |
+| `SearchQuery` | `string?` | `null` | Query typed during the auto-playing walkthrough before switching to `Ask AI`. |
 
 ### `AiCommandPaletteSimulationAnswer` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Keywords` | `string?` | `—` | Space-separated keyword prefixes that select this answer; null/empty acts as fallback. |
-| `Sources` | `IReadOnlyList<AiCommandPaletteSource>?` | `—` | Sources displayed as numbered chips above the answer. |
-| `Text` | `string?` | `—` | Plain text with `[n]` citations, blank lines for paragraphs, and optional `{question}`. |
-| `Actions` | `IReadOnlyList<AiCommandPaletteSimulationAction>?` | `—` | Simulated follow-up actions offered beneath the answer. |
+| `Keywords` | `string?` | `null` | Space-separated keyword prefixes selecting this answer; empty acts as fallback. |
+| `Sources` | `IReadOnlyList<AiCommandPaletteSource>?` | `null` | Sources rendered as numbered chips above the answer. |
+| `Text` | `string?` | `null` | Plain text answer with `[n]` citations and optional `{question}` placeholder. |
+| `Actions` | `IReadOnlyList<AiCommandPaletteSimulationAction>?` | `null` | Simulated follow-up actions offered beneath the answer. |
 
 ### `AiCommandPaletteSource` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Section` | `string` | `—` | Text data supplied by the consuming application. |
-| `Id` | `string` | `—` | Optional stable source identifier. |
-| `Description` | `string?` | `—` | Longer description for tooltips and accessibility; falls back to Section or Title. |
-| `Mark` | `SvgDocument?` | `—` | Optional 13px stroked glyph for the source chip; null shows a document glyph. |
-| `Href` | `string?` | `—` | Optional URI/href associated with the source. |
+| `Title` | `string` | `—` | Source display title shown on the chip. |
+| `Section` | `string` | `—` | Secondary section or document label. |
+| `Id` | `string` | `""` | Optional stable source identifier. |
+| `Description` | `string?` | `null` | Longer accessible description for tooltips and citations; falls back to `Section` or `Title`. |
+| `Mark` | `SvgDocument?` | `null` | Optional 13 px stroked glyph for the source chip; defaults to a document glyph. |
+| `Href` | `string?` | `null` | Optional URI associated with the source. |
 
 ### `ArcMotionLevel` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full pill glides, highlight glides, view crossfades, and per-batch word fades. |
+| `Reduced` | `1` | Reduced motion: 24-word chunk steps without per-chunk fades and instant glides. |
+| `Off` | `2` | Instant state transitions with no animations or active timers. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Command palette](/arc/command-palette): Pure workspace navigation and action menu without Ask AI mode.
+- [AI search bar](/arc/ai-search-bar): Inline natural-language search and answer input bar.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and result card.
+- [Agent status](/arc/agent-status): Compact live status pill for an active agent run.
+- [Dialog](/arc/dialog): Modal overlay container suitable for hosting an elevated command palette.
 
 ## Source
 

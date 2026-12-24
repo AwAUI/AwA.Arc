@@ -1,26 +1,27 @@
 ---
 title: "Smart form fill"
-summary: "AI auto-fill preview populating structured form fields."
+summary: "A paste-to-fill AI form card: users paste an email signature, invoice, or messy notes, AI populates fields sequentially with confidence dots and highlighted source spans, low-confidence guesses flag for review, and Undo restores prior values."
 ---
 
 <Demo name="Paste-to-fill AI contact card" />
 
 ## When to use
 
-`SmartFormFill` — AI auto-fill preview populating structured form fields.
+`SmartFormFill` turns unstructured pasted text into a verified form record. Users paste an email signature, forwarded message, invoice snippet, or call notes into the paste well; AI extracts structured fields (`SmartFormFillResult`) and populates each input sequentially (`140 ms` stagger) with a confidence dot and arrival breath tint. Meanwhile, the paste area switches into an interactive source view that lights up the exact text substring each field came from on fill, hover, or focus. Values below `ReviewThreshold` (`0.80`) show a warning ring, review note, and one-click Check button—blocking save until verified—while `Undo` restores prior field values cleanly.
 
-- Use when you need AI auto-fill preview populating structured form fields.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Contact, lead, or CRM creation** from email signatures, LinkedIn bios, or call transcripts.
+- **Invoice, billing, or shipping extraction** from unstructured emails or purchase orders via custom `Fields`.
+- **AI-assisted data entry requiring human sign-off** where confidence scores, source provenance, and undoable fills matter.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Plain manual form entry** with no unstructured text source: compose [Input](/arc/input) and [Textarea](/arc/textarea) directly.
+- **Long multi-page wizards**: use [Multi-step form](/arc/multi-step-form) and embed `SmartFormFill` on a single intake step.
+- **Multi-document OCR / PDF table extraction**: use [Document extraction](/arc/document-extraction).
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and writing controls once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,58 +34,98 @@ AwA.Arc.Special.Ai.ArcSpecialAiWritingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+Wire `ExtractAsync` (or synchronous `Extractor`) to map pasted text into a `SmartFormFillResult` keyed by field `Id`—each `SmartFormFillValue(Value, Confidence, Note, Source)` specifies the value, confidence in `[0, 1]`, optional review reason, and exact source substring to highlight. Fields omitted from the result retain their existing values. Wire `SubmitAsyncHandler` (or `OnSubmitted`) to save once all review flags are cleared.
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<SmartFormFill Title="New contact"
+               Description="Paste a signature or notes. AI fills each field and shows where it found it."
+               SubmitLabel="Save contact"
+               ReviewThreshold="0.80"
+               ExtractAsync="@ExtractContactAsync"
+               SubmitAsyncHandler="@SaveContactAsync"
+               OnFilled="@(values => TrackFill(values.Count))" />
+```
+
+```csharp
+var form = new SmartFormFill
+{
+    Title = "New contact",
+    ReviewThreshold = 0.80,
+    ModelName = "Claude Sonnet 4",
+    ExtractAsync = async (text, ct) =>
+    {
+        var extracted = await extractorClient.ExtractContactAsync(text, ct);
+        var result = new SmartFormFillResult();
+        foreach (var item in extracted.Fields)
+        {
+            result[item.Id] = new SmartFormFillValue(
+                Value: item.Value,
+                Confidence: item.Confidence,
+                Note: item.Note,
+                Source: item.Source);
+        }
+        return result;
+    },
+    SubmitAsyncHandler = values => crmApi.SaveContactAsync(values),
+    OnFilledDetailed = (result, filled, review) => analytics.Track("smart_fill", filled, review),
+    OnValuesChanged = values => draftStore.Save(values),
+};
+```
+
+### Anatomy
+
+1. **Header**: `Title` and optional one-line `Description`.
+2. **Paste well**: `"Read by <ModelName>"` badge with `ModelMark`, sample pills / `Try sample` cycler, editable paste field (pasting or `Cmd/Ctrl + Enter` triggers extraction immediately), highlighted source view (`Edit text` toggles back), and `Fill` / `Stop`.
+3. **2-column form grid**: fields ordered with `Half` or `Full` span (`SmartFormFillFieldKind`: `Text`, `Email`, `Phone`, `Url`, or `Company` with a leading monogram/logo slot). Each filled field shows a 6 px confidence/status badge (`94%`, `Review`, `Checked`, `Edited`), optional Check/Clear buttons, and inline review note when confidence is below `ReviewThreshold`.
+4. **Footer**: icon + status (`Reading`, filled/review count, saved/failed), `Undo`, `Reset`, and `SubmitLabel` (`Save contact`).
 
 ### Invoice & billing extraction
 
-Custom field schemas work seamlessly with the same extraction, confidence review, and source highlight pipeline. Click any sample pill or paste your own text and press Fill (or Cmd/Ctrl+Enter).
+Supply custom `Fields` and `Samples` (or a `SmartFormFillSimulation`) for domain schemas such as invoice and billing extraction. Click any sample pill or paste text and press `Fill` (or `Cmd/Ctrl + Enter`) to verify extraction, confidence review, and cross-card source highlights.
 
 <Demo name="Invoice & billing extraction" />
 
 ### Stacked & narrow responsive layouts
 
-Below 720 px content width the paste well stacks above the 2-column form grid; below 440 px every field spans full width and the footer stacks cleanly.
+`SmartFormFill` measures its own content width (or honors `LayoutOverride`): at `>= 720 px` it renders `SideBySide` (`5*` paste well left, `7*` form grid right); below `720 px` it switches to `Stacked` (paste well above a 2-column form grid); below `440 px` it becomes `SingleColumn` (full-width fields and stacked footer), holding cleanly down to `360 px` with zero horizontal scroll.
 
 <Demo name="Stacked & narrow responsive layouts" />
 
-## Anatomy and states
+### Simulation, localization, and design tokens
 
-`SmartFormFill` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+When no external extractor is wired, `SmartFormFill` uses `Simulation` samples (falling back to a deterministic rule-based parser for arbitrary pasted text) and announces simulated mode. Set `AutoPlay="false"` in production UI. Replace `Labels` with a `SmartFormFillLabels` instance to localize every heading, badge, button, and aria description.
 
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`SmartFormFill` honors `Class` and `Rest`, drawing its retained surfaces against `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, and `--arc-surface`.
 
 ## Motion
 
-- 1:1 fidelity rebuild of official `AwA.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide ≥720 px, Stacked <720 px, SingleColumn <440 px), and footer with animated status & Undo / Reset / Submit actions.
-- Retained DrawingSurface rendering + imperative `SetValue`/`SetStyleOverride`/`SetAttributeOverride` driven by a unified UIClock frame loop so BuildCount stays strictly constant across 150+ animation frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All staggered field fills, arrival tints, source highlights, badges, and status transitions run on one `UIClock` loop with zero per-frame DOM rebuilds:
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Sequential field fill | 140 ms stagger in form order, 200 ms fade + 900 ms accent tint breath | All at once, no tint | Instant snap |
+| Source highlight on fill / hover / focus | Highlight tint intensifies over 160 ms | Same 160 ms tint | Instant snap |
+| Badges, company logo, and status | 100 ms out / 160 ms in + 2 px rise | Short crossfade | Instant snap |
+| Reading label & review ring | Calm shimmer & 160 ms warning ring fade | Static label, instant ring | Static label, instant ring |
+| AutoPlay loop | Loops paste → fill → review → undo → clear while visible | Disabled | Disabled |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-atomic`, `aria-description`, `aria-hidden`, `aria-invalid`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Confidence & review descriptions**: filled inputs expose `aria-description` reporting exact confidence (`"Filled by AI, 94% confident"`) or review reason; each check button is named for its field (`"Mark Phone as checked"`), and attempting to save with unresolved guesses focuses the first remaining review field.
+- **Polite live announcements**: the footer status exposes `aria-live="polite"` to announce reading, filled/review counts, field confirmations, undo, and save results.
+- **Keyboard-triggered source highlights**: focusing any filled input highlights its matching source substring identically to hovering, so cause and effect never depend on a pointer.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: 1:1 fidelity rebuild of official `AwA.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide ≥720 px, Stacked <720 px, SingleColumn <440 px), and footer with animated status & Undo / Reset / Submit actions.
-- **Performance**: 1:1 fidelity rebuild of official `AwA.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide ≥720 px, Stacked <720 px, SingleColumn <440 px), and footer with animated status & Undo / Reset / Submit actions.
-- **Performance**: Retained DrawingSurface rendering + imperative `SetValue`/`SetStyleOverride`/`SetAttributeOverride` driven by a unified UIClock frame loop so BuildCount stays strictly constant across 150+ animation frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
+| `Tab` | Moves through the paste area / source view, `Try sample`, `Fill`, every form input, per-field Check/Clear buttons, `Undo`, `Reset`, and Save. |
+| `Cmd/Ctrl + V` | Pastes into the paste area and starts reading immediately. |
+| `Cmd/Ctrl + Enter` | Reads typed text in the paste area. |
+| `Escape` | Cancels an in-flight read (`Stop`) cleanly without altering existing field values. |
+| `Enter` / `Space` | Activates the focused button (`Fill`, `Stop`, `Check`, `Undo`, `Reset`, or Save). |
 
 ## API reference
 
@@ -92,40 +133,40 @@ Public properties and callbacks on `SmartFormFill`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoPlay` | `bool?` | `null` | Loops paste, fill, review, undo, and clear until user interaction. |
-| `Description` | `string` | `"Paste a signature or notes..."` | Subtitle under the title; empty hides it. |
-| `Labels` | `SmartFormFillLabels` | `SmartFormFillLabels.Default` | Localization strings and formatters. |
-| `LayoutOverride` | `SmartFormFillLayout?` | `null` | Overrides responsive layout (SideBySide, Stacked, SingleColumn). |
-| `ModelMark` | `SvgDocument?` | `null` | Model icon shown beside ModelName (defaults to Sparkles). |
-| `ModelName` | `string?` | `"Claude Sonnet 4"` | Model name shown beside the paste well. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme motion level (Full, Reduced, Off). |
-| `ReviewThreshold` | `double` | `0.80` | Confidence threshold below which a field asks for review and blocks Save. |
+| `AutoPlay` | `bool?` | `null` | Loops paste, fill, review, undo, and clear until user interaction (`null` enables only when `Simulation` plays without an extractor). |
+| `Description` | `string` | `"Paste a signature or notes..."` | Subtitle under `Title`; empty hides it. |
+| `Labels` | `SmartFormFillLabels` | `Default` | Localization strings, formatters, and aria descriptions. |
+| `LayoutOverride` | `SmartFormFillLayout?` | `null` | Overrides automatic responsive layout (`SideBySide`, `Stacked`, `SingleColumn`). |
+| `ModelMark` | `SvgDocument?` | `null` | Optional 24 × 24 model icon beside `ModelName` (defaults to `Sparkles`). |
+| `ModelName` | `string?` | `"Claude Sonnet 4"` | Model name credited beside the paste well. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme `MotionLevel` (`Full`, `Reduced`, `Off`). |
+| `ReviewThreshold` | `double` | `0.80` | Confidence threshold below which a field flags `Review` and blocks Save until confirmed or edited. |
 | `Simulation` | `SmartFormFillSimulation?` | `null` | Built-in simulation preset played when no extractor is wired. |
-| `SubmitLabel` | `string` | `"Save contact"` | Primary action button label. |
-| `Text` | `string?` | `null` | Optional initial source text. |
-| `Title` | `string` | `"New contact"` | Card title (falls back to Simulation.Title when not explicitly set). |
-| `DefaultValues` | `IReadOnlyDictionary<string, string>?` | `null` | Optional starting field values keyed by field id. |
-| `Fields` | `IReadOnlyList<SmartFormFillField>?` | `ContactFields()` | Form field schema with Kind, Placeholder, and FullSpan. |
-| `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `DefaultContactSamples()` | Sample paste snippets shown as pills and cycled by Try sample. |
-| `ExtractAsync` | `Func<string, CancellationToken, Task<SmartFormFillResult>>?` | `null` | Async extractor with cancellation support (Stop/Escape cancels). |
-| `Extractor` | `Func<string, IReadOnlyDictionary<string, SmartFormFillValue>>?` | `null` | Synchronous extractor callback. |
-| `OnFilled` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Fired when extraction completes. |
-| `OnFilledDetailed` | `Action<SmartFormFillResult, int, int>?` | `null` | Detailed fill callback matching `AwA.Arc.SmartFormFillFilledEventArgs`. |
-| `OnReady` | `Action<SmartFormFill>?` | `null` | Invoked once mounted with this component instance for imperative control. |
+| `SubmitLabel` | `string` | `"Save contact"` | Primary submit button label. |
+| `Text` | `string?` | `null` | Optional initial source text placed in the paste well. |
+| `Title` | `string` | `"New contact"` | Card heading (falls back to `Simulation.Title` when unset). |
+| `DefaultValues` | `IReadOnlyDictionary<string, string>?` | `null` | Optional starting field values keyed by field `Id`. |
+| `Fields` | `IReadOnlyList<SmartFormFillField>?` | `ContactFields` | Form field schema defining `Id`, `Label`, `Kind`, `Placeholder`, and `Span`. |
+| `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `DefaultContactSamples` | Sample paste snippets shown as pills and cycled by `Try sample`. |
+| `ExtractAsync` | `Func<string, CancellationToken, Task<SmartFormFillResult>>?` | `null` | Async extractor callback honoring `CancellationToken` (cancelled on `Stop` / `Escape`). |
+| `Extractor` | `Func<string, IReadOnlyDictionary<string, SmartFormFillValue>>?` | `null` | Synchronous extractor callback returning values keyed by field `Id`. |
+| `OnFilled` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Fired when extraction finishes with the updated field values snapshot. |
+| `OnFilledDetailed` | `Action<SmartFormFillResult, int, int>?` | `null` | Detailed fill callback receiving `(result, filledCount, reviewCount)`. |
+| `OnReady` | `Action<SmartFormFill>?` | `null` | Invoked once mounted with this component instance. |
 | `OnSubmitted` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Fired when the form is saved. |
-| `OnUndone` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Fired after Undo restores prior values. |
+| `OnUndone` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Fired after `Undo` restores prior values. |
 | `OnValuesChanged` | `Action<IReadOnlyDictionary<string, string>>?` | `null` | Invoked whenever field values change (typed, filled, undone, or cleared). |
-| `SubmitAsyncHandler` | `Func<IReadOnlyDictionary<string, string>, Task>?` | `null` | Optional async submit handler. |
+| `SubmitAsyncHandler` | `Func<IReadOnlyDictionary<string, string>, Task>?` | `null` | Optional async submit handler displaying saving state while awaiting. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Announcement` | `string` | `not extracted` | Read-only announcement state exposed by the component. |
-| `CanUndo` | `bool` | `not extracted` | Read-only can undo state exposed by the component. |
-| `CurrentText` | `string` | `not extracted` | Read-only current text state exposed by the component. |
-| `Phase` | `SmartFormFillPhase` | `not extracted` | Read-only phase state exposed by the component. |
-| `ReviewCount` | `int` | `not extracted` | Read-only review count state exposed by the component. |
-| `ShowingSource` | `bool` | `not extracted` | Read-only showing source state exposed by the component. |
-| `StatusText` | `string` | `not extracted` | Read-only status text state exposed by the component. |
-| `Values` | `IReadOnlyDictionary<string, string>` | `not extracted` | Read-only values state exposed by the component. |
+| `Announcement` | `string` | `""` | Read-only latest polite live-region announcement. |
+| `CanUndo` | `bool` | `false` | Read-only flag indicating whether an Undo snapshot is available. |
+| `CurrentText` | `string` | `""` | Read-only current text in the paste well or source view. |
+| `Phase` | `SmartFormFillPhase` | `Idle` | Read-only current workflow phase. |
+| `ReviewCount` | `int` | `0` | Read-only count of fields currently awaiting review. |
+| `ShowingSource` | `bool` | `false` | Read-only flag indicating whether the highlighted source view is active. |
+| `StatusText` | `string` | `""` | Read-only footer status line text. |
+| `Values` | `IReadOnlyDictionary<string, string>` | `Empty` | Read-only snapshot of all current field values keyed by field `Id`. |
 
 ## Supporting types
 
@@ -133,123 +174,129 @@ Public properties and callbacks on `SmartFormFill`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full 140 ms sequential field fills, arrival tints, highlight fades, and crossfades. |
+| `Reduced` | `1` | Reduced motion: fields populate at once with short crossfades and no arrival tint. |
+| `Off` | `2` | Motion disabled: fills, badges, highlights, and status changes snap immediately. |
 
 ### `SmartFormFillField` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Kind` | `SmartFormFillFieldKind` | `—` | Structured data supplied by the consuming application. |
-| `Placeholder` | `string?` | `—` | Text data supplied by the consuming application. |
-| `FullSpan` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Span` | `SmartFormFillSpan` | `—` | Structured data supplied by the consuming application. |
+| `Id` | `string` | `—` | Unique field identifier matching keys in `SmartFormFillResult` and `Values`. |
+| `Label` | `string` | `—` | Visible form label above the field input. |
+| `Kind` | `SmartFormFillFieldKind` | `—` | Semantic field kind (`Text`, `Email`, `Phone`, `Url`, `Company`). |
+| `Placeholder` | `string?` | `—` | Optional placeholder displayed when the field is empty. |
+| `FullSpan` | `bool` | `—` | Legacy boolean shortcut indicating full-row span (`Span.Full`). |
+| `Span` | `SmartFormFillSpan` | `—` | Grid column span (`Half` or `Full`). |
 
 ### `SmartFormFillFieldKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Text` | `0` | Plain text (a name, a job title, an address). |
-| `Email` | `1` | An email address. |
-| `Phone` | `2` | A phone number. |
-| `Url` | `3` | A web address. |
-| `Company` | `4` | A company name, with its logo (or a monogram) at the start of the input. |
+| `Text` | `0` | General plain text (name, title, address, invoice number). |
+| `Email` | `1` | Email address field. |
+| `Phone` | `2` | Phone number field. |
+| `Url` | `3` | Web URL field. |
+| `Company` | `4` | Company or vendor name displaying a leading monogram/logo slot. |
 
 ### `SmartFormFillLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `PasteHeading` | `string` | `—` | The heading of the paste well. |
-| `PastePlaceholder` | `string` | `—` | The hint in the empty paste area. |
-| `PastedText` | `string` | `—` | The accessible name of the paste area and of the pasted text view. |
-| `ReadBy` | `Func<string, string>` | `—` | The model chip beside the paste well: "Read by" and the name (empty without one). |
-| `TrySample` | `string` | `—` | The button that pastes the next sample. |
-| `TrySampleNamed` | `Func<string, string>` | `—` | The accessible name of Try sample, from the sample's label: "Try sample: Email signature". |
-| `Fill` | `string` | `—` | The button that reads the text. |
-| `Stop` | `string` | `—` | The button that stops a read. |
-| `EditText` | `string` | `—` | The button that returns from the pasted text view to the paste area. |
-| `Undo` | `string` | `—` | The Undo button. |
-| `Reset` | `string` | `—` | The Reset button. |
-| `Review` | `string` | `—` | The badge of a field that asks for review. |
-| `Checked` | `string` | `—` | The badge of a field the user confirmed. |
-| `Edited` | `string` | `—` | The badge of a filled field the user changed. |
-| `Confidence` | `Func<double, string>` | `—` | The badge of a confident field, from the confidence 0 to 1: "94%". |
-| `CheckField` | `Func<string, string>` | `—` | The accessible name of a field's check button: "Mark Phone as checked". |
-| `ClearField` | `Func<string, string>` | `—` | The accessible name of a field's clear button: "Clear Phone". |
-| `ConfidenceDescription` | `Func<double, string>` | `—` | The input's description for a confident field: "Filled by AI, 94% confident". |
-| `ReviewDescription` | `Func<double, string, string>` | `—` | The input's description for a field that needs review. |
-| `ReviewNote` | `string` | `—` | The note under a field that needs review when the reader gave no reason. |
+| `PasteHeading` | `string` | `—` | Heading above the paste well. |
+| `PastePlaceholder` | `string` | `—` | Placeholder hint inside the empty paste area. |
+| `PastedText` | `string` | `—` | Accessible name of the paste area and highlighted source view. |
+| `ReadBy` | `Func<string, string>` | `—` | Model badge formatter beside the paste well (`"Read by Claude Sonnet 4"`). |
+| `TrySample` | `string` | `—` | Button label cycling through preset samples. |
+| `TrySampleNamed` | `Func<string, string>` | `—` | Accessible name formatter for `Try sample` (`"Try sample: Email signature"`). |
+| `Fill` | `string` | `—` | Button label starting AI extraction. |
+| `Stop` | `string` | `—` | Button label cancelling an in-flight extraction. |
+| `EditText` | `string` | `—` | Button label returning from highlighted source view to editable paste area. |
+| `Undo` | `string` | `—` | Undo button label restoring pre-fill values. |
+| `Reset` | `string` | `—` | Reset button label clearing pasted text and fields. |
+| `Review` | `string` | `—` | Badge label on fields below `ReviewThreshold`. |
+| `Checked` | `string` | `—` | Badge label after a user confirms a flagged field. |
+| `Edited` | `string` | `—` | Badge label after a user manually edits an AI-filled field. |
+| `Confidence` | `Func<double, string>` | `—` | Badge formatter for confident fields (`"94%"`). |
+| `CheckField` | `Func<string, string>` | `—` | Accessible name formatter for a field's Check button (`"Mark Phone as checked"`). |
+| `ClearField` | `Func<string, string>` | `—` | Accessible name formatter for a field's Clear button (`"Clear Phone"`). |
+| `ConfidenceDescription` | `Func<double, string>` | `—` | `aria-description` formatter for confident fields (`"Filled by AI, 94% confident"`). |
+| `ReviewDescription` | `Func<double, string, string>` | `—` | `aria-description` formatter for fields requiring review. |
+| `ReviewNote` | `string` | `—` | Fallback review note shown when `SmartFormFillValue.Note` is `null`. |
 
 ### `SmartFormFillLayout` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `SideBySide` | `0` | Content width >= 720 px: paste well left (5*), form grid right (7*). |
-| `Stacked` | `1` | 440 px <= content width < 720 px: paste well stacked on top of 2-column form grid. |
-| `SingleColumn` | `2` | Content width < 440 px: paste well stacked on top of 1-column form grid, footer stacked. |
+| `SideBySide` | `0` | Content width `>= 720 px`: paste well left (`5*`), 2-column form grid right (`7*`). |
+| `Stacked` | `1` | `440 px <=` content width `< 720 px`: paste well stacked over 2-column form grid. |
+| `SingleColumn` | `2` | Content width `< 440 px`: paste well over 1-column form grid with stacked footer. |
 
 ### `SmartFormFillPhase` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Waiting for text; the form can be typed in. |
-| `Reading` | `1` | The pasted text is being read; Stop or Escape cancels and nothing changes. |
-| `Filling` | `2` | The read values are flowing into the fields one by one. |
-| `Filled` | `3` | A read has filled the form; low-confidence fields may ask for review and Undo can restore the old values. |
-| `Saving` | `4` | The form is being saved. |
-| `Saved` | `5` | The form was saved. |
-| `Failed` | `6` | A read or a save failed; the status says which. |
+| `Idle` | `0` | Waiting for pasted text; form inputs remain manually editable. |
+| `Reading` | `1` | Extraction is in flight; `Stop` or `Escape` cancels without modifying fields. |
+| `Filling` | `2` | Extracted values are animating into fields sequentially. |
+| `Filled` | `3` | Extraction completed; low-confidence fields may request review and `Undo` is active. |
+| `Saving` | `4` | `SubmitAsyncHandler` is currently running. |
+| `Saved` | `5` | Form submission completed successfully. |
+| `Failed` | `6` | Extraction or save failed; footer status displays the failure reason. |
 
 ### `SmartFormFillResult` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Keys` | `ICollection<string>` | `—` | Field IDs populated in this extraction result (`Dictionary<string, SmartFormFillValue>`). |
+| `Values` | `ICollection<SmartFormFillValue>` | `—` | Extracted field values with confidence, review note, and source substring. |
+| `Count` | `int` | `—` | Number of extracted fields in the result dictionary. |
 
 ### `SmartFormFillSample` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Text` | `string` | `—` | Plain text (a name, a job title, an address). |
-| `Extracted` | `IReadOnlyDictionary<string, SmartFormFillValue>?` | `—` | Collection data supplied by the consuming application. |
-| `Result` | `IReadOnlyDictionary<string, SmartFormFillValue>?` | `—` | Collection data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable slug identifier for the sample snippet. |
+| `Label` | `string` | `—` | Pill label displayed in the paste well. |
+| `Text` | `string` | `—` | Unstructured sample text pasted when selected. |
+| `Extracted` | `IReadOnlyDictionary<string, SmartFormFillValue>?` | `—` | Optional precomputed extraction values for simulated reads. |
+| `Result` | `IReadOnlyDictionary<string, SmartFormFillValue>?` | `—` | Alias exposing `Extracted` for `SmartFormFillSimulation`. |
 
 ### `SmartFormFillSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `—` | The texts behind Try sample / sample pills, cycled in order. |
-| `ModelName` | `string?` | `—` | The model named beside the paste area when ModelName is unset. |
+| `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `—` | Preset snippets cycled by sample pills and `Try sample`. |
+| `ModelName` | `string?` | `—` | Model name shown beside the paste well when `SmartFormFill.ModelName` is unset. |
 | `Fields` | `IReadOnlyList<SmartFormFillField>?` | `—` | Optional field schema override for this simulation preset. |
-| `Title` | `string?` | `—` | Optional card title for this preset. |
-| `Description` | `string?` | `—` | Optional card description for this preset. |
-| `SubmitLabel` | `string?` | `—` | Optional primary action label for this preset. |
+| `Title` | `string?` | `—` | Optional card title override for this preset. |
+| `Description` | `string?` | `—` | Optional card subtitle override for this preset. |
+| `SubmitLabel` | `string?` | `—` | Optional submit button label override for this preset. |
 
 ### `SmartFormFillSpan` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Half` | `0` | Half the row; two half fields share a row. Under 440 px every field takes the full row. |
-| `Full` | `1` | The full row. |
+| `Half` | `0` | Occupies half of a 2-column row (automatically expands to full width below `440 px`). |
+| `Full` | `1` | Spans the full row width across all breakpoints. |
 
 ### `SmartFormFillValue` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Confidence` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Note` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Source` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ClampedConfidence` | `double` | `—` | Numeric value supplied by the consuming application. |
+| `Value` | `string` | `—` | Extracted string value placed into the target field. |
+| `Confidence` | `double` | `—` | Extraction confidence score in `[0, 1]`; values below `ReviewThreshold` flag for review. |
+| `Note` | `string?` | `—` | Optional explanation displayed under a low-confidence field. |
+| `Source` | `string?` | `—` | Exact substring from the pasted text highlighted when filling, hovering, or focusing the field. |
+| `ClampedConfidence` | `double` | `—` | Read-only confidence clamped safely to `[0, 1]`. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Document extraction](/arc/document-extraction): Structured field extraction from uploaded files and multi-page documents.
+- [Multi-step form](/arc/multi-step-form): Guided multi-page workflow when data entry spans several steps.
+- [Input](/arc/input): Single-line form input used for manual entry.
+- [Textarea](/arc/textarea): Multiline text input for free-form notes.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and output card.
 
 ## Source
 

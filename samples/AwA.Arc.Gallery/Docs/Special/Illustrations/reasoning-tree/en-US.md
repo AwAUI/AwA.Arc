@@ -1,25 +1,28 @@
 ---
 title: "Reasoning tree"
-summary: "Tree-of-thought branching candidate exploration diagram."
+summary: "Tree-of-thoughts beam search explainer: candidate thoughts branch across three depths, score bars fill, weak branches prune away, and the winning path draws in."
 ---
 
 <Demo name="ReasoningTree" />
 
 ## When to use
 
-`ReasoningTree` — Tree-of-thought branching candidate exploration diagram.
+`ReasoningTree` explains Tree-of-Thoughts prompting and test-time beam search. Starting from a root `Question`, the model proposes candidate thoughts at Depth 1, scores every thought with animated bars and tabular digits, keeps the best `BeamWidth` (`1..3`) survivors while pruning weaker branches (fading to `40%` and retracting their edges), and expands survivors down to Depth 3 before illuminating the winning path from question to answer with a leading-head sheen. Changing `BeamWidth` in the footer replays the search so readers immediately see why a wider beam discovers solutions a greedy (`BeamWidth = 1`) search misses. Scores are illustrative and never call a live LLM.
 
-- Use when you need tree-of-thought branching candidate exploration diagram.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Reasoning strategy docs and courses**: Explain visually why exploring multiple thought paths beats committing to the highest-scoring first step, letting readers step beat by beat (`"2 of 4 kept"`).
+- **Planning and agent product pages**: Summarize how an assistant evaluated competing migration plans, build optimizations, or launch dates in plain product copy.
+- **Interactive empty states and talks**: Autoplays on view (~`7.5s` at `Speed = 1`) and settles on a clear answer card with a success check.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Streaming a real agent's live actions**: Use [Chat thread](/arc/chat-thread) or [Timeline](/arc/timeline) for live event logs; `ReasoningTree` replays a fixed thought tree.
+- **Cyclic tool-calling loops**: When the story is a single path repeating gather → act → verify, use [Agent loop](/arc/agent-loop).
+- **Token-level decoding mechanics**: Use [Speculative decoding](/arc/speculative-decoding) or [Mixture of experts](/arc/mixture-of-experts) for inside-the-step token mechanics.
+- **Wide, deep trees**: Designed for up to 3 depths (~3 root thoughts with ~2 children each); broader trees crowd the columns.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register the theme and Special visuals controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,46 +35,95 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+With no `Thoughts` set, `ReasoningTree` plays the built-in 21-thought photo archive migration story (`Lumen 4`): `BeamWidth = 1` settles for `Done by Sunday` (`0.88`), while `BeamWidth = 2` or `3` keeps `Mirror, then switch` alive to find `Small region first` (`0.93`).
 
-`ReasoningTree` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<ReasoningTree Question="How do we halve the nightly build?"
+               QuestionDetail="The nightly build takes 84 minutes. How do we get it under 40 without dropping a test suite?"
+               BeamWidth="2" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+Build nested `ReasoningThought` hierarchies (up to 3 depths) and handle `OnAnsweredDetail` or `OnBeamWidthChanged` in C#:
 
-### Design tokens
+```csharp
+using AwA.Arc.Special;
 
-Tokens referenced by this component and its package stylesheet:
+var tree = new ReasoningTree
+{
+    Question = "How do we halve the nightly build?",
+    QuestionDetail = "The nightly build takes 84 minutes. How do we get it under 40 without dropping a single test suite?",
+    BeamWidth = 1,
+    Thoughts =
+    [
+        ReasoningThought.Create(
+            "Cache dependencies", 0.78,
+            "Restore packages and toolchains from a shared cache instead of downloading them every night.",
+            [
+                ReasoningThought.Create("Pin lockfiles", 0.81, "Pin every lockfile so the cache key only changes when a dependency really does.",
+                [
+                    ReasoningThought.Create("Weekly refresh", 0.84, "Rebuild the cache once a week and whenever a lockfile changes."),
+                ]),
+            ]),
+        ReasoningThought.Create(
+            "Split the tests", 0.71,
+            "Run slow integration suites on four agents in parallel instead of one.",
+            [
+                ReasoningThought.Create("Shard by duration", 0.77, "Balance shards by last week's timings.",
+                [
+                    ReasoningThought.Create("Rebalance nightly", 0.89, "Recompute the shard plan every night from the previous run's timings."),
+                ]),
+            ]),
+    ],
+    OnAnsweredDetail = e => Console.WriteLine($"Beam {e.BeamWidth}: {e.Answer.Label} ({e.Score:0.00}) via {string.Join(" → ", e.Path.Select(t => t.Label))}"),
+};
+```
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+### Anatomy, seeded scores, and beats
+
+1. **Header**: Sparkle mark and `ModelName` (default `"Lumen 4"`), muted `Title` (`"Tree of thoughts"`, hidden under `520px`), and right-aligned status (`Reading`, `Proposing`, `Scoring`, `Keeping`, or green `"Answer found"`).
+2. **Stage**: Column headers (`Question`, `Depth 1`..`Depth 3` with `"2 of 4 kept"` / `"Best of 4"` counts), the root question card, scored candidate cards, cubic-Bézier S-curve edges (or indented elbow connectors below `620px`), and the `2px` winning path overlay.
+3. **Hover/focus tag**: Floating dark bubble showing the full `Detail`/`Text`, score, and fate (`Not scored`, `Scored`, `Kept`, `Pruned`, or `Answer`).
+4. **Footer**: Play/pause, Next step, and Restart on the left; `Beam width` (`1`, `2`, `3`) segmented control on the right (`AreControlsVisible`).
+
+Thoughts with `Score = null` receive a deterministic score (`0.18 + 0.78 × r`) derived from `Seed` XOR FNV-1a hash of the thought's ancestor `Key` (or `Label`) path—so renaming labels keeps scores stable when `Key` is set.
+
+At `Speed = 1`, reading takes `0.56s`, then each depth spends `0.62s` proposing, `0.88s` scoring, and `0.76s` pruning; the final depth moves straight from scoring to the answer at `6.58s`, followed by a `0.16s` pause and `0.76s` path draw-in. Call `Play()`, `Pause()`, `StepForward()`, `Restart()`, `SetBeamWidth(int)`, `SetSeed(int)`, or `JumpToEnd()` imperatively via `OnReady`.
+
+### Composition and design tokens
+
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`.
+
+Tokens referenced by this component: `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`.
+
+## Responsive behavior
+
+`ReasoningTree` measures its own card width (max `744px`, or fixed via `Width`):
+
+- **Wide stage (`≥ 620px`, `WideBreakpoint`)**: Four-column left-to-right tree (`Question` 19%, `Depth 1–3` each 22.5% with 4.5% gaps) reserving the tallest beam column height so changing `BeamWidth` never shifts card height.
+- **Outline layout (`< 620px`)**: Collapses into a vertical DFS pre-order outline indented `16px` per depth with rounded elbow connectors; rows beneath inserted thoughts glide smoothly downward on a critically damped spring.
+- **Compact & Tiny (`< 520px` / `< 306px`)**: Below `520px` (`CompactCardWidth`), `Title` hides, card padding tightens, and the footer label shortens to `"Beam"`; below `306px` (`TinyCardWidth`), the beam control wraps beneath the playback buttons.
 
 ## Motion
 
-- Interactive Tree-of-Thoughts beam search explainer matching official `AwA.Arc.ReasoningTree` 1:1: each depth proposes candidate thoughts as horizontal S-curve cubic-Bézier edges (or indented rounded elbows in narrow columns) draw out of their parents, scores them with bars filling while tabular digits count up, keeps the best BeamWidth survivors and prunes the rest (fading to 40% while edges retract), expands survivors up to depth 3, and illuminates the winning path from question to answer with a leading-head sheen, success settlement, and tactile press micro-animation.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- Driven by `UIClock` onto a single `DrawingSurface` with zero per-frame DOM rebuilds (`240ms` edge draw/retract, `640ms` bar fill + digit count-up, `760ms` winning-path sheen).
+- Honors `ArcThemeManager.MotionLevel` and `MotionLevelOverride`. Under **Reduced** or **Off**, the card opens on the finished search immediately; Play, Step, Restart, and beam switching apply in place without glides, shimmers, or path travel.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `group`, `tree`.
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Stage uses `role="tree"` named `"Search tree for …"`; every visible node is a navigable tree item announcing its full text, score, fate, and depth position (`"Depth 1, 1 of 3"`).
+- Pruned nodes fade and retract edges while the winner adds a green check, ensuring state never depends on color alone.
+- A polite live region announces each beat when stepping or pausing, beam width changes, and the final answer while staying silent during autonomous playback.
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Performance**: All 60fps rendering runs via DrawingSurface + InvalidatePaint with zero per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Move between the tree (single tab stop), Play/Pause, Next step, Restart, and Beam width |
+| `ArrowUp` / `ArrowDown` | Previous or next visible thought in the column (wide) or outline row (narrow) |
+| `ArrowRight` / `ArrowLeft` | Descend to best/first visible child or return to parent (or switch Beam width when focused on footer) |
+| `Home` / `End` | Jump to the root `Question` or the final `Answer` (or deepest visible thought) |
+| `Enter` / `Space` | Activate focused playback or beam width button |
+| `Escape` | Clear transient hover/tag focus |
 
 ## API reference
 
@@ -79,39 +131,39 @@ Public properties and callbacks on `ReasoningTree`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `null` | Optional override for the kept-thought / winning-path accent color (default Series1). |
-| `AreControlsVisible` | `bool` | `true` | Shows the playback and beam width footer (default true). |
-| `AutoPlay` | `bool` | `true` | Starts playing automatically on mount in Full motion (default true). |
-| `BeamWidth` | `int` | `2` | How many thoughts survive each depth (1 to 3, default 2). |
-| `IsLooping` | `bool` | `false` | Restarts automatically 4 seconds after finishing (default false, matching official Arc). |
-| `Labels` | `ReasoningTreeLabels` | `ReasoningTreeLabels` | Label and localization strings consumed by the component. |
-| `ModelName` | `string` | `"Lumen 4"` | Model name shown beside the sparkle mark in the header (default "Lumen 4"). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (e.g. Reduced). |
-| `PlaybackLabels` | `ReasoningTreePlaybackLabels` | `ReasoningTreePlaybackLabels` | Controls the playback labels setting. |
-| `Question` | `string` | `"How should we move the photo archive?"` | Short question on the root node (default photo archive sample question). |
-| `QuestionDetail` | `string?` | `null` | Full question shown in the root's hover/focus tag; null uses the sample detail or Question. |
-| `Seed` | `int` | `7` | Seed for thoughts without an explicit score (default 7). |
-| `Speed` | `double` | `1` | Story playback speed multiplier (0 to 4, default 1.0). |
-| `Title` | `string` | `"Tree of thoughts"` | Header title (default "Tree of thoughts"; hidden on compact cards under 520px). |
-| `Width` | `float?` | `null` | Optional fixed card width in pixels (e.g. 360 for narrow outline layout). Default responsive up to 744px. |
-| `Thoughts` | `IReadOnlyList<ReasoningThought>?` | `null` | Depth-1 thoughts with nested children up to depth 3. Null or empty plays the built-in 21-thought archive move story. |
-| `OnAnswered` | `Action<ReasoningThought>?` | `null` | Backwards-compatible callback invoked with the winning ReasoningThought when the search reaches its answer. |
-| `OnAnsweredDetail` | `Action<ReasoningTreeAnsweredEventArgs>?` | `null` | Official Arc detailed callback invoked with answer, winning path, beam width, and effective score. |
-| `OnBeamWidthChanged` | `Action<int>?` | `null` | Invoked whenever the user or code changes the active beam width (1..3). |
-| `OnPlayingChanged` | `Action<bool>?` | `null` | Invoked whenever IsPlaying changes. |
-| `OnReady` | `Action<ReasoningTree>?` | `null` | Invoked on mount with this live ReasoningTree instance for imperative control. |
+| `AccentColor` | `Color?` | `null` | Optional override color for kept thoughts and the winning path (defaults to `Series1`). |
+| `AreControlsVisible` | `bool` | `true` | Shows or hides the footer playback and beam-width controls. |
+| `AutoPlay` | `bool` | `true` | Starts playback automatically on mount in Full motion. |
+| `BeamWidth` | `int` | `2` | Number of thoughts retained at each depth (`1..3`). |
+| `IsLooping` | `bool` | `false` | Restarts automatically 4 seconds after reaching the answer. |
+| `Labels` | `ReasoningTreeLabels` | `ReasoningTreeLabels` | Localization strings and formatters for columns, statuses, and fates. |
+| `ModelName` | `string` | `"Lumen 4"` | Model name shown beside the sparkle mark in the header. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (e.g., `ArcMotionLevel.Reduced`). |
+| `PlaybackLabels` | `ReasoningTreePlaybackLabels` | `ReasoningTreePlaybackLabels` | Button labels for Play, Pause, Replay, Step, and Restart. |
+| `Question` | `string` | `"How should we move the photo archive?"` | Short question text shown on the root node. |
+| `QuestionDetail` | `string?` | `null` | Full question sentence displayed in the hover/focus tag and accessible label. |
+| `Seed` | `int` | `7` | Deterministic PRNG seed for thoughts without explicit `Score` values. |
+| `Speed` | `double` | `1` | Story playback speed multiplier (`0..4`). |
+| `Title` | `string` | `"Tree of thoughts"` | Header title text (hidden on compact cards under `520px`). |
+| `Width` | `float?` | `null` | Optional fixed card width in pixels (e.g., `360` for outline layout). |
+| `Thoughts` | `IReadOnlyList<ReasoningThought>?` | `null` | Depth-1 thoughts with nested children up to depth 3; `null` plays the built-in 21-thought story. |
+| `OnAnswered` | `Action<ReasoningThought>?` | `null` | Invoked with the winning `ReasoningThought` when the search concludes. |
+| `OnAnsweredDetail` | `Action<ReasoningTreeAnsweredEventArgs>?` | `null` | Detailed callback delivering answer, winning path, beam width, and effective score. |
+| `OnBeamWidthChanged` | `Action<int>?` | `null` | Invoked whenever the active beam width (`1..3`) changes. |
+| `OnPlayingChanged` | `Action<bool>?` | `null` | Invoked whenever `IsPlaying` changes. |
+| `OnReady` | `Action<ReasoningTree>?` | `null` | Invoked on mount with the live `ReasoningTree` instance for imperative control. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveBeamWidth` | `int` | `not extracted` | Read-only active beam width state exposed by the component. |
-| `ActiveSeed` | `int` | `not extracted` | Read-only active seed state exposed by the component. |
-| `ActiveTagNodeIndex` | `int` | `not extracted` | Read-only active tag node index state exposed by the component. |
-| `Answer` | `ReasoningThought?` | `not extracted` | Read-only answer state exposed by the component. |
-| `CanStep` | `bool` | `not extracted` | Read-only can step state exposed by the component. |
-| `FocusedNodeIndex` | `int` | `not extracted` | Read-only focused node index state exposed by the component. |
-| `HoveredNodeIndex` | `int` | `not extracted` | Read-only hovered node index state exposed by the component. |
-| `IsFinished` | `bool` | `not extracted` | Read-only is finished state exposed by the component. |
-| `IsPlaying` | `bool` | `not extracted` | Read-only is playing state exposed by the component. |
-| `StoryTime` | `double` | `not extracted` | Read-only story time state exposed by the component. |
+| `ActiveBeamWidth` | `int` | `—` | Read-only active beam width (`1..3`). |
+| `ActiveSeed` | `int` | `—` | Read-only active PRNG seed currently in use. |
+| `ActiveTagNodeIndex` | `int` | `—` | Read-only node index whose inspection tag is currently displayed (`-1` when none). |
+| `Answer` | `ReasoningThought?` | `—` | Read-only winning thought once found (`null` before completion). |
+| `CanStep` | `bool` | `—` | Read-only flag indicating whether `StepForward()` can advance. |
+| `FocusedNodeIndex` | `int` | `—` | Read-only keyboard-focused tree node index (`-1` when none). |
+| `HoveredNodeIndex` | `int` | `—` | Read-only pointer-hovered tree node index (`-1` when none). |
+| `IsFinished` | `bool` | `—` | Read-only flag indicating whether the search reached its answer. |
+| `IsPlaying` | `bool` | `—` | Read-only playback state. |
+| `StoryTime` | `double` | `—` | Read-only current story clock position in seconds. |
 
 ## Supporting types
 
@@ -119,73 +171,74 @@ Public properties and callbacks on `ReasoningTree`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full edge draw-in, counting score bars, path sheen, and outline spring glides. |
+| `Reduced` | `1` | Reduced motion: opens finished and swaps beams/steps instantaneously in place. |
+| `Off` | `2` | Motion disabled: all search states snap immediately without transitions. |
 
 ### `ReasoningThought` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string?` | `—` | Stable identifier for the model instance. |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Score` | `double?` | `—` | The answer's score: its own, or the seeded one when it has none. |
-| `Detail` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Children` | `IReadOnlyList<ReasoningThought>?` | `—` | Collection data supplied by the consuming application. |
-| `Key` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Text` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Id` | `string?` | `null` | Optional unique identifier for the thought node. |
+| `Label` | `string` | `—` | Concise single-line thought label (keep under ~20 characters). |
+| `Score` | `double?` | `null` | Explicit score (`0..0.99`), or `null` to compute deterministically from `Seed`. |
+| `Detail` | `string?` | `null` | Full thought explanation shown in the inspection tag and accessible label. |
+| `Children` | `IReadOnlyList<ReasoningThought>?` | `null` | Nested child thoughts for the next search depth (max depth 3). |
+| `Key` | `string?` | `null` | Stable key preserving seeded scores if `Label` text is edited. |
+| `Text` | `string?` | `null` | Alias for `Detail` supplying full thought text. |
 
 ### `ReasoningTreeAnsweredEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Answer` | `ReasoningThought` | `—` | The thought the search chose as its answer. |
-| `Path` | `IReadOnlyList<ReasoningThought>` | `—` | The winning path from depth 1 to the answer (the answer is last). |
-| `BeamWidth` | `int` | `—` | The beam width the search ran with (1 to 3). |
-| `Score` | `double` | `—` | The answer's score: its own, or the seeded one when it has none. |
+| `Answer` | `ReasoningThought` | `—` | The winning thought selected by the search. |
+| `Path` | `IReadOnlyList<ReasoningThought>` | `—` | Ordered winning chain from Depth 1 to `Answer`. |
+| `BeamWidth` | `int` | `—` | Beam width (`1..3`) used during this search run. |
+| `Score` | `double` | `—` | Effective score of `Answer` (explicit or seeded). |
 
 ### `ReasoningTreeLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `QuestionColumn` | `string` | `—` | The header of the question column (wide layout). |
-| `DepthColumn` | `Func<int, string>` | `—` | The header of a depth column; the argument is the depth (1 to 3). |
-| `KeptCount` | `Func<int, int, string>` | `—` | The count beside a depth header once that depth is pruned; the arguments are kept and candidates. |
-| `BestOf` | `Func<int, string>` | `—` | The count beside the last depth's header once the answer is chosen; the argument is the candidates. |
-| `Ready` | `string` | `—` | The header status before the search starts (and while it waits at its first beat). |
-| `Reading` | `string` | `—` | The header status while the question is read, before the first thoughts appear. |
-| `Proposing` | `Func<int, string>` | `—` | The header status while thoughts are proposed; the argument is how many. |
-| `Proposed` | `Func<int, string>` | `—` | The header status when paused or stepping after thoughts were proposed; the argument is how many. |
-| `Scoring` | `Func<int, string>` | `—` | The header status while thoughts are scored; the argument is how many. |
-| `Scored` | `Func<int, string>` | `—` | The header status when paused or stepping after thoughts were scored; the argument is how many. |
-| `Keeping` | `Func<int, string>` | `—` | The header status while the best thoughts are kept; the argument is how many survive. |
-| `KeptBest` | `Func<int, string>` | `—` | The header status when paused or stepping after the best thoughts were kept; the argument is how many. |
-| `AnswerFound` | `string` | `—` | The header status once the answer is found. |
-| `NothingToSearch` | `string` | `—` | The header status of a tree without thoughts. |
-| `PlaybackGroup` | `string` | `—` | The accessible name of the group of playback buttons. |
-| `BeamWidth` | `string` | `—` | The beam width the search ran with (1 to 3). |
-| `BeamWidthShort` | `string` | `—` | The label before the beam width control on compact cards (under 520px). |
-| `NotScored` | `string` | `—` | The fate of a thought that is shown but not scored yet. |
-| `FateScored` | `string` | `—` | The fate of a scored thought whose depth is not pruned yet. |
-| `FateKept` | `string` | `—` | The fate of a thought that survived its depth. |
+| `QuestionColumn` | `string` | `"Question"` | Column header above the root question in wide layout. |
+| `DepthColumn` | `Func<int, string>` | `—` | Column header formatter accepting 1-based depth (`1..3`). |
+| `KeptCount` | `Func<int, int, string>` | `—` | Pruned depth subtitle formatter `(kept, candidates)`. |
+| `BestOf` | `Func<int, string>` | `—` | Final depth subtitle formatter `(candidates)`. |
+| `Ready` | `string` | `"Ready"` | Header status before the search starts. |
+| `Reading` | `string` | `"Reading"` | Header status while reading the root question. |
+| `Proposing` | `Func<int, string>` | `—` | Active header status formatter while proposing candidates. |
+| `Proposed` | `Func<int, string>` | `—` | Paused header status formatter after proposing candidates. |
+| `Scoring` | `Func<int, string>` | `—` | Active header status formatter while scoring candidates. |
+| `Scored` | `Func<int, string>` | `—` | Paused header status formatter after scoring candidates. |
+| `Keeping` | `Func<int, string>` | `—` | Active header status formatter while pruning a depth. |
+| `KeptBest` | `Func<int, string>` | `—` | Paused header status formatter after pruning a depth. |
+| `AnswerFound` | `string` | `"Answer found"` | Header status once the winning path is selected. |
+| `NothingToSearch` | `string` | `—` | Header status shown when an empty `Thoughts` list is supplied. |
+| `PlaybackGroup` | `string` | `—` | Accessible group name for the footer playback buttons. |
+| `BeamWidth` | `string` | `"Beam width"` | Label before the beam-width segmented control on wide cards. |
+| `BeamWidthShort` | `string` | `"Beam"` | Compact label before the beam-width control under `520px`. |
+| `NotScored` | `string` | `—` | Accessible fate label for an unscored thought. |
+| `FateScored` | `string` | `—` | Accessible fate label for a scored thought prior to pruning. |
+| `FateKept` | `string` | `—` | Accessible fate label for a surviving thought. |
 
 ### `ReasoningTreePlaybackLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Play` | `string` | `—` | Text data supplied by the consuming application. |
-| `Pause` | `string` | `—` | Text data supplied by the consuming application. |
-| `Replay` | `string` | `—` | Text data supplied by the consuming application. |
-| `Step` | `string` | `—` | Text data supplied by the consuming application. |
-| `Restart` | `string` | `—` | Text data supplied by the consuming application. |
+| `Play` | `string` | `"Play"` | Label and tooltip for the Play button. |
+| `Pause` | `string` | `"Pause"` | Label and tooltip for the Pause button. |
+| `Replay` | `string` | `"Play again"` | Label and tooltip once the search completes. |
+| `Step` | `string` | `"Next step"` | Label and tooltip for the beat-step button. |
+| `Restart` | `string` | `"Restart"` | Label and tooltip for the Restart button. |
 
 ## Related
 
-- [Agent loop](/arc/agent-loop): Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
-- [Branch graph](/arc/branch-graph): Interactive branching execution/commit graph illustration.
-- [DNS resolution](/arc/dns-resolution): Animated recursive DNS resolver packet flow diagram.
-- [Observability trace](/arc/observability-trace): Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
-- [Mixture of experts](/arc/mixture-of-experts): Sparse MoE token router with glowing probability ribbons and photon trails.
+- [Agent loop](/arc/agent-loop): Iterative observe-think-act-verify execution cycle for tool-using agents.
+- [Mixture of experts](/arc/mixture-of-experts): Token-level expert routing with probability bars and capacity limits.
+- [Speculative decoding](/arc/speculative-decoding): Draft-and-verify parallel token decoding diagram.
+- [Prompt cache](/arc/prompt-cache): Prefix KV-cache reuse cost and TTFT savings visualizer.
+- [Timeline](/arc/timeline): Chronological log of real completed steps.
+- [Vector search](/arc/vector-search): Nearest-neighbor embedding retrieval explainer.
 
 ## Source
 

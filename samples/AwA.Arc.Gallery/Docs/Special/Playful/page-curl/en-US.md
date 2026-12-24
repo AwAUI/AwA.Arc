@@ -1,25 +1,27 @@
 ---
 title: "Page curl"
-summary: "Interactive corner-peeling page curl preview card."
+summary: "Interactive booklet that opens on its cover and folds pages along a live perpendicular bisector with lit curl and cast shadows."
 ---
 
 <Demo name="PageCurl" />
 
 ## When to use
 
-`PageCurl` — Interactive corner-peeling page curl preview card.
+`PageCurl` turns a short sequence of pages into a tactile small book or magazine. It opens on its front cover alone on the right; tapping the right page turns forward and tapping the left page turns back, or dragging any corner folds the sheet along the perpendicular bisector between corner and pointer. Using live `CaptureSubtreeSnapshot` bitmaps, the lifted flap displays the unmirrored back face with a cylindrical lit curl at the crease, an uncovered-page fold shadow, and a soft downward cast shadow, paired with a page count readout and navigation buttons underneath.
 
-- Use when you need interactive corner-peeling page curl preview card.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Digital brochures, zines, and lookbooks**: printed pieces brought online where visitors expect to leaf through spreads sequentially.
+- **Short visual narratives**: seasonal menus, short catalogs, or 8–20 page portfolios presented in a fixed reading order.
+- **Interactive cover teases**: draw attention to a compact publication with the gentle corner-lift tease on mount.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Long manuals or searchable documents**: flipping dozens of pages one by one is slow; use a scrollable layout or [Carousel](/arc/carousel).
+- **Dense fine print that users must zoom or select**: pages render into fixed slots and act as drag targets, so text cannot be zoomed or selected.
+- **Cards stacked as an unordered deck**: when items are flicked away rather than read as numbered spreads, use [Card stack](/arc/card-stack).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Motion controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,43 +34,75 @@ AwA.Arc.Special.ArcSpecialMotionControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`PageCurl` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
+@using AwAUI.UI
 
-### Composition and shell properties
+<PageCurl Label="Field notes" MaxWidth="520" PageAspect="0.72">
+    <Div Class="flex h-full w-full items-end bg-[#2B2622] p-5 text-white">
+        <Text>No. 07 · Slow mornings</Text>
+    </Div>
+    <Div Class="flex h-full w-full flex-col justify-center p-5">
+        <Text>Page two</Text>
+    </Div>
+    <Div Class="flex h-full w-full flex-col justify-center p-5">
+        <Text>Page three</Text>
+    </Div>
+</PageCurl>
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using AwA.Arc.Special;
+using AwAUI.UI;
+
+var book = new PageCurl
+{
+    Label = "Field guide",
+    Width = 480f,
+    PageAspect = 0.72,
+    Items = ["Cover", "Ferns", "Lavender", "Mint", "Thyme"],
+    PageTemplate = item => new Div
+    {
+        Class = "flex h-full w-full items-center p-5",
+        Children = [new Text(item.ToString() ?? "") { Class = "text-lg font-semibold" }],
+    },
+    OnSpreadChanged = spread => currentSpread.Value = spread,
+};
+```
+
+### Page sources and spread layout
+
+Pages are supplied in reading order via `Children`, `PageNodes`, `Front`/`Back`, `Items` + `PageTemplate`, or structured `Pages` (`IReadOnlyList<PageCurlPage>`). Page 1 is the front cover and sits alone on the right (`Spread = 0`); spread `n` shows pages `2n` and `2n + 1`. Even page counts end with a single back cover on the left, and the book slides to the center when closed on the cover or back cover.
+
+- **Sizing**: `Width` (or `MaxWidth`, defaulting to `520px`) holds two pages side by side, and each page height derives from `PageAspect` (`0.72` by default). Keep page layouts self-contained and non-interactive since taps and drags turn spreads.
+- **Tease & hint**: `Tease` curls the lower-right cover corner by 25% on mount (and at half amplitude on hover before the first turn, throttled to every 2.5 s) beside `"Drag the corner"` (`Hint`). Setting `Hint = null` hides and collapses the hint area; any drag, tap, key, or button press dismisses it permanently.
+- **Controlled navigation**: bind `Spread` and `OnSpreadChanged`, or use `OnReady` to invoke `NextSpread()`, `PreviousSpread()`, and `PlayTease()`. Set `ShowControls = false` to hide the footer readout and buttons.
 
 ### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Perpendicular-bisector fold**: dragging a corner or edge computes the crease midway between the corner and pointer (clamped within one page width of the spine). Releasing past the midpoint or flicking faster than `450 px/s` completes the turn on a critically damped spring preserving release velocity; shorter drags settle back flat.
+- **Lifted arcs & shadows**: taps, arrow keys, and footer buttons turn spreads along a sine-lifted arc while casting a 7-pass downward shadow and fold gradient.
+- **Motion levels**: driven by `UIClock` with zero per-frame DOM layout. Under **Reduced** or **Off**, tease and hover corner lifts are skipped and turns swap spreads immediately.
 
 ## Accessibility and keyboard
 
-- A page count with previous and next buttons sits underneath, and keyboard arrows / PageUp / PageDown navigate spreads.
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- The book surface exposes `role="group"` with `aria-label` set to `Label`, while an `aria-live="polite"` status node announces the visible page numbers (e.g. `"Page 2 and 3 of 8"`).
+- Turning/staged offscreen pages are marked `aria-hidden="true"`, and the footer Previous/Next buttons expose clear labels and disable cleanly at the covers.
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
-
-## Responsive and performance notes
-
-- **Responsive**: Tap the right page to turn forward and the left page to turn back, or drag any corner/edge: the sheet folds along the perpendicular bisector between corner and pointer, showing its unmirrored back face via live CaptureSubtreeSnapshot bitmaps, a cylindrical lit curl, an uncovered-page fold shadow, and a 7-pass downward cast shadow.
+| `ArrowRight` / `PageDown` | Turns forward to the next spread. |
+| `ArrowLeft` / `PageUp` | Turns backward to the previous spread. |
+| `Enter` / `Space` | Activates the focused Previous/Next button in the footer controls. |
+| `Tab` / `Shift+Tab` | Moves focus between the book surface and the footer navigation buttons. |
 
 ## API reference
 
@@ -76,40 +110,42 @@ Public properties and callbacks on `PageCurl`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Hint` | `string?` | `"Drag the corner"` | Hint text shown under the lower outer corner until first interaction. Set to `null` to hide and collapse its area. |
+| `Hint` | `string?` | `"Drag the corner"` | Hint text shown under the lower outer corner until first interaction; set to `null` to hide and collapse its area. |
 | `Label` | `string` | `"Book"` | Accessible name of the book. |
-| `MaxWidth` | `float?` | `null` | Optional maximum book width in px when Width is not set (default `520`). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to MotionLevel). |
-| `PageAspect` | `double` | `0.72` | A single page's width divided by its height (official default `0.72`). |
-| `ShowControls` | `bool` | `true` | Whether the page count readout with previous and next buttons shows beneath the book. |
-| `Spread` | `int?` | `null` | Controlled spread index (0 is the closed cover, spread `n` shows pages `2n` and `2n + 1`). |
+| `MaxWidth` | `float?` | `null` | Maximum book width in logical pixels when `Width` is not set (defaults to `520`). |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to `ArcThemeManager.MotionLevel`). |
+| `PageAspect` | `double` | `0.72` | Single-page width divided by height. |
+| `ShowControls` | `bool` | `true` | Whether the page count readout with Previous/Next buttons appears beneath the book. |
+| `Spread` | `int?` | `null` | Controlled spread index (`0` is the closed cover; spread `n` shows pages `2n` and `2n + 1`). |
 | `Tease` | `bool` | `true` | Whether the cover corner curls once on mount and subtly on hover until the first interaction. |
-| `Width` | `float?` | `null` | Optional explicit book width in px (holds two pages side by side). |
-| `Items` | `IReadOnlyList<object>?` | `null` | Plain data items rendered into pages via PageTemplate. |
-| `Pages` | `IReadOnlyList<PageCurlPage>?` | `null` | Structured booklet pages (backwards-compatible with existing `AwA.Arc.Special.PageCurl` callers). |
-| `Back` | `Node?` | `null` | Optional two-page back face (convenience for single-sheet Front/Back usage). |
-| `Front` | `Node?` | `null` | Optional two-page front face (convenience for single-sheet Front/Back usage). |
+| `Width` | `float?` | `null` | Optional explicit book width in logical pixels (holds two pages side by side). |
+| `Items` | `IReadOnlyList<object>?` | `null` | Plain data items rendered into pages via `PageTemplate`. |
+| `Pages` | `IReadOnlyList<PageCurlPage>?` | `null` | Structured editorial pages used when custom nodes or `Items` are not supplied. |
+| `Back` | `Node?` | `null` | Optional back face for single-sheet `Front`/`Back` usage. |
+| `Front` | `Node?` | `null` | Optional front face for single-sheet `Front`/`Back` usage. |
 | `HintNode` | `Node?` | `null` | Optional custom hint node replacing the default text + arrow hint. |
 | `PageNodes` | `IReadOnlyList<Node>?` | `null` | Alternative list of arbitrary AwAUI page nodes in reading order. |
-| `OnReady` | `Action<PageCurl>?` | `null` | Invoked after mount so callers can hold a reference for imperative navigation (NextSpread, PreviousSpread, PlayTease). |
-| `OnSpreadChanged` | `Action<int>?` | `null` | Invoked when a page turns to a new spread (by button, key, tap, or completed drag). |
-| `PageTemplate` | `Func<object, Node>?` | `null` | Template that builds a page node from each item in Items. |
-| `Children` | `NodeList?` | `null` | Arbitrary AwAUI child nodes in reading order. Page 1 is the cover (sits alone on the right). |
-| `Class` | `string?` | `null` | Additional CSS classes merged onto the root element. |
+| `OnReady` | `Action<PageCurl>?` | `null` | Invoked after mount with the component instance for imperative calls (`NextSpread`, `PreviousSpread`, `PlayTease`). |
+| `OnSpreadChanged` | `Action<int>?` | `null` | Invoked when a page finishes turning to a new spread. |
+| `PageTemplate` | `Func<object, Node>?` | `null` | Template function building a page `Node` for each entry in `Items`. |
+| `Children` | `NodeList?` | `null` | Arbitrary AwAUI child nodes in reading order (page 1 is the front cover). |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Chevron` | `ValueTuple<double, int>` | `not extracted` | Read-only chevron state exposed by the component. |
-| `CurrentSpread` | `int` | `not extracted` | Read-only current spread state exposed by the component. |
-| `IsDragging` | `bool` | `not extracted` | Read-only is dragging state exposed by the component. |
-| `IsHintDismissed` | `bool` | `not extracted` | Read-only is hint dismissed state exposed by the component. |
-| `IsTurning` | `bool` | `not extracted` | Read-only is turning state exposed by the component. |
-| `PageCount` | `int` | `not extracted` | Read-only page count state exposed by the component. |
-| `PageSize` | `Size` | `not extracted` | Read-only page size state exposed by the component. |
-| `PeekAmount` | `double` | `not extracted` | Read-only peek amount state exposed by the component. |
-| `PeekDirection` | `int` | `not extracted` | Read-only peek direction state exposed by the component. |
-| `ShownSpread` | `int` | `not extracted` | Read-only shown spread state exposed by the component. |
-| `SpreadCount` | `int` | `not extracted` | Read-only spread count state exposed by the component. |
-| `TeaseCount` | `int` | `not extracted` | Number of tease animations started so far. |
-| `TurnProgress` | `double` | `not extracted` | Read-only turn progress state exposed by the component. |
+| `Chevron` | `(double Opacity, int Direction)` | `(0, 0)` | Read-only hover navigation chevron opacity and direction (`+1` right, `-1` left, `0` none). |
+| `CurrentSpread` | `int` | `0` | Read-only logical spread index (updates immediately when a turn starts). |
+| `IsDragging` | `bool` | `false` | Read-only indicator of an active pointer drag fold. |
+| `IsHintDismissed` | `bool` | `false` | Read-only indicator that the user has interacted and dismissed the hint. |
+| `IsTurning` | `bool` | `false` | Read-only indicator that the page is dragging, settling, or turning along an arc. |
+| `PageCount` | `int` | `6` | Read-only total number of pages resolved for the book. |
+| `PageSize` | `Size` | `—` | Read-only single-page dimensions in logical pixels. |
+| `PeekAmount` | `double` | `0` | Read-only fraction of page width the corner is currently peeking by. |
+| `PeekDirection` | `int` | `0` | Read-only direction of the peeking corner (`+1` forward, `-1` back, `0` none). |
+| `ShownSpread` | `int` | `0` | Read-only spread currently visible on the book surface. |
+| `SpreadCount` | `int` | `4` | Read-only total number of spreads (cover plus paired spreads). |
+| `TeaseCount` | `int` | `0` | Read-only count of tease animations started since mount. |
+| `TurnProgress` | `double` | `0` | Read-only curl progress from `0` (flat) to `1` (across the spine). |
+
+Public methods: `NextSpread()`, `PreviousSpread()`, `PlayTease(double amount = 0.25)`.
 
 ## Supporting types
 
@@ -117,26 +153,26 @@ Public properties and callbacks on `PageCurl`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full curl fold physics, springs, hover peeks, and mount tease. |
+| `Reduced` | `1` | Reduced motion: disables tease/hover peeks and swaps spreads directly. |
+| `Off` | `2` | Disables all motion and settles spread transitions immediately. |
 
 ### `PageCurlPage` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Subtitle` | `string` | `—` | Text data supplied by the consuming application. |
-| `Body` | `string` | `—` | Text data supplied by the consuming application. |
-| `Folio` | `string` | `—` | Text data supplied by the consuming application. |
+| `Title` | `string` | `—` | Small header or chapter label printed at the top of the built-in editorial page. |
+| `Subtitle` | `string` | `—` | Headline text rendered prominently on the cover or inside spread. |
+| `Body` | `string` | `—` | Paragraph copy rendered inside the page body. |
+| `Folio` | `string` | `—` | Page folio or issue number printed in the corner margin. |
 
 ## Related
 
 - [Orbit logos](/arc/orbit-logos): Concentric rotating brand emblem rings with interactive detail card.
-- [Prize wheel](/arc/prize-wheel): Spinnable segmented reward wheel with pointer deceleration.
-- [Spoiler dust](/arc/spoiler-dust): Particle-masked spoiler reveal clearing on click.
-- [Sticker peel](/arc/sticker-peel): Peelable glossy vinyl sticker with curl shadow.
+- [Card stack](/arc/card-stack): Flickable deck of cards when items have no fixed book order.
+- [Carousel](/arc/carousel): Horizontal slide viewer for longer or multi-item media strips.
 - [Ticket tear](/arc/ticket-tear): Perforated event ticket that tears cleanly along its seam.
+- [Sticker peel](/arc/sticker-peel): Peelable glossy vinyl sticker with fold-back paper backing.
 
 ## Source
 

@@ -1,25 +1,27 @@
 ---
 title: "Model training"
-summary: "Live loss curve & gradient descent step training diagram."
+summary: "A neural network trains on batches of data: signals pass forward, error dashes travel backward to thicken useful connections, the loss curve falls, and held-out evaluation checks the score."
 ---
 
 <Demo name="ModelTraining" />
 
 ## When to use
 
-`ModelTraining` — Live loss curve & gradient descent step training diagram.
+`ModelTraining` illustrates how a neural network learns across five looping steps (`~21.45s` per run at `Speed = 1`). A batch sheet flies off the training data stack into the input layer rendered on 2.5D perspective plates. Signals propagate forward through hidden layers to update class probabilities; error dashes then travel backward, strengthening each useful connection as the loss point descends along the curve and the epoch readout advances. Finally, held-out samples run once through the trained model to score accuracy against a target threshold. All layers, losses, and scores are illustrative.
 
-- Use when you need live loss curve & gradient descent step training diagram.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **AI product landing pages**: Explain training, fine-tuning, and held-out validation at a glance without dense equations.
+- **ML documentation and courses**: Introduce mini-batches, forward/backward passes, learning rate updates, epochs, and overfitting prevention using held-out evaluation.
+- **Presentations and demos**: Runs as a self-contained ~21-second loop with interactive step-bar navigation and pointer-hover slow motion (`0.6×`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Streaming live training metrics**: Use [Training run](/arc/training-run) or [Line chart](/arc/line-chart) to plot real loss and accuracy telemetry from an active job.
+- **Data ingestion pipelines**: Use [Data flow](/arc/data-flow) to show records moving through ETL or streaming stages.
+- **Unqualified benchmarks**: Explicitly state in surrounding copy when sample accuracies or loss curves are illustrative rather than measured model results.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register the theme and Special visuals controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,38 +34,86 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+With no properties set, `ModelTraining` trains a `3-4-4-2` Cat vs. Dog classifier over `12` epochs (`12,800` training samples, `1,600` held-out samples, loss `0.69 → 0.08`) and passes a `90%` target with `94.2%` accuracy.
 
-`ModelTraining` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<ModelTraining InputCount="4"
+               Samples="48000"
+               HeldOutSamples="6000"
+               BatchSize="64"
+               Epochs="20"
+               Accuracy="88.6"
+               Target="92" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+Customize `ClassNames`, `LossValues`, `Labels`, and `OnIterationCompleted` in C# to model your own task (such as a spam filter missing its accuracy target):
 
-### Design tokens
+```csharp
+using AwA.Arc.Special;
 
-Tokens referenced by this component and its package stylesheet:
+var training = new ModelTraining
+{
+    InputCount = 4,
+    Samples = 48000,
+    HeldOutSamples = 6000,
+    BatchSize = 64,
+    Epochs = 20,
+    Accuracy = 88.6,
+    Target = 92,
+    ClassNames = ["Spam", "Inbox"],
+    Labels = new ModelTrainingLabels { Unit = "emails" },
+    LossValues = [1.12, 0.71, 0.52, 0.44, 0.4, 0.38, 0.37],
+    OnIterationCompleted = e => Console.WriteLine($"Step {e.Iteration}: loss {e.Loss:0.00}"),
+};
+```
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+### The five steps
+
+| Step | What happens |
+| --- | --- |
+| `Batch` | A batch sheet lifts from the training data stack and drops into the input layer, lighting up input units. |
+| `Forward` | Signals travel forward across every layer connection while output class probabilities update. |
+| `Backward` | Error dashes flow backward, thickening useful connections as the loss point advances down the curve. |
+| `Epochs` | Subsequent batches stream across epochs; important weights accentuate while unused ones stay light. |
+| `Evaluate` | Held-out data passes through once; accuracy counts up and settles as `Passed` or `Below target`. |
+
+### Interactive controls and imperative methods
+
+- **Step bar**: Play/Pause and jump directly to any of the five steps (`GoToStep(int)`). While playing, jumping continues from that step; while paused, it displays that step's still frame. Set `DefaultStep` (`0..4`) to start on a specific step before playing, or `-1` (default) to display the evaluated frame prior to starting.
+- **Hover inspection**: Resting a mouse pointer on a data stack or network layer (`ModelTrainingRegion`) displays a detail pill and smoothly slows playback to `0.6×` (`HoverRate`) via a critically damped spring.
+- **Imperative API**: Capture the instance via `OnReady` to call `Play()`, `Pause()`, `TogglePlay()`, `Restart()`, `StepForward()`, `GoToStep(int)`, `SeekStoryTime(double)`, or `SetHoveredRegion(ModelTrainingRegion)`.
+
+### Composition and design tokens
+
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Style` applies inline styles, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`.
+
+Tokens referenced by this component: `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`.
+
+## Responsive behavior
+
+- **Wide (`≥ 720px`, `WideWidth`)**: The loss chart and evaluation readouts sit in a `232px` column beside the 2.5D network diagram.
+- **Stacked (`< 720px`)**: The loss chart and readouts stack cleanly below the network diagram.
+- **Compact (`< 600px`, `CompactWidth`)**: The step bar condenses to step numbers (`1..5`) and the caption prefixes the active step name.
+- **Narrow (`< 480px`, `ModelTrainingNetwork.NarrowWidth`)**: The training and held-out data stacks move side-by-side above the network, and class probabilities stack beneath their class names. Pass `WidthHint` in fixed containers to avoid first-frame jumps.
 
 ## Motion
 
-- An animated illustration of how a model learns, ported 1:1 from official `AwA.Arc.ModelTraining`, told in five steps that loop seamlessly (about 21.45 s at speed 1).
-- A step bar with play and pause replays the story or jumps to any step; a caption explains the current step; resting a pointer on a data stack or layer shows a detail pill and slows playback via a critically damped spring.
-- Under reduced motion it shows the finished run as a still frame.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Driven by AwAUI's `UIClock` and painted onto a `DrawingSurface` with zero per-frame DOM rebuilds.
+- Each full loop takes `~21.45s` at `Speed = 1`, including a `0.8s` seamless reset back to untrained weights at the start of each cycle.
+- Under **Reduced** or **Off** motion (`ArcThemeManager.MotionLevel` or `MotionLevelOverride`), the play button hides and the card opens directly on the finished evaluation frame; clicking any step in the step bar displays that step's still frame immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `group`, `img`.
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Root uses `role="group"` named by `Title`; the diagram uses `role="img"` with a generated description summarizing classes, dataset sizes, epochs, and target accuracy (overridable via `Description`).
+- The step bar exposes each step button as `"Step N of 5: <Name>"` alongside a polite live region announcing step captions when the user steps or selects a stage.
+- Evaluation status always pairs color with explicit numeric readouts and status tags (`Pending`, `Scoring`, `Passed`, `Below target`).
 
-## Responsive and performance notes
-
-- **Responsive**: A step bar with play and pause replays the story or jumps to any step; a caption explains the current step; resting a pointer on a data stack or layer shows a detail pill and slows playback via a critically damped spring.
-- **Performance**: Rendered natively via DrawingSurface + InvalidatePaint with zero per-frame DOM rebuilds.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Move between the Play/Pause button and the five step buttons |
+| `Enter` / `Space` | Toggle Play/Pause or jump to the focused step |
 
 ## API reference
 
@@ -71,52 +121,52 @@ Public properties and callbacks on `ModelTraining`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Accent` | `Color?` | `null` | Optional accent color override for signals, error dashes, learned weights, loss curve, and current step. |
-| `Accuracy` | `double` | `94.2` | The accuracy on the held-out data in percent (default 94.2). |
-| `AreControlsVisible` | `bool` | `true` | Shows the step bar and play/pause button (default true). |
-| `AutoPlay` | `bool` | `true` | Starts the story automatically in full motion (default true). |
-| `BatchSize` | `int` | `32` | The samples per batch, named in the batch caption and training data detail (default 32). |
-| `DefaultStep` | `int` | `-1` | The step (0 to 4) shown before the story plays and where playing starts; -1 (default) shows the finished, evaluated model and plays from the start. |
-| `Description` | `string?` | `null` | Optional custom accessible description; null builds one from the classes and numbers. |
-| `Epochs` | `int` | `12` | The epochs the story trains for (1 to 9999, default 12). |
-| `HeldOutSamples` | `int` | `1600` | The samples in the held-out data (default 1,600). |
-| `InputCount` | `int` | `3` | The units of the input layer, one per feature (2 to 5, default 3). |
-| `IsCaptionVisible` | `bool` | `true` | Shows the sentence under the step bar explaining the current step (default true). |
-| `Labels` | `ModelTrainingLabels` | `ModelTrainingLabels` | Label and localization strings consumed by the component. |
-| `LearningRate` | `double` | `0.05` | How far each update moves the weights toward their trained values (0.0001..1, default 0.05). |
-| `LossFrom` | `double` | `0.69` | The loss after the first batch, where the curve starts (default 0.69). |
-| `LossTo` | `double` | `0.08` | The loss after the last epoch, where the curve ends (default 0.08). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional motion level override (used by Reduced motion showcase demos and tests). |
-| `Samples` | `int` | `12800` | The samples in the training data, shown under its stack (default 12,800). |
-| `Speed` | `double` | `1` | Story playback speed multiplier (0 holds still, default 1.0). |
-| `StepCount` | `int` | `6` | How many training steps (batches) the story shows (2 to 20, default 6). |
-| `Target` | `double` | `90` | The accuracy the evaluation must reach in percent (default 90). |
-| `TargetAccuracy` | `double` | `0.9` | Backwards-compatible target accuracy (0..1 fraction or 0..100 percent); when explicitly set, overrides Target. |
-| `Title` | `string` | `"Model training"` | Accessible title of the illustration (default "Model training"). |
-| `WidthHint` | `float?` | `null` | Optional initial width hint (e.g., 520 or 380) to render stacked/compact/narrow layouts immediately. |
-| `ClassNames` | `IReadOnlyList<string>?` | `null` | The two classes the model learns to tell apart, shown beside the output layer (default Cat and Dog). |
-| `HiddenUnits` | `IReadOnlyList<int>?` | `null` | The units of the two hidden layers, each 2 to 6 (default 4 and 4). |
-| `LossValues` | `IReadOnlyList<double>?` | `null` | Custom loss curve values spread evenly over training (at least two); null draws the parametric curve from LossFrom to LossTo. |
-| `OnFinished` | `Action?` | `null` | Callback raised at the end of every completed training run. |
-| `OnIterationCompleted` | `Action<ModelTrainingIterationEventArgs>?` | `null` | Callback raised when a training step's weight update finishes, with step number and resulting loss. |
-| `OnPhaseChanged` | `Action<ModelTrainingPhase, int>?` | `null` | Backwards-compatible callback raised when the active phase or epoch changes. |
-| `OnReady` | `Action<ModelTraining>?` | `null` | Callback raised once mounted so host demos and tests can inspect or drive the illustration. |
+| `Accent` | `Color?` | `null` | Optional accent color override for signals, error dashes, learned weights, loss curve, and active step. |
+| `Accuracy` | `double` | `94.2` | Evaluation accuracy achieved on held-out samples in percent. |
+| `AreControlsVisible` | `bool` | `true` | Shows or hides the footer step bar and Play/Pause button. |
+| `AutoPlay` | `bool` | `true` | Starts playback automatically on mount in Full motion. |
+| `BatchSize` | `int` | `32` | Number of samples per batch shown in captions and stack details. |
+| `DefaultStep` | `int` | `-1` | Step (`0..4`) shown before playing; `-1` shows the finished model before starting from step `0`. |
+| `Description` | `string?` | `null` | Custom accessible diagram description; `null` generates one from classes and metrics. |
+| `Epochs` | `int` | `12` | Total training epochs (`1..9999`). |
+| `HeldOutSamples` | `int` | `1600` | Sample count in the held-out validation dataset. |
+| `InputCount` | `int` | `3` | Number of units in the input layer (`2..5`). |
+| `IsCaptionVisible` | `bool` | `true` | Shows or hides the explanatory caption sentence beneath the step bar. |
+| `Labels` | `ModelTrainingLabels` | `ModelTrainingLabels` | Localization strings for steps, layers, sample units, and evaluation states. |
+| `LearningRate` | `double` | `0.05` | Step size (`0.0001..1`) controlling how fast weights converge. |
+| `LossFrom` | `double` | `0.69` | Initial loss value at the start of the parametric loss curve. |
+| `LossTo` | `double` | `0.08` | Final loss value at the end of the parametric loss curve. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (e.g., `ArcMotionLevel.Reduced`). |
+| `Samples` | `int` | `12800` | Sample count in the training dataset stack. |
+| `Speed` | `double` | `1` | Story playback speed multiplier (`0` holds still). |
+| `StepCount` | `int` | `6` | Number of training batch steps illustrated (`2..20`). |
+| `Target` | `double` | `90` | Target accuracy percentage required for evaluation to pass. |
+| `TargetAccuracy` | `double` | `0.9` | Legacy target accuracy (`0..1` fraction or `0..100` percent); overrides `Target` when set. |
+| `Title` | `string` | `"Model training"` | Accessible card heading. |
+| `WidthHint` | `float?` | `null` | Optional initial width hint (e.g., `440`) for immediate stacked/compact layout sizing. |
+| `ClassNames` | `IReadOnlyList<string>?` | `null` | Two output class labels shown beside the output layer (defaults to `Cat` and `Dog`). |
+| `HiddenUnits` | `IReadOnlyList<int>?` | `null` | Unit counts for the two hidden layers (`2..6` each; defaults to `[4, 4]`). |
+| `LossValues` | `IReadOnlyList<double>?` | `null` | Explicit loss curve values (minimum 2); `null` renders a smooth curve from `LossFrom` to `LossTo`. |
+| `OnFinished` | `Action?` | `null` | Invoked at the end of every completed training loop. |
+| `OnIterationCompleted` | `Action<ModelTrainingIterationEventArgs>?` | `null` | Invoked after each training step's weight update with step number and loss. |
+| `OnPhaseChanged` | `Action<ModelTrainingPhase, int>?` | `null` | Invoked when the active `ModelTrainingPhase` or epoch changes. |
+| `OnReady` | `Action<ModelTraining>?` | `null` | Invoked on mount with the live `ModelTraining` instance for imperative control. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Style` | `string?` | `null` | Additional inline style declarations applied to the component root. |
-| `CaptionText` | `string` | `not extracted` | Read-only caption text state exposed by the component. |
-| `CurrentLoss` | `double` | `not extracted` | Read-only current loss state exposed by the component. |
-| `CurrentStep` | `int` | `not extracted` | Read-only current step state exposed by the component. |
-| `HoveredRegion` | `ModelTrainingRegion` | `not extracted` | Read-only hovered region state exposed by the component. |
-| `IsFinished` | `bool` | `not extracted` | Read-only is finished state exposed by the component. |
-| `IsPlaying` | `bool` | `not extracted` | Read-only is playing state exposed by the component. |
-| `Iteration` | `int` | `not extracted` | Read-only iteration state exposed by the component. |
-| `LastAnnouncement` | `string` | `not extracted` | Read-only last announcement state exposed by the component. |
-| `LayerSizes` | `int[]` | `not extracted` | The layer sizes: inputs, the two hidden layers, two outputs. |
-| `PaceRate` | `double` | `not extracted` | Read-only pace rate state exposed by the component. |
-| `Phase` | `ModelTrainingPhase` | `not extracted` | Read-only phase state exposed by the component. |
-| `RenderTime` | `double` | `not extracted` | The run time the diagram shows: the still of the default step before the story has started. |
-| `StoryTime` | `double` | `not extracted` | Read-only story time state exposed by the component. |
+| `CaptionText` | `string` | `—` | Read-only caption sentence for `CurrentStep`. |
+| `CurrentLoss` | `double` | `—` | Read-only current loss value along the curve. |
+| `CurrentStep` | `int` | `—` | Read-only zero-based index (`0..4`) of the active step. |
+| `HoveredRegion` | `ModelTrainingRegion` | `—` | Read-only region currently under the pointer. |
+| `IsFinished` | `bool` | `—` | Read-only flag indicating whether the current run reached evaluation completion. |
+| `IsPlaying` | `bool` | `—` | Read-only playback state. |
+| `Iteration` | `int` | `—` | Read-only 1-based current training step index. |
+| `LastAnnouncement` | `string` | `—` | Read-only most recent accessibility live-region announcement. |
+| `LayerSizes` | `int[]` | `—` | Read-only array of `[InputCount, Hidden1, Hidden2, 2]`. |
+| `PaceRate` | `double` | `—` | Read-only effective pace multiplier including hover slowdown. |
+| `Phase` | `ModelTrainingPhase` | `—` | Read-only current fine-grained training phase. |
+| `RenderTime` | `double` | `—` | Read-only story clock time rendered (respects `DefaultStep` before playback). |
+| `StoryTime` | `double` | `—` | Read-only current story clock position in seconds. |
 
 ## Supporting types
 
@@ -124,80 +174,79 @@ Public properties and callbacks on `ModelTraining`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full flying batch sheets, forward/backward pulses, and hover spring slowdown. |
+| `Reduced` | `1` | Reduced motion: opens on the finished evaluation still frame; step bar jumps in place. |
+| `Off` | `2` | Motion disabled: all step transitions and readouts snap instantaneously. |
 
 ### `ModelTrainingIterationEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Iteration` | `int` | `—` | The training step whose weight update finished, from 1. |
-| `Loss` | `double` | `—` | The loss after that update. |
+| `Iteration` | `int` | `—` | The 1-based training step whose weight update finished. |
+| `Loss` | `double` | `—` | Loss value recorded immediately after that weight update. |
 
 ### `ModelTrainingLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Steps` | `string[]` | `—` | The names of the five steps in the step bar, in order: batch, forward pass, backward pass, epochs, evaluate. |
-| `StepsName` | `string` | `—` | The step bar's accessible name. |
-| `StepName` | `Func<int, int, string, string>` | `—` | A step button's accessible name; arguments are the step (from 1), step count, and name. |
-| `TrainingSet` | `string` | `—` | The training data stack's name. |
-| `HeldOutSet` | `string` | `—` | The held-out data stack's name. |
-| `Unit` | `string` | `—` | What one sample is; it follows every sample count ("12,800 photos"). |
-| `SampleCount` | `Func<int, string, string>` | `—` | A sample count under a stack; arguments are the count and Unit. |
-| `Input` | `string` | `—` | The input layer's name. |
-| `Hidden` | `string` | `—` | A hidden layer's name. |
-| `Output` | `string` | `—` | The output layer's name. |
-| `LossCurve` | `string` | `—` | The loss readout's label. |
-| `Epoch` | `string` | `—` | The epoch readout's label. |
-| `NoBatch` | `string` | `—` | The line under the loss before the first batch has been measured. |
-| `StartedAt` | `Func<double, string>` | `—` | The line under the loss once training runs; argument is the first loss. |
-| `EpochOf` | `Func<int, string>` | `—` | The line under the epoch; argument is the number of epochs. |
-| `Validation` | `Func<double, string>` | `—` | The validation point's label on the loss chart; argument is its loss. |
-| `Evaluation` | `string` | `—` | The evaluation row's name. |
-| `TargetReadout` | `Func<double, string>` | `—` | The line under the evaluation; argument is the target accuracy in percent. |
-| `Pending` | `string` | `—` | The evaluation tag before the held-out data runs. |
-| `Scoring` | `string` | `—` | The evaluation tag while the held-out data runs. |
+| `Steps` | `string[]` | `—` | Names of the five steps in order: batch, forward pass, backward pass, epochs, evaluate. |
+| `StepsName` | `string` | `—` | Accessible name for the footer step-bar group. |
+| `StepName` | `Func<int, int, string, string>` | `—` | Accessible button formatter `(stepOneBased, totalSteps, name)`. |
+| `TrainingSet` | `string` | `"Training data"` | Heading for the training dataset stack. |
+| `HeldOutSet` | `string` | `"Held-out data"` | Heading for the held-out evaluation stack. |
+| `Unit` | `string` | `"photos"` | Noun appended after sample counts (e.g., `"12,800 photos"`, `"48,000 emails"`). |
+| `SampleCount` | `Func<int, string, string>` | `—` | Formatter combining `(count, Unit)` beneath each dataset stack. |
+| `Input` | `string` | `"Input"` | Label for the input network layer. |
+| `Hidden` | `string` | `"Hidden"` | Label for the hidden network layers. |
+| `Output` | `string` | `"Output"` | Label for the output layer. |
+| `LossCurve` | `string` | `"Loss"` | Heading above the live loss curve chart. |
+| `Epoch` | `string` | `"Epoch"` | Heading for the epoch counter readout. |
+| `NoBatch` | `string` | `—` | Subtitle under the loss readout before the first batch completes. |
+| `StartedAt` | `Func<double, string>` | `—` | Subtitle formatter showing the initial measured loss. |
+| `EpochOf` | `Func<int, string>` | `—` | Subtitle formatter displaying total epoch count. |
+| `Validation` | `Func<double, string>` | `—` | Label for the held-out validation marker on the loss chart. |
+| `Evaluation` | `string` | `"Evaluation"` | Row heading for the held-out evaluation score. |
+| `TargetReadout` | `Func<double, string>` | `—` | Subtitle formatter displaying the target accuracy threshold. |
+| `Pending` | `string` | `"Pending"` | Evaluation badge text before held-out scoring begins. |
+| `Scoring` | `string` | `"Scoring"` | Evaluation badge text while held-out samples run. |
 
 ### `ModelTrainingPhase` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Ready` | `0` | Nothing has happened yet. |
-| `Batch` | `1` | A batch leaves the training data for the input layer. |
-| `Forward` | `2` | The batch flows forward through the layers to a prediction. |
-| `Loss` | `3` | The loss after that update. |
-| `Backward` | `4` | The error flows backward, strengthening the connections it passes. |
-| `Update` | `5` | The weights take their step and the loss moves along the curve. |
-| `Done` | `6` | The run has ended (shown as the finished, evaluated model). |
-| `Epochs` | `7` | Batch after batch over the epochs; the loss falls along the curve. |
-| `Evaluate` | `8` | The held-out data runs through the trained model once and is scored against the target. |
-| `BatchInput` | `1` | Backwards-compatible alias for Batch. |
-| `ForwardPass` | `2` | Backwards-compatible alias for Forward. |
-| `ComputeLoss` | `3` | Backwards-compatible alias for Loss. |
-| `Backprop` | `4` | Backwards-compatible alias for Backward. |
+| `Ready` | `0` | Initial idle state before playback starts. |
+| `Batch` | `1` | A batch sheet leaves the training data stack for the input layer. |
+| `Forward` | `2` | Signals travel forward through the layers to produce class probabilities. |
+| `Loss` | `3` | Prediction is compared with the target label to compute loss. |
+| `Backward` | `4` | Error dashes flow backward, strengthening useful layer connections. |
+| `Update` | `5` | Weights step toward trained values and the loss point advances along the curve. |
+| `Done` | `6` | Training and evaluation completed for the current loop. |
+| `Epochs` | `7` | Subsequent batches stream over multiple epochs as loss declines. |
+| `Evaluate` | `8` | Held-out samples pass through once and are scored against `Target`. |
+| `BatchInput` | `1` | Backwards-compatible alias for `Batch`. |
+| `ForwardPass` | `2` | Backwards-compatible alias for `Forward`. |
+| `ComputeLoss` | `3` | Backwards-compatible alias for `Loss`. |
+| `Backprop` | `4` | Backwards-compatible alias for `Backward`. |
 
 ### `ModelTrainingRegion` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` |  |
-| `TrainingSet` | `1` | The training data stack's name. |
-| `HeldOutSet` | `2` | The held-out data stack's name. |
-| `Layer0` | `3` |  |
-| `Layer1` | `4` |  |
-| `Layer2` | `5` |  |
-| `Layer3` | `6` |  |
-| `Layer4` | `7` |  |
+| `None` | `0` | No region is currently hovered. |
+| `TrainingSet` | `1` | The training dataset stack on the left. |
+| `HeldOutSet` | `2` | The held-out validation dataset stack. |
+| `Layer0` | `3` | The input layer plate (`InputCount` units). |
+| `Layer1` | `4` | The first hidden layer plate. |
+| `Layer2` | `5` | The second hidden layer plate. |
+| `Layer3` | `6` | The output layer plate (two class units). |
+| `Layer4` | `7` | Reserved extra layer slot for extended network configurations. |
 
 ## Related
 
-- [Agent loop](/arc/agent-loop): Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
-- [Branch graph](/arc/branch-graph): Interactive branching execution/commit graph illustration.
-- [DNS resolution](/arc/dns-resolution): Animated recursive DNS resolver packet flow diagram.
-- [Observability trace](/arc/observability-trace): Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
-- [Mixture of experts](/arc/mixture-of-experts): Sparse MoE token router with glowing probability ribbons and photon trails.
+- [Training run](/arc/training-run): Live fine-tuning job monitor with real telemetry metrics and checkpoints.
+- [Line chart](/arc/line-chart): Plot real measured training and validation loss curves.
+- [Data flow](/arc/data-flow): Visualize records moving across pipeline processing stages.
+- [Mixture of experts](/arc/mixture-of-experts): Sparse MoE token routing inside a forward pass.
 
 ## Source
 

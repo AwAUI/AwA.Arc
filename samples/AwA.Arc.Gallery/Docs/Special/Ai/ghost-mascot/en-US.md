@@ -1,26 +1,27 @@
 ---
 title: "Ghost mascot"
-summary: "Playful floating ghost assistant with reactive eyes."
+summary: "A floating ghost mascot with a two-wave rippling hem, clipped OKLab form shade, and critically damped eyes that express Idle, Listening, Thinking, Writing, Done, Error, and Sleeping states."
 ---
 
 <Demo name="Interactive Ghost Mascot" />
 
 ## When to use
 
-`GhostMascot` — Playful floating ghost assistant with reactive eyes.
+`GhostMascot` gives an AI assistant a soft, approachable presence that communicates live state at a glance. A domed sheet floats over a rippling two-wave hem with an OKLab-derived form shade and expressive eyes on a critically damped spring. Because every state alters both the face and its accompanying marks (swirl, tiny writing pen, sparkles, or sleep Zs), the mascot stays unmistakable even at `24 px` inline beside chat replies.
 
-- Use when you need playful floating ghost assistant with reactive eyes.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Reply headers and composers**: place a `24–32 px` ghost beside the assistant's name while it listens, thinks, or streams text.
+- **Generating image canvases**: float a `64 px` ghost over an active canvas with `ShowGround="false"` when the mascot is not resting on a surface.
+- **Empty states and standby screens**: use a `96–160 px` ghost in `GhostMascotTone.Sheet` or `GhostMascotTone.Accent` to give an AI workspace an inviting focal anchor.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Geometric or architectural brand tones**: use [Cube mascot](/arc/cube-mascot) when a faceted 3D cube fits your visual identity better, or [Pixel mascot](/arc/pixel-mascot) for retro pixel art.
+- **Structured step logs, tool calls, and elapsed timers**: use [Agent status](/arc/agent-status) or [Tool call](/arc/tool-call) when users need actionable run telemetry rather than ambient mood.
+- **Known percentage progress**: use [Progress](/arc/progress) when you have a deterministic completion ratio.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -38,42 +39,80 @@ ArcTheme.Attach(root);
 ```xml
 @using AwA.Arc.Special.Ai
 
-<GhostMascot Size="120" Tone="GhostMascotTone.Accent" AssistantName="Atlas" />
+<GhostMascot Size="120"
+             Tone="GhostMascotTone.Accent"
+             Status="@_phase"
+             AssistantName="Atlas"
+             Announce="true" />
 ```
+
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc.Special.Ai
+
+var ghost = new GhostMascot
+{
+    Size = 96f,
+    Tone = GhostMascotTone.Sheet,
+    AssistantName = "Atlas",
+    Status = GhostMascotStatus.Thinking,
+    Announce = true,
+    OnStatusChanged = next => Log($"Ghost transitioned to {next}"),
+};
+
+// Advance as the assistant responds:
+ghost.Status = GhostMascotStatus.Writing;
+ghost.Status = GhostMascotStatus.Done;
+```
+
+Map your assistant's real lifecycle phases to `Status`: open microphone is `Listening`, waiting for the first token is `Thinking`, streaming output is `Writing`, finished is `Done`, failure is `Error`, standby is `Sleeping`, and ready is `Idle`. Leave `Status` unset (`null`) only for showcases—the ghost then cycles automatically through its showcase loop and reports transitions via `EffectiveStatus` and `OnStatusChanged`.
+
+### Anatomy
+
+1. **Sheet**: domed head, slightly flared sides, and a rounded hem shaped by two continuous traveling sine waves.
+2. **Form shade**: a translucent darker OKLab tone clipped neatly to the lower-right silhouette.
+3. **Expressive eyes & smile**: oval eyes on a critically damped spring that glance, blink, widen, follow the pointer (`FollowPointer`), track the pen tip, curve into happy arcs, or droop on error.
+4. **Status marks**: the inward-curling `Thinking` swirl, the `Writing` pen and word-by-word line, twin four-point `Done` sparkles, and rising `Sleeping` Z marks.
+5. **Ground shadow & status pill**: height-responsive floating drop shadow (`ShowGround`, `56 px` and up) and optional compact status caption (`ShowStatusLabel`).
 
 ## Examples
 
 ### All Assistant States
 
-Idle floats and glances, Listening leans forward with wide eyes, Thinking drifts translucent toward an inward spiral swirl, Writing tracks a tiny pen word by word, Done smiles with twin four-point sparkles, Error wobbles once and droops, and Sleeping rests with rising Z marks.
+| `GhostMascotStatus` | Pose & expression | Accompanying marks |
+| --- | --- | --- |
+| `Idle` | Floats gently, blinks every `2.4–5.2 s`, and glances with saccades | None |
+| `Listening` | Leans forward with wide attentive eyes and a slight head tilt | None |
+| `Thinking` | Drifts up, turns translucent, and looks upward | Swirl drawing in from its outer end and erasing behind |
+| `Writing` | Leans toward the line while eyes track the pen tip | Tiny pen writing word by word, then gliding back |
+| `Done` | Lifts with happy arched eyes and a small smile | Four-point sparkles growing with a quarter turn and twinkling |
+| `Error` | Wobbles once (`1.2 s` decay), sinks, and droops its eyes | None |
+| `Sleeping` | Settles gently with peacefully closed eyes | Slow rising `Z` marks |
 
 <Demo name="All Assistant States" />
 
 ### Tones & Custom OKLab Palette
 
-Choose Accent, classic pale Sheet (with 1px hairline border), Ink, or Muted — or pass any custom SheetColor and let OKLab automatically derive high-contrast eyes and clipped form shade.
+`Tone` selects a calibrated theme treatment (`Accent`, `Sheet` with a `1 px` hairline border, `Ink`, `Neutral`, or `Muted`). Passing a custom `SheetColor` overrides `Tone` and automatically computes high-contrast OKLab eye and clipped shade colors unless `EyeColor`, `ShadeColor`, `MarkColor`, or `GroundColor` are explicitly provided.
 
 <Demo name="Tones & Custom OKLab Palette" />
 
 ### Sizes & Compact Mode (< 56 px)
 
-Below 56 px, GhostMascot switches to its compact framing: 1.2x zoom around the head, 1.35x eye scale, 1.75x mark strokes, gentler motion, and no ground shadow so 24 px inline badges stay crisp.
+`Size` sets a fixed square canvas (`8..1024 px`, `96 px` default) that never reflows surrounding layout across states. Below `56 px`, compact mode engages automatically: `1.2×` zoom around `FramePivot`, `1.35×` larger eyes, `1.75×` heavier mark strokes, gentler float amplitude, and no ground shadow so `24 px` inline badges stay legible.
 
 <Demo name="Sizes & Compact Mode (< 56 px)" />
 
 ### Motion Levels (Full / Reduced / Off)
 
-Under Reduced or Off motion, the mascot switches directly to crisp representative poses (half-drawn swirl, half-written line, full sparkle) without floating, blinking, or wobbling, stopping its clock when idle.
+Under `ArcMotionLevel.Reduced` or `ArcMotionLevel.Off` (or `MotionLevelOverride`), the ghost switches directly to crisp representative still poses (half-drawn swirl, half-written line, full sparkle) without floating, blinking, or wobbling, halting its frame clock completely when settled.
 
 <Demo name="Motion Levels (Full / Reduced / Off)" />
 
-## Anatomy and states
-
-`GhostMascot` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`OnReady`, `OnStatusChanged`).
 
 ### Design tokens
 
@@ -83,19 +122,22 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- A floating ghost mascot that shows what an assistant is doing: a soft sheet whose two-wave hem ripples while it hovers, a quiet form shade clipped to the sheet, two expressive eyes on a critically damped spring, pointer follow, playful tap bounce, and per-status poses (Idle, Listening, Thinking, Writing, Done, Error, Sleeping).
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+`GhostMascot` updates a single retained `DrawingSurface` via `UIClock` and `InvalidatePaint` with zero per-frame DOM rebuilds. Every continuous loop advances a monotonic phase so rate transitions integrate smoothly without jumps, and `IsPaused` freezes the clock cleanly on the exact frame on screen.
+
+| Change | `Full` | `Reduced` | `Off` |
+| --- | --- | --- | --- |
+| Float & hem waves | Continuous hover float with two trailing hem waves; stretches upward, flares downward | Still | Still |
+| `Idle` | Blinks every `2.4–5.2 s` (`160 ms`) and glances with quick saccades | Still, centered eyes | Still |
+| `Thinking` / `Writing` | Swirl draws/erases continuously; pen writes word by word and glides back | Half-drawn swirl / half-written line | Half-drawn swirl / half-written line |
+| `Done` / `Error` | Sparkles grow in `320 ms` and twinkle; error wobbles once (`1.2 s` decay) | Still sparkle / droop pose | Still sparkle / droop pose |
+| `Status` blend | Blends every pose value over `400 ms` on velocity-preserving cubic Hermite; tap triggers `TapBounce` | Switches still poses in place | Switches still poses in place |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-## Responsive and performance notes
-
-- **Responsive**: A floating ghost mascot that shows what an assistant is doing: a soft sheet whose two-wave hem ripples while it hovers, a quiet form shade clipped to the sheet, two expressive eyes on a critically damped spring, pointer follow, playful tap bounce, and per-status poses (Idle, Listening, Thinking, Writing, Done, Error, Sleeping).
-- **Performance**: Rendered on a retained DrawingSurface driven by UIClock -> InvalidatePaint with zero per-frame DOM rebuilds.
+- Exposes `SpokenName` built from `AssistantName` and `EffectiveStatus` via `GhostMascotLabels` (e.g. `"Atlas, thinking"`), or overridden via `AccessibleName`.
+- Setting `Announce="true"` enables `aria-live="polite"` on the mascot; enable it on only one status-carrying mascot per view to prevent duplicate announcements.
+- Every state pairs distinct facial expressions and marks with the updated accessible label, never relying on color or motion alone.
+- `GhostMascot` is a status image and takes no keyboard focus; place interactive actions such as Stop beside it as real buttons.
 
 ## API reference
 
@@ -103,59 +145,59 @@ Public properties and callbacks on `GhostMascot`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccessibleName` | `string?` | `null` | Full accessible name override. |
-| `Announce` | `bool` | `false` | Sets aria-live="polite" when true. |
-| `AssistantName` | `string` | `"Assistant"` | Name interpolated into SpokenName / aria-label. |
+| `AccessibleName` | `string?` | `null` | Full accessible name override; `null` formats `AssistantName` and status. |
+| `Announce` | `bool` | `false` | Sets `aria-live="polite"` so status transitions announce to assistive technology. |
+| `AssistantName` | `string` | `"Assistant"` | Assistant name interpolated into `SpokenName` and `aria-label`. |
 | `EyeColor` | `Color?` | `null` | Custom color for eyes, happy/sleepy arcs, and smile. |
-| `FollowPointer` | `bool` | `true` | Subtly steers the critically damped eyes toward the cursor on hover. |
+| `FollowPointer` | `bool` | `true` | Subtly steers the critically damped eyes toward the pointer on hover. |
 | `GroundColor` | `Color?` | `null` | Custom floating drop shadow color. |
 | `IsPaused` | `bool` | `false` | Freezes the animation clock on the exact current frame and resumes cleanly. |
-| `Labels` | `GhostMascotLabels` | `new()` | Localizable status words and LabelFormat string. |
-| `MarkColor` | `Color?` | `null` | Custom color for thinking swirl, writing pen & line, done sparkle, and sleep Z marks. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to MotionLevel). |
+| `Labels` | `GhostMascotLabels` | `Default` | Localizable status words and `LabelFormat` string. |
+| `MarkColor` | `Color?` | `null` | Custom color for thinking swirl, writing pen and line, done sparkles, and sleep Z marks. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null (theme)` | Optional per-instance motion level override (`Full`, `Reduced`, `Off`). |
 | `ShadeColor` | `Color?` | `null` | Custom clipped form shade color. |
-| `SheetColor` | `Color?` | `null` | Custom sheet fill overriding Tone; automatically derives dark OKLab eyes unless EyeColor is set. |
-| `ShowGround` | `bool` | `true` | Draws the height-responsive floating ground shadow at 56 px and up. |
-| `ShowStatusLabel` | `bool` | `true` | Shows the compact status pill beneath the mascot (updated via fine-grained text binding with 0 DOM rebuilds). |
-| `Size` | `float` | `96f` | Square canvas size in logical px (8..1024). Below 56 px activates the compact drawing. |
-| `Status` | `GhostMascotStatus?` | `null` | Explicit pose (Idle, Listening, Thinking, Writing, Done, Error, Sleeping). Null runs the 6-state self-play showcase. |
-| `TapBounce` | `bool` | `true` | Triggers a volume-preserving squash-and-stretch hop when tapped. |
-| `Tone` | `GhostMascotTone` | `Accent` | Theme palette: Accent, Sheet (raised + hairline), Ink, Neutral, or Muted. |
-| `OnReady` | `Action<GhostMascot>?` | `null` | Optional callback delivering the mounted component instance for imperative control or testing. |
+| `SheetColor` | `Color?` | `null` | Custom sheet fill overriding `Tone`; derives dark OKLab eyes unless `EyeColor` is set. |
+| `ShowGround` | `bool` | `true` | Draws the height-responsive floating ground shadow at `56 px` and up. |
+| `ShowStatusLabel` | `bool` | `true` | Shows the compact status caption pill beneath the mascot without DOM rebuilds. |
+| `Size` | `float` | `96f` | Square canvas size in logical px (`8..1024`). Below `56 px` activates compact drawing. |
+| `Status` | `GhostMascotStatus?` | `null` | Explicit pose (`Idle`, `Listening`, `Thinking`, `Writing`, `Done`, `Error`, `Sleeping`). `null` runs self-play. |
+| `TapBounce` | `bool` | `true` | Triggers a volume-preserving squash-and-stretch hop when tapped (`Bounce()`). |
+| `Tone` | `GhostMascotTone` | `Accent` | Theme palette (`Accent`, `Sheet`, `Ink`, `Neutral`, or `Muted`). |
+| `OnReady` | `Action<GhostMascot>?` | `null` | Optional callback delivering the mounted component instance for imperative control. |
 | `OnStatusChanged` | `Action<GhostMascotStatus>?` | `null` | Callback raised when self-play advances to a new state. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `BlinkNow` | `double` | `not extracted` | Read-only blink now state exposed by the component. |
-| `BodyGeometry` | `VectorPath` | `not extracted` | Read-only body geometry state exposed by the component. |
-| `BounceNow` | `ValueTuple<double, double, double>` | `not extracted` | Read-only bounce now state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `Clock` | `double` | `not extracted` | Read-only clock state exposed by the component. |
-| `EffectiveStatus` | `GhostMascotStatus` | `not extracted` | Read-only effective status state exposed by the component. |
-| `FloatOffset` | `double` | `not extracted` | Read-only float offset state exposed by the component. |
-| `FloatPhase` | `double` | `not extracted` | Read-only float phase state exposed by the component. |
-| `FloatVelocity` | `double` | `not extracted` | Read-only float velocity state exposed by the component. |
-| `Gaze` | `ValueTuple<double, double>` | `not extracted` | Read-only gaze state exposed by the component. |
-| `HasHairline` | `bool` | `not extracted` | Read-only has hairline state exposed by the component. |
-| `HemPhase` | `double` | `not extracted` | Read-only hem phase state exposed by the component. |
-| `IsBlending` | `bool` | `not extracted` | Read-only is blending state exposed by the component. |
-| `IsCompact` | `bool` | `not extracted` | Read-only is compact state exposed by the component. |
-| `IsLoopActive` | `bool` | `not extracted` | Read-only is loop active state exposed by the component. |
-| `IsSelfPlaying` | `bool` | `not extracted` | Read-only is self playing state exposed by the component. |
-| `IsStill` | `bool` | `not extracted` | Read-only is still state exposed by the component. |
-| `Layout` | `GhostMascotLayout` | `not extracted` | Read-only layout state exposed by the component. |
-| `Pose` | `ReadOnlySpan<double>` | `not extracted` | Read-only pose state exposed by the component. |
-| `ResolvedBodyColor` | `Color` | `not extracted` | Read-only resolved body color state exposed by the component. |
-| `ResolvedEyeColor` | `Color` | `not extracted` | Read-only resolved eye color state exposed by the component. |
-| `ResolvedGroundColor` | `Color` | `not extracted` | Read-only resolved ground color state exposed by the component. |
-| `ResolvedMarkColor` | `Color` | `not extracted` | Read-only resolved mark color state exposed by the component. |
-| `ResolvedShadeColor` | `Color` | `not extracted` | Read-only resolved shade color state exposed by the component. |
-| `SparkleGrowNow` | `double` | `not extracted` | Read-only sparkle grow now state exposed by the component. |
-| `SpokenName` | `string` | `not extracted` | The accessible label now: AccessibleName, or the formatted assistant name and status word. |
-| `SwirlNow` | `ValueTuple<double, double>` | `not extracted` | Read-only swirl now state exposed by the component. |
-| `SwirlPhase` | `double` | `not extracted` | Read-only swirl phase state exposed by the component. |
-| `WobbleNow` | `double` | `not extracted` | Read-only wobble now state exposed by the component. |
-| `WritePhase` | `double` | `not extracted` | Read-only write phase state exposed by the component. |
-| `WritingNow` | `ValueTuple<double, double, double>` | `not extracted` | Read-only writing now state exposed by the component. |
+| `BlinkNow` | `double` | `Read-only` | Read-only normalized blink closure amount (`0..1`). |
+| `BodyGeometry` | `VectorPath` | `Read-only` | Read-only current sheet silhouette `VectorPath`. |
+| `BounceNow` | `ValueTuple<double, double, double>` | `Read-only` | Read-only current squash-and-stretch tap bounce telemetry. |
+| `BuildCount` | `int` | `Read-only` | Read-only build counter (remains constant across animation frames). |
+| `Clock` | `double` | `Read-only` | Read-only monotonic animation clock in seconds. |
+| `EffectiveStatus` | `GhostMascotStatus` | `Read-only` | Read-only effective status currently displayed. |
+| `FloatOffset` | `double` | `Read-only` | Read-only vertical float displacement in pixels. |
+| `FloatPhase` | `double` | `Read-only` | Read-only float cycle phase. |
+| `FloatVelocity` | `double` | `Read-only` | Read-only instantaneous vertical float velocity. |
+| `Gaze` | `ValueTuple<double, double>` | `Read-only` | Read-only normalized `(x, y)` eye gaze offset. |
+| `HasHairline` | `bool` | `Read-only` | Read-only flag indicating whether the active tone draws a `1 px` hairline outline. |
+| `HemPhase` | `double` | `Read-only` | Read-only hem wave phase. |
+| `IsBlending` | `bool` | `Read-only` | Read-only flag indicating whether a `400 ms` pose blend is active. |
+| `IsCompact` | `bool` | `Read-only` | Read-only flag indicating whether compact framing (`Size < 56`) is active. |
+| `IsLoopActive` | `bool` | `Read-only` | Read-only flag indicating whether the `UIClock` loop is currently running. |
+| `IsSelfPlaying` | `bool` | `Read-only` | Read-only flag indicating whether `Status` is `null` and cycling automatically. |
+| `IsStill` | `bool` | `Read-only` | Read-only flag indicating whether motion is reduced/off and settled still. |
+| `Layout` | `GhostMascotLayout` | `Read-only` | Read-only resolved layout metrics (`Frame`, `EyeScale`, `Stroke`, mark coordinates). |
+| `Pose` | `ReadOnlySpan<double>` | `Read-only` | Read-only blended pose parameter vector. |
+| `ResolvedBodyColor` | `Color` | `Read-only` | Read-only resolved sheet fill color. |
+| `ResolvedEyeColor` | `Color` | `Read-only` | Read-only resolved eye and smile color. |
+| `ResolvedGroundColor` | `Color` | `Read-only` | Read-only resolved ground shadow color. |
+| `ResolvedMarkColor` | `Color` | `Read-only` | Read-only resolved mark color. |
+| `ResolvedShadeColor` | `Color` | `Read-only` | Read-only resolved clipped shade color. |
+| `SparkleGrowNow` | `double` | `Read-only` | Read-only `Done` sparkle growth factor. |
+| `SpokenName` | `string` | `Read-only` | Resolved accessible label (`AccessibleName` or formatted name and status). |
+| `SwirlNow` | `ValueTuple<double, double>` | `Read-only` | Read-only `Thinking` swirl progress parameters. |
+| `SwirlPhase` | `double` | `Read-only` | Read-only `Thinking` swirl cycle phase. |
+| `WobbleNow` | `double` | `Read-only` | Read-only `Error` wobble angle. |
+| `WritePhase` | `double` | `Read-only` | Read-only `Writing` pen cycle phase. |
+| `WritingNow` | `ValueTuple<double, double, double>` | `Read-only` | Read-only `Writing` pen and line reveal telemetry. |
 
 ## Supporting types
 
@@ -163,71 +205,71 @@ Public properties and callbacks on `GhostMascot`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full float, hem waves, spring eyes, swirl/pen marks, and `400 ms` pose blending. |
+| `Reduced` | `1` | Reduced motion: crisp static poses switched in place with zero frame loop. |
+| `Off` | `2` | Motion disabled: static poses switched in place with zero frame loop. |
 
 ### `GhostMascotLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Idle` | `string` | `—` | The status word while idle. |
-| `Listening` | `string` | `—` | The status word while listening. |
-| `Thinking` | `string` | `—` | The status word while thinking. |
-| `Writing` | `string` | `—` | The status word while writing. |
-| `Done` | `string` | `—` | The status word once done. |
-| `Error` | `string` | `—` | The status word after an error. |
-| `Sleeping` | `string` | `—` | The status word while sleeping. |
-| `LabelFormat` | `string` | `—` | The accessible label pattern: `{0}` is the assistant's name, `{1}` the status word. |
+| `Idle` | `string` | `—` | Status word announced while `Idle`. |
+| `Listening` | `string` | `—` | Status word announced while `Listening`. |
+| `Thinking` | `string` | `—` | Status word announced while `Thinking`. |
+| `Writing` | `string` | `—` | Status word announced while `Writing`. |
+| `Done` | `string` | `—` | Status word announced once `Done`. |
+| `Error` | `string` | `—` | Status word announced after an `Error`. |
+| `Sleeping` | `string` | `—` | Status word announced while `Sleeping`. |
+| `LabelFormat` | `string` | `—` | Accessible label format pattern: `{0}` is `AssistantName`, `{1}` is the status word. |
 
 ### `GhostMascotLayout` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Frame` | `double` | `—` | The ghost's scale within the square (the compact drawing zooms in around FramePivot). |
-| `FramePivot` | `Point` | `—` | The point the compact framing zooms around. |
-| `EyeScale` | `double` | `—` | The eyes' size relative to the regular drawing. |
-| `Stroke` | `double` | `—` | The marks' stroke weight relative to the regular drawing. |
-| `Motion` | `double` | `—` | How far the ghost moves (float, lift, lean) relative to the regular drawing. |
-| `SwirlCenter` | `Point` | `—` | The center of the thinking swirl. |
-| `SwirlRadius` | `double` | `—` | The outer radius of the swirl. |
-| `SparkleCenter` | `Point` | `—` | The center of the done sparkle. |
-| `SparkleSize` | `double` | `—` | The sparkle's half size. |
-| `LineY` | `double` | `—` | The writing line's height. |
-| `LineStart` | `double` | `—` | Where the writing line starts. |
-| `LineEnd` | `double` | `—` | Where the writing line ends. |
-| `PenLength` | `double` | `—` | The pen's length. |
-| `HasGround` | `bool` | `—` | Whether the floating ground shadow can be drawn. |
+| `Frame` | `double` | `—` | Scale factor within the square frame (compact drawing zooms in around `FramePivot`). |
+| `FramePivot` | `Point` | `—` | Pivot point used when zooming in for compact mode (`Size < 56`). |
+| `EyeScale` | `double` | `—` | Eye scale multiplier relative to regular framing. |
+| `Stroke` | `double` | `—` | Mark stroke multiplier relative to regular framing. |
+| `Motion` | `double` | `—` | Amplitude multiplier for float, lift, and lean motion. |
+| `SwirlCenter` | `Point` | `—` | Center coordinate of the `Thinking` swirl. |
+| `SwirlRadius` | `double` | `—` | Outer radius of the `Thinking` swirl. |
+| `SparkleCenter` | `Point` | `—` | Center coordinate of the `Done` sparkle. |
+| `SparkleSize` | `double` | `—` | Half-size of the `Done` sparkle. |
+| `LineY` | `double` | `—` | Vertical baseline coordinate of the `Writing` line. |
+| `LineStart` | `double` | `—` | Starting horizontal coordinate of the `Writing` line. |
+| `LineEnd` | `double` | `—` | Ending horizontal coordinate of the `Writing` line. |
+| `PenLength` | `double` | `—` | Rendered length of the `Writing` pen. |
+| `HasGround` | `bool` | `—` | Whether the canvas size supports drawing the floating ground shadow (`Size >= 56`). |
 
 ### `GhostMascotStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Ready: the ghost floats, blinks now and then and glances around. |
-| `Listening` | `1` | Listening (a microphone is open): it comes forward with wide eyes and a small head tilt. |
-| `Thinking` | `2` | Thinking (waiting for the first token): it drifts up, turns translucent and looks up at a swirl that curls in and out. |
-| `Writing` | `3` | Writing (streaming): it leans toward a line it writes with a tiny pen, eyes on the tip. |
-| `Done` | `4` | Done: it lifts with happy eyes, a small smile and a sparkle. |
-| `Error` | `5` | Failed: it wobbles once, sinks and droops its eyes. |
-| `Sleeping` | `6` | Sleeping (standby): settles gently with peacefully closed eyes and slow floating Z marks. |
+| `Idle` | `0` | Ready: floats gently, blinks periodically, and glances around. |
+| `Listening` | `1` | Listening (microphone active): leans forward with wide eyes and a slight head tilt. |
+| `Thinking` | `2` | Thinking (awaiting first token): drifts upward, turns translucent, and looks up at a curling swirl. |
+| `Writing` | `3` | Writing (streaming): leans toward a line written word by word with a tiny pen. |
+| `Done` | `4` | Done: lifts with happy eyes, a small smile, and twinkling sparkles. |
+| `Error` | `5` | Failed: wobbles once, sinks, and droops its eyes. |
+| `Sleeping` | `6` | Standby: settles peacefully with closed eyes and slow floating `Z` marks. |
 
 ### `GhostMascotTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Neutral` | `0` | Foreground ink sheet with background-colored eyes (legacy alias of Ink). |
-| `Accent` | `1` | The accent color with accent-foreground eyes (default). |
-| `Muted` | `2` | Soft muted surface sheet with a hairline edge and foreground eyes (marks keep the accent). |
-| `Sheet` | `3` | The classic pale ghost: a raised surface with a hairline edge and foreground eyes; the marks keep the accent. |
-| `Ink` | `4` | The foreground ink with background-colored eyes. |
+| `Neutral` | `0` | Foreground ink sheet with background-colored eyes (compatibility alias of `Ink`). |
+| `Accent` | `1` | Accent fill with `AccentForeground` eyes (default). |
+| `Muted` | `2` | Soft muted surface sheet with a hairline edge and foreground eyes (marks keep Accent). |
+| `Sheet` | `3` | Classic pale ghost: raised surface with a `1 px` hairline edge and foreground eyes (marks keep Accent). |
+| `Ink` | `4` | Foreground ink sheet with background-colored eyes. |
 
 ## Related
 
+- [Cube mascot](/arc/cube-mascot): Isometric 3D-projected cube character for geometric brands.
+- [Pixel mascot](/arc/pixel-mascot): Retro pixel-grid assistant character.
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
 - [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
 - [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
 
 ## Source
 

@@ -1,26 +1,27 @@
 ---
 title: "TL;DR toggle"
-summary: "One-click toggle switching between full copy and TL;DR summary."
+summary: "Article reader card that streams an AI summary or key points checklist in place of the full text, with a length slider and source paragraph jump links."
 ---
 
 <Demo name="Interactive Playground" />
 
 ## When to use
 
-`TldrToggle` — One-click toggle switching between full copy and TL;DR summary.
+`TldrToggle` is an article card featuring a **Full / Summary / Key points** mode switcher and a 1–5 length slider. Switching modes streams an AI summary or ranked key points in place of the article body while the card height springs smoothly to fit; each key point links back to its source paragraph (`¶ N`), scrolling to and highlighting it when switched back to `Full` mode.
 
-- Use when you need one-click toggle switching between full copy and TL;DR summary.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **On-demand summary or takeaways**: Place above or inline with a long-form article, engineering post, doc, or support report.
+- **Verifiable AI claims**: Link each key-point bullet back to the exact paragraph it came from so readers can audit the source.
+- **Reader-controlled density**: Let readers tune summary length (`~35–130` words or `3–7` key points) with a single slider without re-prompting.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Open-ended Q&A over a document**: Use [Ai answer](/arc/ai-answer) or [Chat thread](/arc/chat-thread) instead.
+- **Very short blurbs**: Content of only one or two sentences gains nothing from a summary toggle.
+- **Digesting many documents at once**: Use a compact list or feed layout rather than one full article card per item.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and writing controls once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,27 +34,73 @@ AwA.Arc.Special.Ai.ArcSpecialAiWritingControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+With no custom `Article` set, `TldrToggle` plays `Simulation` (`TldrToggleSimulation.CreateDefault()`). Configure initial mode, summary length, reduction badge, copy button, and `AutoPlay` directly in `.awaui` markup:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<TldrToggle
+    Mode="TldrMode.Full"
+    Length="2"
+    ShowReductionPill="true"
+    ShowCopyButton="true"
+    AutoPlay="false" />
+```
+
+### Programmatic C# usage
+
+Pass a `TldrArticle` whose paragraphs carry stable `Id`s, and wire `Summarizer` to stream `TldrStreamEvent` chunks (`OfText` for summary prose, or `OfPoint(paragraphId)` followed by `OfText` for key points):
+
+```csharp
+using AwA.Arc.Special.Ai;
+
+var card = new TldrToggle
+{
+    Article = new TldrArticle(
+        Title: post.Title,
+        Paragraphs: post.Paragraphs.Select(p => new TldrParagraph(p.Id, p.Text)).ToList(),
+        SourceName: "Engineering blog",
+        AuthorName: post.Author,
+        Date: "Oct 21, 2026"),
+    Model = new TldrModel("GPT-6 Luna", ArcIcons.Sparkles),
+    Summarizer = request => summaryService.StreamTldrAsync(request),
+    OnJumpToParagraph = paragraphId => telemetry.Track("tldr_jump", paragraphId),
+    OnCompleted = completed => cache.Store(completed.Mode, completed.Length, completed.Text),
+};
+```
+
+If your provider returns a complete string or point list instead of streaming tokens, wrap it with `TldrStreams.FromResult(text, request.CancellationToken)` or `TldrStreams.FromResult(points, request.CancellationToken)` so the card still streams in smooth 3–8 word chunks.
+
 ## Examples
 
 ### AutoPlay Editorial Simulation
 
-Automatically opens the streaming TL;DR summary 1 second after mounting unless the reader interacts first, then caches results per mode and length for instant switching.
+With `AutoPlay="true"` (or a `Simulation` set), the card automatically switches from `Full` to `Summary` one second after mounting unless the reader interacts first. Results are cached per `(Mode, Length)` pair so toggling back is instantaneous.
 
 <Demo name="AutoPlay Editorial Simulation" />
 
 ### Key Points Checklist & Source Jump
 
-Streams ranked takeaways in article order, ticking each item from a dashed circle to a check mark and revealing ¶ jump links that highlight the source paragraph in Full mode.
+Streams ranked takeaways in article order, ticking each row from a dashed circle to a check mark as it finishes, and reveals interactive `¶ N` jump links that switch back to `Full` mode and highlight the source paragraph.
 
 <Demo name="Key Points Checklist & Source Jump" />
 
 ## Anatomy and states
 
-`TldrToggle` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Header**: Optional source mark (`14 × 14` stroked icon or tinted initial monogram), source name, publication date, automatic or explicit reading time (`230 WPM`), `20/28 px` headline (`aria-level="2"`), and author initials + name row.
+2. **Controls row**: Gliding **Full / Summary / Key points** `tablist` (`0.26 s` critically damped settle spring) paired with a `1–5` length `slider` (disabled in `Full` mode; stacks full-width below `520 px`).
+3. **Body surface**: Retained `DrawingSurface` wrapped in a `0.26 s` bounce-free height-spring container. Displays the full article, shimmering `"Reading the article"` thinking state, 3–8 word streaming chunks (`140 ms` fades), key-point checklist with pre-allocated `¶ N` jump buttons, or a `role="alert"` error banner with **Try again**.
+4. **Footer**: Semantic status glyph + shimmering `Writing` / `Thinking` label, optional word and reading-time reduction badge (`ShowReductionPill`), optional `Model` credit, **Stop** (`Escape`), **Regenerate**, and **Copy → Check** (`ShowCopyButton`).
+
+### Caching, Stop, and Regenerate
+
+Completed runs are cached per `(Mode, Length)` key, so revisiting a previously generated length or mode displays immediately without re-invoking `Summarizer`. Calling `Regenerate()` (or clicking the refresh button) clears that cache entry and streams a fresh pass. `Stop()` (or pressing `Escape`) cancels the active `CancellationToken` while preserving streamed text; `Mode`, `Length`, or `Article` changes and unmount also cancel in-flight requests.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Callbacks use standard C# delegates (`Action<T>`).
 
 ### Design tokens
 
@@ -63,35 +110,37 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Gliding Full / Summary / Key points mode switcher on a 0.26s critically damped settle spring with roving tabindex and arrow/Home/End keyboard navigation, paired with a 1–5 length slider (~35–130 words / 3–7 points) that stacks responsively below 520 px.
-- Retained streaming body surface with shimmering "Reading the article" line, 3–8 word chunked reveal with 140 ms per-chunk fades, dashed-circle → check key-point checklist, interactive `¶ N` jump links with smooth 160 ms / 1400 ms / 600 ms paragraph highlight, error alert with Try again, and a bounce-free 0.26s height spring morphing smoothly between Full article and TL;DR.
-- Footer with semantic status glyph + shimmering Writing/Thinking label, word & reading-time reduction pill, model credit, Stop (plus Escape key), Regenerate, and Copy → Check spring morph.
-- Per-(Mode, Length) result caching, optional AutoPlay, full Light/Dark OKLCH palette, and `Full`/`Reduced`/`Off` motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All animations run on a single shared `UIClock` loop with zero per-frame DOM rebuilds and obey `ArcThemeManager.MotionLevel` (or `MotionLevelOverride`):
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Body height morph | `0.26 s` bounce-free spring when swapping views or streaming | Immediate | Immediate |
+| Mode switcher pill | Glides on `0.26 s` critically damped spring | Jumps to active tab | Immediate |
+| Streamed chunks | 3–8 word chunks fade in over `140 ms` | Immediate text append | Immediate |
+| Thinking / Writing shimmer | Soft luminance sweep across body line / footer label | Static text | Static text |
+| Key point completion | Dashed circle fades/scales into check on spring | Immediate swap | Immediate |
+| Paragraph jump highlight | Highlight fades in (`160 ms`), holds (`1400 ms`), fades out (`600 ms`) | Fades without motion | Instant highlight |
 
 ## Accessibility and keyboard
 
-- Gliding Full / Summary / Key points mode switcher on a 0.26s critically damped settle spring with roving tabindex and arrow/Home/End keyboard navigation, paired with a 1–5 length slider (~35–130 words / 3–7 points) that stacks responsively below 520 px.
-- **Semantic roles**: `alert`, `heading`, `status`, `tab`, `tablist`.
-- **ARIA attributes**: `aria-busy`, `aria-disabled`, `aria-label`, `aria-level`, `aria-live`, `aria-pressed`, `aria-selected`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The mode switcher uses `role="tablist"` / `role="tab"` with `aria-selected`, `aria-pressed`, and roving `tabindex`; the length control uses `role="slider"` with `aria-valuemin="1"`, `aria-valuemax="5"`, `aria-valuenow`, and spoken value text (`"~60 words"` or `"4 points"`).
+- A polite live region (`role="status"`, `aria-live="polite"`) announces run start, completion counts, stop, and simulated status without spamming individual streamed chunks.
+- Failures render inside a `role="alert"` container paired with an explicit **Try again** button.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
+| `Tab` / `Shift+Tab` | Moves between the mode switcher, length slider, `¶ N` jump buttons, and footer actions (Stop, Regenerate, Copy). |
+| `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` | Switches between Full, Summary, and Key points on the mode switcher, or steps the length slider between `1` and `5`. |
+| `Home` / `End` | Jumps to the first/last mode tab or shortest/longest length (`1` or `5`). |
+| `Enter` / `Space` | Activates focused mode tabs, `¶ N` paragraph jump links, or footer buttons. |
+| `Escape` | Stops an active streaming run (`Stop()`) while keeping already streamed content. |
 
 ## Responsive and performance notes
 
-- **Responsive**: Gliding Full / Summary / Key points mode switcher on a 0.26s critically damped settle spring with roving tabindex and arrow/Home/End keyboard navigation, paired with a 1–5 length slider (~35–130 words / 3–7 points) that stacks responsively below 520 px.
+- **Responsive breakpoints**: The card fills its container up to `680 px`. Below `520 px` (`Narrow`), the length slider stacks full-width below the mode switcher; below `440 px` (`Compact`), card padding tightens cleanly and footer model credits yield space to status and actions.
+- **Zero per-frame DOM rebuilds**: All body prose, key-point checklists, reduction pills, status labels, and copy morphs render on retained `DrawingSurface` layers while pre-allocated jump buttons reposition imperatively (`BuildCount` stays constant).
 
 ## API reference
 
@@ -99,26 +148,26 @@ Public properties and callbacks on `TldrToggle`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Article` | `TldrArticle?` | `Default / Simulation` | Article title, paragraphs with stable ids, source, author, date, and optional reading time. |
-| `AutoPlay` | `bool?` | `null` | Automatically opens Summary 1 second after mounting unless the reader interacts first. |
-| `IsSimulated` | `bool?` | `null` | Marks announcements and errors as simulated; null infers from simulation/summarizer presence. |
-| `Labels` | `TldrToggleLabels` | `Default` | Complete localization table for all visible strings, tooltips, and live announcements. |
-| `Length` | `int` | `2` | Summary length 1–5 (~35, 60, 85, 100, 130 words; or 3–7 key points). |
-| `Mode` | `TldrMode` | `Full` | Active reading view: Full article, streaming Summary prose, or KeyPoints checklist. |
-| `Model` | `TldrModel?` | `Simulation model` | Model name, mark, and optional accent tint credited in the footer. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `ShowCopyButton` | `bool` | `true` | Shows the Copy → Check spring-morph action button in the footer. |
-| `ShowReductionPill` | `bool` | `true` | Shows the word and reading-time reduction badge (e.g. -74% · ~1 min saved). |
-| `Simulation` | `TldrToggleSimulation?` | `Default` | Self-contained article, model credit, 5 length-tuned summaries, and ranked key points. |
-| `OnCompleted` | `Action<TldrCompletedEvent>?` | `null` | Raised when a summary or key-points run finishes and is cached. |
-| `OnCopy` | `Action<string>?` | `null` | Raised when the Copy button is activated with the copied text. |
-| `OnJumpToParagraph` | `Action<string>?` | `null` | Raised when a key point's `¶` jump link navigates back to a source paragraph. |
-| `OnLengthChanged` | `Action<int>?` | `null` | Raised when the summary length (1–5) changes. |
-| `OnModeChanged` | `Action<TldrMode>?` | `null` | Raised when the reading mode changes. |
-| `OnReady` | `Action<TldrToggle>?` | `null` | Invoked once when mounted, exposing the live component instance. |
-| `Summarizer` | `TldrSummarizer?` | `null` | Async streaming summarizer yielding TldrStreamEvent chunks (honors CancellationToken). |
-| `Class` | `string?` | `null` | Additional CSS utility classes on the root card. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Article` | `TldrArticle?` | `null` | Article title, paragraphs with stable ids, and optional metadata; `null` plays `Simulation`. |
+| `AutoPlay` | `bool?` | `null` | Automatically opens `Summary` 1 s after mount unless touched; `null` enables autoplay only when `Simulation` is supplied. |
+| `IsSimulated` | `bool?` | `null` | Marks announcements and errors as simulated; `null` infers from `Simulation` or missing `Summarizer`. |
+| `Labels` | `TldrToggleLabels` | `Default` | Localization table for visible labels, tooltips, length formatters, and announcements. |
+| `Length` | `int` | `2` | Summary length `1..5` (`~35`, `60`, `85`, `100`, `130` words; or `3..7` key points). |
+| `Mode` | `TldrMode` | `Full` | Initial active view (`Full`, `Summary`, or `KeyPoints`). |
+| `Model` | `TldrModel?` | `null` | Model name, mark, and optional accent tint credited in the footer; `null` uses simulation model. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance `Full` / `Reduced` / `Off` motion override; `null` follows `ArcThemeManager`. |
+| `ShowCopyButton` | `bool` | `true` | Shows the Copy → Check spring-morph button in the footer. |
+| `ShowReductionPill` | `bool` | `true` | Shows the word and reading-time reduction badge when summarized. |
+| `Simulation` | `TldrToggleSimulation?` | `CreateDefault()` | Pre-authored editorial article, model credit, 5 length-tuned summaries, and ranked key points. |
+| `OnCompleted` | `Action<TldrCompletedEvent>?` | `null` | Invoked when a summary or key-points run finishes and is cached. |
+| `OnCopy` | `Action<string>?` | `null` | Invoked when the Copy button copies the active summary or checklist. |
+| `OnJumpToParagraph` | `Action<string>?` | `null` | Invoked when a key point's `¶` link jumps back to a source paragraph id. |
+| `OnLengthChanged` | `Action<int>?` | `null` | Invoked when the summary length (`1..5`) changes. |
+| `OnModeChanged` | `Action<TldrMode>?` | `null` | Invoked when the reading mode changes. |
+| `OnReady` | `Action<TldrToggle>?` | `null` | Invoked once on mount with the live `TldrToggle` instance. |
+| `Summarizer` | `TldrSummarizer?` | `null` | Async streaming summarizer delegate yielding `TldrStreamEvent` chunks. |
+| `Class` | `string?` | `null` | Additional CSS utility classes merged onto the root card. |
+| `Rest` | `AttributeDictionary?` | `null` | Unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
 
@@ -126,108 +175,108 @@ Public properties and callbacks on `TldrToggle`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full height spring, chunked text fades, shimmer, and tick morphs. |
+| `Reduced` | `1` | Reduced motion: opacity fades without height springs or shimmer. |
+| `Off` | `2` | Motion disabled: views, height, and text swap immediately. |
 
 ### `TldrArticle` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Paragraphs` | `IReadOnlyList<TldrParagraph>` | `—` | Collection data supplied by the consuming application. |
-| `SourceName` | `string?` | `—` | Text data supplied by the consuming application. |
-| `AuthorName` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Date` | `string?` | `—` | Text data supplied by the consuming application. |
-| `ReadingTime` | `string?` | `—` | Text data supplied by the consuming application. |
-| `SummaryText` | `string?` | `—` | Text data supplied by the consuming application. |
-| `KeyPoints` | `IReadOnlyList<TldrKeyPoint>?` | `—` | A checklist of key points, each linking back to the paragraph it came from. |
-| `SourceMark` | `SvgDocument?` | `—` | Optional 14×14 stroked source mark; null shows the source's first letter in a tinted monogram square. |
-| `AuthorAvatarUrl` | `string?` | `—` | Optional author avatar URL; null shows the author's initials. |
+| `Title` | `string` | `—` | Article headline rendered in the card header. |
+| `Paragraphs` | `IReadOnlyList<TldrParagraph>` | `—` | Ordered article paragraphs with stable `Id`s for source jumping. |
+| `SourceName` | `string?` | `null` | Publication or source name shown beside `SourceMark`. |
+| `AuthorName` | `string?` | `null` | Author display name rendered with initials or avatar in the header. |
+| `Date` | `string?` | `null` | Formatted publication date string. |
+| `ReadingTime` | `string?` | `null` | Explicit reading-time string; `null` computes automatically at 230 WPM. |
+| `SummaryText` | `string?` | `null` | Optional pre-computed summary fallback text. |
+| `KeyPoints` | `IReadOnlyList<TldrKeyPoint>?` | `null` | Optional pre-computed key-points fallback list. |
+| `SourceMark` | `SvgDocument?` | `null` | Optional `14 × 14` stroked source mark; `null` renders a tinted initial square. |
+| `AuthorAvatarUrl` | `string?` | `null` | Optional author avatar URL; `null` renders author initials. |
 
 ### `TldrCompletedEvent` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Mode` | `TldrMode` | `—` | Summary for prose or KeyPoints for a checklist. |
-| `Length` | `int` | `—` | The requested length from 1 (shortest) to 5 (longest). |
-| `Text` | `string` | `—` | The text of a Text event. |
-| `Points` | `IReadOnlyList<TldrKeyPoint>?` | `—` | Collection data supplied by the consuming application. |
-| `Words` | `int` | `—` | Numeric value supplied by the consuming application. |
+| `Mode` | `TldrMode` | `—` | Completed mode (`Summary` or `KeyPoints`). |
+| `Length` | `int` | `—` | Requested length `1..5` for the completed run. |
+| `Text` | `string` | `—` | Final prose summary or formatted key-points text. |
+| `Points` | `IReadOnlyList<TldrKeyPoint>?` | `null` | Completed key-point items when `Mode` is `KeyPoints`. |
+| `Words` | `int` | `—` | Word count of the completed result. |
 
 ### `TldrKeyPoint` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `SourceId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Text` | `string` | `—` | The text of a Text event. |
-| `Source` | `string?` | `—` | The source paragraph id of a Point event. |
+| `SourceId` | `string?` | `—` | Paragraph `Id` in `TldrArticle.Paragraphs` linked by the `¶` jump button. |
+| `Text` | `string` | `—` | Key-point summary text. |
+| `Source` | `string?` | `—` | Alias for `SourceId`. |
 
 ### `TldrMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | The article itself, paragraph by paragraph. |
-| `Summary` | `1` | A prose summary, streamed in place of the article. |
-| `KeyPoints` | `2` | A checklist of key points, each linking back to the paragraph it came from. |
+| `Full` | `0` | Displays the complete article paragraph by paragraph. |
+| `Summary` | `1` | Streams a length-tuned prose summary in place of the article. |
+| `KeyPoints` | `2` | Streams a checklist of key points linked back to source paragraphs. |
 
 ### `TldrModel` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Mark` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `MarkColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Name` | `string` | `—` | Model display name credited in the card footer. |
+| `Mark` | `SvgDocument?` | `null` | Optional `24 × 24` stroked model glyph; `null` defaults to sparkles. |
+| `MarkColor` | `Color?` | `null` | Optional explicit tint for `Mark`. |
 
 ### `TldrParagraph` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Text` | `string` | `—` | The text of a Text event. |
+| `Id` | `string` | `—` | Stable paragraph identifier targeted by `TldrKeyPoint.SourceId` and `JumpTo`. |
+| `Text` | `string` | `—` | Paragraph body copy. |
 
 ### `TldrToggleLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Full` | `string` | `—` | The mode switch's segment for the article. |
-| `Summary` | `string` | `—` | The mode switch's segment for the summary. |
-| `KeyPoints` | `string` | `—` | The mode switch's segment for the key points. |
-| `ModeGroup` | `string` | `—` | The accessible name of the mode switch. |
-| `Length` | `string` | `—` | The length slider's label. |
-| `LengthValue` | `Func<TldrMode, int, string>` | `—` | The length slider's value, shown and spoken: "~60 words" for a summary, "4 points" for key points. |
-| `ReadingTime` | `Func<int, string>` | `—` | The worked-out reading time from whole minutes: "5 min read". |
-| `Reading` | `string` | `—` | The shimmering line in the body while the model thinks. |
-| `Thinking` | `string` | `—` | The footer while the model thinks. |
-| `Writing` | `string` | `—` | The footer's shimmering label while text arrives. |
-| `FullArticle` | `string` | `—` | The footer in Full mode. |
-| `Words` | `Func<int, string>` | `—` | The footer of a finished summary, from its words: "58 words". |
-| `Points` | `Func<int, string>` | `—` | The footer of a finished list, from its points: "4 key points". |
-| `Stopped` | `string` | `—` | The footer of a stopped result. |
-| `Failed` | `string` | `—` | The footer of a failed result. |
-| `Stop` | `string` | `—` | The Stop button while a result streams. |
-| `Regenerate` | `string` | `—` | The name and tooltip of the regenerate button. |
-| `Copy` | `string` | `—` | The name of the copy button. |
-| `Copied` | `string` | `—` | The label shown while the copy confirmation holds. |
-| `TryAgain` | `string` | `—` | The button of a failed result. |
+| `Full` | `string` | `"Full"` | Segment label for full article mode. |
+| `Summary` | `string` | `"Summary"` | Segment label for prose summary mode. |
+| `KeyPoints` | `string` | `"Key points"` | Segment label for key-points checklist mode. |
+| `ModeGroup` | `string` | `"Reading mode"` | Accessible `aria-label` of the mode `tablist`. |
+| `Length` | `string` | `"Length"` | Accessible `aria-label` of the length slider. |
+| `LengthValue` | `Func<TldrMode, int, string>` | `—` | Formats the displayed/spoken slider value (`"~60 words"`, `"4 points"`). |
+| `ReadingTime` | `Func<int, string>` | `—` | Formats computed reading time from whole minutes (`"5 min read"`). |
+| `Reading` | `string` | `"Reading the article"` | Shimmering body placeholder text during the `Thinking` phase. |
+| `Thinking` | `string` | `"Thinking"` | Footer status text while waiting for the first stream chunk. |
+| `Writing` | `string` | `"Writing"` | Shimmering footer status text while chunks stream in. |
+| `FullArticle` | `string` | `"Full article"` | Footer status text when viewing `Full` mode. |
+| `Words` | `Func<int, string>` | `—` | Footer status text for a completed summary (`"58 words"`). |
+| `Points` | `Func<int, string>` | `—` | Footer status text for a completed checklist (`"4 key points"`). |
+| `Stopped` | `string` | `"Stopped"` | Footer status text after stopping an active stream. |
+| `Failed` | `string` | `"Couldn't summarize"` | Footer status text when the summarizer throws. |
+| `Stop` | `string` | `"Stop"` | Label of the Stop button while streaming. |
+| `Regenerate` | `string` | `"Regenerate"` | Accessible name and tooltip of the regenerate button. |
+| `Copy` | `string` | `"Copy"` | Idle label of the Copy button. |
+| `Copied` | `string` | `"Copied"` | Temporary confirmation label after copying. |
+| `TryAgain` | `string` | `"Try again"` | Retry button label inside the failure alert. |
 
 ### `TldrToggleSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Article` | `TldrArticle?` | `—` | The article to show and summarize. |
-| `Model` | `TldrModel?` | `—` | The model credited in the footer when the card has no Model. |
-| `Summaries` | `IReadOnlyList<string>?` | `—` | The summaries written for lengths 1 to 5, shortest first (aim for about 35, 60, 85, 100 and 130 words). A length without one falls back to the article's lead sentences. |
-| `KeyPoints` | `IReadOnlyList<TldrKeyPoint>?` | `—` | The key points, most important first, each naming the paragraph it came from. A list of N (3 to 7, from the length) takes the first N and shows them in article order. |
-| `ThinkTime` | `TimeSpan` | `—` | The thinking pause before the first chunk (0.7s by default). |
+| `Article` | `TldrArticle?` | `null` | Editorial article shown and summarized during the simulation. |
+| `Model` | `TldrModel?` | `null` | Model credited in the footer when `TldrToggle.Model` is `null`. |
+| `Summaries` | `IReadOnlyList<string>?` | `null` | Pre-authored prose summaries for lengths `1..5` (~35–130 words). |
+| `KeyPoints` | `IReadOnlyList<TldrKeyPoint>?` | `null` | Ranked key points (top 3–7 taken by `Length`, displayed in article order). |
+| `ThinkTime` | `TimeSpan` | `0.7 s` | Simulated thinking delay before the first streamed chunk arrives. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Reasoning block](/arc/reasoning-block): Collapsible chain-of-thought disclosure block for model thinking.
+- [Segmented control](/arc/segmented-control): Gliding pill switcher used for view and mode selection.
+- [Slider](/arc/slider): Continuous or stepped numeric slider control.
+- [Copy button](/arc/copy-button): One-click copy button with inline check confirmation.
+- [Ai answer](/arc/ai-answer): Structured AI response card with citations and follow-ups.
 
 ## Source
 

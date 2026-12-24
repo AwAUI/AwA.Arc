@@ -1,25 +1,28 @@
 ---
 title: "Glass segmented"
-summary: "Glassmorphic segmented switcher with frosted refractive sliding thumb."
+summary: "Frosted-glass segmented switcher with an independently springing liquid selection lens, press swell, and pointer drag scrubbing."
 ---
 
 <Demo name="GlassSegmented" />
 
 ## When to use
 
-`GlassSegmented` — Glassmorphic segmented switcher with frosted refractive sliding thumb.
+`GlassSegmented` switches between two to five closely related views or modes along a frosted-glass pill track that blurs whatever sits behind it (`DrawBackdrop`) with a 1px directional specular rim and pointer sheen. The active option sits inside a brighter refractive lens whose leading and trailing edges run on independent springs (`LeadSpring` and `TrailSpring`), stretching smoothly toward its destination and drawing together as it lands. Pressing the active segment swells the lens; dragging past `DragSlop` (`4 px`) scrubs cleanly across variable-width segments and commits the nearest enabled segment on release.
 
-- Use when you need glassmorphic segmented switcher with frosted refractive sliding thumb.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Time-range switchers over charts or maps**: Day, Week, Month, Year.
+- **View mode toggles on media headers**: Photos vs. Albums, Grid vs. List vs. Board.
+- **Appearance or speed selectors on glass toolbars**: Light, Dark, Screen, or `0.5×`–`2×` playback controls.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Plain opaque pages**: when there is no colorful or textured backdrop to blur, use [Segmented control](/arc/segmented-control).
+- **More than five options or long labels**: use [Tabs](/arc/tabs) or [Select](/arc/select) so options never crowd or wrap.
+- **Single binary toggle**: use [Switch](/arc/switch) for simple on/off settings.
+- **Top-level mobile app navigation**: use [Glass tab bar](/arc/glass-tab-bar) for primary app-shell destinations.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and special surfaces controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,18 +35,55 @@ AwA.Arc.Special.ArcSpecialSurfacesControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`GlassSegmented` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Interaction states
+<GlassSegmented Label="Time range"
+                DefaultSelectedIndex="1"
+                Segments="@timeSegments"
+                OnSelect="HandleRangeChanged" />
+```
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Selected**: marks the active item with semantic accent/foreground tokens and keyboard focus tracking.
+### C#
 
-### Composition and shell properties
+```csharp
+using AwA.Arc;
+using AwA.Arc.Special;
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+var segments = new[]
+{
+    new GlassSegment { Value = "light", Label = "Light", Icon = ArcIcons.Sun },
+    new GlassSegment { Value = "dark", Label = "Dark", Icon = ArcIcons.Moon },
+    new GlassSegment { Value = "auto", Label = "Auto", Icon = ArcIcons.SunMoon, IsEnabled = false },
+    new GlassSegment { Value = "screen", Label = "Screen", Icon = ArcIcons.Monitor },
+};
+
+var segmented = new GlassSegmented
+{
+    Label = "Appearance mode",
+    DefaultSelectedIndex = 0,
+    Segments = segments,
+    OnSelect = (index, seg) => Console.WriteLine($"Selected {index}: {seg.Value}"),
+};
+```
+
+### Segments, icons, and convenience items
+
+Supply `Segments` (`IReadOnlyList<GlassSegment>`) when you need distinct `Value` identifiers, `Icon` SVGs (`ArcIcons`), or per-segment `IsEnabled = false` states—disabled segments are skipped by both keyboard arrows and drag release snapping. For text-only options, pass `Items` (`IReadOnlyList<string>`). Use `SelectedIndex` for controlled state or `DefaultSelectedIndex` for uncontrolled selection.
+
+### Optical fallback modes
+
+- **Frosted (default)**: blurs the underlying layer with `BlurRadius` (`22` px) and adds directional specular light and pointer sheen (`IsFrosted == true`).
+- **NoBackdrop (`NoBackdrop = true`)**: disables compositor blur and paints a higher-opacity translucent fallback tint so background colors show through sharp.
+- **ReduceTransparency (`ReduceTransparency = true`)**: renders an opaque track and opaque selection lens with plain 1px borders and no blur or sheen (`IsSolid == true`).
+
+### Best practices
+
+- Keep segment labels to one short word of roughly similar length.
+- Include icons on every segment or on none so vertical alignment stays balanced.
+- Position the track over calmer regions of the backdrop so high-frequency details underneath do not compete with label legibility.
 
 ### Design tokens
 
@@ -53,33 +93,23 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Glassmorphic segmented switcher with frosted refractive sliding thumb.
-- A segmented control on frosted glass: a row of options on a translucent pill track that blurs what lies behind it (DrawBackdrop) with a 1px directional specular rim and pointer sheen.
-- The selection is a brighter glass lens whose leading and trailing edges spring independently (LeadSpring and TrailSpring) so it stretches toward its new segment and draws together as it lands.
-- Supports Arrows/Home/End (wrapping, skipping disabled segments, roving TabIndex), NoBackdrop, ReduceTransparency, and Reduced/Off motion with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Dual-edge stretching lens**: The leading edge springs faster (`LeadSpring`) than the trailing edge (`TrailSpring`), causing the selection lens to stretch toward the target segment and settle cleanly to its width with zero per-frame DOM rebuilds.
+- **Press swell & drag scrubbing**: Pressing the active segment swells the lens outward by `LensSwell` (`2 px` per side); dragging past `DragSlop` (`4 px`) scrubs continuously across variable-width segments.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel` — **Full** plays dual-spring lens stretching, press swell, and pointer sheen; **Reduced** crossfades the lens at the new segment without stretching or swell; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- Pressing the selected segment swells the lens; dragging scrubs smoothly across variable-width segments and selects the nearest option on release.
-- **Semantic roles**: `tab`.
-- **ARIA attributes**: `aria-disabled`, `aria-label`, `aria-selected`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The track exposes `aria-label` (from `Label`) and `aria-disabled`, while each segment button exposes `role="tab"`, `aria-selected`, `aria-disabled`, and roving `TabIndex` (`0` on the active segment, `-1` on others).
+- Arrow keys and `Home`/`End` wrap around and automatically skip disabled segments (`IsEnabled = false`).
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Responsive**: A segmented control on frosted glass: a row of options on a translucent pill track that blurs what lies behind it (DrawBackdrop) with a 1px directional specular rim and pointer sheen.
+| `Tab` / `Shift+Tab` | Moves keyboard focus into the active segment or out of the control. |
+| `ArrowRight` / `ArrowDown` | Selects and focuses the next enabled segment (wrapping around). |
+| `ArrowLeft` / `ArrowUp` | Selects and focuses the previous enabled segment (wrapping around). |
+| `Home` / `End` | Selects the first or last enabled segment. |
 
 ## API reference
 
@@ -87,25 +117,23 @@ Public properties and callbacks on `GlassSegmented`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BlurRadius` | `double` | `22` | Backdrop blur radius in px (default 22, matching `GlassPaneToken.BlurRadius`). |
-| `DefaultSelectedIndex` | `int` | `0` | Initial selected segment index when uncontrolled and SelectedIndex is null (default 0). |
-| `Disabled` | `bool` | `false` | Disables the entire segmented control (renders at 0.5 opacity and blocks interaction). |
-| `Label` | `string` | `"Glass segmented control"` | Accessible label for the segmented tab list. |
-| `LensSwell` | `double` | `2` | How far the selection lens swells on every side while pressed or dragged, in px (default 2). |
-| `NoBackdrop` | `bool` | `false` | When true, disables compositor backdrop blur and paints the higher-opacity translucent fallback tint so whatever lies behind the track shows through sharp. |
-| `ReduceTransparency` | `bool` | `false` | When true, renders an opaque track (`SurfaceRaised` + `Border`) and opaque lens (`Surface` + `BorderStrong`) with no blur and no sheen. |
-| `SelectedIndex` | `int?` | `null` | Controlled or initial selected segment index. Animates smoothly when updated externally. |
-| `SheenIntensity` | `double` | `1` | Pointer sheen and localized rim glow intensity (0..1; default 1). |
-| `Items` | `IReadOnlyList<string>?` | `null` | Convenience string items list (mirrors `ItemsSource`); used when Segments is not provided. |
-| `Segments` | `IReadOnlyList<GlassSegment>?` | `null` | Explicit segment definitions (label, optional icon, enabled state). |
-| `OnSelect` | `Action<int, GlassSegment>?` | `null` | Invoked when a usable segment is selected by click, drag release, or keyboard navigation. |
+| `Segments` | `IReadOnlyList<GlassSegment>?` | `null` | Explicit segment definitions (`Value`, `Label`, `Icon`, `IsEnabled`); defaults to `Day / Week / Month / Year` when null. |
+| `Items` | `IReadOnlyList<string>?` | `null` | Convenience string items used when `Segments` is not supplied. |
+| `SelectedIndex` | `int?` | `null` | Controlled selected segment index; animates smoothly when changed externally. |
+| `DefaultSelectedIndex` | `int` | `0` | Initial selected segment index when uncontrolled. |
+| `Label` | `string` | `"Glass segmented control"` | Accessible name (`aria-label`) for the segmented track. |
+| `Disabled` | `bool` | `false` | Disables the entire control (dims to `0.5` opacity and blocks interaction). |
+| `LensSwell` | `double` | `2` | Outward swell on all sides in px while the active lens is pressed or dragged. |
+| `BlurRadius` | `double` | `22` | Compositor backdrop blur radius in px. |
+| `SheenIntensity` | `double` | `1` | Strength of pointer sheen and localized rim glow (`0..1`). |
+| `NoBackdrop` | `bool` | `false` | Disables backdrop blur and renders a higher-opacity translucent fallback tint. |
+| `ReduceTransparency` | `bool` | `false` | Renders an opaque track and lens with plain 1px borders and no blur or sheen. |
+| `OnSelect` | `Action<int, GlassSegment>?` | `null` | Invoked when an enabled segment is selected via click, drag release, or keyboard. |
+| `ActiveSelectedIndex` | `int` | `0` | Read-only active selected segment index. |
+| `UnderLensIndex` | `int` | `0` | Read-only segment index currently under the selection lens during drag or selection. |
+| `IsDragging` / `IsFrosted` / `IsSolid` | `bool` | `—` | Read-only drag state and optical rendering mode indicators. |
 | `Class` | `string?` | `null` | Additional CSS classes merged onto the root track element. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveSelectedIndex` | `int` | `not extracted` | Read-only active selected index state exposed by the component. |
-| `IsDragging` | `bool` | `not extracted` | Read-only is dragging state exposed by the component. |
-| `IsFrosted` | `bool` | `not extracted` | Read-only is frosted state exposed by the component. |
-| `IsSolid` | `bool` | `not extracted` | Read-only is solid state exposed by the component. |
-| `UnderLensIndex` | `int` | `not extracted` | Read-only under lens index state exposed by the component. |
 
 ## Supporting types
 
@@ -113,16 +141,18 @@ Public properties and callbacks on `GlassSegmented`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Label` | `string` | `—` | Accessible label for the segmented tab list. |
-| `Icon` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `IsEnabled` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Value` | `string` | `""` | Stable programmatic value associated with the segment. |
+| `Label` | `string` | `""` | Visible text label and accessible tab name. |
+| `Icon` | `SvgDocument?` | `null` | Optional vector icon displayed alongside `Label` (such as `ArcIcons.Sun`). |
+| `IsEnabled` | `bool` | `true` | Whether this segment can be selected by pointer, drag, or keyboard. |
 
 ## Related
 
-- [Glass card](/arc/glass-card): Refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.
-- [Glass menu](/arc/glass-menu): Translucent floating glass menu with crisp active rows and optical refraction.
-- [Glass tab bar](/arc/glass-tab-bar): Floating frosted-glass navigation tab bar with spring-sliding glass lens.
+- [Segmented control](/arc/segmented-control): Standard segmented switcher for plain opaque surfaces.
+- [Glass tab bar](/arc/glass-tab-bar): Floating frosted-glass bottom navigation bar with draggable lens.
+- [Glass card](/arc/glass-card): Frosted-glass content card with 1px specular rim and pointer tilt.
+- [Glass menu](/arc/glass-menu): Frosted-glass command menu with spring-gliding highlight pill.
+- [Tabs](/arc/tabs): Full-featured tab navigation for more than five views or longer labels.
 
 ## Source
 

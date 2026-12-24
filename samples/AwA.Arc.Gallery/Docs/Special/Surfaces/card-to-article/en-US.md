@@ -1,25 +1,27 @@
 ---
 title: "Card to article"
-summary: "Summary card expanding smoothly into a full editorial article."
+summary: "Editorial grid of story cards that expand via continuous shared-element FLIP spring physics into a full centered reading sheet."
 ---
 
 <Demo name="CardToArticle" />
 
 ## When to use
 
-`CardToArticle` — Summary card expanding smoothly into a full editorial article.
+`CardToArticle` presents a curated grid of visual story cards that expand seamlessly into full articles without leaving the page. Each card draws its cover-cropped illustration, bottom gradient scrim, frosted tag pill, balanced headline, and reading time at proportional fractions of its width so the card and the article hero match geometrically at two scales. Activating a card grows the sheet directly out of the card's bounding box on a critically damped spring while the backdrop blurs, prose rises in underneath, and a circular frosted close button appears; pulling down, pressing `Escape`, or clicking the close button flies the sheet smoothly back into its slot.
 
-- Use when you need summary card expanding smoothly into a full editorial article.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Editorial magazines, blogs, and newsletters**: keep reading uninterrupted like a natural extension of browsing the grid.
+- **In-app guides and release highlights**: let readers open a feature story, scan details, and return to their exact grid spot.
+- **Touch-friendly reading sheets**: dismiss articles naturally with a downward pull gesture or wheel overscroll from the top.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Large feeds or paginated archives**: the grid renders all stories at once without virtualization; use a list or [Blog grid](/arc/blog-grid) backed by dedicated routes.
+- **Text-first summary cards without hero artwork**: the morph relies on matching `AspectRatio` artwork across card and hero; use [Card](/arc/card) or [Expandable card](/arc/expandable-card).
+- **Forms, editors, or complex workflows**: reading sheets are designed for prose and custom read-only `BodyNode` content; put inputs in [Dialog](/arc/dialog) or [Bottom sheet](/arc/bottom-sheet).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Surfaces controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,50 +34,78 @@ AwA.Arc.Special.ArcSpecialSurfacesControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`CardToArticle` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<CardToArticle Items="@_stories"
+               OpenItemId="@_openId"
+               AspectRatio="1.5"
+               OpenItemChanged="@HandleOpenChanged" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using AwA.Arc.Special;
+
+var stories = new CardToArticle
+{
+    AspectRatio = 4.0 / 3.0,
+    ColumnBreakpoint = 520.0,
+    Items =
+    [
+        new CardToArticleItem(
+            Id: "dawn-ridge",
+            Tag: "Field guide",
+            Title: "Walking the ridge before first light",
+            Meta: "4 min read",
+            Author: "Noor Haddad",
+            Published: "Oct 12",
+            Body: "The trail begins where the cedar fence meets the fog.\n\n> Patience is the lightest thing you can pack.")
+        {
+            ImageAlt = "Misty coastal ridge at dawn",
+        },
+    ],
+    OpenItemChanged = args => eventLog.Add($"{args.OldId} -> {args.NewId} ({args.Reason})"),
+};
+```
+
+### Anatomy, prose formatting, and controlled state
+
+- **Grid & article sheet**: renders two columns (`16px` gap) above `ColumnBreakpoint` (`520px`) and one column (`12px` gap) at or below it, centered up to `680px` (`Width` can override). Open articles mount in a `Portal` above a `55%` blurred backdrop, displaying a `3px` top reading progress bar, hero artwork, author byline (`Avatar` bitmap or initials circle), prose, and a `36px` frosted close button.
+- **Prose & custom bodies**: `CardToArticleItem.Body` splits paragraphs on blank lines and renders paragraphs starting with `"> "` as accent-ruled pull quotes. Supply `BodyNode` for arbitrary AwAUI content or `BodyData` + `BodyTemplate` for typed templates.
+- **Controlled & imperative navigation**: bind `OpenItemId` (`null` when closed), observe `OpenItemChanged` (`CardToArticleOpenChangedEventArgs` with `CardToArticleChangeReason`), or call `Open(id)` and `Close()`. Localization strings customize via `Labels` (`CardToArticleLabels`).
+
+### Pull-to-dismiss gestures
+
+- **Mouse & pen**: drag downward on the hero artwork; releasing past `120px` or flicking faster than `600 px/s` closes the article, while shorter pulls spring back.
+- **Touch & wheel**: once scrolled to the top, pulling down or scrolling up on a wheel/trackpad pulls the sheet (`0.6×` wheel delta) and dismisses past `120px`.
 
 ### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Editorial grid of story cards that morph smoothly via shared-element FLIP spring physics into a full centered reading sheet (Arc Card to article, design reference).
-- Opening grows the sheet out of the card on a critically damped 0.52s spring while counter-scaling the body and close button, compensating corner radii for non-uniform scale, blurring the page backdrop, staggering the body rise, and popping in the circular frosted close button.
-- Closing flies the sheet back onto the card on a 0.44s spring with momentum-preserving mid-flight reversal.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Shared-element FLIP springs**: opening expands the sheet out of the card's measured box on a critically damped `0.52s` spring while counter-scaling body text and compensating corner radii for non-uniform scale; closing reverses onto the card's current box on a `0.44s` spring and preserves velocity on mid-flight reversals.
+- **Staggered reveal**: backdrop fades in over `350ms`, prose rises `16px` and fades in after `135ms`, and the close button pops in after `175ms`.
+- **Motion levels**: honors `MotionLevel`, `ReducedMotion`, or `ArcThemeManager.MotionLevel`. Under **Reduced**, card hover lift is skipped and the sheet fades in place while pull gestures remain responsive; under **Off**, open and close transitions snap immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `dialog`, `img`.
-- **ARIA attributes**: `aria-expanded`, `aria-hidden`, `aria-label`, `aria-modal`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Each story card exposes a button named via `Labels.CardName` with `aria-expanded`; open sheets render as modal dialogs (`role="dialog"`, `aria-modal="true"`) named via `Labels.ArticleName`, with hero alt text from `ImageAlt`.
+- Opening moves focus inside the modal sheet, and closing restores focus to the card that opened it.
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
-| `Tab` / `Shift+Tab` | Moves keyboard focus forward or backward through focusable controls. |
-
-## Responsive and performance notes
-
-- **Performance**: Each card renders its cover-cropped illustration, bottom scrim, frosted tag pill, balanced headline, and reading time at proportional fractions of its width W so the card and article hero are geometrically identical at two scales.
+| `Tab` / `Shift+Tab` | Moves between cards in the grid, or stays within the open article dialog controls. |
+| `Enter` / `Space` | Opens the focused story card, or activates the focused close button inside the article. |
+| `ArrowUp` / `ArrowDown` | Scrolls the open article body by `40px`. |
+| `PageUp` / `PageDown` | Scrolls the open article body by one page. |
+| `Home` / `End` | Jumps to the top or bottom of the open article body. |
+| `Escape` | Closes the open article and returns focus to its source card. |
 
 ## API reference
 
@@ -83,22 +113,24 @@ Public properties and callbacks on `CardToArticle`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AspectRatio` | `double` | `1.333` | Width-to-height aspect ratio of the cards and article hero (default 4:3). |
-| `ColumnBreakpoint` | `double` | `520` | Grid width at or below which the grid switches from 2 columns to 1 column (default 520). |
-| `DismissOnBackdropClick` | `bool` | `true` | Whether clicking the blurred backdrop outside the sheet closes the article (default true). |
-| `Labels` | `CardToArticleLabels` | `CardToArticleLabels` | Label and localization strings consumed by the component. |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
-| `OpenItemId` | `string?` | `null` | Optional controlled open story id; null when closed. |
-| `ReducedMotion` | `bool?` | `null` | Convenience reduced-motion override. |
-| `Width` | `double?` | `null` | Optional explicit width in logical pixels (defaults to responsive 100% up to 680px). |
-| `Items` | `IReadOnlyList<CardToArticleItem>?` | `null` | The stories, in grid order. Falls back to the four curated sample stories when null or empty. |
-| `BodyTemplate` | `Func<object, Node>?` | `null` | Optional template that builds a node for BodyData. |
-| `OnOpenItemChanged` | `Action<CardToArticleItem>?` | `null` | Backwards-compatible callback invoked with the newly opened item (or null when closed). |
-| `OpenItemChanged` | `Action<CardToArticleOpenChangedEventArgs>?` | `null` | Detailed callback raised whenever the open article changes, including old/new id and cause. |
+| `AspectRatio` | `double` | `1.333` | Width-to-height aspect ratio shared by grid cards and the article hero (default `4:3`). |
+| `ColumnBreakpoint` | `double` | `520` | Container width at or below which the grid switches from 2 columns to 1 column. |
+| `DismissOnBackdropClick` | `bool` | `true` | Whether clicking the blurred backdrop outside the sheet closes the open article. |
+| `Labels` | `CardToArticleLabels` | `Default` | Customizable and localized strings for close button, card name, and dialog name. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to `ArcThemeManager.MotionLevel`). |
+| `OpenItemId` | `string?` | `null` | Controlled open story `Id` (`null` when closed). |
+| `ReducedMotion` | `bool?` | `null` | Convenience per-instance reduced-motion boolean override. |
+| `Width` | `double?` | `null` | Optional explicit container width in logical pixels (defaults to responsive `100%` up to `680px`). |
+| `Items` | `IReadOnlyList<CardToArticleItem>?` | `null` | Stories rendered in grid order (defaults to the 4 curated sample stories). |
+| `BodyTemplate` | `Func<object?, Node?>?` | `null` | Optional template building a body `Node` from `CardToArticleItem.BodyData`. |
+| `OnOpenItemChanged` | `Action<CardToArticleItem?>?` | `null` | Callback invoked with the newly opened `CardToArticleItem`, or `null` on close. |
+| `OpenItemChanged` | `Action<CardToArticleOpenChangedEventArgs>?` | `null` | Detailed callback raised whenever the open article changes, including `OldId`, `NewId`, and `Reason`. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `CurrentOpenItemId` | `string?` | `not extracted` | Read-only current open item id state exposed by the component. |
-| `OpenItem` | `CardToArticleItem?` | `not extracted` | Read-only open item state exposed by the component. |
+| `CurrentOpenItemId` | `string?` | `null` | Read-only active open story `Id`. |
+| `OpenItem` | `CardToArticleItem?` | `null` | Read-only currently open `CardToArticleItem`. |
+
+Public methods: `Open(string id)`, `Close()`.
 
 ## Supporting types
 
@@ -106,65 +138,65 @@ Public properties and callbacks on `CardToArticle`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full shared-element FLIP springs, backdrop blur fade, and staggered prose reveal. |
+| `Reduced` | `1` | Reduced motion: disables hover lift and card-to-sheet flight, crossfading the sheet in place. |
+| `Off` | `2` | Disables all motion and opens/closes articles immediately. |
 
 ### `CardToArticleChangeReason` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Programmatic` | `0` | Code: OpenItemId changed, or Open / Close was called. |
-| `Click` | `1` | A pointer clicked or tapped a story card. |
-| `Keyboard` | `2` | Enter or Space activated a focused story card. |
-| `CloseButton` | `3` | The article's circular close button. |
-| `Escape` | `4` | The Escape key. |
-| `Drag` | `5` | The article was pulled down and released past the threshold or flicked downward. |
-| `Wheel` | `6` | The mouse wheel or trackpad scrolled up past the top of the article. |
-| `Backdrop` | `7` | The frosted backdrop outside the article sheet was clicked. |
+| `Programmatic` | `0` | Opened or closed via `OpenItemId`, `Open(id)`, or `Close()`. |
+| `Click` | `1` | Pointer click or tap on a story card. |
+| `Keyboard` | `2` | `Enter` or `Space` activated a focused story card. |
+| `CloseButton` | `3` | User clicked or activated the article's circular close button. |
+| `Escape` | `4` | User pressed the `Escape` key. |
+| `Drag` | `5` | Article was pulled down past the dismiss threshold or flicked downward. |
+| `Wheel` | `6` | Mouse wheel or trackpad scrolled upward past the top of the article. |
+| `Backdrop` | `7` | User clicked the blurred backdrop outside the article sheet. |
 
 ### `CardToArticleItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Tag` | `string` | `—` | Text data supplied by the consuming application. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Meta` | `string` | `—` | Text data supplied by the consuming application. |
-| `Author` | `string` | `—` | Text data supplied by the consuming application. |
-| `Published` | `string` | `—` | Text data supplied by the consuming application. |
-| `Body` | `string` | `—` | Text data supplied by the consuming application. |
-| `SceneIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `ImageAlt` | `string?` | `—` | Accessible text alternative for the hero illustration/image. |
-| `Image` | `Bitmap?` | `—` | Optional raster image cover-cropped over the card and article hero. |
-| `Artwork` | `Action<DrawingContext, Rect>?` | `—` | Optional custom vector painter drawn into the hero bounds. |
-| `Avatar` | `Bitmap?` | `—` | Optional author avatar bitmap; when null, renders author initials on a series color circle. |
-| `BodyNode` | `Node?` | `—` | Optional custom AwAUI node rendered as the article body instead of prose text. |
-| `BodyData` | `object?` | `—` | Optional arbitrary body data rendered via BodyTemplate. |
+| `Id` | `string` | `""` | Unique stable identifier used by `OpenItemId` and `Open(id)`. |
+| `Tag` | `string` | `""` | Short category pill displayed at the top-left of the artwork. |
+| `Title` | `string` | `""` | Balanced headline displayed over the bottom scrim and as the article title. |
+| `Meta` | `string` | `""` | Short metadata line (such as reading time) displayed under the headline. |
+| `Author` | `string` | `""` | Author name rendered in the article byline. |
+| `Published` | `string` | `""` | Publication date or label rendered in the article byline. |
+| `Body` | `string` | `""` | Article prose (blank lines start paragraphs; `"> "` lines render as pull quotes). |
+| `SceneIndex` | `int` | `0` | Built-in procedural artwork scene index when `Image` and `Artwork` are omitted. |
+| `ImageAlt` | `string?` | `null` | Accessible description for the hero illustration/image. |
+| `Image` | `Bitmap?` | `null` | Optional cover-cropped raster bitmap for card and article hero. |
+| `Artwork` | `Action<DrawingContext, Rect>?` | `null` | Optional custom vector painter invoked into the hero rectangle. |
+| `Avatar` | `Bitmap?` | `null` | Optional author avatar bitmap (falls back to initials on a series color circle). |
+| `BodyNode` | `Node?` | `null` | Optional custom AwAUI node replacing `Body` prose rendering. |
+| `BodyData` | `object?` | `null` | Optional arbitrary data object rendered through `BodyTemplate`. |
 
 ### `CardToArticleLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Close` | `string` | `—` | The accessible name of the article's close button. |
-| `CardName` | `Func<CardToArticleItem, string>` | `—` | The accessible name of a card (default: title + reading time meta when present). |
-| `ArticleName` | `Func<CardToArticleItem, string>` | `—` | The accessible name of the open article dialog (default: the story's title). |
+| `Close` | `string` | `"Close article"` | Accessible name of the circular close button inside the article sheet. |
+| `CardName` | `Func<CardToArticleItem, string>` | `"{Title}, {Meta}"` | Delegate formatting the accessible name of each grid card. |
+| `ArticleName` | `Func<CardToArticleItem, string>` | `"{Title}"` | Delegate formatting the accessible name of the open article modal dialog. |
 
 ### `CardToArticleOpenChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OldId` | `string?` | `—` | The id of the article that was open before; null when none was. |
-| `NewId` | `string?` | `—` | The id of the article that is open now; null when closed. |
-| `Reason` | `CardToArticleChangeReason` | `—` | What caused the change. |
+| `OldId` | `string?` | `null` | Identifier of the previously open article, or `null` if closed. |
+| `NewId` | `string?` | `null` | Identifier of the newly open article, or `null` if closed. |
+| `Reason` | `CardToArticleChangeReason` | `—` | Trigger that caused the open state change. |
 
 ## Related
 
+- [Card](/arc/card): General-purpose surface card for text-led layouts without hero morphing.
+- [Expandable card](/arc/expandable-card): Inline card that expands smoothly in place within its container.
+- [Bottom sheet](/arc/bottom-sheet): Standalone slide-up mobile sheet with drag dismissal.
+- [Dialog](/arc/dialog): Centered modal dialog for confirmations and form inputs.
 - [Holo card](/arc/holo-card): Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
-- [Card mirror form](/arc/card-mirror-form): Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
-- [Control center](/arc/control-center): Compact quick-settings tile grid inspired by OS control centers.
-- [Link unfurl](/arc/link-unfurl): Rich URL preview unfurl card with metadata and favicon.
-- [Sheet stack](/arc/sheet-stack): Layered depth-scaled stacked modal sheets.
 
 ## Source
 

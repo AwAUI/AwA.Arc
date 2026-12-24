@@ -1,26 +1,27 @@
 ---
 title: "Generation stats"
-summary: "Tokens/sec, TTFT and total cost telemetry strip."
+summary: "A live telemetry strip for a streaming model response: time to first token, speed with a smoothed sparkline, output tokens, and cost that settle into an expandable latency and token cost breakdown."
 ---
 
 <Demo name="Live simulated generation telemetry" />
 
 ## When to use
 
-`GenerationStats` — Tokens/sec, TTFT and total cost telemetry strip.
+`GenerationStats` instruments a single language model response while it streams and after it settles. The header shows the model's mark and truncated name alongside a crossfading status indicator (`Idle`, `Waiting`, `Streaming`, `Done in 4.18s`, `Stopped at 1.90s`, or `Failed`) and a **Details** toggle. Four hairline-separated cells track **First token**, **Speed** (with a 56 × 20 EMA-smoothed sparkline), **Output** tokens, and **Cost** in tabular numerals (`tnum`). Expanding **Details** reveals a two-segment latency bar, a six-row token/rate/cost table, an optional footnote (`Note`), and an AOT-safe JSON copy button.
 
-- Use when you need tokens/sec, TTFT and total cost telemetry strip.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Under assistant replies**: pair `Variant="GenerationStatsVariant.Inline"` beneath a chat message to show TTFT, speed, output tokens, and cost in one quiet line with an expandable panel below.
+- **Model playgrounds and eval runners**: compare latency, throughput, and prompt-cache savings across models in real time.
+- **Debugging and observability panels**: inspect cached vs. uncached input tokens, reasoning tokens, and copy structured JSON telemetry via `OnCopyJson`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **How much of a model's context window is filled**: use [Context window](/arc/context-window) for a 200-cell budget breakdown of system prompt, files, and conversation.
+- **Aggregate spend across many requests or days**: use a chart or table; `GenerationStats` reports one model response at a time.
+- **Multi-step agent runs with tools and sub-tasks**: use [Agent status](/arc/agent-status) or [Agent timeline](/arc/agent-timeline) for multi-turn execution traces.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,39 +34,99 @@ AwA.Arc.Special.Ai.ArcSpecialAiOpsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<GenerationStats Model="@_model"
+                 Pricing="@_pricing"
+                 Usage="@_usage"
+                 Status="@_status"
+                 Variant="GenerationStatsVariant.Card"
+                 IsExpanded="false"
+                 OnCopyJson="@HandleCopyJson"
+                 OnRetry="@HandleRetry" />
+```
+
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc.Special.Ai
+
+var started = DateTimeOffset.Now;
+var stats = new GenerationStats
+{
+    Model = new GenerationModel("Claude Sonnet 4", provider: "anthropic", id: "claude-sonnet-4"),
+    Pricing = new GenerationPricing(input: 3.00, output: 15.00, cachedInput: 0.30),
+    StartedAt = started,
+    Usage = new GenerationUsage { InputTokens = 3_682, CachedTokens = 2_816 },
+    Status = GenerationStatus.Waiting,
+    OnRetry = () => RetryLastPrompt(),
+    OnCopyJson = json => Clipboard.SetText(json),
+};
+
+// On first token:
+stats.Usage = stats.Usage! with { Ttft = DateTimeOffset.Now - started, OutputTokens = 1 };
+stats.Status = GenerationStatus.Streaming;
+
+// On subsequent chunks:
+stats.Usage = stats.Usage! with { OutputTokens = outputSoFar };
+
+// On completion:
+stats.Usage = stats.Usage! with { Duration = DateTimeOffset.Now - started };
+stats.Status = GenerationStatus.Done;
+```
+
+When `Status` is unset (`null`) and `Simulation` is left at its default, `GenerationStats` plays a deterministic multi-run simulation (`GenerationStatsSimulation`) including a simulated failure and retry pass, pausing automatically when off-screen or when **Details** is open. Setting `Status` hands control immediately to your live telemetry; setting both `Status` and `Simulation` to `null` renders a quiet `Idle` strip with dashes.
+
+### Anatomy
+
+1. **Header**: model mark (`GenerationModel.Mark` or rounded first-letter monogram), truncated model name, status glyph and label, and the **Details** disclosure button.
+2. **Telemetry cells**: **First token**, **Speed** (with a `56 × 20` EMA-smoothed sparkline sampling every `160 ms` and halving at `48` points), **Output**, and **Cost**, separated by hairlines.
+3. **Error row**: visible when `Status` is `Error`, displaying `ErrorText` alongside an optional **Retry** button (`AllowsRetry`).
+4. **Breakdown panel**: pill latency bar (`First token`, `Generation`, `Total`), fixed-column token table (`Input`, `Cached input`, `Output`, `Reasoning`, `Total`) with optional `Rate` and `Cost`, optional `Note`, and **Copy JSON**.
+
+### Speed & cost calculation
+
+Speed is computed between arriving chunks (`output` tokens since first token over elapsed generation time) and settles to total `OutputTokens / generationTime` once `Done`; pass `Usage.TokensPerSecond` or `SpeedSamples` when your provider reports explicit throughput. Cost multiplies uncached input (`InputTokens - CachedTokens`) by `Pricing.Input`, cached input by `Pricing.CachedInput` (falling back to `Pricing.Input`), and `OutputTokens + ReasoningTokens` by `Pricing.Output`—or displays `Usage.CostUsd` directly while hiding the Rate column when `Pricing` is `null`.
+
 ## Examples
 
 ### Expanded latency bar and token breakdown
 
-Details opens a two-segment pill latency bar (First token vs Generation) and a 6-row fixed-column tabular token/rate/cost table with an AOT-safe JSON copy button.
+Opening **Details** (`IsExpanded="true"`) animates the breakdown panel open on a `0.26 s` critically damped spring, exposing the two-segment latency bar (`First token` vs `Generation`) and the six-row tabular breakdown with AOT-safe indented JSON export via `OnCopyJson`.
 
 <Demo name="Expanded latency bar and token breakdown" />
 
 ### Inline strip under a chat message
 
-Variant=Inline drops the card chrome into one quiet wrapping line sized for beneath an AI reply; Details opens the breakdown as a bordered 14 px rounded panel below it.
+Setting `Variant="GenerationStatsVariant.Inline"` removes the card chrome and renders a single quiet wrapping line (`"412ms to first token · 88 tok/s · 284 tokens · $0.0049"`) sized for directly beneath an assistant message, with **Details** opening a `14 px` rounded panel underneath.
 
 <Demo name="Inline strip under a chat message" />
 
 ### Lifecycle states: Waiting, Stopped, and Error with Retry
 
-Every status has a distinct geometric glyph so color is never the only cue: spinning quarter-arc for Waiting/Streaming, self-drawing check for Done, square for Stopped, and CircleAlert with a Retry row for Error.
+| `GenerationStatus` | Header indicator | Cells |
+| --- | --- | --- |
+| `Idle` | `"Idle"` | Dashes (`—`) |
+| `Waiting` | Quarter-arc spinner and `"Waiting"` | First token counts live from `StartedAt` |
+| `Streaming` | Accent spinner and `"Streaming"` | Output, speed, and cost count up; sparkline draws live |
+| `Done` / `Complete` | Self-drawing check (`330 ms`) and `"Done in 4.18s"` | Settled exact figures |
+| `Stopped` | Square glyph and `"Stopped at 1.90s"` | Partial values received before stop |
+| `Error` | Alert icon and `"Failed"` | Partial values plus error row with `ErrorText` and Retry |
 
 <Demo name="Lifecycle states: Waiting, Stopped, and Error with Retry" />
 
 ### Responsive breakpoints: Narrow (2×2 grid) & Compact (< 440 px)
 
-Below 600 px the four cells rearrange into a 2×2 hairline cross so the speed sparkline keeps room; below 440 px Details becomes an icon-only chevron and the token table hides its Rate column.
+Breakpoints measure the strip's own width (or `ContainerWidthOverride`): below `600 px`, the four cells rearrange into a `2 × 2` hairline cross so the speed sparkline retains full horizontal room; below `440 px`, **Details** becomes an icon-only chevron (retaining its accessible `"Show details"` / `"Hide details"` label) and the token breakdown hides its `Rate` column.
 
 <Demo name="Responsive breakpoints: Narrow (2×2 grid) & Compact (< 440 px)" />
 
-## Anatomy and states
-
-`GenerationStats` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`OnCopyJson`, `OnDetailsToggled`, `OnReady`, `OnRetry`).
 
 ### Design tokens
 
@@ -75,16 +136,28 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Four hairline-separated cells (`First token`, `Speed` with 56×20 EMA-smoothed sparkline, `Output`, `Cost`) with 100 ms linear-gliding tabular digits (`tnum`) and monotonic width reservation; collapses to a 2×2 grid below 600 px and icon-only Details + hidden Rate column below 440 px.
-- Deterministic multi-run GenerationStatsSimulation with error + retry recovery, Light/Dark OKLCH palette, `Full`/`Reduced`/`Off` motion compliance, and zero idle timers when settled.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All retained `DrawingSurface` layers update through a single `UIClock` frame loop with zero per-frame DOM rebuilds and stop cleanly once settled:
+
+| Change | `Full` | `Reduced` | `Off` |
+| --- | --- | --- | --- |
+| Tabular readout numbers | Linear `100 ms` glide in `tnum` with monotonic width reservation | Snaps immediately | Snaps immediately |
+| Status glyph & text | Crossfades (`100 ms` out, `160 ms` in with `2 px` rise); Done check draws in `330 ms` | Short crossfade; check drawn whole | Snaps immediately |
+| Waiting / Streaming spinner | Quarter-arc turns once every `800 ms` | Still arc breathing opacity (`1.8 s`) | Static arc |
+| Breakdown & error row | Critically damped `0.26 s` spring height; `160 ms` content fade; rotating chevron | Snaps immediately | Snaps immediately |
+| Simulation runs | Loops runs while visible; holds when breakdown is open | Stops on first settled run | Stops on first settled run |
 
 ## Accessibility and keyboard
 
-- Quiet wrapping Inline strip variant for under chat messages.
-- **ARIA attributes**: `aria-atomic`, `aria-expanded`, `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Presents as a labeled group (`"{model} stats"`), with each telemetry cell and token breakdown row exposing full descriptive labels (`"First token, 412ms"`, `"Input: Tokens 866, Rate $2.00 per million tokens, Cost $0.0017"`).
+- **Details** exposes `aria-expanded` and retains `"Show details"` / `"Hide details"` even when collapsed to an icon below `440 px`.
+- A polite live region (`aria-live="polite"`, `aria-atomic`) announces settled outcomes, stops, and failures without flooding screen readers during live streaming ticks; the decorative latency bar sets `aria-hidden="true"`.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus between **Details**, **Retry** (when in `Error`), and **Copy JSON** inside an open breakdown. |
+| `Enter` / `Space` | Expands or collapses **Details**, retries a failed request, or copies telemetry as JSON. |
 
 ## API reference
 
@@ -93,28 +166,28 @@ Public properties and callbacks on `GenerationStats`:
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `AllowsRetry` | `bool` | `true` | Shows the Retry button inside the error row. |
-| `AutoPlay` | `bool` | `true` | Automatically plays the simulation on mount when Status is null. |
-| `ContainerWidthOverride` | `double?` | `null` | Optional fixed width for testing 600 px / 440 px breakpoints. |
-| `ErrorText` | `string?` | `null` | Reason shown in the error row when Status is Error. |
+| `AutoPlay` | `bool` | `true` | Automatically plays the simulation on mount when `Status` is `null`. |
+| `ContainerWidthOverride` | `double?` | `null` | Optional fixed width override for deterministic `600 px` / `440 px` breakpoint testing. |
+| `ErrorText` | `string?` | `null` | Reason shown in the error row when `Status` is `Error`. |
 | `IsExpanded` | `bool` | `false` | Whether the latency bar and token breakdown table are expanded. |
-| `IsPaused` | `bool` | `false` | Pauses simulation & frame clock with zero idle timers. |
-| `Labels` | `GenerationStatsLabels` | `Default` | All visible and screen-reader copy & formatting callbacks. |
-| `Model` | `GenerationModel?` | `null` | Model name, provider key, API id, and optional custom SvgDocument mark. |
-| `ModelName` | `string` | `"Claude Sonnet 4"` | Backward-compatible display name fallback when Model is null. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides Full / Reduced / Off motion behavior. |
-| `Note` | `object?` | `null` | Footnote string or Node displayed beside the Copy JSON button. |
-| `Pricing` | `GenerationPricing?` | `null` | Per-million-token USD rates (input, cachedInput, output); null hides Rate column. |
-| `Simulation` | `GenerationStatsSimulation?` | `CreateDefault()` | Deterministic multi-run stream simulation; set null for Idle strip. |
+| `IsPaused` | `bool` | `false` | Pauses simulation and frame clock with zero active idle timers. |
+| `Labels` | `GenerationStatsLabels` | `Default` | All visible and screen-reader copy and formatting callbacks. |
+| `Model` | `GenerationModel?` | `null` | Model name, provider key, API id, and optional custom `SvgDocument` mark. |
+| `ModelName` | `string` | `"Claude Sonnet 4"` | Display name fallback used when `Model` is `null`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides `Full` / `Reduced` / `Off` motion behavior. |
+| `Note` | `object?` | `null` | Footnote string or `Node` displayed beside the Copy JSON button. |
+| `Pricing` | `GenerationPricing?` | `null` | Per-million-token USD rates (`Input`, `CachedInput`, `Output`); `null` hides Rate column. |
+| `Simulation` | `GenerationStatsSimulation?` | `CreateDefault()` | Deterministic multi-run stream simulation; set `null` for an `Idle` strip. |
 | `StartedAt` | `DateTimeOffset?` | `null` | Request start timestamp used to count live TTFT and total latency. |
-| `Status` | `GenerationStatus?` | `null` | Lifecycle phase (Idle, Waiting, Streaming, Done/Complete, Stopped, Error). Null plays Simulation. |
-| `Usage` | `GenerationUsage?` | `null` | Token usage (input, cached, output, reasoning), TTFT, duration, speed, and reported cost. |
-| `Variant` | `GenerationStatsVariant` | `Card` | Bordered four-cell Card or compact wrapping Inline strip. |
-| `SpeedSamples` | `IReadOnlyList<double>?` | `null` | Explicit tokens/sec sparkline readings overriding the 160 ms EMA series. |
-| `Clock` | `Func<DateTimeOffset>?` | `null` | Optional clock source for live TTFT/duration calculation (tests replace this; simulation uses its own virtual clock). |
+| `Status` | `GenerationStatus?` | `null` | Lifecycle phase (`Idle`, `Waiting`, `Streaming`, `Done`, `Stopped`, `Error`); `null` plays `Simulation`. |
+| `Usage` | `GenerationUsage?` | `null` | Token usage (`Input`, `Cached`, `Output`, `Reasoning`), TTFT, duration, speed, and reported cost. |
+| `Variant` | `GenerationStatsVariant` | `Card` | Bordered four-cell `Card` or compact wrapping `Inline` strip. |
+| `SpeedSamples` | `IReadOnlyList<double>?` | `null` | Explicit tokens/sec sparkline readings overriding the `160 ms` EMA series. |
+| `Clock` | `Func<DateTimeOffset>?` | `null` | Optional clock source for deterministic live TTFT and duration calculation. |
 | `OnCopyJson` | `Action<string>?` | `null` | Callback receiving the AOT-safe indented JSON payload when copied. |
-| `OnDetailsToggled` | `Action<bool>?` | `null` | Callback when the user expands or collapses Details. |
-| `OnReady` | `Action<GenerationStats>?` | `null` | Invoked once mounted (useful for imperative control and testing). |
-| `OnRetry` | `Action?` | `null` | Callback when the user clicks Retry on a failed response. |
+| `OnDetailsToggled` | `Action<bool>?` | `null` | Callback invoked when the user expands or collapses Details. |
+| `OnReady` | `Action<GenerationStats>?` | `null` | Invoked once mounted for imperative control and testing. |
+| `OnRetry` | `Action?` | `null` | Callback invoked when the user clicks Retry on a failed response. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -124,127 +197,126 @@ Public properties and callbacks on `GenerationStats`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full rolling tabular numbers, spring disclosures, spinning arcs, and self-drawing checkmark. |
+| `Reduced` | `1` | Reduced motion: opacity-breathing spinner, short crossfades, instant layout and numbers. |
+| `Off` | `2` | Motion disabled: static glyphs and instant updates with no idle loop. |
 
 ### `GenerationModel` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | The name as people know it; the strip is named after it and its monogram is the name's first letter. |
-| `Provider` | `string?` | `—` | Your key for the provider, written as given into the copied JSON; null or empty leaves it out. |
-| `Id` | `string?` | `—` | The API id, written into the copied JSON. |
-| `Mark` | `SvgDocument?` | `—` | An optional stroked SVG mark drawn as the model's mark; null draws a rounded monogram. |
-| `MarkColor` | `Color?` | `—` | The mark's tint color; null uses the secondary foreground color. |
+| `Name` | `string` | `—` | Display name used in the header and accessible group label. |
+| `Provider` | `string?` | `—` | Provider key emitted into copied JSON; `null` or empty omits it. |
+| `Id` | `string?` | `—` | API model identifier emitted into copied JSON. |
+| `Mark` | `SvgDocument?` | `—` | Optional 24 × 24 stroked SVG mark; `null` renders a rounded first-letter monogram. |
+| `MarkColor` | `Color?` | `—` | Optional tint color for `Mark`; `null` uses secondary foreground color. |
 
 ### `GenerationPricing` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Input` | `double` | `—` | Input, per million tokens. |
-| `CachedInput` | `double?` | `—` | Cached input, per million tokens; null bills cached tokens at the input rate. |
-| `Output` | `double` | `—` | Output (and reasoning), per million tokens. |
-| `InputPerMillion` | `double` | `—` | Backward-compatible alias for Input. |
-| `CachedInputPerMillion` | `double` | `—` | Backward-compatible alias for CachedInput (defaults to Input when unset). |
-| `OutputPerMillion` | `double` | `—` | Backward-compatible alias for Output. |
+| `Input` | `double` | `—` | Uncached input rate in USD per million tokens. |
+| `CachedInput` | `double?` | `—` | Cached input rate per million tokens; `null` bills cached tokens at `Input`. |
+| `Output` | `double` | `—` | Output and reasoning rate in USD per million tokens. |
+| `InputPerMillion` | `double` | `—` | Backward-compatible alias for `Input`. |
+| `CachedInputPerMillion` | `double` | `—` | Backward-compatible alias for `CachedInput` (defaults to `Input` when unset). |
+| `OutputPerMillion` | `double` | `—` | Backward-compatible alias for `Output`. |
 
 ### `GenerationStatsLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Group` | `Func<string, string>` | `—` | The name of the strip, from the model's name: "{model} stats". |
-| `UnknownModel` | `string` | `—` | The name shown when no model is given. |
-| `Idle` | `string` | `—` | The status before the request is sent. |
-| `Waiting` | `string` | `—` | The status until the first token. |
-| `Streaming` | `string` | `—` | The status while tokens arrive. |
-| `DoneIn` | `Func<string, string>` | `—` | The status of a finished response, from its total time: "Done in 4.18s". |
-| `Done` | `string` | `—` | The status of a finished response whose time is not known. |
-| `StoppedAt` | `Func<string, string>` | `—` | The status of a stopped response, from its total time: "Stopped at 1.90s". |
-| `Stopped` | `string` | `—` | The status of a stopped response whose time is not known. |
-| `Failed` | `string` | `—` | The status of a failed request. |
-| `DefaultError` | `string` | `—` | The reason shown when a request failed without one. |
-| `FirstToken` | `string` | `—` | The label of the first cell. |
-| `Speed` | `string` | `—` | The label of the second cell. |
-| `Output` | `string` | `—` | The label of the third cell. |
-| `Cost` | `string` | `—` | The label of the fourth cell. |
-| `SpeedUnit` | `string` | `—` | The unit after a speed: "88 tok/s". |
-| `ToFirstToken` | `string` | `—` | The words after the time to first token on the inline line: "412ms to first token". |
-| `TokensUnit` | `string` | `—` | The words after the output tokens on the inline line: "284 tokens". |
-| `Currency` | `string` | `—` | The symbol before a cost. |
-| `NoValue` | `string` | `—` | What a value without data reads. |
+| `Group` | `Func<string, string>` | `—` | Formats the accessible strip name from the model name (`"{model} stats"`). |
+| `UnknownModel` | `string` | `—` | Fallback model label when no model name is supplied. |
+| `Idle` | `string` | `—` | Header status label before a request is sent. |
+| `Waiting` | `string` | `—` | Header status label while waiting for the first token. |
+| `Streaming` | `string` | `—` | Header status label while tokens stream in. |
+| `DoneIn` | `Func<string, string>` | `—` | Formats the completed status with total time (`"Done in 4.18s"`). |
+| `Done` | `string` | `—` | Completed status label when total duration is unknown. |
+| `StoppedAt` | `Func<string, string>` | `—` | Formats the stopped status with elapsed time (`"Stopped at 1.90s"`). |
+| `Stopped` | `string` | `—` | Stopped status label when elapsed time is unknown. |
+| `Failed` | `string` | `—` | Header status label when the request fails. |
+| `DefaultError` | `string` | `—` | Fallback reason shown when `Status` is `Error` and `ErrorText` is empty. |
+| `FirstToken` | `string` | `—` | Heading for the time-to-first-token cell. |
+| `Speed` | `string` | `—` | Heading for the throughput cell. |
+| `Output` | `string` | `—` | Heading for the output tokens cell. |
+| `Cost` | `string` | `—` | Heading for the cost cell. |
+| `SpeedUnit` | `string` | `—` | Unit appended to throughput values (`"tok/s"`). |
+| `ToFirstToken` | `string` | `—` | Inline variant label following TTFT (`"to first token"`). |
+| `TokensUnit` | `string` | `—` | Inline variant unit following output count (`"tokens"`). |
+| `Currency` | `string` | `—` | Currency symbol prefixing cost values (`"$"`). |
+| `NoValue` | `string` | `—` | Placeholder displayed when a metric has no data yet (`"—"`). |
 
 ### `GenerationStatsRun` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Model` | `GenerationModel?` | `—` | The model that answers; the strip is named after it. |
-| `Pricing` | `GenerationPricing?` | `—` | The prices the run's cost is worked out from; null leaves the Rate and Cost columns empty. |
-| `InputTokens` | `long` | `—` | Input (prompt) tokens, cached ones included. |
-| `CachedTokens` | `long` | `—` | The part of the input read from the prompt cache. |
-| `OutputTokens` | `long` | `—` | Output tokens the run ends on, reasoning tokens not included. |
-| `ReasoningTokens` | `long` | `—` | Reasoning (thinking) tokens; zero leaves the row out. |
-| `TimeToFirstToken` | `TimeSpan` | `—` | Time from the request to the first token. |
-| `PeakTokensPerSecond` | `double` | `—` | The speed the stream ramps up to, in tokens per second. |
-| `FailAtTokens` | `long?` | `—` | The output count at which the first attempt fails; null never fails. |
-| `ErrorText` | `string?` | `—` | The reason a failed attempt shows; null shows DefaultError. |
+| `Model` | `GenerationModel?` | `—` | Model metadata credited for the simulated run. |
+| `Pricing` | `GenerationPricing?` | `—` | Pricing rates used to calculate Rate and Cost columns. |
+| `InputTokens` | `long` | `—` | Total prompt input tokens including cached tokens. |
+| `CachedTokens` | `long` | `—` | Portion of input tokens served from prompt cache. |
+| `OutputTokens` | `long` | `—` | Final output token count excluding reasoning tokens. |
+| `ReasoningTokens` | `long` | `—` | Reasoning/thinking tokens; `0` omits the Reasoning row. |
+| `TimeToFirstToken` | `TimeSpan` | `—` | Simulated delay before the first token arrives. |
+| `PeakTokensPerSecond` | `double` | `—` | Peak streaming throughput in tokens/sec. |
+| `FailAtTokens` | `long?` | `—` | Output token count at which attempt `1` fails; `null` never fails. |
+| `ErrorText` | `string?` | `—` | Error message shown when `FailAtTokens` triggers. |
 
 ### `GenerationStatsSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Runs` | `IReadOnlyList<GenerationStatsRun>` | `—` | The runs to play, in order. Setting it starts again from the first run. |
-| `Loop` | `bool` | `—` | Plays the runs in a loop (true by default); otherwise it stops on the last settled run. |
-| `Hold` | `bool` | `—` | Keeps a settled (or failed) run on screen instead of moving on; the strip sets it while the breakdown is open. |
-| `Now` | `DateTimeOffset` | `—` | The virtual clock. |
-| `Run` | `GenerationStatsRun` | `—` | The run on screen (an empty run while Runs is empty). |
-| `Index` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Status` | `GenerationStatus` | `—` | Where the run is. |
-| `StartedAt` | `DateTimeOffset?` | `—` | When the run's request was sent (virtual time). |
-| `Usage` | `GenerationUsage` | `—` | The run's usage so far. |
-| `Error` | `string?` | `—` | The reason of a failed run. |
+| `Runs` | `IReadOnlyList<GenerationStatsRun>` | `—` | Ordered runs played by the virtual clock; reassigning restarts from index `0`. |
+| `Loop` | `bool` | `—` | Loops across `Runs` continuously (`true` by default). |
+| `Hold` | `bool` | `—` | Holds on the current settled or failed run while `true` (set automatically when expanded). |
+| `Now` | `DateTimeOffset` | `—` | Current virtual clock timestamp inside the simulation. |
+| `Run` | `GenerationStatsRun` | `—` | Active `GenerationStatsRun` on screen. |
+| `Index` | `int` | `—` | Zero-based index of the active run within `Runs`. |
+| `Status` | `GenerationStatus` | `—` | Current simulated `GenerationStatus`. |
+| `StartedAt` | `DateTimeOffset?` | `—` | Virtual start timestamp for the active run. |
+| `Usage` | `GenerationUsage` | `—` | Live simulated `GenerationUsage` snapshot. |
+| `Error` | `string?` | `—` | Error text if the active simulated run failed. |
 
 ### `GenerationStatsVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Card` | `0` | A bordered card with four cells, for dev panels and run views. |
-| `Inline` | `1` | One quiet wrapping line for the space under a chat message; the breakdown opens as a panel below it. |
+| `Card` | `0` | Bordered four-cell telemetry card for developer panels and evals. |
+| `Inline` | `1` | Single quiet wrapping line sized for directly below an assistant chat reply. |
 
 ### `GenerationStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Nothing has been sent yet: every value reads a dash. |
-| `Waiting` | `1` | The request is out and no token has arrived: time to first token counts live. |
-| `Streaming` | `2` | Tokens are arriving: output, speed and cost count up and the sparkline draws. |
-| `Done` | `3` | The response finished: every value settles on its exact number ("Done in 4.18s"). |
-| `Complete` | `3` | Backward-compatible alias for Done. |
-| `Error` | `4` | The request failed: "Failed", with the reason and Retry in a row under the stats. |
-| `Stopped` | `5` | The person stopped the response ("Stopped at 1.90s"). |
+| `Idle` | `0` | No active request; all telemetry cells display dashes. |
+| `Waiting` | `1` | Request sent and awaiting first token; TTFT counts live. |
+| `Streaming` | `2` | Tokens arriving; output, speed, cost, and sparkline update live. |
+| `Done` | `3` | Response completed; metrics settle on exact figures (`"Done in 4.18s"`). |
+| `Complete` | `3` | Backward-compatible alias for `Done`. |
+| `Error` | `4` | Request failed; reveals error row with `ErrorText` and Retry. |
+| `Stopped` | `5` | Generation stopped early (`"Stopped at 1.90s"`), preserving arrived counts. |
 
 ### `GenerationUsage` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `InputTokens` | `long?` | `—` | Input (prompt) tokens, cached ones included. |
-| `CachedTokens` | `long?` | `—` | The part of the input read from the prompt cache. |
-| `OutputTokens` | `long?` | `—` | Output tokens so far, reasoning tokens not included. |
-| `ReasoningTokens` | `long?` | `—` | Reasoning (thinking) tokens; they bill at the output rate. |
-| `Ttft` | `TimeSpan?` | `—` | Time to the first token, from when the request was sent. |
-| `Duration` | `TimeSpan?` | `—` | Total time, from when the request was sent to the last token. |
-| `TokensPerSecond` | `double?` | `—` | The speed your provider reports; null derives it from the output tokens and the generation time. |
-| `CostUsd` | `double?` | `—` | The cost your provider reports, in US dollars; null derives it from Pricing. |
-| `TimeToFirstTokenMs` | `double?` | `—` | Backward-compatible millisecond alias for Ttft. |
-| `DurationMs` | `double?` | `—` | Backward-compatible millisecond alias for Duration. |
+| `InputTokens` | `long?` | `—` | Total prompt input tokens including cached tokens. |
+| `CachedTokens` | `long?` | `—` | Cached prompt tokens billed at `Pricing.CachedInput`. |
+| `OutputTokens` | `long?` | `—` | Generated output tokens so far (excluding reasoning tokens). |
+| `ReasoningTokens` | `long?` | `—` | Reasoning tokens billed at the output rate. |
+| `Ttft` | `TimeSpan?` | `—` | Time elapsed from request start to the first token. |
+| `Duration` | `TimeSpan?` | `—` | Total elapsed request duration from start to final token. |
+| `TokensPerSecond` | `double?` | `—` | Provider-reported throughput; `null` derives speed from output tokens over generation time. |
+| `CostUsd` | `double?` | `—` | Provider-reported total cost in USD; `null` derives cost from `Pricing`. |
+| `TimeToFirstTokenMs` | `double?` | `—` | Backward-compatible millisecond alias for `Ttft`. |
+| `DurationMs` | `double?` | `—` | Backward-compatible millisecond alias for `Duration`. |
 
 ## Related
 
+- [Context window](/arc/context-window): 200-cell budget breakdown of a session's context window.
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
 - [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency, and tokens.
 
 ## Source
 

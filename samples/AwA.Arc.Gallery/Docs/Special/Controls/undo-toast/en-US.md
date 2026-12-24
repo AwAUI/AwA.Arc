@@ -1,25 +1,27 @@
 ---
 title: "Undo toast"
-summary: "Actionable countdown undo toast bar with vector ring sweep."
+summary: "An actionable toast for reversible operations featuring a 28 px countdown ring, hover/focus pause, Ctrl/Cmd+Z shortcut, swipe-to-dismiss physics, and a Restored confirmation morph."
 ---
 
 <Demo name="UndoToast" />
 
 ## When to use
 
-`UndoToast` — Actionable countdown undo toast bar with vector ring sweep.
+`UndoToast` lets an operation take effect immediately while holding the door open to revert it for a few seconds. It displays what just happened in the past tense (`"Conversation archived"`), a 28 px vector ring counting down whole seconds, an **Undo** action, and a dismiss button. The countdown automatically pauses—and dims the ring—whenever the pointer rests on the toast or keyboard focus moves inside it, then resumes right where it stopped. Global `Ctrl+Z` / `Cmd+Z` triggers undo while open (unless a text input holds focus), and horizontal or downward swipes dismiss with rubber-band physics.
 
-- Use when you need actionable countdown undo toast bar with vector ring sweep.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Archiving, moving, or marking messages**: remove the row immediately and restore it cleanly on Undo.
+- **Removing an item from a board, playlist, or cart**: zero friction for the common case, zero anxiety if someone misclicks.
+- **Cheap-to-revert bulk updates**: `"12 messages marked as read"` or `"3 files moved to Archive"`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Irreversible or destructive actions** such as permanent deletion or sending an email: ask before acting with [Confirm popover](/arc/confirm-popover) or [Dialog](/arc/dialog).
+- **Plain informational confirmations with nothing to revert**: use [Toast](/arc/toast) or [Toast card](/arc/toast-card).
+- **Multiple simultaneous notifications**: `UndoToast` represents the latest reversible action (replacing any earlier open toast as `Replaced`); use [Toast](/arc/toast) for stacked notifications.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Surfaces controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,13 +34,73 @@ AwA.Arc.Special.ArcSpecialSurfacesControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special
+
+<UndoToast DefaultOpen="false"
+           Duration="@TimeSpan.FromSeconds(5)"
+           IsCountdownVisible="true"
+           IsShortcutEnabled="true"
+           ShowUndoConfirmation="true"
+           OnReady="@HandleToastReady"
+           OnUndo="@RestoreArchivedThread" />
+```
+
+### Programmatic C# usage with `ShowAsync`
+
+```csharp
+using AwA.Arc.Special;
+
+UndoToast? toast = null;
+
+var view = new UndoToast
+{
+    DefaultOpen = false,
+    Duration = TimeSpan.FromSeconds(5),
+    OnReady = instance => toast = instance,
+};
+
+async Task ArchiveThreadAsync(ThreadItem thread, int index)
+{
+    inbox.RemoveAt(index);
+    if (toast is not null && await toast.ShowAsync("Conversation archived"))
+    {
+        inbox.Insert(index, thread);
+        return;
+    }
+
+    await apiClient.ArchiveAsync(thread.Id);
+}
+```
+
+### Countdown, replacement, and confirmation morph
+
+- **Duration & pause**: `Duration` defaults to 5 s (`IsCountdownVisible="false"` hides the 28 px ring while keeping the timer active; `ShowProgressBar="true"` adds a subtle bottom hairline synced to remaining time). Time spent hovering, focusing inside, or dragging does not count down.
+- **In-place replacement**: calling `Show(...)` or `ShowAsync(...)` while already open keeps the toast surface anchored in place, closes the previous pending operation as `UndoToastCloseReason.Replaced` (letting it stand), and restarts the message and ring.
+- **Undo confirmation**: when `ShowUndoConfirmation="true"` (default), clicking Undo or pressing `Ctrl/Cmd+Z` briefly morphs the Undo button into a checkmark + `"Restored"` label before exiting.
+
 ## Anatomy and states
 
-`UndoToast` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Countdown ring** (`IsCountdownVisible`): 28 px vector ring drawn on `DrawingSurface` emptying clockwise around centered tabular whole seconds.
+2. **Message** (`Message`): past-tense summary wrapping up to two lines with ellipsis overflow (`280–416 px` width).
+3. **Undo button** (`UndoText`): accent ghost button with undo glyph that morphs to `"Restored"` on confirmation.
+4. **Dismiss button**: 28 px circular `X` button that closes immediately with `UndoToastCloseReason.Dismissed`.
 
-### Interaction states
+### Closing reasons (`UndoToastCloseReason`)
 
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
+| Reason | Trigger | Outcome |
+| --- | --- | --- |
+| `Undone` | Undo button, `Ctrl+Z` / `Cmd+Z`, or `Undo()` | Revert the action (`ShowAsync` returns `true`) |
+| `TimedOut` | Countdown reaches zero | Action stands (`ShowAsync` returns `false`) |
+| `Dismissed` | Close button, `Escape`, swipe-to-dismiss, `Dismiss()`, or `IsOpen = false` | Action stands (`ShowAsync` returns `false`) |
+| `Replaced` | Calling `Show()` / `ShowAsync()` while already open | Earlier action stands (`ShowAsync` returns `false`) |
+| `Programmatic` | Calling `Close()` | Closed programmatically |
+
+### Content guidelines
+
+Write `Message` in past tense with the object first (`"Conversation archived"`, `"3 files moved to Archive"`), and keep `UndoText` concise (`"Undo"`).
 
 ### Composition and shell properties
 
@@ -52,26 +114,22 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- A floating undo toast for reversible actions ("Conversation archived") with a 28px vector countdown ring and centered tabular seconds, pointer/focus hover pause with smooth ring dim, spring entrance/exit (slide + scale + blur), swipe-to-dismiss rubber-band physics, Undo confirmation morph ("Restored" + checkmark), global Ctrl/Cmd+Z undo shortcut (respecting focused text inputs), Escape/Enter keyboard support, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Entrance & exit**: rises 16 px from 96% scale with subtle deblur on a spring and fades in over 240 ms; exits downward 8 px to 97% scale over 180 ms. Mid-exit `Show()` calls smoothly reverse from the current pose.
+- **Pause & swipe**: pausing dims the countdown ring from full to 50% opacity over 160 ms; `IsSwipeToDismissEnabled` adds horizontal/downward drag tracking with rubber-band resistance and velocity throw-out.
+- Honors `ArcThemeManager.MotionLevel` (and `MotionLevel`): **Full** runs springs, blur, swipe physics, and confirmation morph; **Reduced** crossfades over 120 ms without travel/scale; **Off** snaps immediately while still running the countdown timer. Zero per-frame DOM rebuilds occur.
 
 ## Accessibility and keyboard
 
-- A floating undo toast for reversible actions ("Conversation archived") with a 28px vector countdown ring and centered tabular seconds, pointer/focus hover pause with smooth ring dim, spring entrance/exit (slide + scale + blur), swipe-to-dismiss rubber-band physics, Undo confirmation morph ("Restored" + checkmark), global Ctrl/Cmd+Z undo shortcut (respecting focused text inputs), Escape/Enter keyboard support, and Full/Reduced/Off motion compliance.
-- **ARIA attributes**: `aria-description`, `aria-hidden`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- The surface uses `role="status"`, `aria-live="polite"`, `aria-label` set to `Message`, and `aria-description` announcing the platform undo shortcut (`"Press Ctrl+Z to undo"` or `"Press ⌘Z to undo"`).
+- The Undo button is labeled with `"Undo: {Message}"` and the dismiss button with `"Dismiss"`; the decorative countdown ring uses `aria-hidden="true"` so seconds are not read aloud every tick.
+- Countdown automatically pauses while focus resides inside the toast so keyboard users are never timed out mid-navigation.
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: A floating undo toast for reversible actions ("Conversation archived") with a 28px vector countdown ring and centered tabular seconds, pointer/focus hover pause with smooth ring dim, spring entrance/exit (slide + scale + blur), swipe-to-dismiss rubber-band physics, Undo confirmation morph ("Restored" + checkmark), global Ctrl/Cmd+Z undo shortcut (respecting focused text inputs), Escape/Enter keyboard support, and Full/Reduced/Off motion compliance.
-- **Performance**: Rendered via DrawingSurface + imperative SetStyleOverrides with zero per-frame DOM rebuilds.
+| `Tab` / `Shift+Tab` | Moves between the toast surface, Undo button, and Dismiss button |
+| `Enter` / `Space` | Activates Undo or Dismiss (when focused on the button) |
+| `Escape` (focus inside toast) | Dismisses the toast (`UndoToastCloseReason.Dismissed`) |
+| `Ctrl+Z` / `Cmd+Z` (global while open) | Undoes the action unless a text input currently holds focus |
 
 ## API reference
 
@@ -79,36 +137,36 @@ Public properties and callbacks on `UndoToast`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoStart` | `bool` | `true` | Whether the countdown ticks automatically while shown (default true). |
-| `DefaultOpen` | `bool` | `true` | Initial open state when IsOpen is null (default true for immediate standalone preview; set false when driving via ShowAsync). |
-| `Duration` | `TimeSpan` | `TimeSpan` | How long the action can be undone (5 seconds by default); time under the pointer or with focus inside does not count. |
-| `IsCountdownVisible` | `bool` | `true` | Whether the 28px countdown ring with centered seconds is shown (default true). |
-| `IsOpen` | `bool?` | `null` | Controlled visibility override. Leave null for uncontrolled / imperative Show(string, TimeSpan?) usage. |
-| `IsShortcutEnabled` | `bool` | `true` | Whether Ctrl+Z / Cmd+Z undoes the action while the toast is open, unless a text input has focus (default true). |
-| `IsSwipeToDismissEnabled` | `bool` | `true` | Whether horizontal/downward swipe-to-dismiss with rubber-band physics is enabled (default true). |
-| `Labels` | `UndoToastLabels` | `UndoToastLabels` | Label and localization strings consumed by the component. |
-| `MaxToastWidth` | `double` | `416` | Maximum toast width in logical pixels (official token: 416px). |
-| `Message` | `string` | `"Conversation archived"` | The message of the action the toast was showing. |
-| `MinToastWidth` | `double` | `280` | Minimum toast width in logical pixels (official token: 280px). |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to theme ArcThemeManager motion level). |
-| `ReopenText` | `string` | `"Trigger toast"` | Label for the optional reopen trigger button when ShowReopenTrigger is true. |
-| `ShowProgressBar` | `bool` | `false` | Whether to draw an additional subtle bottom progress hairline synced to the countdown (default false). |
-| `ShowReopenTrigger` | `bool` | `false` | Whether to render a compact reopen trigger pill when the toast is closed (default false: collapses cleanly to zero footprint). |
-| `ShowUndoConfirmation` | `bool` | `true` | Whether clicking Undo plays a brief checkmark + "Restored" confirmation morph before exiting (default true). |
-| `UndoCommand` | `ICommand?` | `null` | Optional command executed when the action is undone. |
-| `UndoCommandParameter` | `object?` | `null` | Optional parameter passed to UndoCommand. |
-| `UndoText` | `string` | `"Undo"` | The undo button's label. |
-| `OnClosed` | `Action<UndoToastCloseReason>?` | `null` | Raised when the toast closes with the close reason. |
-| `OnClosedDetailed` | `Action<UndoToastClosedEventArgs>?` | `null` | Raised when the toast closes with full UndoToastClosedEventArgs (reason + message). |
-| `OnReady` | `Action<UndoToast>?` | `null` | Invoked when the component mounts so callers can hold a reference for Show(string, TimeSpan?) and ShowAsync. |
-| `OnUndo` | `Action?` | `null` | Raised when the action is undone. |
-| `Class` | `string?` | `null` | Additional CSS classes merged onto the outer toast container. |
+| `AutoStart` | `bool` | `true` | Automatically ticks the countdown while shown. |
+| `DefaultOpen` | `bool` | `true` | Initial open state when `IsOpen` is `null`; set `false` when driving via `Show()` / `ShowAsync()`. |
+| `Duration` | `TimeSpan` | `5s` | Window during which the action can be undone (pauses while hovered, focused, or dragged). |
+| `IsCountdownVisible` | `bool` | `true` | Shows the 28 px vector countdown ring with centered whole seconds. |
+| `IsOpen` | `bool?` | `null` | Controlled visibility override; leave `null` for uncontrolled or `ShowAsync()` usage. |
+| `IsShortcutEnabled` | `bool` | `true` | Enables global `Ctrl+Z` / `Cmd+Z` undo while open (ignoring focused text inputs). |
+| `IsSwipeToDismissEnabled` | `bool` | `true` | Enables horizontal/downward swipe-to-dismiss with rubber-band physics. |
+| `Labels` | `UndoToastLabels` | `UndoToastLabels` | Localized accessible names and confirmation text. |
+| `MaxToastWidth` | `double` | `416` | Maximum toast width in logical pixels. |
+| `Message` | `string` | `"Conversation archived"` | Default past-tense message describing what just happened. |
+| `MinToastWidth` | `double` | `280` | Minimum toast width in logical pixels. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
+| `ReopenText` | `string` | `"Trigger toast"` | Label for the optional reopen pill when `ShowReopenTrigger` is `true`. |
+| `ShowProgressBar` | `bool` | `false` | Draws a subtle bottom progress hairline synced to the countdown. |
+| `ShowReopenTrigger` | `bool` | `false` | Renders a compact reopen pill when closed instead of collapsing to zero footprint. |
+| `ShowUndoConfirmation` | `bool` | `true` | Plays a checkmark + `"Restored"` confirmation morph before exiting on Undo. |
+| `UndoCommand` | `ICommand?` | `null` | Optional `ICommand` executed when undone. |
+| `UndoCommandParameter` | `object?` | `null` | Optional parameter passed to `UndoCommand`. |
+| `UndoText` | `string` | `"Undo"` | Label for the undo action button. |
+| `OnClosed` | `Action<UndoToastCloseReason>?` | `null` | Invoked when closed with the close reason. |
+| `OnClosedDetailed` | `Action<UndoToastClosedEventArgs>?` | `null` | Invoked when closed with full `UndoToastClosedEventArgs` (`Reason` + `Message`). |
+| `OnReady` | `Action<UndoToast>?` | `null` | Invoked once mounted so callers can invoke `Show()`, `ShowAsync()`, `Undo()`, `Dismiss()`, or `Close()`. |
+| `OnUndo` | `Action?` | `null` | Invoked when the action is undone. |
+| `Class` | `string?` | `null` | Additional CSS classes merged onto the outer container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `DisplaySeconds` | `int` | `not extracted` | Read-only display seconds state exposed by the component. |
-| `IsPaused` | `bool` | `not extracted` | Read-only is paused state exposed by the component. |
-| `IsShowing` | `bool` | `not extracted` | Read-only is showing state exposed by the component. |
-| `Progress` | `double` | `not extracted` | Read-only progress state exposed by the component. |
-| `Remaining` | `TimeSpan` | `not extracted` | Read-only remaining state exposed by the component. |
+| `DisplaySeconds` | `int` | `read-only` | Whole seconds remaining shown inside the countdown ring. |
+| `IsPaused` | `bool` | `read-only` | `true` while paused by pointer hover, focus within, or swipe drag. |
+| `IsShowing` | `bool` | `read-only` | `true` while actively showing an undoable action. |
+| `Progress` | `double` | `read-only` | Elapsed linear countdown progress in `[0, 1]`. |
+| `Remaining` | `TimeSpan` | `read-only` | Remaining undo time (`TimeSpan.Zero` when closed). |
 
 ## Supporting types
 
@@ -116,44 +174,44 @@ Public properties and callbacks on `UndoToast`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring entrance/exit, blur transitions, swipe physics, and confirmation morph. |
+| `Reduced` | `1` | Short opacity crossfade without spatial slide/scale or swipe throw. |
+| `Off` | `2` | Instant show/hide without transitions; countdown timer continues to run. |
 
 ### `UndoToastCloseReason` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `TimedOut` | `0` | The countdown ran out: the action stands. |
-| `Timeout` | `0` | Backwards-compatible alias for TimedOut. |
-| `Undone` | `1` | The Undo button, the undo shortcut or Undo: the action is to be reverted. |
-| `Dismissed` | `2` | The dismiss button, Escape, swipe-to-dismiss, or Dismiss: the action stands. |
-| `Replaced` | `3` | A newer action was shown in the same toast: the earlier one stands. |
-| `Programmatic` | `4` | Closed programmatically. |
+| `TimedOut` | `0` | The countdown ran out; the action stands (`Timeout` is an alias for `0`). |
+| `Timeout` | `0` | Backwards-compatible alias for `TimedOut`. |
+| `Undone` | `1` | Triggered by Undo button, `Ctrl/Cmd+Z` shortcut, or `Undo()`; revert the action. |
+| `Dismissed` | `2` | Closed via dismiss button, `Escape`, swipe-to-dismiss, `Dismiss()`, or `IsOpen = false`; action stands. |
+| `Replaced` | `3` | Replaced in place by a newer `Show()` / `ShowAsync()` call; earlier action stands. |
+| `Programmatic` | `4` | Closed programmatically via `Close()`. |
 
 ### `UndoToastClosedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Reason` | `UndoToastCloseReason` | `—` | How the toast closed; only Undone asks for the action to be reverted. |
-| `Message` | `string?` | `—` | The message of the action the toast was showing. |
-| `IsUndone` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `ReasonName` | `string` | `—` | Text data supplied by the consuming application. |
+| `Reason` | `UndoToastCloseReason` | `—` | Why the toast closed; only `Undone` indicates the action should be reverted. |
+| `Message` | `string?` | `null` | Message of the action the toast was displaying. |
+| `IsUndone` | `bool` | `computed` | `true` when `Reason == UndoToastCloseReason.Undone`. |
+| `ReasonName` | `string` | `computed` | Canonical reason name (`"TimedOut"`, `"Undone"`, `"Dismissed"`, `"Replaced"`, `"Programmatic"`). |
 
 ### `UndoToastLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Dismiss` | `string` | `—` | The dismiss button's accessible name. |
-| `UndoName` | `Func<string, string, string>` | `—` | The undo button's accessible name, from its label and the message: "Undo: Conversation archived". |
-| `ShortcutHint` | `Func<string, string>` | `—` | The toast's shortcut help text: "Press Ctrl+Z to undo" or "Press ⌘Z to undo". |
-| `Restored` | `string` | `—` | Confirmation label shown briefly when the action is undone and confirmation morph is enabled. |
+| `Dismiss` | `string` | `"Dismiss"` | Accessible name of the dismiss button. |
+| `UndoName` | `Func<string, string, string>` | `"Undo: {1}"` | Accessible name formatter for the undo button combining button label and message. |
+| `ShortcutHint` | `Func<string, string>` | `"Press {0} to undo"` | Accessible shortcut description announced on the toast surface. |
+| `Restored` | `string` | `"Restored"` | Confirmation label shown briefly during the undo confirmation morph. |
 
 ## Related
 
-- [ToC progress](/arc/toc-progress): Scroll-linked reading progress table-of-contents rail.
-- [Confirm popover](/arc/confirm-popover): Compact anchored destructive confirmation popover.
-- [Window range](/arc/window-range): Sliding time-window range selector with live area chart.
+- [Confirm popover](/arc/confirm-popover): Compact anchored confirmation for irreversible destructive actions.
+- [Toast](/arc/toast): Lightweight notification without an undo countdown.
+- [Toast card](/arc/toast-card): Rich structured notification card.
 
 ## Source
 

@@ -1,26 +1,29 @@
 ---
 title: "Agent cursor"
-summary: "Live collaborative AI agent cursor with action badge."
+summary: "A live collaborative document where an AI agent edits like a teammate—its labeled cursor selects, rewrites, inserts, and flags typos while a collaborator reads along, with click-to-take-over editing and a floating Accept/Undo review bar."
 ---
 
 <Demo name="Autonomous collaborative AI cursor" />
 
 ## When to use
 
-`AgentCursor` — Live collaborative AI agent cursor with action badge.
+`AgentCursor` shows an AI agent editing a structured document the way a colleague would. Its labeled cursor emerges from its avatar in the header, glides across the card along quadratic Bezier arcs, drag-selects a paragraph and streams in a rewrite, inserts a new heading, and flags and fixes a typo—while a human collaborator's cursor reads along. Every change stays tinted in the agent's color until someone accepts or undoes it from a floating review bar, and users can pause playback or click into the document to take over and edit directly at any time.
 
-- Use when you need live collaborative AI agent cursor with action badge.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Collaborative AI writing surfaces**: Stream structured rewrites, section insertions, and typo fixes next to human readers with atomic Accept and Undo review.
+- **Interactive human-in-the-loop editing**: Let users pause an active agent pass, click directly into any block to take over with live keyboard editing, and hand control back when ready.
+- **Async edit-fetching workflows**: Bind `Run` to a backend endpoint so the agent reads the document while waiting and streams returned `AgentCursorEdit` steps on arrival.
+- **Product tours and onboarding sections**: Showcase autonomous document editing out of the box using `AgentCursorSimulation` with looping playback and zero backend wiring.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Free-form conversational Q&A**: Use [Chat thread](/arc/chat-thread) or [AI chat](/arc/ai-chat) when interaction is turn-based dialogue rather than in-place document edits.
+- **Full-featured rich-text document authoring**: Use [Rich text editor](/arc/rich-text-editor) for full formatting toolbars and arbitrary multi-page editing; `AgentCursor` is designed for focused excerpts of five to ten blocks.
+- **Unified or split code diffs**: Use [Code suggestion](/arc/code-suggestion) or [Diff editor](/arc/diff-editor) when reviewing line-numbered source patches.
+- **Overall run progress across multiple steps**: Use [Agent status](/arc/agent-status) or [Agent plan](/arc/agent-plan) when tracking tool calls and multi-step execution rather than prose edits.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,29 +36,84 @@ AwA.Arc.Special.Ai.ArcSpecialAiAgentsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+In `.awaui` markup, render `<AgentCursor>` with optional playback, presence, and motion settings:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<AgentCursor
+    AutoPlay="false"
+    IsCollaboratorVisible="true"
+    ShowPlaybackControls="true"
+    MotionLevelOverride="ArcMotionLevel.Full" />
+```
+
+In C#, pass `Blocks` (title, heading, and paragraph blocks with stable IDs) and either `Edits` or an async `Run` delegate, and handle `OnAccepted`, `OnUndoneDocument`, and `OnDocumentEdited`:
+
+```csharp
+var cursor = new AgentCursor
+{
+    Meta = "Maya Ortiz · Target date Nov 14",
+    Blocks =
+    [
+        new AgentCursorBlock("title", AgentCursorBlockKind.Title, "Weekly update"),
+        new AgentCursorBlock("shipped", AgentCursorBlockKind.Paragraph, "This week the team shipped the new onboarding flow."),
+    ],
+    Edits =
+    [
+        AgentCursorEdit.Rewrite("shipped", "We shipped the new onboarding flow.", "Making it shorter"),
+        AgentCursorEdit.Insert("shipped", AgentCursorBlockKind.Heading, "Next week"),
+    ],
+    OnAccepted = updated => SaveDocument(updated),
+    OnDocumentEdited = edited => SyncDraft(edited),
+    OnUndoneDocument = restored => RestoreDocument(restored),
+};
+```
+
+When `Blocks`, `Edits`, and `Run` are all unset, `AgentCursor` plays its `Simulation` (`AgentCursorSimulation.CreateDefault()` by default). Setting `Simulation` to `null` with no host data renders a clean empty document.
+
+### Anatomy
+
+1. **Header**: Overlapping agent avatar (its `Mark` on a subtle tint of its color) and collaborator initials avatar, a crossfading status line that shimmers while busy, and interactive header controls (`Pause`/`Resume`, `Take over`, and `Ask`/`Stop`/`Run again`/`Retry`).
+2. **Document surface**: Retained `DrawingSurface` (`AgentCursorDocumentEngine`) rendering the title, optional muted `Meta` line, headings, and paragraphs with rounded per-line drag-selection sweeps, change tints, wavy typo flags, and a blinking live caret.
+3. **Agent cursor overlay**: Card-spanning arrow in `AgentColor` with a luminance-adaptive name pill that travels on quadratic Bezier arcs and automatically flips its pill left near the right edge.
+4. **Collaborator cursor**: Secondary arrow showing the teammate's initials and first name, drifting gently while reading along.
+5. **Floating review bar**: Pill toolbar rising 8 px from the bottom with the pending change count (`"3 changes by Claude Opus 5.5"`, or `"3 changes"` in compact mode), `Undo`, and `Accept changes`.
 
 ### Interactive Take-over, Pause & Async Run host
 
-Wire your own async Run delegate and inspect live phase transitions, Pause/Resume, direct Take-over editing, and Accept/Undo callbacks in real time.
-
 <Demo name="Interactive Take-over, Pause & Async Run host" />
+
+Wire `Run` to fetch edits asynchronously from your backend. While the task awaits, the agent cursor glides across the document reading blocks; pressing `Stop` cancels the `CancellationToken`, while a faulted task enters `AgentCursorPhase.Error` with a `Retry` button.
+
+```csharp
+var cursor = new AgentCursor
+{
+    Blocks = blocks,
+    Run = async ct => await FetchAgentEditsAsync(ct),
+    OnPhaseTransition = change => LogTransition(change.OldPhase, change.Phase),
+    OnAccepted = updated => Persist(updated),
+    OnDocumentEdited = edited => SyncManualEdit(edited),
+};
+```
+
+When `ShowPlaybackControls` is `true`, users can press `Pause` / `Resume` while the agent is reading or editing, or click `Take over` (or click directly inside the document surface) to enter live keyboard editing (`IsTakenOver == true`) with a blinking caret. Call `Ask()`, `Replay()`, `Stop()`, `Pause()`, `Resume()`, `TogglePause()`, `TakeOver()`, `HandBack()`, `Accept()`, or `Undo()` imperatively at any time, and read `CurrentDocument()` for the current block snapshot.
+
+### Review, accept, undo, and simulation
+
+Completed edits remain tinted and increment `PendingChanges`. Calling `Accept()` (or clicking `Accept changes`) clears tints and invokes `OnAccepted` with the updated `IReadOnlyList<AgentCursorBlock>`. Calling `Undo()` restores original block text, collapses inserted blocks on a 0.24 s spring, and invokes `OnUndone` and `OnUndoneDocument`. Pressing `Stop` preserves completed edits for review and reverts any in-progress edit.
+
+With `Simulation` active and `AutoPlay="true"`, the collaborator accepts after a brief pause in `Review` and the session loops cleanly under `ArcMotionLevel.Full`. Hovering or focusing inside the card holds the simulation in review so the bar never disappears while a user reaches for it.
 
 ### Compact responsive card (< 480 px)
 
-Below 480 px width, document padding tightens automatically and the floating review bar drops the agent attribution ('3 changes' instead of '3 changes by Claude Opus 5.5') with zero DOM rebuilds.
-
 <Demo name="Compact responsive card (< 480 px)" />
 
-## Anatomy and states
-
-Use AgentCursor whenever an AI agent edits structured prose alongside a human collaborator so users can follow every rewrite, insertion, and typo fix spatially, take over at any moment, and accept or revert as one atomic review.
-
-`AgentCursor` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+The card measures its own stage width up to 680 px (or `ContainerWidthOverride` for deterministic previews). Below 480 px (`IsCompact == true`), document side padding tightens, header `Pause` and `Take over` controls yield space, and the floating review bar drops the `"by …"` agent attribution (`"3 changes"` instead of `"3 changes by Claude Opus 5.5"`) with zero DOM rebuilds.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AgentCursor` supports standard AwAUI composition hooks: `Class` merges utility classes onto the root container, `Rest` forwards unmatched attributes (including `data-*` and ARIA overrides), and `Ref` exposes the mounted `Element`.
 
 ### Design tokens
 
@@ -65,22 +123,27 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Retained document surface (AgentCursorDocumentEngine) with title, meta, headings and paragraphs, bounce-free 0.24 s height springs, rounded per-line drag-selection sweep & change tints, quadratic-bezier wavy typo flag, 110 ms / 160 ms text fades, 140 ms per-chunk glyph fade-in (zero text re-layout), blinking agent caret, and direct click-to-take-over live keyboard editing.
-- Card-spanning multiplayer cursor overlay (AgentCursorOverlayEngine) with quadratic Bezier arc flights, velocity-preserving spring follow, teammate idle drift, presence scale/fade out of the header avatar, luminance-adaptive pill tags, and automatic right-edge left-flip.
-- Floating bottom review bar rising 8 px over 200 ms with Undo & Accept changes, compact < 480 px mode, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Cursor flight**: Travels along quadratic Bezier arcs over 280–600 ms scaled by distance with velocity-preserving spring follow under `Full` motion; jumps directly under `Reduced` and `Off`.
+- **Avatar emergence**: Cursors scale and fade out of their header avatars over 200 ms.
+- **Text streaming & height springs**: Old text fades out in 110 ms, new rewrites stream in 3–6 word chunks with 140 ms per-chunk glyph fades (zero text re-layout), and block heights follow on a bounce-free 0.24 s spring.
+- **Status & review bar**: Status labels crossfade (100 ms out / 160 ms in) with an OKLCH shimmer while busy; the floating review bar rises 8 px and fades in over 200 ms.
+- **Theme & clock compliance**: Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) and `MotionLevelOverride`, and drives all frame stepping through AwAUI's `UIClock`.
 
 ## Accessibility and keyboard
 
-- Retained document surface (AgentCursorDocumentEngine) with title, meta, headings and paragraphs, bounce-free 0.24 s height springs, rounded per-line drag-selection sweep & change tints, quadratic-bezier wavy typo flag, 110 ms / 160 ms text fades, 140 ms per-chunk glyph fade-in (zero text re-layout), blinking agent caret, and direct click-to-take-over live keyboard editing.
-- **Semantic roles**: `status`.
-- **ARIA attributes**: `aria-atomic`, `aria-busy`, `aria-hidden`, `aria-label`, `aria-live`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Polite live announcements**: A `role="status"` region (`aria-live="polite"`, `aria-atomic="true"`) announces reading, each active edit description, ready edits, accepted/undone outcomes, pause/take-over transitions, and errors, appending `AgentCursorLabels.Simulated` (`"Simulated, nothing was saved"`) when simulated.
+- **Decorative overlay separation**: The cursor overlay layer carries `aria-hidden="true"`, keeping cursors and selection tints out of the accessibility tree while the document remains structured and interactive.
+- **Focus-safe looping**: Pointer hover or keyboard focus inside the card pauses simulation auto-accept timers.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: Retained document surface (AgentCursorDocumentEngine) with title, meta, headings and paragraphs, bounce-free 0.24 s height springs, rounded per-line drag-selection sweep & change tints, quadratic-bezier wavy typo flag, 110 ms / 160 ms text fades, 140 ms per-chunk glyph fade-in (zero text re-layout), blinking agent caret, and direct click-to-take-over live keyboard editing.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus between header controls (`Pause`, `Take over`, `Ask`/`Stop`/`Run again`/`Retry`), the document surface, and the review bar (`Undo`, `Accept changes`). |
+| `Enter` / `Space` | Activates the focused header or review bar button. |
+| `ArrowLeft` / `ArrowRight` / `Home` / `End` | Moves the editing caret within the active block when in Take-over mode. |
+| `ArrowUp` / `ArrowDown` | Moves the editing caret across document blocks in Take-over mode. |
+| `Backspace` / `Delete` | Deletes characters around the caret while editing in Take-over mode. |
 
 ## API reference
 
@@ -89,46 +152,46 @@ Public properties and callbacks on `AgentCursor`:
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `Agent` | `AgentCursorAgent?` | `null` | Agent identity (name, 24×24 SVG mark, cursor/tint color). Null uses the simulation's agent. |
-| `AgentName` | `string` | `"Claude Opus 5.5"` | Display name of the agent (backward-compatible string property; overrides Agent name if explicitly set). |
-| `AutoPlay` | `bool` | `true` | Starts the run automatically on mount; when false, the header offers an Ask button. |
+| `AgentName` | `string` | `"Claude Opus 5.5"` | Display name of the agent (overrides `Agent` name when explicitly set). |
+| `AutoPlay` | `bool` | `true` | Starts the run automatically on mount; when `false`, the header offers an `Ask` button. |
 | `Collaborator` | `AgentCursorCollaborator?` | `null` | Human collaborator shown as a second cursor with initials and first name. |
-| `CollaboratorName` | `string` | `"Maya Ortiz"` | Display name of the collaborator (backward-compatible string property). |
-| `ContainerWidthOverride` | `double?` | `null` | Optional container width override for responsive testing. |
-| `IsCollaboratorVisible` | `bool` | `true` | Whether the collaborator cursor and avatar are shown. |
-| `IsSimulated` | `bool?` | `null` | Appends "Simulated, nothing was saved" to announcements. Null follows PlayingSimulation. |
-| `Labels` | `AgentCursorLabels` | `AgentCursorLabels` | Label and localization strings consumed by the component. |
-| `Loop` | `bool?` | `null` | Replays the run after the teammate accepts in Full motion. Null loops only while a Simulation plays. |
+| `CollaboratorName` | `string` | `"Maya Ortiz"` | Display name of the collaborator. |
+| `ContainerWidthOverride` | `double?` | `null` | Optional container width override in logical pixels for responsive testing. |
+| `IsCollaboratorVisible` | `bool` | `true` | Whether the collaborator cursor and header avatar are shown. |
+| `IsSimulated` | `bool?` | `null` | Appends `"Simulated, nothing was saved"` to announcements. Null follows `PlayingSimulation`. |
+| `Labels` | `AgentCursorLabels` | `Default` | Localization strings and formatters consumed by the component. |
+| `Loop` | `bool?` | `null` | Replays the run after acceptance in `Full` motion. Null loops only while a `Simulation` plays. |
 | `Meta` | `string?` | `"Maya Ortiz · Target date Nov 14"` | Muted line under the title (owner / target date). Null uses the simulation's meta line. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `ShowPlaybackControls` | `bool` | `true` | Shows interactive Pause/Resume and Take over controls in the header. |
-| `Simulation` | `AgentCursorSimulation?` | `CreateDefault()` | Built-in looping demo session; set to null for an empty document. |
-| `Speed` | `double` | `1` | Playback speed multiplier for cursor travel, streaming and pauses (must be > 0). |
-| `Blocks` | `IReadOnlyList<AgentCursorBlock>?` | `null (simulated)` | Document blocks (Title, Heading, Paragraph) with stable IDs. App data wins over Simulation. |
-| `Edits` | `IReadOnlyList<AgentCursorEdit>?` | `null (simulated)` | Ordered edits (Rewrite, Insert, Fix) played by the cursor; ignored when Run is set. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance `Full` / `Reduced` / `Off` motion override. |
+| `ShowPlaybackControls` | `bool` | `true` | Shows interactive `Pause`/`Resume` and `Take over` controls in the header. |
+| `Simulation` | `AgentCursorSimulation?` | `CreateDefault()` | Built-in looping demo session; set to `null` for an empty document. |
+| `Speed` | `double` | `1` | Playback speed multiplier for cursor travel, streaming, and pauses (must be > 0). |
+| `Blocks` | `IReadOnlyList<AgentCursorBlock>?` | `null` | Document blocks (`Title`, `Heading`, `Paragraph`) with stable IDs. App data wins over `Simulation`. |
+| `Edits` | `IReadOnlyList<AgentCursorEdit>?` | `null` | Ordered edits (`Rewrite`, `Insert`, `Fix`) played by the cursor; ignored when `Run` is set. |
 | `OnAccepted` | `Action<IReadOnlyList<AgentCursorBlock>>?` | `null` | Raised with the edited document blocks when changes are accepted. |
 | `OnDocumentEdited` | `Action<IReadOnlyList<AgentCursorBlock>>?` | `null` | Raised when the user edits document text directly in Take-over mode. |
-| `OnPhaseChanged` | `Action<AgentCursorPhase>?` | `null` | Raised when Phase changes (backward-compatible callback). |
-| `OnPhaseTransition` | `Action<AgentCursorPhaseChange>?` | `null` | Raised with both old and new phases when Phase changes (1:1 AwA.Arc PhaseChanged). |
+| `OnPhaseChanged` | `Action<AgentCursorPhase>?` | `null` | Raised when `Phase` changes. |
+| `OnPhaseTransition` | `Action<AgentCursorPhaseChange>?` | `null` | Raised with both `OldPhase` and `Phase` when `Phase` changes. |
 | `OnReady` | `Action<AgentCursor>?` | `null` | Raised once after mount with the mounted component instance. |
-| `OnUndone` | `Action?` | `null` | Raised when changes are undone (backward-compatible callback). |
-| `OnUndoneDocument` | `Action<IReadOnlyList<AgentCursorBlock>>?` | `null` | Raised with the restored document blocks when changes are undone (1:1 AwA.Arc Undone). |
-| `Run` | `Func<CancellationToken, Task<IReadOnlyList<AgentCursorEdit>>>?` | `null` | Async edit fetcher cancelled automatically on Stop; failures show Retry. |
+| `OnUndone` | `Action?` | `null` | Raised when changes are undone. |
+| `OnUndoneDocument` | `Action<IReadOnlyList<AgentCursorBlock>>?` | `null` | Raised with the restored document blocks when changes are undone. |
+| `Run` | `Func<CancellationToken, Task<IReadOnlyList<AgentCursorEdit>>>?` | `null` | Async edit fetcher cancelled automatically on `Stop`; failures show `Retry`. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `EffectiveLoop` | `bool` | `not extracted` | Read-only effective loop state exposed by the component. |
-| `EffectiveMotionLevel` | `ArcMotionLevel` | `not extracted` | Read-only effective motion level state exposed by the component. |
-| `EffectiveSimulated` | `bool` | `not extracted` | Read-only effective simulated state exposed by the component. |
-| `IsCompact` | `bool` | `not extracted` | Read-only is compact state exposed by the component. |
-| `IsPaused` | `bool` | `not extracted` | Read-only is paused state exposed by the component. |
-| `IsPlaying` | `bool` | `not extracted` | Read-only is playing state exposed by the component. |
-| `IsReviewBarShown` | `bool` | `not extracted` | Read-only is review bar shown state exposed by the component. |
-| `IsTakenOver` | `bool` | `not extracted` | Read-only is taken over state exposed by the component. |
-| `PendingChanges` | `int` | `not extracted` | Read-only pending changes state exposed by the component. |
-| `Phase` | `AgentCursorPhase` | `not extracted` | Read-only phase state exposed by the component. |
-| `PlayingSimulation` | `AgentCursorSimulation?` | `not extracted` | Read-only playing simulation state exposed by the component. |
-| `StatusShimmers` | `bool` | `not extracted` | Read-only status shimmers state exposed by the component. |
-| `StatusText` | `string` | `not extracted` | Read-only status text state exposed by the component. |
-| `TeammateShown` | `bool` | `not extracted` | Read-only teammate shown state exposed by the component. |
+| `EffectiveLoop` | `bool` | `computed` | Read-only effective loop state considering `Loop`, `PlayingSimulation`, and `EffectiveMotionLevel`. |
+| `EffectiveMotionLevel` | `ArcMotionLevel` | `computed` | Read-only resolved motion level (`MotionLevelOverride` or active theme level). |
+| `EffectiveSimulated` | `bool` | `computed` | Read-only effective simulated flag appended to live-region announcements. |
+| `IsCompact` | `bool` | `false` | Read-only compact state (`true` when stage width is below 480 px). |
+| `IsPaused` | `bool` | `false` | Read-only paused state while a run is held by the user. |
+| `IsPlaying` | `bool` | `false` | Read-only flag indicating whether an edit script is actively loaded. |
+| `IsReviewBarShown` | `bool` | `false` | Read-only visibility state of the floating review bar. |
+| `IsTakenOver` | `bool` | `false` | Read-only flag indicating live user editing in Take-over mode. |
+| `PendingChanges` | `int` | `0` | Read-only count of pending edits awaiting acceptance or undo. |
+| `Phase` | `AgentCursorPhase` | `Idle` | Read-only current lifecycle phase. |
+| `PlayingSimulation` | `AgentCursorSimulation?` | `CreateDefault()` | Active simulation when no host `Blocks`, `Edits`, or `Run` are supplied. |
+| `StatusShimmers` | `bool` | `false` | Read-only flag indicating whether the header status label is shimmering. |
+| `StatusText` | `string` | `""` | Read-only current header status label text. |
+| `TeammateShown` | `bool` | `true` | Read-only flag indicating whether the collaborator cursor and avatar are displayed. |
 
 ## Supporting types
 
@@ -136,128 +199,128 @@ Public properties and callbacks on `AgentCursor`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Mark` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `MarkColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Name` | `string` | `—` | Display name shown on the agent's cursor pill and status messages. |
+| `Mark` | `SvgDocument?` | `null` | Optional 24×24 stroked SVG mark rendered inside the agent's header avatar. |
+| `MarkColor` | `Color?` | `null` | Optional tint color for the cursor arrow, drag-selection sweep, and change highlights. |
 
 ### `AgentCursorBlock` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Kind` | `AgentCursorBlockKind` | `—` | Structured data supplied by the consuming application. |
-| `Text` | `string` | `—` | Text data supplied by the consuming application. |
+| `Id` | `string` | `—` | Stable identifier used to target edits across runs. |
+| `Kind` | `AgentCursorBlockKind` | `—` | Structural role of the block (`Title`, `Heading`, or `Paragraph`). |
+| `Text` | `string` | `—` | Plain text content of the block. |
 
 ### `AgentCursorBlockKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Title` | `0` | The document's title. |
-| `Heading` | `1` | A section heading. |
+| `Title` | `0` | The document's main title block. |
+| `Heading` | `1` | A section heading block. |
 | `Paragraph` | `2` | A paragraph of body text. |
 
 ### `AgentCursorCollaborator` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Color` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Name` | `string` | `—` | Collaborator's full name; initials and first name are derived for the avatar and cursor pill. |
+| `Color` | `Color?` | `null` | Optional cursor and avatar tint color; defaults to the theme's `Series2` color. |
 
 ### `AgentCursorEdit` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `BlockId` | `string` | `—` | Text data supplied by the consuming application. |
-| `Kind` | `AgentCursorEditKind` | `—` | Structured data supplied by the consuming application. |
-| `NewText` | `string` | `—` | Text data supplied by the consuming application. |
-| `Note` | `string?` | `—` | Text data supplied by the consuming application. |
-| `InsertKind` | `AgentCursorBlockKind` | `—` | What an inserted block is (a paragraph by default). |
-| `NewBlockId` | `string?` | `—` | The id of an inserted block; one is made up when empty. |
-| `Word` | `string?` | `—` | The exact word a fix replaces (the first whole-word match in the block). |
-| `Replacement` | `string?` | `—` | The word a fix puts in its place. |
-| `Text` | `string` | `—` | Text data supplied by the consuming application. |
-| `Description` | `string?` | `—` | Human-readable descriptive text. |
+| `BlockId` | `string` | `—` | Target block identifier for `Rewrite`, `Insert` (after), or `Fix`. |
+| `Kind` | `AgentCursorEditKind` | `—` | Edit operation kind (`Rewrite`, `Insert`, or `Fix`). |
+| `NewText` | `string` | `—` | Replacement or inserted text content. |
+| `Note` | `string?` | `null` | Optional human-readable edit summary shown in the status line. |
+| `InsertKind` | `AgentCursorBlockKind` | `Paragraph` | Block kind created by an `Insert` edit. |
+| `NewBlockId` | `string?` | `null` | Identifier assigned to an inserted block; auto-generated when omitted. |
+| `Word` | `string?` | `null` | Exact whole word targeted by a `Fix` edit and flagged with a wavy underline. |
+| `Replacement` | `string?` | `null` | Replacement word applied by a `Fix` edit. |
+| `Text` | `string` | `""` | Text alias corresponding to `NewText` for convenience constructors. |
+| `Description` | `string?` | `null` | Short description announced in the header status and polite live region. |
 
 ### `AgentCursorEditKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Rewrite` | `0` | Selects a block and streams in new text for it. |
-| `Insert` | `1` | Adds a new block after another one. |
-| `Fix` | `2` | Replaces one word inside a block, flagged with a wavy underline first. |
+| `Rewrite` | `0` | Drag-selects a block and streams in replacement text. |
+| `Insert` | `1` | Inserts a new block immediately after the target block on a height spring. |
+| `Fix` | `2` | Flags a single whole word with a wavy underline before replacing it. |
 
 ### `AgentCursorLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Agent` | `string` | `—` | The agent's name when the agent has none (on its cursor and in the statuses). |
-| `Idle` | `Func<string, string>` | `—` | The status before a run, from the agent's name: "Agent can edit this doc". |
-| `Reading` | `Func<string, string>` | `—` | The status while the agent reads, from its name: "Agent is reading". |
-| `Rewriting` | `string` | `—` | The status of a rewrite with no description of its own. |
-| `AddingHeading` | `string` | `—` | The status of an inserted heading with no description of its own. |
-| `AddingParagraph` | `string` | `—` | The status of an inserted paragraph with no description of its own. |
-| `FixingTypo` | `string` | `—` | The status of a fix with no description of its own. |
-| `Ready` | `Func<int, string>` | `—` | The status once the edits are done, from their count: "3 edits ready". |
-| `Accepted` | `string` | `—` | The status after the changes were accepted. |
-| `AcceptedBy` | `Func<string, string>` | `—` | The status after the collaborator accepted the changes, from their first name: "Maya accepted the changes". |
-| `Reverted` | `string` | `—` | The status after the changes were undone. |
-| `Stopped` | `string` | `—` | The status after Stop. |
-| `Paused` | `string` | `—` | The status while paused by the user. |
-| `TakenOver` | `string` | `—` | The status while the user has taken over live editing. |
-| `Empty` | `string` | `—` | The status when the agent had nothing to change. |
-| `Error` | `string` | `—` | The status when the edits could not be fetched. |
-| `Changes` | `Func<int, string>` | `—` | The review bar's count: "3 changes". |
-| `By` | `Func<string, string>` | `—` | What follows the count in the review bar on a wide card, from the agent's name: "by Agent". |
-| `Undo` | `string` | `—` | The review bar's Undo button. |
-| `Accept` | `string` | `—` | The review bar's Accept button. |
+| `Agent` | `string` | `"Agent"` | Fallback agent name when none is provided. |
+| `Idle` | `Func<string, string>` | `—` | Idle status formatter receiving the agent name (e.g., `"Agent can edit this doc"`). |
+| `Reading` | `Func<string, string>` | `—` | Reading status formatter receiving the agent name (e.g., `"Agent is reading"`). |
+| `Rewriting` | `string` | `"Rewriting"` | Default status label for a rewrite edit without a custom description. |
+| `AddingHeading` | `string` | `"Adding heading"` | Default status label for an inserted heading without a custom description. |
+| `AddingParagraph` | `string` | `"Adding paragraph"` | Default status label for an inserted paragraph without a custom description. |
+| `FixingTypo` | `string` | `"Fixing typo"` | Default status label for a word fix without a custom description. |
+| `Ready` | `Func<int, string>` | `—` | Review status formatter receiving pending change count (e.g., `"3 edits ready"`). |
+| `Accepted` | `string` | `"Changes accepted"` | Status label after edits are accepted by the user. |
+| `AcceptedBy` | `Func<string, string>` | `—` | Status formatter when accepted by the collaborator (e.g., `"Maya accepted the changes"`). |
+| `Reverted` | `string` | `"Changes undone"` | Status label after edits are undone. |
+| `Stopped` | `string` | `"Stopped"` | Status label after the user presses Stop. |
+| `Paused` | `string` | `"Paused"` | Status label while playback is paused. |
+| `TakenOver` | `string` | `"Editing directly"` | Status label while the user has taken over direct keyboard editing. |
+| `Empty` | `string` | `"No changes needed"` | Status label when the agent returns zero edits. |
+| `Error` | `string` | `"Couldn't load edits"` | Status label when `Run` fails. |
+| `Changes` | `Func<int, string>` | `—` | Review bar count formatter (e.g., `"3 changes"`). |
+| `By` | `Func<string, string>` | `—` | Agent attribution suffix in wide review bars (e.g., `"by Claude Opus 5.5"`). |
+| `Undo` | `string` | `"Undo"` | Label for the review bar's Undo button. |
+| `Accept` | `string` | `"Accept changes"` | Label for the review bar's Accept button. |
 
 ### `AgentCursorPhase` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Nothing has run yet; with AutoPlay off the header offers Ask. |
-| `Thinking` | `1` | The agent's cursor has left its avatar and reads the document (and fetches the edits). |
-| `Editing` | `2` | The agent is making its edits one by one. |
-| `Review` | `3` | The edits are done and stay tinted until someone accepts or undoes them from the review bar. |
-| `Accepted` | `4` | Someone accepted the changes. |
-| `Undone` | `5` | Someone undid the changes; the document is back to where it was. |
-| `Stopped` | `6` | Someone pressed Stop; finished edits stay for review. |
-| `Empty` | `7` | The agent had no edits to make. |
-| `Error` | `8` | Fetching the edits failed; the header offers Retry. |
-| `Reverted` | `5` | Alias for Undone matching official `AwA.Arc.AgentCursorPhase.Reverted`. |
+| `Idle` | `0` | Waiting to start; with `AutoPlay="false"`, the header shows the `Ask` button. |
+| `Thinking` | `1` | Agent cursor reads the document while edits are prepared or fetched via `Run`. |
+| `Editing` | `2` | Agent cursor executes edits sequentially across target blocks. |
+| `Review` | `3` | Edits are complete and remain tinted until accepted or undone in the review bar. |
+| `Accepted` | `4` | Pending edits were accepted and committed to the document. |
+| `Undone` | `5` | Pending edits were reverted and inserted blocks collapsed. |
+| `Stopped` | `6` | Run stopped early; already completed edits remain tinted for review. |
+| `Empty` | `7` | Agent returned no edits to apply. |
+| `Error` | `8` | Fetching edits failed; header offers `Retry`. |
+| `Reverted` | `5` | Alias for `Undone` for cross-API compatibility. |
 
 ### `AgentCursorPhaseChange` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OldPhase` | `AgentCursorPhase` | `—` | Structured data supplied by the consuming application. |
-| `Phase` | `AgentCursorPhase` | `—` | Structured data supplied by the consuming application. |
+| `OldPhase` | `AgentCursorPhase` | `—` | Lifecycle phase before the transition. |
+| `Phase` | `AgentCursorPhase` | `—` | Lifecycle phase after the transition. |
 
 ### `AgentCursorSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Blocks` | `IReadOnlyList<AgentCursorBlock>?` | `—` | The document as title, heading and paragraph blocks with stable ids. |
-| `Edits` | `IReadOnlyList<AgentCursorEdit>?` | `—` | The edits the agent makes, in order (rewrite, insert, fix). |
-| `Agent` | `AgentCursorAgent?` | `—` | The agent: its name on the cursor, its mark and its color. |
-| `Collaborator` | `AgentCursorCollaborator?` | `—` | The teammate who reads along and accepts when the session loops. |
-| `Meta` | `string?` | `—` | A muted line under the title, such as the owner and a target date. |
+| `Blocks` | `IReadOnlyList<AgentCursorBlock>?` | `—` | Simulated document blocks (`Title`, `Heading`, `Paragraph`) with stable IDs. |
+| `Edits` | `IReadOnlyList<AgentCursorEdit>?` | `—` | Ordered simulated edits (`Rewrite`, `Insert`, `Fix`). |
+| `Agent` | `AgentCursorAgent?` | `—` | Simulated agent identity, mark, and cursor color. |
+| `Collaborator` | `AgentCursorCollaborator?` | `—` | Simulated teammate who reads along and auto-accepts when looping. |
+| `Meta` | `string?` | `—` | Muted metadata line rendered under the document title. |
 
 ### `ArcMotionLevel` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring physics, arc cursor flights, chunk fades, and height transitions. |
+| `Reduced` | `1` | Reduced motion: short crossfades and instant cursor jumps without spatial travel. |
+| `Off` | `2` | Instant state transitions with no animations or active timers. |
 
 ## Related
 
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and result card.
 - [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency, and tokens.
+- [Code suggestion](/arc/code-suggestion): Inline AI code diff review card with per-hunk Accept and Reject.
 
 ## Source
 

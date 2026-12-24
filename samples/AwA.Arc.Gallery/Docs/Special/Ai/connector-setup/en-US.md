@@ -1,26 +1,27 @@
 ---
 title: "Connector setup"
-summary: "OAuth/API data connector configuration card."
+summary: "An inline OAuth and API data connector card for AI assistants: authorize apps with Redirecting → Authorizing → Syncing → Connected progress hairlines, inspect granted scopes, and revoke access with inline confirmation."
 ---
 
 <Demo name="Interactive Playground" />
 
 ## When to use
 
-`ConnectorSetup` — OAuth/API data connector configuration card.
+`ConnectorSetup` lets users connect external workspace tools to an AI assistant without leaving the settings or onboarding page. Each app renders in a fixed 60 px row with a neutral `ConnectorMark` tile, its name, a live status line, and an action button (`Connect`, `Cancel`, `Retry`, or `Connected`). Clicking `Connect` drives the multi-step handshake inline—opening sign-in, waiting for approval, and rolling a tabular first-sync counter above a 2 px progress hairline—while connected rows expand on a spring to reveal plain-language scopes and a two-step inline `Disconnect` confirmation.
 
-- Use when you need OAuth/API data connector configuration card.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **AI assistant tool settings**: Let users search workspace integrations, inspect active accounts and sync counts, and manage OAuth grants.
+- **First-run onboarding checklists**: Walk users through connecting Chat, Code Host, Docs, or CRM apps inline without modal clutter.
+- **Scope auditing and revocation**: Display exactly what capabilities the assistant holds (`"Read and search messages"`) and let users disconnect safely.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Large browsable integration marketplaces**: Use [Integrations](/arc/integrations) when users browse dozens of apps by category in a directory grid.
+- **Per-call runtime approvals**: Use [Tool call](/arc/tool-call) or [Dialog](/arc/dialog) when approving a single action an agent wants to take right now.
+- **Standalone destructive button confirmation**: Use [Confirm morph](/arc/confirm-morph) for an isolated inline confirmation control outside a connector list.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,27 +34,68 @@ AwA.Arc.Special.Ai.ArcSpecialAiOpsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+In `.awaui` markup, mount `<ConnectorSetup>` with assistant naming, search visibility, and footer options:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<ConnectorSetup
+    AssistantName="Atlas"
+    IsSearchable="true"
+    IsFooterVisible="true"
+    AutoPlay="false" />
+```
+
+In C#, supply `Connectors`, initial `ConnectedIds`, and wire `ConnectHandler` and `DisconnectHandler` (calling `ReportAuthorizing()` and `ReportSyncing(synced, total)` on `ConnectorConnectContext` while honouring `CancellationToken`):
+
+```csharp
+var setup = new ConnectorSetup
+{
+    AssistantName = "Atlas",
+    Connectors = apps,
+    ConnectedIds = savedConnectedIds,
+    ConnectHandler = async (app, ctx) =>
+    {
+        var grant = await oauthClient.OpenGrantAsync(app.Id, ctx.CancellationToken);
+        ctx.ReportAuthorizing();
+        var approved = await grant.WaitForApprovalAsync(ctx.CancellationToken);
+        long synced = await syncService.RunInitialSyncAsync(
+            app.Id,
+            approved,
+            count => ctx.ReportSyncing(count, app.SyncCount),
+            ctx.CancellationToken);
+        return new ConnectorConnectResult(approved.Account, approved.Scopes, synced);
+    },
+    DisconnectHandler = (app, ct) => oauthClient.RevokeAsync(app.Id, ct),
+    OnConnectedIdsChanged = ids => SaveConnectedApps(ids),
+};
+```
+
+Throw an exception with a concise human message (`"Needs admin approval"`) from `ConnectHandler` to display a danger alert status with `Retry`. When `Connectors` and `ConnectHandler` are unset, `ConnectorSetup` runs its built-in `Simulation` (`Atlas` default workspace).
+
+### Anatomy
+
+1. **Header & search bar**: Card `Title` (`"Connect your tools"`), `Description` naming `EffectiveAssistantName`, and a zero-DOM-rebuild search filter (`IsSearchable`) matching app name, description, account, and `Keywords`.
+2. **60 px connector rows**: `36 px` `ConnectorMark` tile, app name, crossfading status line (`Idle` description, `Redirecting`, `Authorizing`, rolling `Syncing` count, `Connected` account/sync summary, `Failed` alert, or `Disconnecting`), and a 32 px action pill (`Connect`, `Cancel`, `Retry`, `Connected`).
+3. **2 px progress hairline**: Tracks step transitions (`240 ms` ease) and linear sync progress along the row bottom before fading out cleanly upon completion.
+4. **Access details & inline Disconnect**: Spring-animated drawer listing plain-language `Scopes` (`"Atlas can"`) and a two-step inline `Disconnect` confirmation that focuses `Cancel` first.
+5. **Privacy footer (`IsFooterVisible`)**: Lock glyph and privacy note (`Footer`), defaulting to assistant-aware wording.
 
 ### Scripted AutoPlay Simulation
 
-Watches Atlas connect Chat, hit "Needs admin approval" on CRM, and automatically retry CRM to completion. Any pointer or keyboard interaction stops AutoPlay immediately.
-
 <Demo name="Scripted AutoPlay Simulation" />
+
+Provide a `ConnectorSetupSimulation` with `Steps` (`ConnectorSetupSimulationStep`) and `AutoPlay="true"` to watch Atlas connect `Chat`, encounter `"Needs admin approval"` on `CRM`, and automatically retry `CRM` to completion. Any pointer click or key press inside the card halts `AutoPlay` immediately. Imperative helpers `StartConnect(id)`, `CancelConnect(id)`, `SetAccessOpen(id, open)`, `IsAccessOpen(id)`, `Disconnect(id)`, `StopAutoPlay()`, and `CurrentConnectedIds()` are available directly on `ConnectorSetup`.
 
 ### ConnectorMark Tiles
 
-Neutral Lucide glyphs inside quiet 36 px rounded tiles (10 px radius, 1 px hairline border) — plus custom SVG glyphs and uppercase monogram fallback.
-
 <Demo name="ConnectorMark Tiles" />
 
-## Anatomy and states
-
-Use ConnectorSetup when letting users authorize external workspace tools for an AI assistant. Write scopes as plain-language capabilities rather than raw OAuth strings, and pair with ConnectorMark in adjacent settings views.
+`ConnectorMark` renders neutral Lucide glyphs inside quiet 36 px rounded tiles (`10 px` radius, `1 px` hairline border) for every `ConnectorMarkKind` (`Chat`, `Code`, `Docs`, `Drive`, `Issues`, `Calendar`, `Mail`, `Crm`, `Database`, `Analytics`, `Cloud`)—or any custom 24×24 `Glyph`, falling back to an uppercase monogram when `Kind == ConnectorMarkKind.None` and `Glyph == null`.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`ConnectorSetup` supports standard AwAUI composition hooks: `Class` merges utility classes onto the root container, `Rest` forwards unmatched attributes, and `Ref` exposes the mounted `Element`.
 
 ### Design tokens
 
@@ -63,28 +105,24 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- A "Connect your tools" card for an AI assistant engineered for extreme performance with 0 per-frame DOM rebuilds and 0 idle timers: 60 px fixed-height rows with 36 px ConnectorMark tiles, single-line retained status surfaces (crossfade 100 ms out / 160 ms in + 2 px rise, inline spinner, right-aligned tabular rolling sync counter in reserved width, or Danger `CircleAlert` error), and 2 px bottom progress hairlines.
-- Multi-step OAuth connect flow (`Redirecting → Authorizing → Syncing → Connected`) via custom ConnectHandler or deterministic UIClock-driven simulation, with Cancel, Retry on failure, spring-expanding scope details drawer, and two-step inline Disconnect confirmation (focusing Cancel first; Escape cancels).
-- Zero-DOM-rebuild search filtering across name, description, account, and keywords, optional scripted Simulation auto-play that halts on first interaction, polite live-region announcements, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Status & action crossfades**: Within each fixed 60 px row, status lines and action buttons crossfade in place (`100 ms` out / `160 ms` in + 2 px rise) so adjacent rows never shift.
+- **Hairline & rolling sync counter**: Step progress eases over `240 ms`; during `Syncing`, the 2 px bottom hairline tracks the count linearly while tabular numerals roll in reserved width.
+- **Spring access drawer**: Expanding or collapsing granted scopes animates on a bounce-free `0.24 s` spring paired with a spring-rotated chevron.
+- **Theme & clock compliance**: Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) and `MotionLevelOverride`, driven through AwAUI's `UIClock`.
 
 ## Accessibility and keyboard
 
-- Multi-step OAuth connect flow (`Redirecting → Authorizing → Syncing → Connected`) via custom ConnectHandler or deterministic UIClock-driven simulation, with Cancel, Retry on failure, spring-expanding scope details drawer, and two-step inline Disconnect confirmation (focusing Cancel first; Escape cancels).
-- **Semantic roles**: `group`, `list`, `status`.
-- **ARIA attributes**: `aria-label`, `aria-live`, `aria-posinset`, `aria-setsize`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Structured list semantics**: Exposes a labelled `group` heading and a `list` where each visible connector reports `aria-posinset` and `aria-setsize` across filtered search results.
+- **Safe disconnect focus**: Clicking `Disconnect` opens an inline confirmation and moves focus to `Cancel` first so destructive revocation requires deliberate user action; pressing `Escape` cancels safely.
+- **Polite live announcements**: Connection steps, sync completion counts, failures with reasons, cancellations, and disconnections announce via `aria-live="polite"` (appending simulated context when `ConnectHandler` is unset).
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Performance**: A "Connect your tools" card for an AI assistant engineered for extreme performance with 0 per-frame DOM rebuilds and 0 idle timers: 60 px fixed-height rows with 36 px ConnectorMark tiles, single-line retained status surfaces (crossfade 100 ms out / 160 ms in + 2 px rise, inline spinner, right-aligned tabular rolling sync counter in reserved width, or Danger `CircleAlert` error), and 2 px bottom progress hairlines.
+| `Tab` / `Shift+Tab` | Moves across the search input, each row's `Connect`/`Cancel`/`Retry`/`Connected` button, and open scope/disconnect controls. |
+| `Enter` / `Space` | Starts or cancels connection, retries a failed connect, toggles connected access details, or confirms/cancels disconnect. |
+| `Escape` | Clears the search filter when focused in search, or dismisses the inline Disconnect confirmation. |
 
 ## API reference
 
@@ -92,29 +130,29 @@ Public properties and callbacks on `ConnectorSetup`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AssistantName` | `string?` | `null` | Assistant name interpolated into description, scopes heading, disconnect question, and privacy footer. |
-| `AutoPlay` | `bool?` | `null` | Plays Simulation.Steps once mounted; halts on first pointer or keyboard interaction. |
-| `Description` | `string?` | `null` | The line under the heading; built from EffectiveAssistantName when null. |
-| `IsFooterVisible` | `bool` | `true` | Shows the footer with lock glyph. |
-| `IsSearchable` | `bool` | `true` | Shows the search field. |
-| `Labels` | `ConnectorSetupLabels` | `Default` | Full localization table for headings, buttons, phase text, count formatting, and polite announcements. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `SearchPlaceholder` | `string?` | `null` | The search field's placeholder; "Search apps" when null. |
-| `SearchText` | `string?` | `""` | Current search filter text (matches name, description, account, and keywords). |
-| `Simulation` | `ConnectorSetupSimulation?` | `Atlas default` | Showcase apps, pre-connected ids, and scripted AutoPlay steps. Set explicitly to null for empty list. |
-| `Title` | `string?` | `null` | The card's heading; Title ("Connect your tools") when null. |
-| `ConnectedIds` | `IReadOnlyList<string>?` | `null` | Initially connected app ids; updated as connections complete or revoke. |
-| `Connectors` | `IReadOnlyList<ConnectorApp>?` | `Simulation apps` | Apps to display in order; when null, falls back to Simulation.Apps. |
-| `Footer` | `object?` | `null` | Optional custom footer (string or Node); a short privacy note when null. |
-| `ConnectHandler` | `ConnectorSetupConnectHandler?` | `null (simulated)` | Custom async OAuth handler reporting Authorizing / Syncing steps via ConnectorConnectContext. |
-| `DisconnectHandler` | `ConnectorSetupDisconnectHandler?` | `null (simulated)` | Custom async revoke handler invoked after the inline confirmation. |
-| `OnAppConnected` | `Action<ConnectorApp, ConnectorConnectResult>?` | `null` | Invoked when an app finishes connecting with its full ConnectorConnectResult. |
-| `OnConnected` | `Action<ConnectorApp>?` | `null` | Invoked when an app finishes connecting (backward compatible callback). |
-| `OnConnectedIdsChanged` | `Action<IReadOnlyList<string>>?` | `null` | Invoked with the updated list of connected ids after connect or disconnect finishes. |
-| `OnDisconnected` | `Action<ConnectorApp>?` | `null` | Invoked when an app is disconnected. |
-| `OnReady` | `Action<ConnectorSetup>?` | `null` | Invoked once mounted with this component instance (useful for imperative control & tests). |
-| `OnSearchTextChanged` | `Action<string>?` | `null` | Invoked when the user types in the search field. |
-| `Class` | `string?` | `null` | Optional extra CSS classes on the outer card. |
+| `AssistantName` | `string?` | `null` | Assistant name interpolated into description, scopes heading, disconnect prompt, and footer. |
+| `AutoPlay` | `bool?` | `null` | Plays `Simulation.Steps` once mounted; halts permanently on first pointer or keyboard interaction. |
+| `Description` | `string?` | `null` | Subtitle beneath `Title`; generated from `EffectiveAssistantName` when `null`. |
+| `IsFooterVisible` | `bool` | `true` | Shows the privacy footer with lock glyph. |
+| `IsSearchable` | `bool` | `true` | Shows the live search input above the connector list. |
+| `Labels` | `ConnectorSetupLabels` | `Default` | Localization table for headings, buttons, connection phases, count formatting, and announcements. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance `Full` / `Reduced` / `Off` motion override. |
+| `SearchPlaceholder` | `string?` | `null` | Custom search input placeholder (`"Search apps"` when `null`). |
+| `SearchText` | `string?` | `""` | Current search filter string matching name, description, account, and `Keywords`. |
+| `Simulation` | `ConnectorSetupSimulation?` | `Atlas default` | Showcase apps, initial connected IDs, and scripted AutoPlay steps; set `null` for an empty list. |
+| `Title` | `string?` | `null` | Card heading (`"Connect your tools"` when `null`). |
+| `ConnectedIds` | `IReadOnlyList<string>?` | `null` | Initially connected app IDs; kept updated as apps connect or disconnect. |
+| `Connectors` | `IReadOnlyList<ConnectorApp>?` | `Simulation apps` | Ordered list of apps to render; falls back to `Simulation.Apps` when `null`. |
+| `Footer` | `object?` | `null` | Optional custom footer (`string` or `Node`); defaults to a short privacy note. |
+| `ConnectHandler` | `ConnectorSetupConnectHandler?` | `null` | Custom async OAuth handler reporting `Authorizing` and `Syncing` progress via `ConnectorConnectContext`. |
+| `DisconnectHandler` | `ConnectorSetupDisconnectHandler?` | `null` | Custom async revocation handler invoked after inline Disconnect confirmation. |
+| `OnAppConnected` | `Action<ConnectorApp, ConnectorConnectResult>?` | `null` | Raised when an app finishes connecting with its full `ConnectorConnectResult`. |
+| `OnConnected` | `Action<ConnectorApp>?` | `null` | Shorthand callback raised when an app finishes connecting. |
+| `OnConnectedIdsChanged` | `Action<IReadOnlyList<string>>?` | `null` | Raised with the updated connected ID list after connect or disconnect finishes. |
+| `OnDisconnected` | `Action<ConnectorApp>?` | `null` | Raised when an app is disconnected. |
+| `OnReady` | `Action<ConnectorSetup>?` | `null` | Raised once on mount with the mounted `ConnectorSetup` instance. |
+| `OnSearchTextChanged` | `Action<string>?` | `null` | Raised when the user types in the search field. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the outer card. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
@@ -123,100 +161,99 @@ Public properties and callbacks on `ConnectorSetup`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full crossfades, 240 ms progress hairlines, rolling sync numbers, and 0.24 s spring drawers. |
+| `Reduced` | `1` | Reduced motion: instant drawer snaps and count updates with brief crossfades. |
+| `Off` | `2` | Instant state transitions with no animations or active timers. |
 
 ### `ConnectorApp` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Description` | `string` | `—` | Human-readable descriptive text. |
-| `Kind` | `ConnectorMarkKind` | `—` | Structured data supplied by the consuming application. |
-| `Account` | `string?` | `—` | The account or workspace that granted access. |
-| `Scopes` | `IReadOnlyList<string>?` | `—` | The granted scopes in plain language; the app's own list when null. |
-| `Glyph` | `SvgDocument?` | `—` | Custom 24 × 24 stroked glyph that takes the place of the built-in Kind glyph. |
-| `Host` | `string?` | `—` | The host the sign-in opens on ("Opening chat.example.com…"); Name when not set. |
-| `SyncCount` | `long?` | `—` | How many items the first sync reads, when known (reserves the count's width while rolling). |
-| `SyncNoun` | `string?` | `—` | What the sync counts, plural ("messages", "files", "repositories"). |
-| `Keywords` | `IReadOnlyList<string>?` | `—` | Extra search keywords matched by the filter field. |
+| `Id` | `string` | `—` | Unique connector identifier tracked in `ConnectedIds`. |
+| `Name` | `string` | `—` | Display name shown in the row and used for monogram fallback. |
+| `Description` | `string` | `—` | One-line summary shown while the connector is `Idle`. |
+| `Kind` | `ConnectorMarkKind` | `None` | Built-in neutral Lucide tile category (`Chat`, `Code`, `Docs`, etc.). |
+| `Account` | `string?` | `null` | Connected account or workspace label shown once connected. |
+| `Scopes` | `IReadOnlyList<string>?` | `null` | Plain-language permissions displayed inside the expanded access drawer. |
+| `Glyph` | `SvgDocument?` | `null` | Optional custom 24×24 stroked SVG icon overriding `Kind`. |
+| `Host` | `string?` | `null` | Sign-in host displayed during `Redirecting` (`"Opening chat.example.com…"`). |
+| `SyncCount` | `long?` | `null` | Expected initial sync item count used to reserve rolling counter width. |
+| `SyncNoun` | `string?` | `null` | Plural unit noun appended to sync counts (`"messages"`, `"files"`, `"repositories"`). |
+| `Keywords` | `IReadOnlyList<string>?` | `null` | Additional search terms matched by `SearchText`. |
 
 ### `ConnectorConnectResult` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Account` | `string?` | `—` | The account or workspace that granted access. |
-| `Scopes` | `IReadOnlyList<string>?` | `—` | The granted scopes in plain language; the app's own list when null. |
-| `Synced` | `long?` | `—` | How many items the first sync read. |
+| `Account` | `string?` | `null` | Account or workspace name that granted access. |
+| `Scopes` | `IReadOnlyList<string>?` | `null` | Granted plain-language scopes overriding `ConnectorApp.Scopes`. |
+| `Synced` | `long?` | `null` | Total items synced during initial connection. |
 
 ### `ConnectorMarkKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` | No built-in glyph: the mark shows Glyph, or the first letter of the name. |
-| `Chat` | `1` | Team chat (a speech bubble). |
-| `Code` | `2` | A code host (a branch). |
-| `Docs` | `3` | Documents and wikis (a page). |
-| `Drive` | `4` | A file drive (a folder). |
-| `Issues` | `5` | An issue tracker (a dotted circle). |
-| `Calendar` | `6` | A calendar. |
-| `Mail` | `7` | Email (an envelope). |
-| `Crm` | `8` | A CRM (people). |
-| `Database` | `9` | A database. |
-| `Analytics` | `10` | Analytics (a bar chart). |
-| `Cloud` | `11` | Cloud infrastructure / deployments (a cloud). |
+| `None` | `0` | No built-in icon: renders `Glyph`, or an uppercase monogram of `Name`. |
+| `Chat` | `1` | Team messaging icon (speech bubble). |
+| `Code` | `2` | Source repository host icon (git branch). |
+| `Docs` | `3` | Documents and wiki icon (page). |
+| `Drive` | `4` | Cloud file drive icon (folder). |
+| `Issues` | `5` | Issue tracker icon (dotted circle). |
+| `Calendar` | `6` | Calendar and scheduling icon. |
+| `Mail` | `7` | Email inbox icon (envelope). |
+| `Crm` | `8` | Customer relationship management icon (users). |
+| `Database` | `9` | Database connection icon (cylinder). |
+| `Analytics` | `10` | Analytics and metrics icon (bar chart). |
+| `Cloud` | `11` | Cloud infrastructure and deployments icon. |
 
 ### `ConnectorSetupLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | The card's heading when Title is not set. |
-| `Description` | `Func<string, string>` | `—` | The line under the heading when Description is not set, from the assistant's name. |
-| `SearchPlaceholder` | `string` | `—` | The search field's placeholder when SearchPlaceholder is not set. |
-| `NoMatches` | `Func<string, string>` | `—` | The line shown when the search matches nothing, from the query. |
-| `Footer` | `Func<string, string>` | `—` | The footer note when Footer is not set, from the assistant's name. |
-| `Connect` | `string` | `—` | The Connect button. |
-| `Cancel` | `string` | `—` | The Cancel button while an app connects, and in the disconnect confirmation. |
-| `Retry` | `string` | `—` | The Retry button of a failed connect. |
-| `Connected` | `string` | `—` | The button of a connected app (it opens the access details). |
-| `Redirecting` | `Func<string, string>` | `—` | The first step's status, from the host or the app's name: "Opening chat.example.com…". |
-| `Authorizing` | `Func<string, string>` | `—` | The second step's status, from the app's name. |
-| `Syncing` | `string` | `—` | The word before the rolling count while the first sync runs ("Syncing 1,240 messages"). |
-| `DefaultNoun` | `string` | `—` | What the sync counts when the app names nothing. |
-| `Synced` | `Func<string, string, string>` | `—` | The status of a connected app with a sync count, from the formatted count and its noun: "2,480 messages synced". |
-| `ConnectedStatus` | `string` | `—` | The status of a connected app with neither an account nor a count. |
-| `ConnectFailed` | `string` | `—` | The reason shown when a connect fails without a message. |
-| `ScopesHeading` | `Func<string, string>` | `—` | The heading over the scopes, from the assistant's name ("Your assistant can" without one). |
-| `NoScopes` | `string` | `—` | The line shown when an app granted no scopes. |
-| `Disconnect` | `string` | `—` | The Disconnect button in the details. |
-| `ConfirmDisconnect` | `Func<string, string, string>` | `—` | The confirmation's question, from the app's name and the assistant's: "Disconnect Chat? Your assistant loses access.". |
+| `Title` | `string` | `"Connect your tools"` | Default card heading when `Title` is `null`. |
+| `Description` | `Func<string, string>` | `—` | Subtitle formatter receiving assistant name when `Description` is `null`. |
+| `SearchPlaceholder` | `string` | `"Search apps"` | Default search input placeholder when `SearchPlaceholder` is `null`. |
+| `NoMatches` | `Func<string, string>` | `—` | Empty search result message formatter receiving the query string. |
+| `Footer` | `Func<string, string>` | `—` | Privacy footer formatter receiving assistant name when `Footer` is `null`. |
+| `Connect` | `string` | `"Connect"` | Idle row action button label. |
+| `Cancel` | `string` | `"Cancel"` | Action button label while connecting and inside Disconnect confirmation. |
+| `Retry` | `string` | `"Retry"` | Action button label after a failed connection attempt. |
+| `Connected` | `string` | `"Connected"` | Toggle button label on a connected row opening access details. |
+| `Redirecting` | `Func<string, string>` | `—` | Redirecting step formatter receiving `Host` or `Name` (`"Opening chat.example.com…"`). |
+| `Authorizing` | `Func<string, string>` | `—` | Authorizing step formatter receiving app `Name`. |
+| `Syncing` | `string` | `"Syncing"` | Prefix word before the rolling sync count (`"Syncing 1,240 messages"`). |
+| `DefaultNoun` | `string` | `"items"` | Fallback plural noun when `SyncNoun` is unset. |
+| `Synced` | `Func<string, string, string>` | `—` | Connected status formatter receiving formatted count and noun (`"2,480 messages synced"`). |
+| `ConnectedStatus` | `string` | `"Connected"` | Connected status fallback when neither account nor sync count is present. |
+| `ConnectFailed` | `string` | `"Couldn't connect"` | Fallback error text when `ConnectHandler` fails without a message. |
+| `ScopesHeading` | `Func<string, string>` | `—` | Scopes drawer heading formatter (`"Atlas can"`). |
+| `NoScopes` | `string` | `"No scopes reported"` | Message displayed when a connected app has zero scopes. |
+| `Disconnect` | `string` | `"Disconnect"` | Button label inside access details to initiate revocation. |
+| `ConfirmDisconnect` | `Func<string, string, string>` | `—` | Inline confirmation prompt formatter (`"Disconnect Chat? Atlas loses access."`). |
 
 ### `ConnectorSetupSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AssistantName` | `string?` | `—` | The assistant's name in the texts (the card's own AssistantName wins). |
-| `Apps` | `IReadOnlyList<ConnectorApp>?` | `—` | The apps, in order. |
-| `Connected` | `IReadOnlyList<string>?` | `—` | The ids connected when the card first shows (the card's own ConnectedIds wins). |
-| `Steps` | `IList<ConnectorSetupSimulationStep>?` | `—` | The scripted run, in order: each step waits its pause, then connects its app if it is idle or failed. |
+| `AssistantName` | `string?` | `null` | Simulated assistant name when `ConnectorSetup.AssistantName` is unset. |
+| `Apps` | `IReadOnlyList<ConnectorApp>?` | `null` | Ordered simulated apps displayed when `Connectors` is `null`. |
+| `Connected` | `IReadOnlyList<string>?` | `null` | App IDs initially marked connected when `ConnectedIds` is `null`. |
+| `Steps` | `IList<ConnectorSetupSimulationStep>?` | `null` | Scripted connection steps executed sequentially during `AutoPlay`. |
 
 ### `ConnectorSetupSimulationStep` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AppId` | `string` | `—` | The Id it connects; a step whose app is connecting or connected is skipped. |
-| `Pause` | `TimeSpan` | `—` | The wait before the step. |
-| `Failure` | `string?` | `—` | The reason this attempt fails after approval ("Needs admin approval"), or null to succeed. |
+| `AppId` | `string` | `—` | Target connector ID to connect (skipped if already connecting or connected). |
+| `Pause` | `TimeSpan` | `—` | Delay before starting this connection step. |
+| `Failure` | `string?` | `null` | Optional simulated error message after authorization (`"Needs admin approval"`). |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Integrations](/arc/integrations): Browsable directory grid for dozens of integrations by category.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments, approval, and result card.
+- [Agent status](/arc/agent-status): Compact live agent activity pill.
+- [Confirm morph](/arc/confirm-morph): Standalone morphing destructive action confirmation button.
 
 ## Source
 

@@ -1,26 +1,29 @@
 ---
 title: "Agent status"
-summary: "Compact live agent activity status pill."
+summary: "A live expandable agent status pill with a spinning 24 px progress orb, rolling shimmering activity labels, inline Approve/Deny and Retry actions, and an overlay panel with segmented step progress."
 ---
 
 <Demo name="Live expandable agent status pill" />
 
 ## When to use
 
-`AgentStatus` — Compact live agent activity status pill.
+`AgentStatus` is the most compact, low-chrome way to answer "is the agent still working, and what is it doing right now?". Resting neatly inside a header, title bar, or composer toolbar, the 40 px pill pairs the agent's mark inside a spinning ring with the current activity, optional live count (`"8 of 12"`), and a tabular elapsed timer. Pressing the pill opens a floating panel in place with the latest steps, a 3 px segmented progress bar, and contextual `Pause`, `Resume`, `Stop`, `Approve`, `Deny`, `Retry`, and `Open run` actions—without shifting any layout underneath.
 
-- Use when you need compact live agent activity status pill.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Header or toolbar live indicators**: Show active agent work and elapsed duration at a glance without filling the screen with logs.
+- **Inline approval gates**: When an agent pauses for a deploy, command, or external send, `NeedsInput` (`WaitingApproval`) surfaces `Deny` and `Approve` buttons directly inside the pill.
+- **Failure recovery in place**: `Failed` closes the orb ring around a danger cross, announces the failure reason, and presents an inline `Retry` button.
+- **Multiple concurrent agents**: Place independent pills in separate header slots; idle pills consume zero animation frames.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full transcript of tool calls and outputs**: Use [Tool call](/arc/tool-call) rows inside [Chat thread](/arc/chat-thread) when users inspect full arguments and results; `AgentStatus` only lists the latest `MaxSteps` (default 5) steps.
+- **User-editable pre-run plans**: Use [Agent plan](/arc/agent-plan) when users rename, reorder, and approve steps before execution starts.
+- **Multi-agent Gantt timelines**: Use [Agent timeline](/arc/agent-timeline) to compare parallel subagents and handoffs along a shared time axis.
+- **Simple shimmering loading text**: Use [Text shimmer](/arc/text-shimmer) when you only need a single animated phrase without a timer or action buttons.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,35 +36,90 @@ AwA.Arc.Special.Ai.ArcSpecialAiAgentsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+In `.awaui` markup, mount `<AgentStatus>` with its state, actions mask, and panel alignment:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<AgentStatus
+    AgentName="Coding agent"
+    ModelName="claude-sonnet"
+    Status="AgentStatusRunState.Working"
+    Actions="AgentStatusActions.All"
+    PanelAlignment="AgentStatusPanelAlignment.Center" />
+```
+
+In C#, drive `Status`, `CurrentActivity`, `Steps`, and `StartedAt` from your agent orchestrator and handle the action callbacks (`OnApprove`, `OnDeny`, `OnPause`, `OnResume`, `OnStop`, `OnRetry`, `OnOpenRun`):
+
+```csharp
+var status = new AgentStatus
+{
+    Agent = new AgentStatusModel("Coding agent", ArcIcons.Sparkles),
+    Status = AgentStatusRunState.Working,
+    CurrentActivity = new AgentStatusActivity("Checking specs", ArcIcons.Search, ProgressValue: 8, ProgressTotal: 12),
+    StartedAt = run.StartedAt,
+    Steps =
+    [
+        new AgentStatusStep("scan", "Scanned 9 modules", AgentStatusStepState.Done, Icon: ArcIcons.Search)
+        {
+            Duration = TimeSpan.FromMilliseconds(1917),
+        },
+        new AgentStatusStep("check", "Checking specs", AgentStatusStepState.Active, Icon: ArcIcons.Search)
+        {
+            StartedAt = DateTimeOffset.UtcNow,
+        },
+    ],
+    OnPause = () => agent.Pause(run.Id),
+    OnApprove = () => agent.Approve(run.Id),
+    OnRetry = () => agent.Retry(run.Id),
+};
+```
+
+When `Status`, `CurrentActivity`, `Steps`, and `StartedAt` are unset, pass an `AgentRunSimulation` (such as `AgentRunSimulation.CreateCoding()` or `CreateResearch()`) to play a scripted run automatically on mount.
+
+### Anatomy
+
+1. **24 px live orb**: Renders the agent's 12 px mark centered inside a 1.5 px ring—no ring when `Idle`/`Stopped`, a spinning 86.4° arc when `Working`, a pulsing Accent dot when `NeedsInput`, and a closed success check or danger cross when `Done`/`Failed`.
+2. **Rolling activity label**: A 16 px icon and single-line 14 px label with a 2.4 s shimmer sweep while working; new activities roll in from 12 px below, digit counts (`"8 of 12"`) update in place, and overflowing text fades softly across the right 24 px.
+3. **Tabular elapsed timer**: Displays active run time (`"2:20"`), automatically excluding paused and failed stretches.
+4. **Inline action pills**: `Deny`/`Approve` during `NeedsInput` and `Retry` during `Failed`, staying 30 px tall inside the pill.
+5. **Floating overlay panel**: Opens smoothly from the pill (`PanelAlignment`: `Start`, `Center`, `End`, at least 384 px wide), displaying the agent header (`"Step 3 of 6"`), a 3 px segmented step progress bar, the latest `MaxSteps` wrapped steps, and footer controls (`Pause`/`Resume`, `Stop`, `Approve`/`Deny`, `Retry`, `Open run`).
 
 ### All seven lifecycle states
 
-Idle (Ready), Working (shimmer + live timer), NeedsInput (accent dot + inline Approve/Deny), Paused (frozen arc + muted tone), Done (green closed ring + check), Failed (red cross + inline Retry), and Stopped (square + total duration).
-
 <Demo name="All seven lifecycle states" />
+
+Every lifecycle state pairs distinct ring geometry and glyphs with explicit text labels so status never relies on color alone:
+
+| State | Orb & glyph | Pill label | Timer | Available actions |
+| --- | --- | --- | --- | --- |
+| `Idle` | Mark only, no ring | `"Ready"` in secondary ink | Hidden | `OpenRun` in panel |
+| `Working` (`Running`) | Track with 86.4° arc spinning at 400°/s | Shimmering activity label + icon | Active | `Pause`, `Stop`, `OpenRun` in panel |
+| `NeedsInput` (`WaitingApproval`) | Accent dot with 900 ms ping | Request text in primary ink | Active | `Deny`, `Approve` inline & in panel |
+| `Paused` | Frozen muted arc, dimmed mark | `"Paused"` with pause icon | Frozen | `Resume`, `Stop`, `OpenRun` in panel |
+| `Done` (`Completed`) | Closed success ring + drawn check | `"Done in … · {Outcome}"` | Hidden | `OpenRun` in panel |
+| `Failed` | Closed danger ring + drawn cross | Failure message | Hidden | `Retry` inline & in panel |
+| `Stopped` | No ring, small square glyph | `"Stopped after …"` | Hidden | `OpenRun` in panel |
+
+Finished runs (`Done` or `Stopped`) automatically settle back to `"Ready"` after `SettleAfter` (default 4 s; set `null` to keep the outcome visible) and invoke `OnSettled`.
 
 ### Expanded panel & segmented progress
 
-Press the pill (or mount with DefaultExpanded = true) to inspect the agent header, 3 px segmented step bar with 480 ms left-to-right fills, wrapped step list with live timings, and contextual footer actions.
-
 <Demo name="Expanded panel & segmented progress" />
+
+Click the pill, set `DefaultExpanded = true`, bind `IsExpanded`, or call `Expand()`, `Collapse()`, or `Toggle()` to open the floating panel. Each step in `Steps`—including `Pending` steps—maps to a 3 px segment in the progress bar whose fill tweens left-to-right over 480 ms, while the list slides up smoothly to show the latest `MaxSteps` active, waiting, failed, done, or skipped rows.
+
+Use `Actions` (`AgentStatusActions` flags) to advertise only the buttons your host handles (for example `AgentStatusActions.Approve | AgentStatusActions.Deny | AgentStatusActions.OpenRun`).
 
 ### Compact mode (< 400 px container)
 
-Below 400 px container width, inline Approve/Deny/Retry and Open run buttons collapse to crisp 30/36 px icon-only pills and the timer yields room to the request label.
-
 <Demo name="Compact mode (< 400 px container)" />
 
-## Anatomy and states
-
-Use AgentStatus as a low-chrome header or toolbar pill that stays compact while an agent works, surfaces Approve/Deny or Retry inline when blocked, and expands smoothly into a step trace panel on demand.
-
-`AgentStatus` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+Below 400 px container width, inline `Approve`, `Deny`, and `Retry` buttons collapse into crisp 30 px icon-only pills with accessible labels, the elapsed timer yields horizontal room to the request label, and `Open run` in the panel becomes a 36 px icon button—all without DOM rebuilds.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AgentStatus` supports standard AwAUI composition hooks: `Class` merges utility classes onto the root, `Rest` forwards unmatched attributes, and `Ref` exposes the mounted `Element`.
 
 ### Design tokens
 
@@ -71,26 +129,24 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Compact live expandable agent status pill and panel built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: 40 px pill with 24 px live orb (track, 86.4° arc spinning at 400°/s with OKLab pause crossfade, 440 ms closed ring draw-in for Done/Failed, spring-scaled Mark / stroked Check / stroked Cross / Stop glyphs, NeedsInput dot + single 900 ms ping), rolling activity labels with 2.4 s shimmer sweep and 24 px right-edge fade, and tabular live elapsed clock.
-- Smooth spring-expanding panel (≥ 384 px wide, 20→22 px radius morph, 200 ms delayed body reveal) with agent meta header, 3 px segmented step progress bar (480 ms fill tweens), wrapped step list with active shimmer, tense-change fade, eviction fade, Smooth spring row sliding, live per-step durations, and contextual Pause / Resume / Stop / Approve / Deny / Retry / Open run buttons.
-- Event-driven AgentRunSimulation with Coding & Research scenarios, Light/Dark OKLCH palette, responsive < 400 px compact mode, Escape-to-collapse, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Orb & ring physics**: While working, an 86.4° arc rotates at 400°/s and freezes seamlessly on `Paused`; `NeedsInput` pops an Accent dot with a single 900 ms ping; `Done` and `Failed` draw a closed ring over 440 ms followed by a stroked check or cross.
+- **Rolling labels & spring panel**: New activity labels roll in over 180 ms while old labels exit upward in 140 ms; the floating panel expands width and height from the pill footprint on a bounce-free spring with a 20→22 px radius morph and 200 ms delayed body reveal.
+- **Segmented progress & step rows**: Progress bar segments fill over 480 ms and newly surfaced step rows fade in and slide up on a spring.
+- **Theme & clock compliance**: Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) and `MotionLevelOverride`, and accepts an optional `IAgentStatusScheduler` (such as `AgentStatusManualScheduler`) for deterministic unit tests alongside `UIClock`.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-expanded`, `aria-label`, `aria-live`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Expanded button & progressbar semantics**: The pill acts as an expandable trigger (`aria-expanded`), the open panel exposes a named details region and `aria-valuemin`/`aria-valuemax`/`aria-valuenow`/`aria-valuetext` progress bar, and narrow icon-only buttons retain full `aria-label` descriptions.
+- **Polite live announcements**: Activity transitions, final outcomes, and `Notice` messages announce politely via `aria-live="polite"` without speaking high-frequency timer or count ticks.
+- **Focus preservation**: Footer buttons that change role (e.g., `Pause` → `Resume`, `Approve` → `Pause`) keep focus in place, and closing the panel returns focus to the pill.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-
-## Responsive and performance notes
-
-- **Responsive**: Event-driven AgentRunSimulation with Coding & Research scenarios, Light/Dark OKLCH palette, responsive < 400 px compact mode, Escape-to-collapse, and Full/Reduced/Off motion compliance.
+| `Tab` / `Shift+Tab` | Moves between the status pill, inline action buttons (`Deny`, `Approve`, `Retry`), and open panel footer actions. |
+| `Enter` / `Space` | Expands/collapses the status panel when the pill is focused, or activates the focused action button. |
+| `Escape` | Collapses the open status panel from anywhere inside it and returns focus to the pill. |
 
 ## API reference
 
@@ -98,38 +154,38 @@ Public properties and callbacks on `AgentStatus`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Actions` | `AgentStatusActions` | `All` | Flags selecting which buttons may appear (Pause, Resume, Stop, Approve, Deny, Retry, OpenRun). |
-| `Activity` | `string?` | `null` | Backward-compatible activity headline string. For icon + live count support, use CurrentActivity. |
-| `Agent` | `AgentStatusModel?` | `null` | Agent identity (name, optional 24×24 SVG mark, optional tint color). |
-| `AgentName` | `string` | `"Agent"` | Backward-compatible agent display name. Prefer Agent for custom icon mark and tint. |
-| `CurrentActivity` | `AgentStatusActivity?` | `null` | Structured current activity (label, optional 24×24 SVG icon, optional live count "8 of 12"). |
-| `DefaultExpanded` | `bool` | `false` | Whether the panel starts expanded on initial mount (default false). |
-| `EndedAt` | `DateTimeOffset?` | `null` | When the run ended; defaults to the instant Completed/Stopped was observed. |
-| `IsExpanded` | `bool?` | `null` | Controlled expanded state; leave null to manage expansion via Expand/Collapse/Toggle. |
-| `Labels` | `AgentStatusLabels` | `Default` | Complete localization table for status labels, buttons, counters, duration formats, and announcements. |
-| `MaxSteps` | `int` | `5` | How many latest non-pending steps the panel lists (default 5; minimum 1). |
-| `ModelName` | `string` | `"claude-sonnet"` | Backward-compatible model name property. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `Notice` | `string?` | `null` | One-off polite announcement notice appended to the status announcement. |
-| `PanelAlignment` | `AgentStatusPanelAlignment` | `Center` | Edge from which the open panel expands (Start, Center, End). |
-| `Scheduler` | `IAgentStatusScheduler?` | `null` | Optional deterministic scheduler (tests pass AgentStatusManualScheduler; live UI uses UIClock). |
-| `SettleAfter` | `TimeSpan?` | `4s` | Delay after Completed/Stopped before settling back to Ready; null keeps the result on screen. |
-| `Simulation` | `AgentRunSimulation?` | `null` | Optional scripted simulation (CreateCoding / CreateResearch) driving the pill when no host data is set. |
-| `StartedAt` | `DateTimeOffset?` | `null` | When the run started; active timer counts from here excluding paused and failed stretches. |
-| `Status` | `AgentStatusRunState?` | `null (simulated)` | Controlled run state (Idle, Running/Working, Paused, WaitingApproval/NeedsInput, Completed/Done, Failed, Stopped). |
-| `Steps` | `IReadOnlyList<AgentStatusStep>?` | `null` | All steps of the run (including Pending so the segmented progress bar knows the total). |
-| `OnAction` | `Action<AgentStatusActionEvent>?` | `null` | Invoked when the control's primary action is triggered. |
-| `OnApprove` | `Action?` | `null` | Invoked when the approve event occurs; inspect the delegate signature for its event payload. |
-| `OnDeny` | `Action?` | `null` | Invoked when the deny event occurs; inspect the delegate signature for its event payload. |
-| `OnExpandedChanged` | `Action<bool>?` | `null` | Invoked after expanded changes; inspect the delegate signature for the updated value or event payload. |
-| `OnOpenRun` | `Action?` | `null` | Invoked when the open run event occurs; inspect the delegate signature for its event payload. |
-| `OnPause` | `Action?` | `null` | Invoked when the pause event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<AgentStatus>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnResume` | `Action?` | `null` | Invoked when the resume event occurs; inspect the delegate signature for its event payload. |
-| `OnRetry` | `Action?` | `null` | Invoked when the user requests a retry. |
-| `OnSettled` | `Action?` | `null` | Invoked when the settled event occurs; inspect the delegate signature for its event payload. |
-| `OnStatusChanged` | `Action<AgentStatusRunState>?` | `null` | Invoked after status changes; inspect the delegate signature for the updated value or event payload. |
-| `OnStop` | `Action?` | `null` | Invoked when the stop event occurs; inspect the delegate signature for its event payload. |
+| `Actions` | `AgentStatusActions` | `All` | Bitmask selecting which action buttons may render (`Pause`, `Resume`, `Stop`, `Approve`, `Deny`, `Retry`, `OpenRun`). |
+| `Activity` | `string?` | `null` | Shorthand activity headline string; use `CurrentActivity` for icon and live count support. |
+| `Agent` | `AgentStatusModel?` | `null` | Agent identity (`Name`, optional 24×24 SVG `Mark`, optional `MarkColor`). |
+| `AgentName` | `string` | `"Agent"` | Shorthand agent display name; prefer `Agent` for custom marks and tints. |
+| `CurrentActivity` | `AgentStatusActivity?` | `null` | Structured current activity (`Label`, optional 24×24 icon, optional `ProgressValue`/`ProgressTotal`). |
+| `DefaultExpanded` | `bool` | `false` | Whether the details panel mounts expanded initially. |
+| `EndedAt` | `DateTimeOffset?` | `null` | Run completion timestamp; defaults to when `Completed` or `Stopped` was observed. |
+| `IsExpanded` | `bool?` | `null` | Controlled expanded state; leave `null` to manage via `Expand()`, `Collapse()`, and `Toggle()`. |
+| `Labels` | `AgentStatusLabels` | `Default` | Localization table for status strings, button labels, counters, and announcements. |
+| `MaxSteps` | `int` | `5` | Maximum number of latest non-pending steps displayed in the panel (minimum 1). |
+| `ModelName` | `string` | `"claude-sonnet"` | Model name displayed in the panel header metadata. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance `Full` / `Reduced` / `Off` motion override. |
+| `Notice` | `string?` | `null` | One-off polite announcement appended to the status live region. |
+| `PanelAlignment` | `AgentStatusPanelAlignment` | `Center` | Horizontal anchor edge for the expanded panel (`Start`, `Center`, `End`). |
+| `Scheduler` | `IAgentStatusScheduler?` | `null` | Optional scheduler for deterministic tests (`AgentStatusManualScheduler`); live UI uses `UIClock`. |
+| `SettleAfter` | `TimeSpan?` | `4 s` | Delay after `Done`/`Stopped` before settling back to `Ready`; `null` keeps the outcome visible. |
+| `Simulation` | `AgentRunSimulation?` | `null` | Scripted simulation (`CreateCoding`, `CreateResearch`) driving the pill when host data is unset. |
+| `StartedAt` | `DateTimeOffset?` | `null` | Run start timestamp used by the live timer (automatically excludes paused and failed intervals). |
+| `Status` | `AgentStatusRunState?` | `null` | Controlled lifecycle state (`Idle`, `Working`, `Paused`, `NeedsInput`, `Done`, `Failed`, `Stopped`). |
+| `Steps` | `IReadOnlyList<AgentStatusStep>?` | `null` | Full ordered list of steps (including `Pending` so the segmented progress bar knows total count). |
+| `OnAction` | `Action<AgentStatusActionEvent>?` | `null` | Unified callback raised whenever any action button is activated. |
+| `OnApprove` | `Action?` | `null` | Invoked when `Approve` is pressed. |
+| `OnDeny` | `Action?` | `null` | Invoked when `Deny` is pressed. |
+| `OnExpandedChanged` | `Action<bool>?` | `null` | Invoked when the panel expands or collapses. |
+| `OnOpenRun` | `Action?` | `null` | Invoked when `Open run` is pressed. |
+| `OnPause` | `Action?` | `null` | Invoked when `Pause` is pressed. |
+| `OnReady` | `Action<AgentStatus>?` | `null` | Invoked once on mount with the mounted `AgentStatus` instance. |
+| `OnResume` | `Action?` | `null` | Invoked when `Resume` is pressed. |
+| `OnRetry` | `Action?` | `null` | Invoked when `Retry` is pressed. |
+| `OnSettled` | `Action?` | `null` | Invoked when a finished run settles back to `Idle` after `SettleAfter`. |
+| `OnStatusChanged` | `Action<AgentStatusRunState>?` | `null` | Invoked when the effective run state transitions. |
+| `OnStop` | `Action?` | `null` | Invoked when `Stop` is pressed. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
@@ -139,173 +195,181 @@ Public properties and callbacks on `AgentStatus`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | A short id such as "coding". |
-| `Agent` | `AgentStatusModel` | `—` | The agent that runs. |
-| `Steps` | `IReadOnlyList<AgentRunScenarioStep>` | `—` | The steps, in order. |
-| `Outcome` | `string` | `—` | The outcome shown after "Done in …" ("5 files touched"). |
-| `DeniedOutcome` | `string?` | `—` | The outcome when an approval was denied; null uses Outcome. |
-| `StoppedStepLabel` | `string` | `—` | The label the running step takes when the run is stopped. |
-| `ApprovedNotice` | `string` | `—` | Announced after an approval. |
-| `DeniedNotice` | `string` | `—` | Announced after a denial. |
-| `PausedNotice` | `string` | `—` | Announced after a pause. |
-| `ResumedNotice` | `string` | `—` | Announced after a resume. |
-| `RetryNotice` | `string` | `—` | Announced after a retry. |
-| `StoppedNotice` | `string` | `—` | Announced after a stop. |
-| `OpenRunNotice` | `string` | `—` | Announced after Open run. |
+| `Id` | `string` | `—` | Short scenario identifier (e.g., `"coding"`). |
+| `Agent` | `AgentStatusModel` | `—` | Simulated agent identity shown on the pill and panel. |
+| `Steps` | `IReadOnlyList<AgentRunScenarioStep>` | `—` | Ordered scenario steps with active/done labels, durations, gates, and failures. |
+| `Outcome` | `string` | `—` | Outcome summary appended after `"Done in …"` (e.g., `"5 files touched"`). |
+| `DeniedOutcome` | `string?` | `null` | Outcome summary used when an approval gate is denied; `null` uses `Outcome`. |
+| `StoppedStepLabel` | `string` | `—` | Label assigned to the interrupted step when stopped. |
+| `ApprovedNotice` | `string` | `—` | Polite announcement spoken after approval. |
+| `DeniedNotice` | `string` | `—` | Polite announcement spoken after denial. |
+| `PausedNotice` | `string` | `—` | Polite announcement spoken after pausing. |
+| `ResumedNotice` | `string` | `—` | Polite announcement spoken after resuming. |
+| `RetryNotice` | `string` | `—` | Polite announcement spoken after retrying. |
+| `StoppedNotice` | `string` | `—` | Polite announcement spoken after stopping. |
+| `OpenRunNotice` | `string` | `—` | Polite announcement spoken after clicking `Open run`. |
 
 ### `AgentRunScenarioStep` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | A short id such as "coding". |
-| `ActiveLabel` | `string` | `—` | The label while it runs, in the present tense ("Scanning 9 modules"); the count follows it. |
-| `DoneLabel` | `string` | `—` | The label once done, in the past tense ("Scanned 9 modules"). |
-| `Icon` | `SvgDocument?` | `—` | Optional 24×24 stroked SVG icon drawn at 16px before the label. |
-| `Duration` | `TimeSpan` | `—` | How long a finished step took; shown with one decimal ("1.9s"). |
-| `ProgressTotal` | `int?` | `—` | A count shown as "k of total" that starts at 1 and ticks up every ProgressInterval; null for none. |
-| `ProgressInterval` | `TimeSpan` | `—` | The time between two ticks of the count. |
-| `Request` | `string?` | `—` | The pill's request when the step waits for an approval before it runs; null for no gate. |
-| `WaitingLabel` | `string?` | `—` | The step's label while it waits for the approval. |
-| `SkippedLabel` | `string?` | `—` | The step's label when the approval was denied. |
-| `FailAtProgress` | `int?` | `—` | The count at which the first attempt fails; null for a step that never fails. |
-| `Failure` | `string?` | `—` | The pill's label after the failure ("Fetch failed · 2 pages did not load"). |
-| `FailedLabel` | `string?` | `—` | The step's label after the failure ("2 pages did not load"). |
-| `RetryDuration` | `TimeSpan` | `—` | How long the retried attempt runs. |
+| `Id` | `string` | `—` | Stable scenario step identifier. |
+| `ActiveLabel` | `string` | `—` | Present-tense label shown while running (e.g., `"Scanning 9 modules"`). |
+| `DoneLabel` | `string` | `—` | Past-tense label shown once completed (e.g., `"Scanned 9 modules"`). |
+| `Icon` | `SvgDocument?` | `null` | Optional 24×24 stroked SVG icon rendered at 16 px before the label. |
+| `Duration` | `TimeSpan` | `—` | Simulated step duration formatted with one decimal (`"1.9s"`). |
+| `ProgressTotal` | `int?` | `null` | Optional total count for live `"k of total"` updates while running. |
+| `ProgressInterval` | `TimeSpan` | `—` | Interval between simulated progress count ticks. |
+| `Request` | `string?` | `null` | Pill request text when this step pauses for approval; `null` skips gating. |
+| `WaitingLabel` | `string?` | `null` | Step label displayed while waiting for approval. |
+| `SkippedLabel` | `string?` | `null` | Step label displayed if the approval gate is denied. |
+| `FailAtProgress` | `int?` | `null` | Optional count at which the first attempt fails to demonstrate `Retry`. |
+| `Failure` | `string?` | `null` | Pill failure headline shown when the attempt fails. |
+| `FailedLabel` | `string?` | `null` | Step label shown after the failure. |
+| `RetryDuration` | `TimeSpan` | `—` | Simulated duration of the retried attempt. |
 
 ### `AgentRunSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Scenario` | `AgentRunScenario` | `—` | The run to play. Setting another scenario restarts with StartDelay of Ready (once started); setting the same instance does nothing; null resets to an empty scenario that stays Ready. |
-| `StartDelay` | `TimeSpan` | `—` | Ready time before a run starts (0.9 seconds), on Start and after a scenario change. |
-| `ReplayDelay` | `TimeSpan` | `—` | Ready time before the run starts again after Replay (0.5 seconds). |
-| `Scheduler` | `IAgentStatusScheduler` | `—` | Structured data supplied by the consuming application. |
-| `Agent` | `AgentStatusModel` | `—` | Structured data supplied by the consuming application. |
-| `Status` | `AgentStatusRunState` | `—` | The run's state now. |
-| `Activity` | `AgentStatusActivity?` | `—` | What the agent does now (request, outcome, or failure in those states); null while Ready or stopped. |
-| `Steps` | `IReadOnlyList<AgentStatusStep>` | `—` | Collection data supplied by the consuming application. |
-| `StartedAt` | `DateTimeOffset?` | `—` | When the current run started working; null while Ready. |
-| `EndedAt` | `DateTimeOffset?` | `—` | When the current run ended (done or stopped); null while it goes on. |
-| `Notice` | `string?` | `—` | The latest action's message for screen readers, or null. |
-| `IsStarted` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Scenario` | `AgentRunScenario` | `—` | Scenario to play; assigning a different scenario restarts from `Ready` after `StartDelay`. |
+| `StartDelay` | `TimeSpan` | `0.9 s` | Initial `Ready` delay before starting playback or after switching scenarios. |
+| `ReplayDelay` | `TimeSpan` | `0.5 s` | `Ready` delay before restarting after `Replay()`. |
+| `Scheduler` | `IAgentStatusScheduler` | `—` | Timer scheduler driving simulated step progression. |
+| `Agent` | `AgentStatusModel` | `—` | Effective simulated agent identity. |
+| `Status` | `AgentStatusRunState` | `Idle` | Current simulated run state. |
+| `Activity` | `AgentStatusActivity?` | `null` | Current simulated activity, request, outcome, or failure. |
+| `Steps` | `IReadOnlyList<AgentStatusStep>` | `[]` | Current snapshot of simulated steps. |
+| `StartedAt` | `DateTimeOffset?` | `null` | Timestamp when the current simulated run started working. |
+| `EndedAt` | `DateTimeOffset?` | `null` | Timestamp when the simulated run ended (`Done` or `Stopped`). |
+| `Notice` | `string?` | `null` | Latest action notice emitted for polite announcements. |
+| `IsStarted` | `bool` | `false` | Whether the simulation has been started. |
 
 ### `AgentStatusActionEvent` (struct)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Action` | `AgentStatusActions` | `—` | Structured data supplied by the consuming application. |
-| `State` | `AgentStatusRunState` | `—` | Structured data supplied by the consuming application. |
+| `Action` | `AgentStatusActions` | `—` | Specific button action triggered by the user. |
+| `State` | `AgentStatusRunState` | `—` | Run state active when the action was triggered. |
 
 ### `AgentStatusActions` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` | No action buttons. |
-| `Pause` | `1` | Pause in the panel while working. |
-| `Resume` | `2` | Resume in the panel while paused. |
-| `Stop` | `4` | Stop in the panel while working or paused. |
-| `Approve` | `8` | Approve, inline and in the panel, while input is needed. |
-| `Deny` | `16` | Deny, inline and in the panel, while input is needed. |
-| `Retry` | `32` | Retry, inline and in the panel, after a failure. |
-| `OpenRun` | `64` | Open run in the panel, for a full log or trace view. |
-| `All` | `127` | Every action. |
+| `None` | `0` | Hides all action buttons. |
+| `Pause` | `1` | Shows `Pause` in the panel while working. |
+| `Resume` | `2` | Shows `Resume` in the panel while paused. |
+| `Stop` | `4` | Shows `Stop` in the panel while working or paused. |
+| `Approve` | `8` | Shows `Approve` inline and in the panel while input is needed. |
+| `Deny` | `16` | Shows `Deny` inline and in the panel while input is needed. |
+| `Retry` | `32` | Shows `Retry` inline and in the panel after a failure. |
+| `OpenRun` | `64` | Shows `Open run` in the panel footer across all states. |
+| `All` | `127` | Enables every action button. |
 
 ### `AgentStatusActivity` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `Icon` | `SvgDocument?` | `—` | Optional 24×24 stroked SVG icon drawn at 16px before the label. |
-| `ProgressValue` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `ProgressTotal` | `int?` | `—` | A count shown as "k of total" that starts at 1 and ticks up every ProgressInterval; null for none. |
-| `HasProgress` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Label` | `string` | `—` | Present-tense activity text displayed in the pill. |
+| `Icon` | `SvgDocument?` | `null` | Optional 24×24 stroked SVG icon rendered at 16 px before the label. |
+| `ProgressValue` | `int?` | `null` | Current progress numerator rendered in place without rolling the label. |
+| `ProgressTotal` | `int?` | `null` | Optional total denominator for `"k of total"` progress text. |
+| `HasProgress` | `bool` | `computed` | True when both `ProgressValue` and `ProgressTotal` are present. |
 
 ### `AgentStatusLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultAgentName` | `string` | `—` | The agent's name when neither Agent nor AgentName is set. |
-| `Ready` | `string` | `—` | The idle label, and the label once a finished run has settled. |
-| `Paused` | `string` | `—` | The label while paused. |
-| `Working` | `string` | `—` | The label while working when no activity is given. |
-| `NeedsInput` | `string` | `—` | The label while input is needed when no request is given. |
-| `Failed` | `string` | `—` | The label after a failure when no failure is given. |
-| `DoneIn` | `Func<string, string, string>` | `—` | The done label: the formatted total and the outcome (null when none), "Done in 2m 23s · 5 files touched". |
-| `DoneInSpoken` | `Func<string, string, string>` | `—` | The done announcement after the agent's name: "done in 14 seconds, 5 files touched". |
-| `StoppedAfter` | `Func<string, string>` | `—` | The stopped label: "Stopped after 7s". |
-| `StoppedAfterSpoken` | `Func<string, string>` | `—` | The stopped announcement after the agent's name: "stopped after 7 seconds". |
-| `Count` | `Func<int, int, string>` | `—` | An activity's count: "8 of 12". |
-| `StepOf` | `Func<int, int, string>` | `—` | The panel's step counter while the run is live: "Step 3 of 6". |
-| `StepsFinished` | `Func<int, int, string>` | `—` | The panel's step counter once the run ended: "6 of 6 steps". |
-| `ProgressValueText` | `Func<int, int, string>` | `—` | The progress bar's value text: "4 of 6 steps finished". |
-| `RunProgress` | `string` | `—` | The progress bar's accessible name. |
-| `RunDetails` | `Func<string, string>` | `—` | The panel's accessible name: "Research agent run details". |
-| `EmptyPanel` | `Func<string, string>` | `—` | The panel's text before a run has any step. |
-| `PillName` | `Func<string, string, string, string>` | `—` | The pill's accessible name: "Coding agent: Checking specs 8 of 12, 0:09 elapsed". |
-| `Announcement` | `Func<string, string, string, string>` | `—` | A polite announcement: "Coding agent: Paused. The run holds where it is.". |
-| `Pause` | `string` | `—` | The Pause button. |
+| `DefaultAgentName` | `string` | `"Agent"` | Fallback agent name when neither `Agent` nor `AgentName` is set. |
+| `Ready` | `string` | `"Ready"` | Idle label and settled label after completion. |
+| `Paused` | `string` | `"Paused"` | Pill label while paused. |
+| `Working` | `string` | `"Working"` | Fallback working label when no `CurrentActivity` is provided. |
+| `NeedsInput` | `string` | `"Needs approval"` | Fallback label when `NeedsInput` has no activity text. |
+| `Failed` | `string` | `"Failed"` | Fallback label when `Failed` has no failure message. |
+| `DoneIn` | `Func<string, string, string>` | `—` | Done headline formatter (`"Done in 2m 23s · 5 files touched"`). |
+| `DoneInSpoken` | `Func<string, string, string>` | `—` | Spoken completion announcement formatter. |
+| `StoppedAfter` | `Func<string, string>` | `—` | Stopped headline formatter (`"Stopped after 7s"`). |
+| `StoppedAfterSpoken` | `Func<string, string>` | `—` | Spoken stop announcement formatter. |
+| `Count` | `Func<int, int, string>` | `—` | Activity counter formatter (`"8 of 12"`). |
+| `StepOf` | `Func<int, int, string>` | `—` | Panel live step counter formatter (`"Step 3 of 6"`). |
+| `StepsFinished` | `Func<int, int, string>` | `—` | Panel finished step counter formatter (`"6 of 6 steps"`). |
+| `ProgressValueText` | `Func<int, int, string>` | `—` | Progress bar `aria-valuetext` formatter (`"4 of 6 steps finished"`). |
+| `RunProgress` | `string` | `"Run progress"` | Accessible name of the segmented progress bar. |
+| `RunDetails` | `Func<string, string>` | `—` | Panel accessible name formatter (`"Research agent run details"`). |
+| `EmptyPanel` | `Func<string, string>` | `—` | Panel placeholder formatter before any steps exist. |
+| `PillName` | `Func<string, string, string, string>` | `—` | Pill accessible name formatter combining agent, activity, and elapsed time. |
+| `Announcement` | `Func<string, string, string, string>` | `—` | Polite live-region announcement formatter. |
+| `Pause` | `string` | `"Pause"` | Label for the Pause button. |
 
 ### `AgentStatusModel` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Mark` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `MarkColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Name` | `string` | `—` | Display name of the agent shown in the panel and announcements. |
+| `Mark` | `SvgDocument?` | `null` | Optional 24×24 stroked SVG mark rendered inside the 24 px orb. |
+| `MarkColor` | `Color?` | `null` | Optional custom tint color applied to the orb and mark. |
 
 ### `AgentStatusPanelAlignment` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Start` | `0` | The panel's left edge stays on the pill's left edge. |
-| `Center` | `1` | The panel grows evenly to both sides of the pill's center. |
-| `End` | `2` | The panel's right edge stays on the pill's right edge. |
+| `Start` | `0` | Aligns the expanded panel's left edge with the pill's left edge. |
+| `Center` | `1` | Expands the panel symmetrically around the pill's horizontal center. |
+| `End` | `2` | Aligns the expanded panel's right edge with the pill's right edge. |
 
 ### `AgentStatusRunState` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Nothing runs: the pill reads "Ready" and shows only the agent's mark. |
-| `Running` | `1` | The agent works: the ring spins, the activity shimmers and the timer counts. |
-| `Working` | `1` | Alias for Running matching official `AwA.Arc.AgentStatusRunState.Working`. |
-| `Paused` | `2` | The run is paused: the ring and the timer freeze and the label reads "Paused". |
-| `WaitingApproval` | `3` | The agent waits for a person: an accent dot, the request as the label, and Approve and Deny. |
-| `NeedsInput` | `3` | Alias for WaitingApproval matching official `AwA.Arc.AgentStatusRunState.NeedsInput`. |
-| `Completed` | `4` | The run finished: the ring closes around a check and the label reads "Done in …". |
-| `Done` | `4` | Alias for Completed matching official `AwA.Arc.AgentStatusRunState.Done`. |
-| `Failed` | `5` | The run failed: the ring closes around a cross, the label is the failure, and Retry shows. |
-| `Stopped` | `6` | The run was stopped: a small square and "Stopped after …". |
+| `Idle` | `0` | No run active; pill shows the agent's mark and `"Ready"`. |
+| `Running` | `1` | Agent is actively working; orb ring spins, label shimmers, and timer counts. |
+| `Working` | `1` | Alias for `Running`. |
+| `Paused` | `2` | Run is paused; ring and timer freeze with `"Paused"`. |
+| `WaitingApproval` | `3` | Agent awaits user decision with an Accent dot and inline `Approve`/`Deny`. |
+| `NeedsInput` | `3` | Alias for `WaitingApproval`. |
+| `Completed` | `4` | Run finished successfully; closed success ring with drawn check and `"Done in …"`. |
+| `Done` | `4` | Alias for `Completed`. |
+| `Failed` | `5` | Run failed; closed danger ring with cross, error message, and `Retry`. |
+| `Stopped` | `6` | Run stopped early; square glyph and `"Stopped after …"`. |
 
 ### `AgentStatusStep` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | A short id such as "coding". |
-| `Label` | `string` | `—` | Display label shown in the UI. |
-| `State` | `AgentStatusStepState` | `—` | Structured data supplied by the consuming application. |
-| `Detail` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Icon` | `SvgDocument?` | `—` | Optional 24×24 stroked SVG icon drawn at 16px before the label. |
-| `StartedAt` | `DateTimeOffset?` | `—` | When an active or waiting step started; its time counts in whole seconds from here, leaving out paused/failed time. |
-| `Duration` | `TimeSpan?` | `—` | How long a finished step took; shown with one decimal ("1.9s"). |
+| `Id` | `string` | `—` | Stable step identifier preserved across state updates. |
+| `Label` | `string` | `—` | Step description (present tense while active, past tense once done). |
+| `State` | `AgentStatusStepState` | `—` | Current execution state of the step. |
+| `Detail` | `string?` | `null` | Optional secondary detail string associated with the step. |
+| `Icon` | `SvgDocument?` | `null` | Optional 24×24 stroked SVG icon drawn at 16 px before the label. |
+| `StartedAt` | `DateTimeOffset?` | `null` | Start timestamp used to tick whole-second active step elapsed times. |
+| `Duration` | `TimeSpan?` | `null` | Final step duration formatted with one decimal (`"1.9s"`). |
 
 ### `AgentStatusStepState` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Pending` | `0` | Not started; counts in the progress bar but is not listed. |
-| `Active` | `1` | Running now; its label shimmers and its time counts in whole seconds. |
-| `Done` | `2` | Alias for Completed matching official `AwA.Arc.AgentStatusRunState.Done`. |
-| `Waiting` | `3` | Waiting for a person (an approval); its icon takes the accent color and its time counts. |
-| `Failed` | `4` | The run failed: the ring closes around a cross, the label is the failure, and Retry shows. |
-| `Skipped` | `5` | Skipped or cancelled; listed in the muted color without a duration. |
+| `Pending` | `0` | Not yet started; counted in the segmented progress bar but hidden from the list. |
+| `Active` | `1` | Currently running; label shimmers and elapsed seconds tick live. |
+| `Done` | `2` | Finished successfully; shows `Duration` when available. |
+| `Waiting` | `3` | Waiting on human approval; icon adopts the Accent color. |
+| `Failed` | `4` | Step failed; displays danger icon without a duration. |
+| `Skipped` | `5` | Skipped or denied; rendered in muted ink without a duration. |
+
+### `ArcMotionLevel` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Full` | `0` | Full spinning orb, rolling activity transitions, spring panel expansion, and shimmers. |
+| `Reduced` | `1` | Reduced motion: stationary ring/check poses with brief in-place fades. |
+| `Off` | `2` | Instant state transitions with no animations or active timers. |
 
 ## Related
 
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
-- [Reasoning block](/arc/reasoning-block): Collapsible chain-of-thought reasoning disclosure block.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and result card.
+- [Agent plan](/arc/agent-plan): Step-by-step editable and executable agent plan checklist.
+- [Agent timeline](/arc/agent-timeline): Chronological multi-agent trace with latency, tokens, and handoffs.
+- [Context window](/arc/context-window): Token budget meter visualizing system, prompt, and history usage.
+- [Text shimmer](/arc/text-shimmer): Lightweight shimmering status label without timer or action controls.
 
 ## Source
 

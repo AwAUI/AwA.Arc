@@ -1,25 +1,27 @@
 ---
 title: "Dot matrix loader"
-summary: "Animated LED dot-matrix progress pattern loader."
+summary: "Six dot-grid loaders that play an animated pattern while waiting, fill in pattern order as progress arrives, and resolve into a dot-drawn check or cross."
 ---
 
 <Demo name="DotMatrixLoader" />
 
 ## When to use
 
-`DotMatrixLoader` — Animated LED dot-matrix progress pattern loader.
+`DotMatrixLoader` renders a square grid of LED dots (`7 × 7` by default, configurable from `5` to `15`) that covers an operation's entire lifecycle in a single fixed footprint. While `Progress` is `null` (indeterminate), it runs one of six continuous patterns (`Wave`, `Spiral`, `Rain`, `Ripple`, `Snake`, or `Scan`) or a `CustomPattern`. Once determinate `Progress` (`0..1`) arrives, the dots hand off smoothly into that exact pattern's fill order—column-by-column for `Wave`, clockwise sweep for `Spiral`, bottom-up tank for `Rain`, growing disc for `Ripple`, outside-in rings for `Snake`, and row-by-row printer for `Scan`. When `Status` transitions to `Success` or `Error`, non-glyph dots fade outward from the center while the remaining dots draw a checkmark or a cross with a damped horizontal shake.
 
-- Use when you need animated LED dot-matrix progress pattern loader.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Syncing, indexing, uploading, or model-run cards** that start indeterminate, stream real percentage progress, and settle on an outcome.
+- **Empty states, splash panes, and status badges** where a textured geometric matrix reads more clearly than a standard spinner.
+- **Reusable request indicators** cycling cleanly between `Idle`, `Loading`, `Success`, and `Error` in place without shifting layout.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Tiny 14–20 px inline button icons**: individual dots lose crispness below ~28 px; use [Morph loader](/arc/morph-loader) instead.
+- **Structured content placeholders for cards or lists**: reserve layout geometry with [Skeleton](/arc/skeleton) or [Skeleton morph](/arc/skeleton-morph).
+- **Wide linear progress bars with step labels**: use [Progress](/arc/progress).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and special motion controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,35 +34,85 @@ AwA.Arc.Special.ArcSpecialMotionControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+Choose a `Variant` and drive `Status` and optional `Progress` from your async operation. Leave `Progress` as `null` while total work is unknown; providing `0..1` transitions smoothly into the active variant's fill order without jumping.
 
-`DotMatrixLoader` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Special
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<DotMatrixLoader Variant="DotMatrixLoaderVariant.Spiral"
+                 Size="64"
+                 ShowLabel="true"
+                 Label="Syncing workspace"
+                 SuccessLabel="Synced"
+                 ErrorLabel="Sync failed"
+                 Status="@_status"
+                 Progress="@_progress" />
+```
 
-### Design tokens
+### Programmatic C#
 
-Tokens referenced by this component and its package stylesheet:
+```csharp
+using AwA.Arc.Special;
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+var syncLoader = new DotMatrixLoader
+{
+    Variant = DotMatrixLoaderVariant.Spiral,
+    SizePreset = DotMatrixLoaderSize.Large,
+    DotShape = DotMatrixDotShape.Circle,
+    ShowLabel = true,
+    LabelPlacement = DotMatrixLabelPlacement.Right,
+    Label = "Syncing workspace",
+    SuccessLabel = "Synced",
+    ErrorLabel = "Sync failed",
+    OnSettled = e =>
+    {
+        statusText = e.Status == DotMatrixLoaderStatus.Success ? "Up to date" : "Retry sync";
+    },
+};
+```
+
+### Patterns and fill orders
+
+| Variant | Indeterminate motion | Determinate fill order (`Progress` 0 → 1) |
+| --- | --- | --- |
+| `Wave` | Diagonal swell traveling across the matrix | Column by column, left to right |
+| `Spiral` | Two rotating arms turning around the center | Clock hand sweeping clockwise from 12 o'clock |
+| `Rain` | Falling trails at independent per-column speeds | Row by row from the bottom up like a tank |
+| `Ripple` | Concentric rings radiating from the center | Expanding circular disc from the center outward |
+| `Snake` | Nested snakes orbiting concentric rings in alternating directions | Concentric rings from the outside in |
+| `Scan` | Horizontal beam sweeping up and down with phosphor afterglow | Row by row from the top down like a printer |
+
+### Sizes, dot shapes, and colors
+
+Use `SizePreset` (`Small` = 32 px, `Medium` = 48 px, `Large` = 64 px, `ExtraLarge` = 96 px) or set `Size` explicitly to override the preset. Customize `GridSize` (`5..15`), `DotShape` (`Circle`, `RoundedSquare`, `Square`), `MinDotRadiusRatio`, `MaxDotRadiusRatio`, and `GlyphDotRadiusRatio`.
+
+Active dots default to the theme's `Accent` token (`AccentColor`), crossfading in OKLab over 240 ms to `Success` (`SuccessColor`) or `Danger` (`ErrorColor`) when resolved. Set `InactiveColor` and `TrackOpacity` to tune the background dot track. Enable `ShowLabel = true` with `LabelPlacement` (`Bottom` or `Right`) and `LabelGap` to render a status text label alongside the square grid.
+
+### Best practices
+
+- Keep one `Variant` consistent across a product so determinate fill directions remain predictable.
+- Set `IsDecorative = true` when embedding the loader inside a button or card that already announces its own status.
+- Reuse the same instance across retries: switching `Status` back to `Loading` smoothly releases resolved dots back into the active pattern.
 
 ## Motion
 
-- Animated LED dot-matrix progress pattern loader.
-- A dot-grid loader (7 by 7 by default) that plays one of six animated patterns while work is indeterminate, fills strictly along the active pattern's order as determinate Progress arrives, and resolves into a check (Success) or cross (Error) drawn in dots (1:1 port of official Arc `DotMatrixLoader`, rendered natively on DrawingSurface with zero per-frame DOM rebuilds).
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Changing `Variant`, handing off from indeterminate to determinate `Progress`, sweeping fill ranks, and entering or leaving `Idle` all run on critically damped springs with zero per-frame allocations or DOM rebuilds.
+- On `Success` or `Error`, non-glyph dots fade from the center (130 ms spread) while glyph dots land along their pen stroke (45 ms check stagger, 30 ms cross stagger) with ~8% landing overshoot; `Error` adds a 420 ms damped horizontal shake after 60 ms, and color blends in OKLab over 240 ms.
+- Honors `ArcThemeManager.MotionLevel` (or `MotionLevel`): **Full** runs continuous 60 fps pattern springs and resolution choreography; **Reduced** freezes the signature pose and pulses opacity while `Loading`, snapping resolved glyphs without shake; **Off** displays static poses immediately.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-live`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Passive indicator (`IsHitTestVisible` disabled on the `DrawingSurface`); accepts no keyboard focus or input.
+- While `Loading` or `Idle`, root exposes `role="progressbar"` with `aria-valuemin="0"`, `aria-valuemax="100"`, `aria-valuenow` / `aria-valuetext` (when `Progress` is set), and `aria-live="off"` so multiple loaders stay quiet.
+- On `Success` or `Error`, root switches to `role="img"` with `aria-live="polite"` and announces `SuccessLabel` or `ErrorLabel` while distinguishing outcomes by shape as well as color.
+- Setting `IsDecorative = true` sets `role="none"` and `aria-hidden="true"`.
 
 ## Responsive and performance notes
 
-- **Performance**: A dot-grid loader (7 by 7 by default) that plays one of six animated patterns while work is indeterminate, fills strictly along the active pattern's order as determinate Progress arrives, and resolves into a check (Success) or cross (Error) drawn in dots (1:1 port of official Arc `DotMatrixLoader`, rendered natively on DrawingSurface with zero per-frame DOM rebuilds).
+- With `ShowLabel = false`, the loader occupies an exact `Size × Size` square and never shifts surrounding layout across variant or status changes.
+- The `UIClock` timer stops automatically when `Status` is `Idle`, once a resolution settles, or on unmount.
 
 ## API reference
 
@@ -68,67 +120,58 @@ Public properties and callbacks on `DotMatrixLoader`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `null` | Color of the dots while loading and idle. Defaults to the theme's `Accent` design token. |
-| `DotShape` | `DotMatrixDotShape` | `DotMatrixDotShape.Circle` | Dot shape rendered in each matrix cell (defaults to Circle). |
-| `ErrorColor` | `Color?` | `null` | Color of the cross glyph when Status is Error. Defaults to `Danger` token. |
-| `ErrorLabel` | `string` | `"Failed"` | Accessible name and visible text when Status is Error ("Failed" by default). |
-| `GlyphDotRadiusRatio` | `double` | `0.36` | Resting dot radius of a resolved check or cross glyph dot as a fraction of one cell pitch (0.36 by default). |
-| `GridSize` | `int` | `7` | Number of dots per row and column (7 by default for a 7 by 7 = 49 dot grid; clamped to 5..15). |
-| `IdleLabel` | `string` | `"Idle"` | Accessible name and visible text when Status is Idle ("Idle" by default). |
-| `InactiveColor` | `Color?` | `null` | Optional color for inactive track dots behind the active pattern. When `null` (the default), inactive dots use the active ink at subtle track opacity so the matrix stays cohesive. |
-| `IsDecorative` | `bool` | `false` | Hides the loader from assistive technology for decorative loaders inside a button or labeled panel. |
-| `Label` | `string` | `"Loading"` | Accessible name while loading ("Loading" by default), and visible text when ShowLabel is true. |
-| `LabelGap` | `float` | `8` | Gap in logical pixels between the dot grid and the optional visible label (8 px by default). |
-| `LabelPlacement` | `DotMatrixLabelPlacement` | `DotMatrixLabelPlacement.Bottom` | Where the optional visible status label sits when ShowLabel is true. |
-| `MaxDotRadiusRatio` | `double` | `0.34` | Maximum (full active loading) dot radius as a fraction of one cell pitch (0.34 by default). |
-| `MinDotRadiusRatio` | `double` | `0.15` | Minimum (inactive track) dot radius as a fraction of one cell pitch (0.15 by default). |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to MotionLevel). |
-| `Progress` | `double?` | `null` | Determinate progress from 0 to 1. Leave `null` (the default) while the total amount of work is unknown; once provided, dots hand off smoothly into the active Variant's fill order. |
-| `ShowLabel` | `bool` | `false` | When true, renders the current status label according to LabelPlacement. False by default so the loader stays a pure fixed-size square. |
-| `Size` | `float` | `48` | Rendered width and height of the square dot grid in logical pixels (48 by default via SizePreset). Setting this explicitly overrides SizePreset. |
-| `SizePreset` | `DotMatrixLoaderSize` | `DotMatrixLoaderSize.Medium` | Named size preset (Medium = 48 px by default). Overridden whenever Size is set explicitly. |
-| `Status` | `DotMatrixLoaderStatus` | `DotMatrixLoaderStatus.Loading` | Current state of the loader: Loading (default) plays the pattern or progress fill, Success draws a dot check, Error draws a dot cross with a damped shake, and Idle rests quietly. |
-| `SuccessColor` | `Color?` | `null` | Color of the check glyph when Status is Success. Defaults to `Success` token. |
-| `SuccessLabel` | `string` | `"Done"` | Accessible name and visible text when Status is Success ("Done" by default). |
-| `TrackOpacity` | `double?` | `null` | Optional override for subtle base opacity of inactive loading dots (defaults to 0.13 light / 0.16 dark). |
-| `Variant` | `DotMatrixLoaderVariant` | `DotMatrixLoaderVariant.Wave` | Pattern played while indeterminate and the fill order used once Progress arrives (Wave by default). Changing it while loading blends smoothly from the current dots. |
-| `CustomPattern` | `DotMatrixPatternEvaluator?` | `null` | Optional custom per-dot pattern evaluator overriding the built-in indeterminate pattern math. |
-| `OnReady` | `Action<DotMatrixLoader>?` | `null` | Callback invoked when the component mounts. |
-| `OnSettled` | `Action<DotMatrixLoaderSettledEventArgs>?` | `null` | Callback invoked once a resolved state finishes drawing its glyph, shaking and taking its tone. |
-| `OnStatusChanged` | `Action<DotMatrixLoaderStatus>?` | `null` | Callback invoked whenever Status changes (backwards-compatible shorthand). |
+| `Variant` | `DotMatrixLoaderVariant` | `DotMatrixLoaderVariant.Wave` | Indeterminate pattern and determinate `Progress` fill order. |
+| `Status` | `DotMatrixLoaderStatus` | `DotMatrixLoaderStatus.Loading` | Current lifecycle state (`Loading`, `Success`, `Error`, or `Idle`). |
+| `Progress` | `double?` | `null` | Determinate progress (`0..1`); `null` runs indeterminate animation. |
+| `Size` | `float` | `48` | Square grid width and height in logical pixels (overrides `SizePreset`). |
+| `SizePreset` | `DotMatrixLoaderSize` | `DotMatrixLoaderSize.Medium` | Named size preset (`Small` 32, `Medium` 48, `Large` 64, `ExtraLarge` 96 px). |
+| `GridSize` | `int` | `7` | Dots per row and column (`5..15`). |
+| `DotShape` | `DotMatrixDotShape` | `DotMatrixDotShape.Circle` | Shape drawn for each matrix cell (`Circle`, `RoundedSquare`, `Square`). |
+| `AccentColor` | `Color?` | `null` | Dot color while loading or idle; `null` uses theme `Accent`. |
+| `SuccessColor` | `Color?` | `null` | Check glyph color on `Success`; `null` uses theme `Success`. |
+| `ErrorColor` | `Color?` | `null` | Cross glyph color on `Error`; `null` uses theme `Danger`. |
+| `InactiveColor` | `Color?` | `null` | Optional track dot color; `null` uses active ink at `TrackOpacity`. |
+| `TrackOpacity` | `double?` | `null` | Base opacity override for inactive track dots (`0.13` light / `0.16` dark). |
+| `MinDotRadiusRatio` | `double` | `0.15` | Inactive dot radius as a fraction of cell pitch. |
+| `MaxDotRadiusRatio` | `double` | `0.34` | Active loading dot radius as a fraction of cell pitch. |
+| `GlyphDotRadiusRatio` | `double` | `0.36` | Resolved check/cross dot radius as a fraction of cell pitch. |
+| `Label` | `string` | `"Loading"` | Accessible name while loading, and visible text when `ShowLabel` is true. |
+| `SuccessLabel` | `string` | `"Done"` | Accessible name and visible text when `Status` is `Success`. |
+| `ErrorLabel` | `string` | `"Failed"` | Accessible name and visible text when `Status` is `Error`. |
+| `IdleLabel` | `string` | `"Idle"` | Accessible name and visible text when `Status` is `Idle`. |
+| `ShowLabel` | `bool` | `false` | Renders the active status label beside or below the matrix. |
+| `LabelPlacement` | `DotMatrixLabelPlacement` | `DotMatrixLabelPlacement.Bottom` | Placement of the visible status label (`Bottom` or `Right`). |
+| `LabelGap` | `float` | `8` | Gap in logical pixels between the dot grid and visible label. |
+| `IsDecorative` | `bool` | `false` | Hides the loader from assistive technology (`aria-hidden="true"`). |
+| `CustomPattern` | `DotMatrixPatternEvaluator?` | `null` | Optional custom per-dot evaluator replacing built-in pattern math. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
+| `OnStatusChanged` | `Action<DotMatrixLoaderStatus>?` | `null` | Invoked whenever `Status` changes (also exposed via `StatusChanged` event). |
+| `OnSettled` | `Action<DotMatrixLoaderSettledEventArgs>?` | `null` | Invoked once a resolved glyph finishes drawing, shaking, and toning (also `Settled` event). |
+| `OnReady` | `Action<DotMatrixLoader>?` | `null` | Invoked when the component mounts. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
 
-### `ArcMotionLevel` (enum)
+### `DotMatrixLoaderVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Wave` | `0` | Diagonal swell across the grid; fills left to right. |
+| `Spiral` | `1` | Twin rotating arms; fills clockwise like a clock hand from 12 o'clock. |
+| `Rain` | `2` | Per-column falling light trails; fills bottom-up like a tank. |
+| `Ripple` | `3` | Concentric center ripples; fills outward as a growing disc. |
+| `Snake` | `4` | Alternating nested ring snakes; fills ring-by-ring from the outside in. |
+| `Scan` | `5` | Vertical sweeping scanline with afterglow; fills row-by-row from top to bottom. |
 
-### `DotMatrixDotShape` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Circle` | `0` | Crisp circular LED dots (official Arc default). |
-| `RoundedSquare` | `1` | Subtly rounded square LED pixels. |
-| `Square` | `2` | Sharp square LED pixels. |
-
-### `DotMatrixLabelPlacement` (enum)
+### `DotMatrixLoaderStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Bottom` | `0` | Centers the label below the dot grid. |
-| `Right` | `1` | Places the label vertically centered to the right of the dot grid. |
-
-### `DotMatrixLoaderSettledEventArgs` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Status` | `DotMatrixLoaderStatus` | `—` | The resolved status the loader now shows at rest. |
+| `Loading` | `0` | Active loading state playing the `Variant` pattern or `Progress` fill. |
+| `Success` | `1` | Resolved success state drawing a dot checkmark. |
+| `Error` | `2` | Resolved error state drawing a dot cross with a damped shake. |
+| `Idle` | `3` | Calm uniform matrix at rest without an active frame loop. |
 
 ### `DotMatrixLoaderSize` (enum)
 
@@ -139,33 +182,41 @@ Public properties and callbacks on `DotMatrixLoader`:
 | `Large` | `2` | Large 64 px square dot grid. |
 | `ExtraLarge` | `3` | Extra-large 96 px square dot grid. |
 
-### `DotMatrixLoaderStatus` (enum)
+### `DotMatrixDotShape` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Loading` | `0` | Work is running: plays the Variant pattern or fills along its order as progress arrives. |
-| `Success` | `1` | Work succeeded: fades non-glyph dots out from the center and draws a check in dots along its stroke. |
-| `Error` | `2` | Work failed: draws a cross in dots and gives the grid a short damped horizontal shake. |
-| `Idle` | `3` | Resting idle state: shows a calm, uniform dot matrix without running the animation loop. |
+| `Circle` | `0` | Crisp circular LED dots (default). |
+| `RoundedSquare` | `1` | Subtly rounded square LED pixels. |
+| `Square` | `2` | Sharp square LED pixels. |
 
-### `DotMatrixLoaderVariant` (enum)
+### `DotMatrixLabelPlacement` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Wave` | `0` | Sends a diagonal swell across the grid and fills left to right. |
-| `Spiral` | `1` | Turns two arms around the center and fills like a clock hand sweeping from twelve. |
-| `Rain` | `2` | Drops a column of light down each column at its own pace and fills from the bottom like a tank. |
-| `Ripple` | `3` | Sends concentric rings out from the center and fills as a growing disc. |
-| `Snake` | `4` | Runs nested snakes around the concentric rings in alternating directions and fills ring by ring from the outside in. |
-| `Scan` | `5` | Sweeps a horizontal line up and down with a phosphor afterglow and fills like a printer, row by row. |
+| `Bottom` | `0` | Centers the optional status label below the dot grid. |
+| `Right` | `1` | Aligns the optional status label vertically centered to the right of the grid. |
+
+### `DotMatrixLoaderSettledEventArgs` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Status` | `DotMatrixLoaderStatus` | `—` | The resolved status (`Success` or `Error`) now resting on screen. |
+
+### `ArcMotionLevel` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Full` | `0` | Continuous 60 fps pattern animation, spring transitions, and stroke resolution. |
+| `Reduced` | `1` | Static pose with smooth opacity pulse while loading and instant glyph swaps. |
+| `Off` | `2` | Disables motion and displays static dot patterns and instant glyph transitions. |
 
 ## Related
 
-- [Black hole](/arc/black-hole): Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
-- [Shatter button](/arc/shatter-button): Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
-- [Arming switch](/arc/arming-switch): Guarded two-step safety arming switch for critical actions.
-- [Celebrate button](/arc/celebrate-button): Confetti-bursting milestone confirmation button.
-- [Charge session](/arc/charge-session): EV/battery charging progress session readout with pulse.
+- [Morph loader](/arc/morph-loader): Compact 16–32 px four-stroke inline loader for buttons and table rows.
+- [Progress](/arc/progress): Linear progress bar with numeric readout for determinate work.
+- [Skeleton](/arc/skeleton): Static or pulsing placeholder bars for layout loading.
+- [Skeleton morph](/arc/skeleton-morph): Placeholders that stretch smoothly into loaded content blocks.
 
 ## Source
 

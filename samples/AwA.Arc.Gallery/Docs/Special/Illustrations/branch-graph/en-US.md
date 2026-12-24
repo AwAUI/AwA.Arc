@@ -1,25 +1,34 @@
 ---
 title: "Branch graph"
-summary: "Interactive branching execution/commit graph illustration."
+summary: "A git commit graph that previews how a pull request lands: branches draw in as colored lanes, rebase lifts and replays commits, squash folds them into one, and hovering inspects commit details."
 ---
 
 <Demo name="BranchGraph" />
 
 ## When to use
 
-`BranchGraph` — Interactive branching execution/commit graph illustration.
+`BranchGraph` renders a focused slice of git commit history—newest commit at the top—with colored branch lanes, cubic-Bézier S-curves where branches diverge or merge, ring markers for merge commits, and ref pills on branch heads. Its header strategy picker previews how a pull request lands on the target branch:
 
-- Use when you need interactive branching execution/commit graph illustration.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Before**: Shows the current commit graph and summarizes how many commits the source branch is ahead and behind.
+- **Merge**: Makes room at the top for a merge commit and draws both branch lines into it.
+- **Rebase**: Lifts the pull request's commits as flying cards, arcs them one by one into the target lane with landing rings, and flashes their rewritten hashes in OKLab accent color.
+- **Squash**: Flies all pull request commits into a single point and lands one squashed commit titled after the pull request.
+
+Hovering a commit or stepping to it with the arrow keys dims unrelated branches and reveals a floating detail card with the commit message, body, author, diff stats, and file count.
+
+- **Code review and pull request screens**: Pair a merge-strategy selector with a live visual preview showing teammates what the target branch history will look like.
+- **Developer tools and git clients**: Display a compact commit graph with keyboard navigation and hover/pin commit inspection.
+- **Version control and CI documentation**: Teach the visual difference between merge commits, linear rebases, and squashes without screenshots that go stale.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Long commit logs**: Every commit renders as a full row without virtualization. Keep histories to roughly 5–15 commits; use [Table](/arc/table) or [Data grid](/arc/data-grid) for full repository logs.
+- **Release notes and activity feeds**: When readers care about chronological product changes rather than branch topology, use [Timeline](/arc/timeline).
+- **Live repository truth**: Merge, rebase, and squash previews are computed client-side from `Commits`. Clarify in surrounding copy when a preview does not reflect a completed git operation.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register the theme and Special visuals controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,34 +41,97 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+With no `Commits` passed, `BranchGraph` renders the built-in `#317 Search filters` pull request across three branches (reusing lanes after `fix/currency` merges) and cycles `Before → Rebase → Merge → Squash` every `2.6s` until the user interacts.
 
-`BranchGraph` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<BranchGraph PullRequestTitle="Article search"
+             PullRequestNumber="1024"
+             SourceBranch="feat/search"
+             TargetBranch="main"
+             AutoPlay="false" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+Pass `Commits` ordered **oldest first** (the graph renders newest on top). Set `Parents` for multi-parent merges, `Body` and `Files` for the floating inspection card, and wire `OnStrategyChanged` or `OnSelectedCommitChanged` in C#:
 
-### Design tokens
+```csharp
+using AwA.Arc.Special;
 
-Tokens referenced by this component and its package stylesheet:
+var graph = new BranchGraph
+{
+    PullRequestTitle = "Article search",
+    PullRequestNumber = 1024,
+    SourceBranch = "feat/search",
+    AutoPlay = false,
+    Commits =
+    [
+        new("a41c0e7", "main", "Publish the help center", "Ines Duarte", "a41c0e7", "2 days ago", Additions: 512, Deletions: 0)
+        {
+            Files = 27,
+        },
+        new("6d2e9b1", "feat/search", "Index articles on save", "Ines Duarte", "6d2e9b1", "Yesterday", Additions: 186, Deletions: 11)
+        {
+            Body = "Each saved article is added to the search index right away.",
+            Files = 6,
+        },
+        new("f03b58c", "main", "Upgrade to .NET 10", "Ines Duarte", "f03b58c", "3 hours ago", Additions: 9, Deletions: 9)
+        {
+            Parents = "a41c0e7",
+            Files = 2,
+        },
+        new("b7a4e20", "feat/search", "Rank results by freshness", "Ines Duarte", "b7a4e20", "1 hour ago", Additions: 58, Deletions: 7)
+        {
+            Body = "Newer articles come first when two match equally well.",
+            Files = 3,
+        },
+    ],
+    OnStrategyChanged = strategy => Console.WriteLine($"Previewing: {strategy}"),
+    OnSelectedCommitChanged = commit => Console.WriteLine($"Inspected: {commit?.Id ?? "none"}"),
+};
+```
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+### Controlling strategy, playback, and selection
+
+- **Strategy selection**: Set `DefaultStrategy` for uncontrolled initialization or `Strategy` for controlled previews, or call `SelectStrategy(BranchGraphStrategy, bool)` via `OnReady`.
+- **Playback lifecycle**: `AutoPlay` draws lines upward from the oldest commit on first sight and cycles strategies every `DwellSeconds` (`2.6s`). Hovering commits pauses cycling (resuming `ResumeAfterHoverSeconds` = `1.2s` after leaving), while the first click, tap, or key press stops autoplay permanently. Call `Play()`, `Pause()`, `TogglePlay()`, `StepForward()`, or `Restart()` imperatively, or set `StartsFinished = true` to open fully drawn without cycling.
+- **Sample data**: `BranchGraphSamples.CreateCommits()` returns a fresh copy of the built-in 3-branch history.
+
+### Composition and design tokens
+
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Style` applies inline style declarations, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`.
+
+Tokens referenced by this component: `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`.
+
+## Responsive behavior
+
+- Reserves an `80px` lane gutter for up to three active lanes; each commit row is `44px` tall with ellipsis truncation on long messages.
+- Below `720px` (`DateFrom`), the date column hides; below `560px` (`AuthorFrom`), the author hides; below `400px`, the hash column hides—all three remain available inside the floating detail card and accessible labels.
+- Below `600px` (`NarrowWidth`), the strategy segmented control wraps onto its own full-width row beneath the header title.
+- Tapping a commit on touch devices pins its detail card; tapping again or tapping outside dismisses it.
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **First-load sweep**: Branch lanes draw upward from the oldest commit at `520 px/s`, landing each commit dot and raising `OnCommitDrawn` as the line reaches it.
+- **Rebase and squash**: Commits lift into flying cards staggered `0.15s` apart, arc into the target lane with landing rings, and flash rewritten hashes in OKLab accent before settling to muted text.
+- **Merge**: Top rows make room smoothly while the merge commit lands and both branch lines draw into it.
+- **Reduced motion**: Honors `ArcThemeManager.MotionLevel` and `MotionLevelOverride`. Under `Reduced` or `Off`, all commits render immediately with no first-load sweep, no autoplay cycle, and instant strategy switches and commit inspection.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `radiogroup`.
-- **ARIA attributes**: `aria-checked`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The header strategy picker uses `role="radiogroup"` with `aria-checked` state on each strategy option (`Before`, `Merge`, `Rebase`, `Squash`).
+- Commits form a single tab stop; focusing enters on the newest commit and exposes the hash, branch, author, date, diff stats, and branch heads in its accessible description.
+- Strategy summaries are announced in a polite live region on user selection without announcing background autoplay cycles.
+- Branch ref pills, merge ring icons, and `+` / `−` diff counters ensure state never relies on color alone.
 
-## Responsive and performance notes
-
-- **Performance**: Interactive git commit graph that previews how a pull request lands under Before, Merge, Rebase, and Squash strategies with dynamic lane allocation, S-curve cubic Bezier branch-off & merge connectors, first-load sweep, lifted flying commit cards with landing rings, OKLab hash rewrite flash, branch ref pills, and floating commit detail inspection — rendered via a single DrawingSurface with zero per-frame DOM rebuilds.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Move between the strategy `radiogroup`, playback buttons (if shown), and the commit list |
+| `ArrowLeft` / `ArrowRight` (on strategies) | Select `Before`, `Merge`, `Rebase`, or `Squash` immediately |
+| `ArrowUp` / `ArrowDown` (on commits) | Move focus to the previous or next commit and show its detail card |
+| `Home` / `End` | Jump to the newest or oldest commit (or first/last strategy when focused on strategies) |
+| `Enter` / `Space` | Pin or toggle the focused commit's detail card |
+| `Escape` | Dismiss the pinned commit detail card |
 
 ## API reference
 
@@ -67,36 +139,36 @@ Public properties and callbacks on `BranchGraph`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AreControlsVisible` | `bool` | `true` | Controls the are controls visible behavior or state. |
-| `AutoPlay` | `bool` | `true` | Controls the auto play behavior or state. |
-| `DefaultStrategy` | `BranchGraphStrategy` | `BranchGraphStrategy.Before` | Selects the default strategy mode or option. |
-| `Labels` | `BranchGraphLabels` | `BranchGraphLabels` | Label and localization strings consumed by the component. |
+| `AreControlsVisible` | `bool` | `true` | Shows or hides the header strategy segmented control. |
+| `AutoPlay` | `bool` | `true` | Plays the first-load draw-in sweep and cycles strategies automatically until user interaction. |
+| `DefaultStrategy` | `BranchGraphStrategy` | `BranchGraphStrategy.Before` | Initial strategy when `Strategy` is uncontrolled. |
+| `Labels` | `BranchGraphLabels` | `BranchGraphLabels` | Localization strings and formatters for strategies, summaries, and stats. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-component override for Arc motion intensity. |
-| `PullRequestNumber` | `int` | `0` | Controls the pull request number setting. |
-| `PullRequestTitle` | `string?` | `null` | Text value controlling the component's pull request title content. |
-| `SelectedCommit` | `BranchGraphCommit?` | `null` | Controls the selected commit setting. |
-| `ShowPlaybackControls` | `bool` | `true` | Controls whether the playback controls is visible. |
-| `SourceBranch` | `string?` | `null` | Text value controlling the component's source branch content. |
-| `Speed` | `double` | `1` | Controls the speed setting. |
-| `StartsFinished` | `bool` | `false` | Controls the starts finished behavior or state. |
-| `Strategy` | `BranchGraphStrategy?` | `null` | Controls the strategy setting. |
-| `TargetBranch` | `string?` | `null` | Text value controlling the component's target branch content. |
-| `Title` | `string?` | `null` | Primary title displayed by the component. |
-| `Commits` | `IReadOnlyList<BranchGraphCommit>?` | `null` | Collection or structured commits data consumed by the component. |
-| `OnCommitDrawn` | `Action<BranchGraphCommit, int, BranchGraphCommitKind>?` | `null` | Invoked when the commit drawn event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<BranchGraph>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnSelectCommit` | `Action<BranchGraphCommit>?` | `null` | Invoked when the select commit event occurs; inspect the delegate signature for its event payload. |
-| `OnSelectedCommitChanged` | `Action<BranchGraphCommit>?` | `null` | Invoked after selected commit changes; inspect the delegate signature for the updated value or event payload. |
-| `OnStrategyChanged` | `Action<BranchGraphStrategy>?` | `null` | Invoked after strategy changes; inspect the delegate signature for the updated value or event payload. |
+| `PullRequestNumber` | `int` | `0` | Pull request number used in generated merge messages and squash titles. |
+| `PullRequestTitle` | `string?` | `null` | Pull request title used in the header and squash commit message. |
+| `SelectedCommit` | `BranchGraphCommit?` | `null` | Controlled pinned commit whose detail card stays open. |
+| `ShowPlaybackControls` | `bool` | `true` | Shows or hides the optional playback buttons when controls are visible. |
+| `SourceBranch` | `string?` | `null` | Name of the pull request's source branch. Inferred automatically if omitted. |
+| `Speed` | `double` | `1` | Animation playback speed multiplier (`0` snaps transitions immediately). |
+| `StartsFinished` | `bool` | `false` | Opens with all commits already drawn and skips the initial cycle. |
+| `Strategy` | `BranchGraphStrategy?` | `null` | Controlled strategy value (`Before`, `Merge`, `Rebase`, or `Squash`). |
+| `TargetBranch` | `string?` | `null` | Name of the target branch. Inferred from the base branch if omitted. |
+| `Title` | `string?` | `null` | Primary heading displayed in the card header. |
+| `Commits` | `IReadOnlyList<BranchGraphCommit>?` | `null` | Commit history listed oldest first; `null` uses the built-in 3-branch sample. |
+| `OnCommitDrawn` | `Action<BranchGraphCommit, int, BranchGraphCommitKind>?` | `null` | Raised as each commit lands during the first-load sweep. |
+| `OnReady` | `Action<BranchGraph>?` | `null` | Raised once mounted with the live `BranchGraph` instance. |
+| `OnSelectCommit` | `Action<BranchGraphCommit>?` | `null` | Raised when a commit is clicked or selected via keyboard. |
+| `OnSelectedCommitChanged` | `Action<BranchGraphCommit?>?` | `null` | Raised when the pinned commit changes (`null` when cleared). |
+| `OnStrategyChanged` | `Action<BranchGraphStrategy>?` | `null` | Raised whenever the active integration strategy changes. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Style` | `string?` | `null` | Additional inline style declarations applied to the component root. |
-| `CurrentStrategy` | `BranchGraphStrategy` | `not extracted` | Read-only current strategy state exposed by the component. |
-| `HeadingText` | `string` | `not extracted` | Read-only heading text state exposed by the component. |
-| `IsCycling` | `bool` | `not extracted` | Read-only is cycling state exposed by the component. |
-| `IsPlaying` | `bool` | `not extracted` | Read-only is playing state exposed by the component. |
-| `RevealedCount` | `int` | `not extracted` | Read-only revealed count state exposed by the component. |
-| `SummaryText` | `string` | `not extracted` | Read-only summary text state exposed by the component. |
+| `CurrentStrategy` | `BranchGraphStrategy` | `—` | Read-only active integration strategy. |
+| `HeadingText` | `string` | `—` | Read-only resolved header title text. |
+| `IsCycling` | `bool` | `—` | Read-only flag indicating whether strategy auto-cycling is active. |
+| `IsPlaying` | `bool` | `—` | Read-only playback state. |
+| `RevealedCount` | `int` | `—` | Read-only count of commits revealed during the draw-in sweep. |
+| `SummaryText` | `string` | `—` | Read-only summary sentence for `CurrentStrategy`. |
 
 ## Supporting types
 
@@ -104,78 +176,77 @@ Public properties and callbacks on `BranchGraph`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring physics, flying commit arcs, and OKLab hash flashes. |
+| `Reduced` | `1` | Reduced motion: opens finished and swaps strategies immediately. |
+| `Off` | `2` | Motion disabled: all transitions snap instantaneously. |
 
 ### `BranchGraphCommit` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Branch` | `string` | `—` | Text data supplied by the consuming application. |
-| `Message` | `string` | `—` | Text data supplied by the consuming application. |
-| `Author` | `string` | `—` | Text data supplied by the consuming application. |
-| `Hash` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Date` | `string` | `—` | Text data supplied by the consuming application. |
-| `Kind` | `BranchGraphCommitKind` | `—` | Structured data supplied by the consuming application. |
-| `Tag` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Additions` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `Deletions` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `Parents` | `string?` | `—` | Parent commit ids separated by commas, spaces, or semicolons (first parent on this branch). |
-| `Body` | `string?` | `—` | Optional extended commit message body shown in the detail card (up to 2 lines). |
-| `Files` | `int?` | `—` | Optional number of files changed, displayed in the detail card footer. |
-| `AuthorColor` | `Color?` | `—` | Optional author avatar hue override when AuthorAvatar is not provided. |
-| `AuthorAvatar` | `Bitmap?` | `—` | Optional author avatar bitmap. |
+| `Id` | `string` | `—` | Stable commit identifier referenced by `Parents`. |
+| `Branch` | `string` | `—` | Branch name determining lane placement and ref pills. |
+| `Message` | `string` | `—` | Single-line commit subject displayed in the row and card. |
+| `Author` | `string` | `""` | Commit author name shown in wide rows and the detail card. |
+| `Hash` | `string?` | `null` | Short commit hash displayed in the row and rewritten on rebase. |
+| `Date` | `string` | `""` | Relative or formatted timestamp string. |
+| `Kind` | `BranchGraphCommitKind` | `Commit` | Visual node role (`Commit`, `Branch`, or `Merge`). |
+| `Tag` | `string?` | `null` | Optional tag badge rendered alongside branch pills. |
+| `Additions` | `int?` | `null` | Optional added line count shown as `+N` in the detail card. |
+| `Deletions` | `int?` | `null` | Optional removed line count shown as `−N` in the detail card. |
+| `Parents` | `string?` | `null` | Parent commit IDs separated by commas, spaces, or semicolons (first parent stays on this branch). |
+| `Body` | `string?` | `null` | Optional extended commit message body shown in the detail card (up to 2 lines). |
+| `Files` | `int?` | `null` | Optional number of files changed, displayed in the detail card footer. |
+| `AuthorColor` | `Color?` | `null` | Optional author avatar hue override when `AuthorAvatar` is not provided. |
+| `AuthorAvatar` | `Bitmap?` | `null` | Optional author avatar bitmap rendered in the detail card. |
 
 ### `BranchGraphCommitKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Commit` | `0` |  |
-| `Branch` | `1` |  |
-| `Merge` | `2` |  |
+| `Commit` | `0` | Standard single-parent commit rendered as a solid lane dot. |
+| `Branch` | `1` | Commit marking where a new branch diverges from its base lane. |
+| `Merge` | `2` | Multi-parent merge commit rendered as a ring with a merge icon. |
 
 ### `BranchGraphLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Describe` | `Func<string, string, string, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Before` | `string` | `—` | Text data supplied by the consuming application. |
-| `Merge` | `string` | `—` | Text data supplied by the consuming application. |
-| `Rebase` | `string` | `—` | Text data supplied by the consuming application. |
-| `Squash` | `string` | `—` | Text data supplied by the consuming application. |
-| `StrategyGroup` | `string` | `—` | Text data supplied by the consuming application. |
-| `JustNow` | `string` | `—` | Text data supplied by the consuming application. |
-| `CommitList` | `string` | `—` | Text data supplied by the consuming application. |
-| `GraphName` | `Func<string, string, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `BeforeSummary` | `Func<string, string, int, int, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `HistorySummary` | `Func<int, int, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `MergeSummary` | `Func<int, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `RebaseSummary` | `Func<int, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `SquashSummary` | `Func<int, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `MergeMessage` | `Func<int, string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `SquashMessage` | `Func<string, int, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Stats` | `Func<int, int, int, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Files` | `Func<int, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Heads` | `Func<string, string>` | `—` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Describe` | `Func<string, string, string, string, string>` | `—` | Accessible commit summary formatter `(message, id, branch, author)`. |
+| `Before` | `string` | `"Before"` | Label for the unmodified history strategy button. |
+| `Merge` | `string` | `"Merge"` | Label for the merge strategy button. |
+| `Rebase` | `string` | `"Rebase"` | Label for the rebase strategy button. |
+| `Squash` | `string` | `"Squash"` | Label for the squash strategy button. |
+| `StrategyGroup` | `string` | `—` | Accessible name for the strategy `radiogroup`. |
+| `JustNow` | `string` | `"Just now"` | Timestamp label applied to newly synthesized merge/squash commits. |
+| `CommitList` | `string` | `—` | Accessible label for the commit list region. |
+| `GraphName` | `Func<string, string, string, string>` | `—` | Accessible graph name formatter `(title, source, target)`. |
+| `BeforeSummary` | `Func<string, string, int, int, string>` | `—` | Summary formatter `(source, target, ahead, behind)` for `Before`. |
+| `HistorySummary` | `Func<int, int, string>` | `—` | Fallback summary formatter `(commits, branches)` when no PR target applies. |
+| `MergeSummary` | `Func<int, string, string>` | `—` | Summary formatter `(count, target)` for `Merge`. |
+| `RebaseSummary` | `Func<int, string, string>` | `—` | Summary formatter `(count, target)` for `Rebase`. |
+| `SquashSummary` | `Func<int, string, string>` | `—` | Summary formatter `(count, target)` for `Squash`. |
+| `MergeMessage` | `Func<int, string, string>` | `—` | Generated merge commit subject formatter `(prNumber, source)`. |
+| `SquashMessage` | `Func<string, int, string>` | `—` | Generated squash commit subject formatter `(prTitle, prNumber)`. |
+| `Stats` | `Func<int, int, int, string>` | `—` | Accessible diff stats formatter `(added, removed, files)`. |
+| `Files` | `Func<int, string>` | `—` | File count formatter for the detail card footer. |
+| `Heads` | `Func<string, string>` | `—` | Accessible formatter for branch head ref pills. |
 
 ### `BranchGraphStrategy` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Before` | `0` |  |
-| `Merge` | `1` |  |
-| `Rebase` | `2` |  |
-| `Squash` | `3` |  |
+| `Before` | `0` | Displays the original unmerged commit history and ahead/behind summary. |
+| `Merge` | `1` | Previews a two-parent merge commit joining source and target branches. |
+| `Rebase` | `2` | Lifts and replays pull request commits onto the target tip with rewritten hashes. |
+| `Squash` | `3` | Folds all pull request commits into a single commit on the target branch. |
 
 ## Related
 
-- [Agent loop](/arc/agent-loop): Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
-- [DNS resolution](/arc/dns-resolution): Animated recursive DNS resolver packet flow diagram.
-- [Observability trace](/arc/observability-trace): Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
-- [Mixture of experts](/arc/mixture-of-experts): Sparse MoE token router with glowing probability ribbons and photon trails.
-- [Model training](/arc/model-training): Live loss curve & gradient descent step training diagram.
+- [Timeline](/arc/timeline): Linear chronological activity stream without branching lanes.
+- [Reasoning tree](/arc/reasoning-tree): Tree-of-thought search visualization with scoring and pruning.
+- [Agent timeline](/arc/agent-timeline): Multi-agent execution lanes over time.
+- [Table](/arc/table): Full virtualized or paged commit history table for long logs.
 
 ## Source
 

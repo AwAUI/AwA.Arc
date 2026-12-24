@@ -1,25 +1,27 @@
 ---
 title: "Infinite moodboard"
-summary: "Pannable spatial moodboard canvas of curated visual tiles."
+summary: "Endless 2D toroidal moodboard canvas with momentum coasting, depth parallax, cursor-centered wheel zoom, and shared-element spring lightbox."
 ---
 
 <Demo name="InfiniteMoodboard" />
 
 ## When to use
 
-`InfiniteMoodboard` — Pannable spatial moodboard canvas of curated visual tiles.
+`InfiniteMoodboard` arranges photographs and visual studies across a boundless two-dimensional plane that wraps seamlessly in every direction using deterministic toroidal tiling with zero overlap and non-repeating neighbors. Dragging throws the canvas with exponential momentum coasting while each tile carries a subtle parallax depth and velocity tilt. Clicking or activating any tile expands it in a continuous shared-element spring morph over a blurred scrim, supporting pull-down-to-dismiss and reverse return flight.
 
-- Use when you need pannable spatial moodboard canvas of curated visual tiles.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Creative references and mood boards**: exploratory walls of photography, materials, color palettes, and sketches meant for spatial roaming.
+- **Editorial portfolios and archives**: visual collections where visitors discover studies freely and inspect any tile full frame without leaving the board.
+- **Design direction reviews**: curated reference sets where built-in OKLCH procedural compositions tinted by `AccentColor` render immediately even before external bitmaps load.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Ordered lists or searchable catalogs**: an infinite wraparound plane has no fixed start or end; use [Photo grid](/arc/photo-grid) when reading order or live filtering matters.
+- **Deep inspection of high-resolution photos**: when visitors need pan-and-zoom inside individual images plus rotation tools, use [Lightbox gallery](/arc/lightbox-gallery).
+- **Fixed product angle strips**: for several views of a single item alongside product copy, use [Product gallery](/arc/product-gallery).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and special visuals controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,13 +34,76 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`InfiniteMoodboard` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<InfiniteMoodboard Label="Studio reference board"
+                   Height="420"
+                   CellWidth="188"
+                   CellHeight="208"
+                   Gap="18"
+                   ShowZoomControls="true"
+                   ShowCaptions="true"
+                   Items="@studies" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using AwA.Arc.Special;
+using AwAUI;
+
+var studies = new[]
+{
+    new MoodboardItem
+    {
+        Id = "kiln-glaze",
+        Title = "Kiln glaze No. 4",
+        Caption = "Stoneware test tile fired in reduction at 1,280 °C.",
+        AccentColor = Color.FromRgb(0xC9, 0x6A, 0x4B),
+        AspectRatio = 0.78,
+    },
+    new MoodboardItem
+    {
+        Id = "harbour-dusk",
+        Title = "Harbour dusk",
+        Caption = "Sodium streetlamps reflecting across slack tide.",
+        AccentColor = Color.FromRgb(0x2E, 0x4A, 0x7D),
+        AspectRatio = 1.48,
+    },
+};
+
+InfiniteMoodboard? boardRef = null;
+var board = new InfiniteMoodboard
+{
+    Label = "Studio reference board",
+    Height = 420f,
+    CellWidth = 188f,
+    CellHeight = 208f,
+    Gap = 18f,
+    Friction = 0.94,
+    Items = studies,
+    OnReady = instance => boardRef = instance,
+    OnSelectionChanged = (_, next) => Console.WriteLine(next is null ? "Board" : $"Viewing {next.Title}"),
+    OnItemInvoked = (item, index) => Console.WriteLine($"Invoked #{index}: {item.Title}"),
+};
+```
+
+### Grid geometry, momentum, and zoom
+
+- `CellWidth` (`200`, clamped `48..800`) and `CellHeight` (`220`, clamped `48..800`) set the bounding cell slot on the toroidal grid, while `Gap` (`18`, clamped `0..160`) enforces minimum clearance between neighboring tiles.
+- `Friction` (`0.94`, clamped `0.5..0.995`) sets per-60Hz-frame momentum retention during coasting.
+- `ShowZoomControls` (`true`) displays the top-right zoom and reset HUD pill; when `IsZoomEnabled` is `true`, wheel zooming centers around the cursor and clicking a tile expands it full frame.
+- Use `OnReady` to capture the mounted instance for imperative navigation: `Open(item)`, `Close()`, `PanBy(dx, dy)`, `SetZoom(nextZoom, viewportPivot)`, and `ResetView()`.
+
+### Best practices
+
+- Supply at least 8–12 distinct `MoodboardItem` entries so toroidal repetition stays well separated across wide viewports.
+- Mix portrait, square, and landscape `AspectRatio` values to give the staggered grid an editorial rhythm.
+- Provide `Title` (and optionally `Caption`) on each item so the expanded caption pill and screen readers describe every tile.
+- Pair free-roaming boards with a visible `Reset view` action calling `ResetView()` so users can always glide back to the origin.
 
 ### Design tokens
 
@@ -48,56 +113,53 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Endless 2D editorial moodboard canvas (1:1 fidelity port of `AwA.Arc.InfiniteMoodboard`): deterministic toroidal tiling with zero overlap and non-repeating neighbors, world-locked spatial dot grid, smooth pointer drag with frame-rate-independent exponential momentum coasting, depth-driven parallax trailing and velocity tilt, cursor-centered wheel zoom + floating zoom/reset HUD, and a shared-element spring morph that expands any tile to fill the frame with pull-down-to-dismiss and reverse return flight.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Momentum coasting & parallax**: Dragging tracks the pointer directly and coasts with frame-rate-independent exponential decay (`Friction`); tiles apply deterministic depth parallax and subtle velocity tilt painted directly onto a `DrawingSurface` with zero DOM rebuilds.
+- **Shared-element spring morph**: Expanding a tile flies it from its live slot to fill the viewport while the world-locked dot grid and background recede behind a blurred scrim; pulling downward past the threshold or pressing `Escape` flies it cleanly back.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel` — **Full** enables momentum coasting, parallax, tilt, and shared-element springs; **Reduced** crossfades expanded previews in place without coasting or tilt; **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `region`.
-- **ARIA attributes**: `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The canvas viewport exposes `role="region"` and `aria-label` from `Label`.
+- Zoom HUD controls expose descriptive `aria-label` attributes (`Zoom in`, `Zoom out`, `Reset view`).
+- Hidden items (`IsVisible = false`) are omitted from tiling, and disabled items (`IsEnabled = false`) cannot be invoked or expanded.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-
-## Responsive and performance notes
-
-- **Responsive**: Endless 2D editorial moodboard canvas (1:1 fidelity port of `AwA.Arc.InfiniteMoodboard`): deterministic toroidal tiling with zero overlap and non-repeating neighbors, world-locked spatial dot grid, smooth pointer drag with frame-rate-independent exponential momentum coasting, depth-driven parallax trailing and velocity tilt, cursor-centered wheel zoom + floating zoom/reset HUD, and a shared-element spring morph that expands any tile to fill the frame with pull-down-to-dismiss and reverse return flight.
+| `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` | On the board, pans the canvas; when expanded, `ArrowLeft` / `ArrowRight` steps to the previous or next item. |
+| `Home` / `End` | On the board, resets view or moves to the end; when expanded, jumps to the first or last item. |
+| `+` / `0` | Zooms in or resets zoom on the board. |
+| `Enter` / `Space` | Invokes/expands the active tile, or closes the expanded photo. |
+| `Escape` | Closes the expanded photo and returns to the board. |
 
 ## API reference
 
-Public properties and callbacks on `InfiniteMoodboard`:
+Public properties, methods, and callbacks on `InfiniteMoodboard`:
 
-| Property | Type | Default | Description |
+| Property / Method | Type | Default | Description |
 | --- | --- | --- | --- |
-| `CellHeight` | `float` | `220` | Height of one cell slot in the infinite tiling grid, in pixels (default 220, clamped 48..800). |
-| `CellWidth` | `float` | `200` | Width of one cell slot in the infinite tiling grid, in pixels (default 200, clamped 48..800). |
-| `Friction` | `double` | `0.94` | Per-60Hz-frame momentum retention factor while coasting (default 0.94, clamped 0.5..0.995). |
-| `Gap` | `float` | `18` | Minimum spacing between adjacent cells in pixels (default 18, clamped 0..160). |
-| `Height` | `float` | `420` | Viewport height in pixels (default 420, clamped to at least 240). |
-| `IsZoomEnabled` | `bool` | `true` | Whether clicking/activating a photo expands it full frame and wheel zoom is enabled (default true). |
-| `Label` | `string` | `"Moodboard"` | Accessible name of the moodboard region (default "Moodboard"). |
-| `SelectedItem` | `MoodboardItem?` | `null` | Optional controlled/initial expanded item. |
-| `ShowCaptions` | `bool` | `true` | Whether the floating caption pill is displayed beneath the expanded photo (default true). |
-| `ShowZoomControls` | `bool` | `true` | Whether the floating top-right zoom and reset HUD pill is displayed on the canvas (default true). |
-| `Width` | `float?` | `null` | Optional explicit viewport width in pixels; when null, fills container width (`w-full`). |
-| `Items` | `IReadOnlyList<MoodboardItem>?` | `null` | The items tiled infinitely across the canvas; defaults to the 12 official ArcGallery editorial studies. |
-| `OnItemInvoked` | `Action<MoodboardItem, int>?` | `null` | Invoked when a tile is clicked/tapped or activated with Enter/Space. |
-| `OnReady` | `Action<InfiniteMoodboard>?` | `null` | Optional callback receiving the mounted InfiniteMoodboard instance for imperative control (e.g. ResetView, Close). |
-| `OnSelectionChanged` | `Action<MoodboardItem, MoodboardItem>?` | `null` | Invoked whenever the expanded photo selection changes (opened, switched, or closed). |
-| `Class` | `string?` | `null` | Optional extra CSS/Tailwind classes for the outer moodboard frame. |
+| `Items` | `IReadOnlyList<MoodboardItem>?` | `null` | Items tiled across the infinite canvas; defaults to 12 curated editorial studies. |
+| `SelectedItem` | `MoodboardItem?` | `null` | Controlled or initial expanded item (`null` shows the board). |
+| `Width` | `float?` | `null` | Optional explicit viewport width in px; `null` fills container width (`w-full`). |
+| `Height` | `float` | `420` | Viewport height in px (clamped to at least `240`). |
+| `CellWidth` | `float` | `200` | Width of one toroidal grid cell in px (clamped `48..800`). |
+| `CellHeight` | `float` | `220` | Height of one toroidal grid cell in px (clamped `48..800`). |
+| `Gap` | `float` | `18` | Minimum clearance between adjacent cells in px (clamped `0..160`). |
+| `Friction` | `double` | `0.94` | Per-60Hz-frame momentum retention factor while coasting (clamped `0.5..0.995`). |
+| `IsZoomEnabled` | `bool` | `true` | Enables full-frame tile expansion and wheel/cursor zoom. |
+| `ShowCaptions` | `bool` | `true` | Shows the floating title/caption pill beneath the expanded photo. |
+| `ShowZoomControls` | `bool` | `true` | Shows the floating top-right zoom and reset HUD pill. |
+| `Label` | `string` | `"Moodboard"` | Accessible name (`aria-label`) of the moodboard region. |
+| `OnSelectionChanged` | `Action<MoodboardItem, MoodboardItem>?` | `null` | Invoked when expanded selection opens, switches, or closes (`oldItem`, `newItem`). |
+| `OnItemInvoked` | `Action<MoodboardItem, int>?` | `null` | Invoked when a tile is clicked or activated with `Enter` / `Space`. |
+| `OnReady` | `Action<InfiniteMoodboard>?` | `null` | Receives the mounted instance for imperative control. |
+| `IsExpanded` | `bool` | `false` | Read-only state indicating whether a tile is currently expanded full frame. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the outer frame. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `IsExpanded` | `bool` | `not extracted` | Read-only is expanded state exposed by the component. |
+| `Open(item)` / `Close()` | `void` | `—` | Imperatively expands an item or closes the expanded view. |
+| `PanBy(dx, dy)` / `ResetView()` | `void` | `—` | Pans the canvas by pixel deltas or glides back to `(0, 0)` at 1× zoom. |
+| `SetZoom(nextZoom, viewportPivot)` | `void` | `—` | Imperatively sets zoom level, optionally anchored around a viewport point. |
 
 ## Supporting types
 
@@ -105,23 +167,22 @@ Public properties and callbacks on `InfiniteMoodboard`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | An optional stable identifier for deterministic procedural art and aspect ratio seeding. |
-| `Title` | `string` | `—` | The item's title, displayed in the expanded caption bar and exposed for accessibility. |
-| `Caption` | `string?` | `—` | An optional secondary caption or description shown in the expanded lightbox view. |
-| `Image` | `Bitmap?` | `—` | Optional bitmap image rendered with UniformToFill cropping. When null, the moodboard renders an OKLCH editorial gradient and geometric motif composition derived from AccentColor. |
-| `Painter` | `Action<DrawingContext, Rect>?` | `—` | Optional custom procedural painter invoked inside the clipped card bounds when Image is null. |
-| `AspectRatio` | `double` | `—` | The item's width divided by its height. 0 (default) uses Image's natural aspect ratio or a deterministic editorial ratio from `AwA.Arc`. |
-| `AccentColor` | `Color?` | `—` | Optional accent seed color used for the built-in OKLCH procedural artwork. |
-| `IsEnabled` | `bool` | `—` | Whether the item can be focused, invoked and expanded (default true). |
-| `IsVisible` | `bool` | `—` | Whether the item is tiled onto the board and included in navigation (default true). |
+| `Id` | `string` | `""` | Optional stable identifier used for deterministic procedural art and ratio seeding. |
+| `Title` | `string` | `""` | Tile title shown in the expanded caption bar and used for accessibility. |
+| `Caption` | `string?` | `null` | Optional secondary caption shown in the expanded view. |
+| `Image` | `Bitmap?` | `null` | Optional bitmap rendered with `UniformToFill`; falls back to OKLCH artwork when null. |
+| `Painter` | `Action<DrawingContext, Rect>?` | `null` | Optional custom procedural painter invoked inside the clipped card bounds. |
+| `AspectRatio` | `double` | `0` | Width divided by height (`0` uses the image's natural aspect ratio or a seeded ratio). |
+| `AccentColor` | `Color?` | `null` | Optional accent seed color for built-in OKLCH procedural artwork. |
+| `IsEnabled` | `bool` | `true` | Whether the item can be focused, invoked, and expanded. |
+| `IsVisible` | `bool` | `true` | Whether the item is tiled onto the board and included in navigation. |
 
 ## Related
 
-- [Cover flow](/arc/cover-flow): Projective 3D perspective album carousel with mirrored floor reflections.
-- [Folder stack](/arc/folder-stack): Interactive layered folder preview fanning cards on hover/click.
-- [Lightbox gallery](/arc/lightbox-gallery): Thumbnail grid opening into a focused lightbox preview.
-- [Photo grid](/arc/photo-grid): Responsive masonry/bento photographic gallery layout.
-- [Product gallery](/arc/product-gallery): Multi-angle product showcase with thumbnail strip and zoom.
+- [Lightbox gallery](/arc/lightbox-gallery): Finite thumbnail grid opening into a zoomable full-window lightbox.
+- [Photo grid](/arc/photo-grid): Justified or masonry photo grid preserving each photo's aspect ratio.
+- [Cover flow](/arc/cover-flow): Projective 3D perspective album carousel with mirrored reflections.
+- [Gradient mesh](/arc/gradient-mesh): Interactive mesh gradient surface and ambient visual canvas.
 
 ## Source
 

@@ -1,26 +1,29 @@
 ---
 title: "Pixel mascot"
-summary: "Retro pixel-art AI sprite mascot with idle animation."
+summary: "A 24×24 pixel-art robot sprite that shows what an AI assistant is doing—idling, thinking, writing, celebrating, and erroring in frame-stepped animations at crisp integer scales from 24px to 192px."
 ---
 
 <Demo name="Interactive Pixel Mascot" />
 
 ## When to use
 
-`PixelMascot` — Retro pixel-art AI sprite mascot with idle animation.
+`PixelMascot` is an expressive 24 × 24 pixel-art robot that conveys an AI assistant's current state without heavy UI chrome. Each status has both a distinct silhouette and a frame-stepped sprite animation driven on a fixed 40 ms clock, and status changes morph one pixel per step from the active pose rather than hard-cutting. Because every pixel snaps to whole device pixels on a retained `DrawingSurface` with nearest-neighbor bitmap sampling, dozens of mascots stay crisp and lightweight side by side.
 
-- Use when you need retro pixel-art AI sprite mascot with idle animation.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Friendly generating indicator**: place at `Scale="2"` (`48 px`) or `Scale="3"` (`72 px`) beside an assistant reply, chat header, or composer.
+- **Empty states and onboarding**: use `Scale="4"` to `Scale="8"` (`96 px`–`192 px`) to give an AI workspace or setup screen approachable personality.
+- **Image or canvas generation**: tuck a mascot in the corner to distinguish thinking, drawing/writing, completion, and errors at a glance.
+- **Playful or retro product voices**: pair with [Pixel theme](/arc/pixel-theme) or crisp neutral surfaces where precise, calm motion matters.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Detailed multi-step agent progress with timings**: use [Agent status](/arc/agent-status) or [Agent timeline](/arc/agent-timeline).
+- **Dense tables or compact toolbars** where a 24 px sprite creates visual noise: use [Status dot](/arc/status-dot) or [Dot matrix loader](/arc/dot-matrix-loader).
+- **Regulated or high-severity enterprise contexts** (finance, clinical, legal) where a character feels out of place: use [Text shimmer](/arc/text-shimmer).
+- **Showing the model's actual chain-of-thought**: use [Reasoning block](/arc/reasoning-block).
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and mascot controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,60 +36,86 @@ AwA.Arc.Special.Ai.ArcSpecialAiMascotsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+Set `Status` explicitly to mirror your assistant's lifecycle (`Thinking` when a request starts, `Writing` on first token, `Done` on completion, `Error` on failure, and `Idle` after settling), or leave `Status` `null` to run the built-in 7-step loop or synchronize multiple mascots through a shared `PixelMascotLoop`.
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<Div Class="flex items-center gap-4">
+    <!-- Inline beside a streaming reply -->
+    <PixelMascot Status="PixelMascotStatus.Thinking"
+                 Scale="2"
+                 AssistantName="Atlas"
+                 Announce="false"
+                 ShowStatusLabel="false" />
+
+    <!-- Empty state, self-playing built-in loop -->
+    <PixelMascot Scale="6" />
+</Div>
+```
+
+```csharp
+var mascot = new PixelMascot
+{
+    Status = PixelMascotStatus.Writing,
+    Scale = 4,
+    AssistantName = "Atlas",
+    AccentColor = Color.FromRgb(124, 92, 255),
+    ShowStatusLabel = true,
+    OnShownStatusChanged = e => Log($"Mascot: {e.OldStatus} -> {e.NewStatus}"),
+};
+```
 
 ### All Five States & Accent Palettes
 
-Every status has a distinct resting silhouette and frame-stepped animation: Idle (2s bob, 8s blink & glance), Thinking (1.12s thought-bubble dots), Writing (1.6s 8-stroke chest bar + alternating hands), Done (jump curve + corner sparkles), and Error (crossed danger eyes + screen tint + shake).
+Every `PixelMascotStatus` pairs a unique silhouette with dedicated pixel motion so state is never communicated by color alone:
+
+1. **`Idle`**: 2 s vertical bob with 8 s blink and side-glance cycle.
+2. **`Thinking`**: a thought bubble steps in at the upper right and cycles three dots every 1.12 s while the eyes look up and one hand lifts to the chin.
+3. **`Writing`** (alias `Typing`): a keyboard steps up from below, hands alternate on the keys, and an 8-stroke progress bar on the chest fills stroke by stroke every 1.6 s while the eyes scan across it.
+4. **`Done`**: happy eyes, a crisp jump with both arms raised holding 120 ms at the apex without rebound, and twinkling sparkles overhead.
+5. **`Error`**: danger-tinted screen, crossed eyes, red antenna light, and a single horizontal shake.
 
 <Demo name="All Five States & Accent Palettes" />
 
 ### Crisp Integer Scales & Shared Loop
 
-Each sprite pixel snaps to whole device pixels from Scale 1 (24px) to Scale 8 (192px). Pass a single PixelMascotLoop to keep multiple mascots synchronized on one boundary timer with zero per-frame loop overhead.
+`Scale` accepts integers from `1` (`24 px`) to `8` (`192 px`), clamping out-of-range values. Every sprite pixel is snapped to whole device pixels (`EdgesX` / `EdgesY`) and rendered via nearest-neighbor bitmap blitting. Pass a single shared `PixelMascotLoop` instance to `Loop` across multiple mascots to keep them strictly synchronized on one boundary timer with zero per-frame overhead.
 
 <Demo name="Crisp Integer Scales & Shared Loop" />
 
 ### Motion Compliance & Localization
 
-Full motion plays the 40ms step machine; Reduced motion holds clear resting poses while uncontrolled loops still step at state boundaries; Off motion stops all timers completely. Replace PixelMascotLabels for localized accessible names.
+Under `Full` motion, the 40 ms step machine morphs one pixel per tick between poses (`PixelMascotMotion.Step`). Under `Reduced` motion, each status settles to a clear static resting pose while uncontrolled loops still step at state boundaries. Under `Off`, all timers stop and poses snap immediately. Replace `Labels` with a localized `PixelMascotLabels` instance to translate screen-reader status strings (`{0}` formats `AssistantName`), or pass `Label` to override the accessible name directly.
 
 <Demo name="Motion Compliance & Localization" />
 
-## Anatomy and states
+### Composition and design tokens
 
-Use PixelMascot as an expressive, ultra-lightweight AI presence indicator beside chat headers, agent status cards, or empty states. Because it renders a single 24×24 nearest-neighbor bitmap on a retained DrawingSurface with zero per-frame DOM rebuilds, dozens of mascots can animate smoothly side by side.
-
-`PixelMascot` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`PixelMascot` supports `Class`, `Style`, and `Rest`, and derives its default shell, outline, screen, shadow, accent, and danger inks from `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, and `--arc-surface`, with optional per-color overrides (`AccentColor`, `OutlineColor`, `ShellColor`, `ShadeColor`, `ScreenColor`, `ShadowColor`, `DangerColor`).
 
 ## Motion
 
-- Retro pixel-art AI sprite mascot with idle animation.
-- It idles, thinks, writes, celebrates and errors in frame-stepped sprite animations on a fixed 40ms clock, and status changes morph from the current pose one pixel at a time.
-- Because it renders a single 24×24 nearest-neighbor bitmap on a retained DrawingSurface with zero per-frame DOM rebuilds, dozens of mascots can animate smoothly side by side.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **40 ms fixed-step sprite clock**: driven through AwAUI's `UIClock` with a `MaxStepsPerFrame` cap of 6 ticks so stalled frames drop time rather than racing.
+- **Pixel-by-pixel morphing**: eyelids close before eye shapes change, arms pass through intermediate poses, thought bubbles and keyboards step in row by row, and mid-transition changes reverse cleanly from the active `PixelMascotPose`.
+- **Zero-rebuild rendering**: draws a reusable 24 × 24 `Bitmap` onto a retained `DrawingSurface` with `BuildCount` staying constant across all animation frames, and skips bitmap uploads when a tick produces no pixel diff.
+
+| Mode | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Sprite | 40 ms frame-stepped animation | Clear resting pose per status | Clear resting pose per status |
+| Status transition | Morphs one pixel per step | Snaps to target resting pose | Snaps to target resting pose |
+| Built-in / shared loop | Cycles continuously | Steps at state boundaries | Holds current status (no active timer) |
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `img`.
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Image role and dynamic naming**: the sprite exposes `role="img"` and updates `aria-label` from `Labels.Describe(AssistantName, ShownStatus)` (or `Label` when set).
+- **Polite live announcements**: when `Status` is driven explicitly by your app (`Announce` is `null` or `true`), state changes announce via `aria-live="polite"`; uncontrolled built-in loops stay silent unless `Announce="true"`. Set `Announce="false"` when adjacent text (such as a [Text shimmer](/arc/text-shimmer) label) already announces progress.
+- **Non-interactive decorative status**: `PixelMascot` does not enter the keyboard tab order (`Tab` skips past it) and requires no keyboard commands.
 
 ## Responsive and performance notes
 
-- **Performance**: Every sprite pixel is Scale device-independent pixels, snapped to whole device pixels, rendered via a reusable 24 × 24 Bitmap with nearest-neighbor sampling on a retained DrawingSurface for zero per-frame DOM rebuilds and zero per-frame paint allocations.
-- **Performance**: Because it renders a single 24×24 nearest-neighbor bitmap on a retained DrawingSurface with zero per-frame DOM rebuilds, dozens of mascots can animate smoothly side by side.
+- **Fixed integer sizing**: `PixelMascot` is always a `24 × Scale` device-independent pixel square (`24 px` to `192 px`) and never reflows parent text lines; choose `Scale="1"` or `Scale="2"` inside tight chat rows.
+- **Zero-allocation steady state**: `IsPaused="true"` freezes playback on the exact current frame and tick count with zero active timers, and `OnUnmount` cancels all timers cleanly.
 
 ## API reference
 
@@ -94,40 +123,40 @@ Public properties and callbacks on `PixelMascot`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccentColor` | `Color?` | `null` | Optional accent override for the antenna light, chest light/bar, sparkles, and OKLCH-lifted eye glow (defaults to theme Accent). |
-| `Announce` | `bool?` | `null` | Controls aria-live polite announcements (null = polite when Status is set, off for built-in loop). |
-| `AssistantName` | `string` | `"Assistant"` | Assistant name interpolated into PixelMascotLabels for aria-label announcements. |
-| `DangerColor` | `Color?` | `null` | Optional danger ink override for crossed error eyes, screen tint, and error antenna (defaults to theme danger). |
+| `AccentColor` | `Color?` | `null` | Optional accent override for antenna light, chest bar, sparkles, and lifted eye glow (defaults to theme accent). |
+| `Announce` | `bool?` | `null` | Controls `aria-live="polite"` announcements (`null` = polite when `Status` is set, off for built-in loop). |
+| `AssistantName` | `string` | `"Assistant"` | Assistant name formatted into `PixelMascotLabels` for `aria-label` announcements. |
+| `DangerColor` | `Color?` | `null` | Optional danger ink override for crossed error eyes, screen tint, and error antenna. |
 | `IsPaused` | `bool` | `false` | Freezes animation on the exact current frame without resetting pose or tick count. |
 | `Label` | `string?` | `null` | Overrides the generated accessible label when non-null. |
-| `Labels` | `PixelMascotLabels` | `Default` | Templates for each status's accessible description ({0} = AssistantName). |
-| `Loop` | `PixelMascotLoop?` | `null` | Optional shared boundary-clock loop to keep multiple uncontrolled mascots strictly synchronized. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional Full / Reduced / Off motion override. |
+| `Labels` | `PixelMascotLabels` | `Default` | Localized format templates for each status description (`{0}` = `AssistantName`). |
+| `Loop` | `PixelMascotLoop?` | `null` | Optional shared boundary-clock loop synchronizing multiple uncontrolled mascots. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance `Full` / `Reduced` / `Off` motion compliance override. |
 | `OutlineColor` | `Color?` | `null` | Optional outline ink override (defaults to theme-derived neutral). |
-| `Scale` | `int` | `4` | Logical pixel size of each sprite pixel, clamped to 1..8 (24px to 192px) and snapped to whole device pixels. |
+| `Scale` | `int` | `4` | Logical pixel size of each sprite pixel, clamped to `1..8` (`24 px`–`192 px`) and snapped to whole device pixels. |
 | `ScreenColor` | `Color?` | `null` | Optional face screen ink override (defaults to dark theme-derived screen color). |
 | `ShadeColor` | `Color?` | `null` | Optional shaded underside ink override (defaults to theme-derived neutral). |
 | `ShadowColor` | `Color?` | `null` | Optional floor shadow ink override (defaults to theme border color). |
 | `ShellColor` | `Color?` | `null` | Optional shell ink override (defaults to theme-derived neutral). |
 | `ShowStatusLabel` | `bool` | `true` | Displays a zero-allocation retained status pill beneath the sprite. |
-| `Status` | `PixelMascotStatus?` | `null` | Explicit assistant status (Idle, Thinking, Writing/Typing, Done, Error). Leave null to play the built-in 7-step loop or follow Loop. |
-| `OnReady` | `Action<PixelMascot>?` | `null` | Callback raised once mounted so demos and tests can inspect or drive the mascot imperatively. |
-| `OnShownStatusChanged` | `Action<PixelMascotStatusChangedEventArgs>?` | `null` | Invoked when ShownStatus changes with both old and new status. |
-| `OnStatusChanged` | `Action<PixelMascotStatus>?` | `null` | Invoked when the displayed status changes (backward-compatible callback). |
+| `Status` | `PixelMascotStatus?` | `null` | Explicit assistant status (`Idle`, `Thinking`, `Writing`/`Typing`, `Done`, `Error`); `null` plays built-in loop or follows `Loop`. |
+| `OnReady` | `Action<PixelMascot>?` | `null` | Callback raised once mounted so callers and tests can inspect or drive the mascot imperatively. |
+| `OnShownStatusChanged` | `Action<PixelMascotStatusChangedEventArgs>?` | `null` | Invoked when `ShownStatus` changes with both old and new status. |
+| `OnStatusChanged` | `Action<PixelMascotStatus>?` | `null` | Invoked when the displayed status changes. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Style` | `string?` | `null` | Additional inline CSS style declarations merged onto the root container. |
-| `AccessibleLabel` | `string` | `not extracted` | Read-only accessible label state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Number of times Build has executed (verifies 0 per-frame DOM rebuilds). |
-| `CurrentPose` | `PixelMascotPose` | `not extracted` | Read-only current pose state exposed by the component. |
-| `EdgesX` | `ReadOnlySpan<double>` | `not extracted` | Read-only edges x state exposed by the component. |
-| `EdgesY` | `ReadOnlySpan<double>` | `not extracted` | Read-only edges y state exposed by the component. |
-| `EffectiveMotionLevel` | `ArcMotionLevel` | `not extracted` | Read-only effective motion level state exposed by the component. |
-| `IsHovered` | `bool` | `not extracted` | Read-only is hovered state exposed by the component. |
-| `IsLivePolite` | `bool` | `not extracted` | Read-only is live polite state exposed by the component. |
-| `IsTimerActive` | `bool` | `not extracted` | Read-only is timer active state exposed by the component. |
-| `ShownStatus` | `PixelMascotStatus` | `Idle` | Read-only currently displayed status (explicit Status, shared Loop, or built-in loop step). |
-| `TickCount` | `int` | `not extracted` | Read-only tick count state exposed by the component. |
+| `AccessibleLabel` | `string` | `Derived` | Read-only effective accessible label (`Label` or formatted `Labels`). |
+| `BuildCount` | `int` | `0` | Read-only count of `Build` executions (verifies zero per-frame DOM rebuilds). |
+| `CurrentPose` | `PixelMascotPose` | `Rest` | Read-only current whole-pixel pose struct. |
+| `EdgesX` | `ReadOnlySpan<double>` | `Empty` | Read-only 25 snapped device-pixel X edge coordinates from the last paint. |
+| `EdgesY` | `ReadOnlySpan<double>` | `Empty` | Read-only 25 snapped device-pixel Y edge coordinates from the last paint. |
+| `EffectiveMotionLevel` | `ArcMotionLevel` | `Full` | Read-only resolved motion level from `MotionLevelOverride` or `ArcThemeManager`. |
+| `IsHovered` | `bool` | `false` | Read-only flag indicating whether the pointer is hovering over the sprite surface. |
+| `IsLivePolite` | `bool` | `false` | Read-only flag indicating whether `aria-live="polite"` is active. |
+| `IsTimerActive` | `bool` | `false` | Read-only flag indicating whether the internal `UIClock` timer is currently scheduled. |
+| `ShownStatus` | `PixelMascotStatus` | `Idle` | Read-only currently displayed status (explicit `Status`, shared `Loop`, or built-in loop step). |
+| `TickCount` | `int` | `0` | Read-only elapsed 40 ms ticks in the current status. |
 
 ## Supporting types
 
@@ -135,56 +164,76 @@ Public properties and callbacks on `PixelMascot`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Plays the 40 ms frame-stepped animation and pixel-by-pixel status morphs. |
+| `Reduced` | `1` | Holds clear resting poses while uncontrolled loops step at state boundaries. |
+| `Off` | `2` | Stops all frame timers and holds or snaps directly to resting poses. |
 
 ### `PixelMascotLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Idle` | `string` | `—` | The label while idle ("Assistant is idle"). |
-| `Thinking` | `string` | `—` | The label while thinking ("Assistant is thinking"). |
-| `Writing` | `string` | `—` | The label while writing ("Assistant is writing"). |
-| `Done` | `string` | `—` | The label once done ("Assistant is done"). |
-| `Error` | `string` | `—` | The label after a failure ("Assistant ran into an error"). |
+| `Idle` | `string` | `—` | Accessible template while idle (`"{0} is idle"`). |
+| `Thinking` | `string` | `—` | Accessible template while thinking (`"{0} is thinking"`). |
+| `Writing` | `string` | `—` | Accessible template while writing (`"{0} is writing"`). |
+| `Done` | `string` | `—` | Accessible template once done (`"{0} is done"`). |
+| `Error` | `string` | `—` | Accessible template after a failure (`"{0} ran into an error"`). |
 
 ### `PixelMascotLoop` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Status` | `PixelMascotStatus` | `—` | The status the loop is on. Reading starts the timer when a clock is attached and IsEnabled is true. |
-| `IsEnabled` | `bool` | `—` | Whether the loop moves on. False holds the current status and cancels any pending timer. |
-| `StepIndex` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `IsTimerActive` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Status` | `PixelMascotStatus` | `—` | Current status of the shared loop; reading starts the boundary timer when enabled. |
+| `IsEnabled` | `bool` | `—` | Enables or pauses progression across status boundaries. |
+| `StepIndex` | `int` | `—` | Zero-based index into the 7-step loop sequence. |
+| `IsTimerActive` | `bool` | `—` | Indicates whether the loop's shared boundary timer is currently active. |
 
 ### `PixelMascotPose` (struct)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Eyes` | `PixelMascotEyes` | `—` | Eye glyph variant for the current frame. |
+| `Lid` | `int` | `—` | Eyelid closure state (`0` open, `1` half, `2` closed). |
+| `EyeX` | `int` | `—` | Horizontal eye gaze offset in sprite pixels (`-1` to `1`). |
+| `EyeY` | `int` | `—` | Vertical eye gaze offset in sprite pixels (`-1` to `1`). |
+| `ArmLeft` | `int` | `—` | Left arm pose (`0` down, `1` keyboard, `2` out, `3` up). |
+| `ArmRight` | `int` | `—` | Right arm pose (`0` down, `1` keyboard, `2` out, `3` up). |
+| `TapLeft` | `bool` | `—` | True when the left hand presses down on a key while writing. |
+| `TapRight` | `bool` | `—` | True when the right hand presses down on a key while writing. |
+| `Bubble` | `int` | `—` | Thought bubble growth stage (`0` hidden to `3` full bubble). |
+| `Dots` | `int` | `—` | Number of lit dots inside the thinking bubble (`0`–`3`). |
+| `Keyboard` | `int` | `—` | Keyboard elevation from hidden (`0`) to raised (`5`). |
+| `Typed` | `int` | `—` | Progress strokes filled across the chest bar (`0`–`8`). |
+| `Tint` | `int` | `—` | Screen danger tint level (`0` none, `1` half, `2` full). |
+| `X` | `int` | `—` | Horizontal robot shake offset in sprite pixels. |
+| `Y` | `int` | `—` | Vertical bob or jump offset in sprite pixels. |
+| `Antenna` | `bool` | `—` | Whether the antenna beacon pixel is illuminated. |
+| `Sparkle` | `int` | `—` | Completion sparkle stage (`0` none, `1` dot, `2` plus). |
 
 ### `PixelMascotStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Waiting: the robot bobs, blinks and glances now and then. |
-| `Thinking` | `1` | Working on an answer: a thought bubble cycles three dots while the eyes look up at it. |
-| `Writing` | `2` | Writing the answer: a keyboard steps in, the hands type and a bar on the chest fills stroke by stroke. |
-| `Typing` | `2` | Backward-compatible alias for Writing. |
-| `Done` | `3` | Finished: the robot jumps with its arms up, happy eyes and a sparkle. |
-| `Error` | `4` | Something failed: crossed eyes on a tinted screen and one shake. |
+| `Idle` | `0` | Waiting: the robot bobs, blinks, and glances occasionally. |
+| `Thinking` | `1` | Working on an answer: a thought bubble cycles three dots while eyes look up. |
+| `Writing` | `2` | Streaming output: keyboard rises, hands alternate typing, and the chest bar fills stroke by stroke. |
+| `Typing` | `2` | Backward-compatible alias for `Writing`. |
+| `Done` | `3` | Completed: robot jumps with arms raised, happy eyes, and overhead sparkles. |
+| `Error` | `4` | Failed: crossed danger eyes on a tinted screen with a single shake. |
 
 ### `PixelMascotStatusChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OldStatus` | `PixelMascotStatus` | `—` | The status the mascot showed before. |
-| `NewStatus` | `PixelMascotStatus` | `—` | The status the mascot shows now. |
+| `OldStatus` | `PixelMascotStatus` | `—` | Status shown immediately before the transition. |
+| `NewStatus` | `PixelMascotStatus` | `—` | Status shown after the transition. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent status](/arc/agent-status): Compact live agent status pill with step and elapsed time.
+- [Text shimmer](/arc/text-shimmer): Lightweight shimmering status label paired well next to small mascots.
+- [Reasoning block](/arc/reasoning-block): Collapsible chain-of-thought disclosure block.
+- [Cube mascot](/arc/cube-mascot): Isometric 3D companion mascot with reactive expressions.
+- [Ghost mascot](/arc/ghost-mascot): Floating expressive ghost companion for ambient AI presence.
 
 ## Source
 

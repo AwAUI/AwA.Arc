@@ -1,26 +1,27 @@
 ---
 title: "Enrich column"
-summary: "Spreadsheet column AI batch enrichment progress card."
+summary: "An AI enrichment column for a data table where one prompt runs down every row, shimmering while cells work and settling into values with citations or retryable failures."
 ---
 
 <Demo name="AI spreadsheet column enrichment" />
 
 ## When to use
 
-`EnrichColumn` — Spreadsheet column AI batch enrichment progress card.
+`EnrichColumn` renders a focused table card with a single AI enrichment column. One prompt executes row by row: each cell enters `Queued`, shimmers through live activity updates while `Running`, and settles into a concise value paired with a clickable source citation—or an inline `Failed` state with a single-row retry button. Users can stop mid-run (restoring prior cell values), re-run the entire column or individual rows, retry only failures, or edit the column heading and prompt inline via a spring-folding editor.
 
-- Use when you need spreadsheet column AI batch enrichment progress card.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Company, lead, or vendor enrichment**: look up headcount, funding stage, compliance posture, or tech stack across a list of accounts.
+- **Per-row classification or summarization**: run one prompt across every record while keeping a verifiable source link next to each answer.
+- **Operational CRM and review tables**: expose staggered concurrent execution, mid-run cancellation, and one-click failure recovery without leaving the table.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full multi-column spreadsheets with formulas and cell editing**: use [Spreadsheet grid](/arc/spreadsheet-grid) or [Table](/arc/table) when you need general tabular editing across many columns.
+- **One question over an entire dataset**: execute a single query and display one answer rather than duplicating a prompt across rows.
+- **Inspecting a single agent's tool calls**: use [Tool call](/arc/tool-call) or [Agent status](/arc/agent-status) for step-by-step run traces.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,27 +34,91 @@ AwA.Arc.Special.Ai.ArcSpecialAiOpsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<EnrichColumn Title="Target accounts"
+              ColumnName="Headcount and funding"
+              Prompt="Find headcount and latest funding round"
+              Concurrency="3"
+              Rows="@_rows"
+              EnrichAsync="@EnrichRowAsync"
+              OnCellStateChanged="@HandleCellStateChanged" />
+```
+
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc.Special.Ai
+
+var table = new EnrichColumn
+{
+    Title = "Target accounts",
+    Rows = accounts.Select(a => new EnrichColumnRow(a.Id, a.Name, a.Domain)).ToList(),
+    Column = new EnrichColumnDefinition("Headcount and funding", "Find headcount and latest funding round"),
+    Concurrency = 2,
+    EnrichAsync = async (row, context) =>
+    {
+        context.SetActivity($"Searching for {row.Primary}");
+        var answer = await enrichmentService.EnrichAsync(row.Secondary, context.Prompt, context.CancellationToken);
+        if (answer is null)
+        {
+            throw new InvalidOperationException("No source found");
+        }
+        return new EnrichColumnResult(answer.Value, answer.Host)
+        {
+            SourceInfo = new EnrichColumnSource(answer.Host, answer.Url),
+        };
+    },
+    OnCellStateChanged = (row, cell) =>
+    {
+        if (cell.Status == EnrichColumnCellStatus.Done)
+        {
+            store.Save(row.Id, cell);
+        }
+    },
+};
+```
+
+When `Rows` is `null` and `Simulation` is left at its default, the card plays its built-in simulated enrichment table and marks `"sample data"` in the top bar while never sending network requests. Setting `Simulation = null` with no `Rows` renders an empty frame (`"0 rows"`). Supplying your own `Rows` without `Enrich` or `EnrichAsync` renders the rows in `Idle` state ready for host logic; pass saved results back via `InitialCells` so pre-populated cells stay intact until explicitly re-run.
+
+### Anatomy
+
+1. **Top bar**: table `Title`, row count with optional `Note`, **Reset**, **Retry failed**, and the primary column action (**Run column**, **Stop**, or **Re-run**).
+2. **Column header & inline editor**: row header plus the AI column header with a sparkle glyph, `ColumnName`, `Prompt`, and edit button (`IsEditable`), paired with a critically damped fold-down editor (`BeginEdit()` / `SaveEdit()`).
+3. **Progress hairline**: a `2 px` accent progress bar directly beneath the header while any worker is active.
+4. **Rows**: `16 px` row `Logo` (or tinted letter monogram), primary name and secondary domain, `16 px` multi-glyph status icon, crossfading/shimmering cell value, clickable source citation link, and per-row Run/Retry control.
+5. **Footer**: `Model` mark, name, and detail (`ModelName`), paired with a rolling tabular completion/failure counter.
+
+### Cell lifecycle states
+
+| `EnrichColumnCellStatus` | Icon | Cell content |
+| --- | --- | --- |
+| `Idle` | Faint dashed ring | Em-dash placeholder |
+| `Queued` | Clock | `"Queued"` while waiting for a free worker slot |
+| `Running` | Spinner (`800 ms` turn) | Shimmering activity string updated via `context.SetActivity(...)` |
+| `Done` | Self-drawing check (`240 ms`) | Settled value (truncated with full text tooltip) and source citation link |
+| `Failed` | Red alert icon | `"Failed"` and exception message with inline Retry control |
+
 ## Examples
 
 ### Series B compliance table (7 rows · 3 concurrent workers)
 
-Multi-step simulated web research across 7 enterprise accounts, demonstrating staggered 3-worker execution, mid-run Stop & state restoration, and single-row Retry on timeout.
+With `Concurrency="3"`, workers launch staggered `140 ms` apart and pull from a live queue so edited or removed rows are never processed with stale definitions. Stopping mid-run cancels each in-flight `CancellationToken` and restores queued/running cells to their previous values; clicking Retry on a single failed row increments `Attempt` and re-runs just that row.
 
 <Demo name="Series B compliance table (7 rows · 3 concurrent workers)" />
 
 ### Narrow density & Reduced motion
 
-Below 440 px gutters tighten to 16 px, domains & source labels fold away, values wrap to 2 lines in 60 px rows, and failure reasons tuck behind Failed. Under Reduced motion, spinners turn at half speed and check draw-in settles immediately.
+`EnrichColumn` adapts to its own width (`DensityOverride` can force `Regular`, `Compact`, or `Narrow`): below `560 px` (`Compact`), domain subtitles, source text labels (keeping the arrow icon link), and model details fold away; below `440 px` (`Narrow`), horizontal gutters tighten to `16 px`, values wrap across two lines in `60 px` rows, and failure reasons tuck behind `"Failed"` (readable on hover or focus). Under `Reduced` motion, spinners rotate at half speed and check draw-ins settle immediately.
 
 <Demo name="Narrow density & Reduced motion" />
 
-## Anatomy and states
-
-`EnrichColumn` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`OnCellChanged`, `OnCellStateChanged`, `OnColumnChanged`, `OnPromptChanged`, `OnReady`, `OnRunCompleted`, `OnRunSettled`, `OnSourceRequested`).
 
 ### Design tokens
 
@@ -63,20 +128,31 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Retained DrawingSurface rendering + imperative `SetStyleOverride`/`SetAttributeOverride` so BuildCount stays strictly constant across 150+ enrichment run frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All retained `DrawingSurface` layers update via a single `UIClock` loop with zero per-frame DOM rebuilds and zero idle timers once settled:
+
+| Change | `Full` | `Reduced` | `Off` |
+| --- | --- | --- | --- |
+| Cell state crossfade | Old content fades out `100 ms`, new fades in `160 ms` with `2 px` rise | `120 ms` crossfade, no rise | Snaps immediately |
+| Status icon & Done check | Icon crossfades (`120 ms`, `0.6 → 1` scale); check draws in `240 ms` | Crossfade only; check whole | Snaps immediately |
+| Running shimmer & spinner | Shimmer sweeps every `1.8 s`; spinner rotates every `800 ms` | Still text; spinner `1.6 s` | Static |
+| Inline column editor | Critically damped height spring (`0.25 s`, no bounce) | Snaps immediately | Snaps immediately |
+| Row action reveal | Fades in over `160 ms` on hover, focus, or touch | Fades in over `120 ms` | Snaps immediately |
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `region`, `status`.
-- **ARIA attributes**: `aria-busy`, `aria-disabled`, `aria-expanded`, `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Presents rows with table semantics pairing each row's entity name with the AI column's heading and prompt.
+- Every cell status pairs a distinct geometric glyph with explicit text (`Queued`, shimmering activity, settled value, or `Failed` with reason) so status never relies on color alone.
+- A polite live region (`aria-live="polite"`) announces run starts, stops, and settled done/failed counts—and identifies simulated data when active.
+- Row action buttons carry row-specific accessible labels (`"Run Linear"`, `"Retry Quarry Labs"`), and row controls remain keyboard-focusable and visible on touch devices.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Performance**: 1:1 fidelity rebuild of official `AwA.Arc.EnrichColumn` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Table card with an AI enrichment column: top bar (title, row count + sample note, Reset, Retry failed, Run/Stop/Re-run), header row (row header + AI column sparkle, name, prompt, edit control), critically damped fold-down column editor, 2 px progress hairline, rows with 16 px logo/monogram + 16 px multi-glyph status icon + crossfading/shimmering cell + source citation link + per-row Run/Retry control, and footer with model attribution + rolling tabular completion counter.
-- **Performance**: Retained DrawingSurface rendering + imperative `SetStyleOverride`/`SetAttributeOverride` so BuildCount stays strictly constant across 150+ enrichment run frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves through top-bar actions, the column edit button, each row's Run/Retry button, and source links. |
+| `Enter` / `Space` | Runs, stops, or re-runs the column, triggers a single row, retries a failed cell, or opens a citation link. |
+| `Ctrl+Enter` / `Cmd+Enter` | Saves the edited column name and prompt and immediately re-runs every row. |
+| `Escape` | Closes the inline column editor without saving and returns focus to the edit button. |
 
 ## API reference
 
@@ -84,37 +160,37 @@ Public properties and callbacks on `EnrichColumn`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoRun` | `bool` | `true` | Automatically runs on mount when no cells are pre-populated. |
-| `Column` | `EnrichColumnDefinition?` | `null` | AI column name and prompt (takes precedence over ColumnName/Prompt). |
-| `ColumnName` | `string` | `"Pricing model"` | AI column heading. |
-| `Concurrency` | `int` | `2` | Maximum cells running concurrently (staggered 140 ms apart). |
-| `DensityOverride` | `EnrichColumnDensity?` | `null` | Overrides responsive density (Regular, Compact, Narrow). |
+| `AutoRun` | `bool` | `true` | Automatically runs on mount when no cells are pre-populated via `InitialCells`. |
+| `Column` | `EnrichColumnDefinition?` | `null` | AI column name and prompt (takes precedence over `ColumnName` and `Prompt`). |
+| `ColumnName` | `string` | `"Pricing model"` | AI column heading when `Column` is `null`. |
+| `Concurrency` | `int` | `2` | Maximum cells running concurrently (minimum `1`, staggered `140 ms` apart). |
+| `DensityOverride` | `EnrichColumnDensity?` | `null` | Overrides responsive density (`Regular`, `Compact`, `Narrow`). |
 | `IsEditable` | `bool` | `true` | Shows the inline column editor pencil button. |
-| `Labels` | `EnrichColumnLabels` | `EnrichColumnLabels.Default` | Localization and screen-reader wording. |
-| `Model` | `EnrichColumnModel?` | `null` | Model name, detail, and mark shown in the footer. |
-| `ModelName` | `string` | `"Claude Sonnet 4"` | Model name shown in the footer. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme motion level (Full, Reduced, Off). |
-| `Note` | `string?` | `null` | Short note shown after the row count in the top bar (defaults to "sample data" while simulated). |
-| `Prompt` | `string` | `"Find starting price and whether a free tier exists"` | Prompt run for each row. |
-| `Simulation` | `EnrichColumnSimulation?` | `CreateDefault()` | Built-in simulation played when Rows is null; set explicitly to null for an empty frame. |
-| `Title` | `string` | `"Prospects"` | Table name in the top bar (falls back to Simulation.Title when not explicitly set). |
+| `Labels` | `EnrichColumnLabels` | `Default` | Localization and screen-reader wording. |
+| `Model` | `EnrichColumnModel?` | `null` | Model name, detail, and SVG mark shown in the footer. |
+| `ModelName` | `string` | `"Claude Sonnet 4"` | Model name shown in the footer when `Model` is `null`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme motion level (`Full`, `Reduced`, `Off`). |
+| `Note` | `string?` | `null` | Short note shown after the row count in the top bar (defaults to `"sample data"` while simulated). |
+| `Prompt` | `string` | `"Find starting price and whether a free tier exists"` | Prompt executed for each row when `Column` is `null`. |
+| `Simulation` | `EnrichColumnSimulation?` | `CreateDefault()` | Built-in simulation played when `Rows` is `null`; set explicitly to `null` for an empty frame. |
+| `Title` | `string` | `"Prospects"` | Table name in the top bar (falls back to `Simulation.Title` when unset). |
 | `InitialCells` | `IReadOnlyDictionary<string, EnrichColumnCell>?` | `null` | Pre-populated cells keyed by row ID. |
-| `Rows` | `IReadOnlyList<EnrichColumnRow>?` | `null` | Rows to enrich; null plays Simulation.Rows. |
-| `Enrich` | `Func<EnrichColumnRow, string, int, EnrichColumnResult>?` | `null` | Synchronous enrichment delegate (row, prompt, attempt). |
-| `EnrichAsync` | `Func<EnrichColumnRow, EnrichColumnContext, Task<EnrichColumnResult>>?` | `null` | Async enrichment delegate with SetActivity and CancellationToken. |
-| `OnCellChanged` | `Action<EnrichColumnRow, EnrichColumnCellStatus, string>?` | `null` | Fired whenever a cell transitions state. |
-| `OnCellStateChanged` | `Action<EnrichColumnRow, EnrichColumnCell>?` | `null` | AwA.Arc parity callback with full immutable EnrichColumnCell. |
-| `OnColumnChanged` | `Action<EnrichColumnDefinition>?` | `null` | AwA.Arc parity callback invoked when the column name/prompt is edited and saved. |
-| `OnPromptChanged` | `Action<string>?` | `null` | Backward-compatible callback invoked when the prompt is edited and saved. |
-| `OnReady` | `Action<EnrichColumn>?` | `null` | Optional callback invoked on mount with the component instance (for programmatic control/tests). |
-| `OnRunCompleted` | `Action<int, int>?` | `null` | Fired when a full run finishes with (doneCount, failedCount). |
-| `OnRunSettled` | `Action<IReadOnlyDictionary<string, EnrichColumnCell>, bool>?` | `null` | AwA.Arc parity callback invoked when a run finishes or stops (cellsSnapshot, wasStopped). |
+| `Rows` | `IReadOnlyList<EnrichColumnRow>?` | `null` | Rows to enrich; `null` plays `Simulation.Rows`. |
+| `Enrich` | `Func<EnrichColumnRow, string, int, EnrichColumnResult>?` | `null` | Synchronous enrichment delegate `(row, prompt, attempt)`. |
+| `EnrichAsync` | `Func<EnrichColumnRow, EnrichColumnContext, Task<EnrichColumnResult>>?` | `null` | Async enrichment delegate with `SetActivity` and `CancellationToken`. |
+| `OnCellChanged` | `Action<EnrichColumnRow, EnrichColumnCellStatus, string?>?` | `null` | Fired whenever a cell transitions state. |
+| `OnCellStateChanged` | `Action<EnrichColumnRow, EnrichColumnCell>?` | `null` | Fired on cell transitions with the full immutable `EnrichColumnCell`. |
+| `OnColumnChanged` | `Action<EnrichColumnDefinition>?` | `null` | Invoked when the column name/prompt is edited and saved. |
+| `OnPromptChanged` | `Action<string>?` | `null` | Invoked when the prompt is edited and saved. |
+| `OnReady` | `Action<EnrichColumn>?` | `null` | Optional callback invoked on mount with the component instance. |
+| `OnRunCompleted` | `Action<int, int>?` | `null` | Fired when a full run finishes with `(doneCount, failedCount)`. |
+| `OnRunSettled` | `Action<IReadOnlyDictionary<string, EnrichColumnCell>, bool>?` | `null` | Invoked when a run finishes or stops with `(cellsSnapshot, wasStopped)`. |
 | `OnSourceRequested` | `Action<EnrichColumnRow, EnrichColumnSource>?` | `null` | Fired when a user clicks a source citation link. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Cells` | `IReadOnlyDictionary<string, EnrichColumnCell>` | `not extracted` | Read-only cells state exposed by the component. |
-| `IsEditing` | `bool` | `not extracted` | Read-only is editing state exposed by the component. |
-| `IsRunning` | `bool` | `not extracted` | Read-only is running state exposed by the component. |
+| `Cells` | `IReadOnlyDictionary<string, EnrichColumnCell>` | `Read-only` | Read-only snapshot of every row's cell keyed by row ID. |
+| `IsEditing` | `bool` | `Read-only` | Read-only flag indicating whether the inline column editor is open. |
+| `IsRunning` | `bool` | `Read-only` | Read-only flag indicating whether any cell is queued or running. |
 
 ## Supporting types
 
@@ -122,140 +198,139 @@ Public properties and callbacks on `EnrichColumn`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full crossfades, shimmer sweep, self-drawing check, and height spring. |
+| `Reduced` | `1` | Reduced motion: short crossfades, half-speed spinner, no shimmer or rise. |
+| `Off` | `2` | Motion disabled: static glyphs and instant state updates. |
 
 ### `EnrichColumnCell` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Status` | `EnrichColumnCellStatus` | `—` | Where the cell is. |
-| `Value` | `string?` | `—` | The value, once done. |
-| `Source` | `EnrichColumnSource?` | `—` | Where the value came from, once done. |
-| `Error` | `string?` | `—` | Why it failed, once failed. |
-| `Activity` | `string?` | `—` | What the cell is doing while it runs ("Searching for the company"). |
-| `Attempt` | `int` | `—` | How many times the cell has been run (1 on the first run). |
-| `HasValue` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Status` | `EnrichColumnCellStatus` | `—` | Current enrichment status of this cell. |
+| `Value` | `string?` | `—` | Settled answer text once `Done`. |
+| `Source` | `EnrichColumnSource?` | `—` | Source citation associated with the settled value. |
+| `Error` | `string?` | `—` | Failure explanation displayed when `Failed`. |
+| `Activity` | `string?` | `—` | Shimmering progress label shown while `Running`. |
+| `Attempt` | `int` | `—` | Number of times this cell has executed (`1` on first run). |
+| `HasValue` | `bool` | `—` | Whether the cell holds a settled `Value`. |
 
 ### `EnrichColumnCellStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Not run yet: a dash. |
-| `Running` | `1` | Working: a spinner and a shimmering activity label. |
-| `Done` | `2` | Settled into a value, with its source when there is one. |
-| `Failed` | `3` | Failed: an alert, "Failed" and the reason, with a retry control. |
-| `Queued` | `4` | Waiting for a free worker: a clock and "Queued". |
+| `Idle` | `0` | Not run yet; renders an em-dash placeholder. |
+| `Running` | `1` | Actively enriching; renders a spinner and shimmering activity text. |
+| `Done` | `2` | Settled into a value with an optional clickable source citation. |
+| `Failed` | `3` | Failed with an alert icon, reason text, and per-row Retry button. |
+| `Queued` | `4` | Waiting for an available worker slot; renders a clock icon and `"Queued"`. |
 
 ### `EnrichColumnContext` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Row` | `EnrichColumnRow` | `—` | The row being enriched. |
-| `Column` | `EnrichColumnDefinition` | `—` | The column as it was when this cell started. |
-| `Prompt` | `string` | `—` | Text data supplied by the consuming application. |
-| `Attempt` | `int` | `—` | How many times the cell has been run (1 on the first run). |
-| `CancellationToken` | `CancellationToken` | `—` | Fires when the run is stopped or replaced. |
+| `Row` | `EnrichColumnRow` | `—` | The row currently being enriched. |
+| `Column` | `EnrichColumnDefinition` | `—` | Snapshot of the column definition when this cell started. |
+| `Prompt` | `string` | `—` | Prompt text active for this cell's execution. |
+| `Attempt` | `int` | `—` | Execution attempt counter (`1` on first try, incremented on retry). |
+| `CancellationToken` | `CancellationToken` | `—` | Cancelled when the user stops the run, resets, or replaces the column. |
 
 ### `EnrichColumnDefinition` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | The model's display name. |
-| `Prompt` | `string` | `—` | Text data supplied by the consuming application. |
+| `Name` | `string` | `—` | Column heading text. |
+| `Prompt` | `string` | `—` | Prompt template executed down the column. |
 
 ### `EnrichColumnDensity` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Regular` | `0` | 560 px and wider: everything shows. |
-| `Compact` | `1` | Below 560 px: domain, source text, and model detail fold away. |
-| `Narrow` | `2` | Below 440 px: 16 px gutters, values wrap to two lines in 60 px rows, failure reasons hide behind "Failed". |
+| `Regular` | `0` | `560 px` and wider: all columns, domain labels, source text, and model detail shown. |
+| `Compact` | `1` | Below `560 px`: domain, source text, and model detail fold away. |
+| `Narrow` | `2` | Below `440 px`: `16 px` gutters, two-line wrapping values in `60 px` rows, and tucked failure reasons. |
 
 ### `EnrichColumnLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `RowHeader` | `string` | `—` | The header of the row column. |
-| `Rows` | `Func<int, string>` | `—` | The row count in the top bar: "5 rows". |
-| `SampleNote` | `string` | `—` | The note after the row count when the column runs its built-in simulation. |
-| `RunColumn` | `string` | `—` | The column button before anything has run. |
-| `Stop` | `string` | `—` | The column button while it runs. |
-| `Rerun` | `string` | `—` | The column button once cells have values. |
-| `Reset` | `string` | `—` | The reset button label. |
-| `RetryFailed` | `string` | `—` | The retry-failed action label. |
-| `EditColumn` | `string` | `—` | The name of the edit control on the column header. |
-| `ColumnName` | `string` | `—` | The editor's name field. |
-| `Prompt` | `string` | `—` | The editor's prompt field. |
-| `SaveHint` | `string` | `—` | The editor's hint under the fields ("⌘ + Enter" on macOS). |
-| `SaveAndRun` | `string` | `—` | The editor's save button. |
-| `Cancel` | `string` | `—` | The editor's cancel button. |
-| `NotRun` | `string` | `—` | A cell that has not run, for screen readers (the cell shows a dash). |
-| `Queued` | `string` | `—` | A cell waiting for a worker. |
-| `Working` | `Func<EnrichColumnRow, string>` | `—` | The running label before the enrich delegate sets one: "Researching Linear". |
-| `Failed` | `string` | `—` | A failed cell's label. |
-| `UnknownError` | `string` | `—` | The reason of a failure that came without a message. |
-| `RunRow` | `Func<string, string>` | `—` | The name of a row's run control: "Run Linear". |
+| `RowHeader` | `string` | `—` | Header text for the entity row column. |
+| `Rows` | `Func<int, string>` | `—` | Formats the top-bar row count (e.g. `"5 rows"`). |
+| `SampleNote` | `string` | `—` | Note shown beside the row count while playing the simulation. |
+| `RunColumn` | `string` | `—` | Column button label before any cells run. |
+| `Stop` | `string` | `—` | Column button label while workers are active. |
+| `Rerun` | `string` | `—` | Column button label after cells have settled. |
+| `Reset` | `string` | `—` | Top-bar Reset button label. |
+| `RetryFailed` | `string` | `—` | Top-bar Retry failed button label. |
+| `EditColumn` | `string` | `—` | Accessible name of the inline edit pencil button. |
+| `ColumnName` | `string` | `—` | Label of the column name input in the inline editor. |
+| `Prompt` | `string` | `—` | Label of the prompt input in the inline editor. |
+| `SaveHint` | `string` | `—` | Shortcut hint under editor fields (e.g. `"⌘ + Enter"`). |
+| `SaveAndRun` | `string` | `—` | Save-and-rerun button label inside the editor. |
+| `Cancel` | `string` | `—` | Cancel button label inside the editor. |
+| `NotRun` | `string` | `—` | Screen-reader text for an `Idle` cell showing a dash. |
+| `Queued` | `string` | `—` | Label for a `Queued` cell. |
+| `Working` | `Func<EnrichColumnRow, string>` | `—` | Default shimmering activity label before `SetActivity` is called. |
+| `Failed` | `string` | `—` | Label for a `Failed` cell. |
+| `UnknownError` | `string` | `—` | Fallback failure message when an exception has no message. |
+| `RunRow` | `Func<string, string>` | `—` | Accessible name for a row's Run control (e.g. `"Run Linear"`). |
 
 ### `EnrichColumnModel` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | The model's display name. |
-| `Detail` | `string?` | `—` | A quiet detail after the name, such as the tools it uses ("web search"); folds away below 560 px. |
-| `Mark` | `SvgDocument?` | `—` | A 24×24 stroked SVG glyph before the name; null draws Sparkles. |
-| `MarkColor` | `Color?` | `—` | The mark's color; null uses the Accent token. |
+| `Name` | `string` | `—` | Model display name shown in the footer. |
+| `Detail` | `string?` | `—` | Optional secondary detail (such as `"web search"`); folds away below `560 px`. |
+| `Mark` | `SvgDocument?` | `—` | Optional 24 × 24 stroked SVG mark; `null` draws Sparkles. |
+| `MarkColor` | `Color?` | `—` | Optional tint color for `Mark`; `null` uses the Accent token. |
 
 ### `EnrichColumnResult` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `string` | `—` | The value, once done. |
-| `Source` | `string?` | `—` | Where the value came from, once done. |
-| `Error` | `string?` | `—` | Why it failed, once failed. |
-| `Activity` | `string?` | `—` | What the cell is doing while it runs ("Searching for the company"). |
-| `SourceInfo` | `EnrichColumnSource?` | `—` | Optional structured source (label + href); takes precedence over Source when set. |
+| `Value` | `string` | `—` | Settled cell value string. |
+| `Source` | `string?` | `—` | Optional source citation label when `SourceInfo` is not set. |
+| `Error` | `string?` | `—` | Optional failure message returned instead of throwing. |
+| `Activity` | `string?` | `—` | Optional final activity label. |
+| `SourceInfo` | `EnrichColumnSource?` | `—` | Structured source citation (`Label` + `Href`); takes precedence over `Source`. |
 
 ### `EnrichColumnRow` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `Primary` | `string` | `—` | Text data supplied by the consuming application. |
-| `Secondary` | `string` | `—` | Text data supplied by the consuming application. |
-| `Name` | `string` | `—` | The model's display name. |
-| `Domain` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Logo` | `SvgDocument?` | `—` | Optional 24×24 stroked SVG glyph drawn at 16 px before the name; null draws a letter monogram in a tinted square. |
-| `LogoColor` | `Color?` | `—` | Optional logo tint color; null uses the foreground color. |
+| `Id` | `string` | `—` | Stable row identifier used to key `Cells` and `InitialCells`. |
+| `Primary` | `string` | `—` | Primary entity label shown in the row header (`Name`). |
+| `Secondary` | `string` | `—` | Secondary subtitle such as domain (`Domain`), hidden below `560 px`. |
+| `Name` | `string` | `—` | Alias for `Primary`. |
+| `Domain` | `string?` | `—` | Alias for `Secondary`. |
+| `Logo` | `SvgDocument?` | `—` | Optional 24 × 24 SVG mark drawn at `16 px`; `null` renders a letter monogram. |
+| `LogoColor` | `Color?` | `—` | Optional tint color for `Logo`. |
 
 ### `EnrichColumnSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string?` | `—` | The table's name in the top bar (the column's own Title wins when set). |
-| `Column` | `EnrichColumnDefinition?` | `—` | The AI column's name and prompt (the column's own Column wins when set). |
-| `Model` | `EnrichColumnModel?` | `—` | The model named in the footer (the column's own Model wins when set). |
-| `Rows` | `IList<EnrichColumnRow>?` | `—` | The rows, in order. |
-| `Answers` | `IList<EnrichColumnSimulationAnswer>?` | `—` | What each row settles into, matched by RowId. |
+| `Title` | `string?` | `—` | Simulated table title used when `Title` is not explicitly set. |
+| `Column` | `EnrichColumnDefinition?` | `—` | Simulated column definition used when `Column` is not explicitly set. |
+| `Model` | `EnrichColumnModel?` | `—` | Simulated footer model used when `Model` is not explicitly set. |
+| `Rows` | `IList<EnrichColumnRow>?` | `—` | Ordered simulated rows. |
+| `Answers` | `IList<EnrichColumnSimulationAnswer>?` | `—` | Scripted step timings, values, sources, and optional first-attempt errors matched by `RowId`. |
 
 ### `EnrichColumnSimulationAnswer` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `RowId` | `string` | `—` | Text data supplied by the consuming application. |
-| `Value` | `string` | `—` | Primary value carried by the model. |
-| `Source` | `EnrichColumnSource?` | `—` | Structured data supplied by the consuming application. |
-| `Steps` | `IList<EnrichColumnSimulationStep>` | `—` | Collection data supplied by the consuming application. |
-| `Error` | `string?` | `—` | Text data supplied by the consuming application. |
+| `RowId` | `string` | `—` | Matching `EnrichColumnRow.Id`. |
+| `Value` | `string` | `—` | Settled answer text for this simulated row. |
+| `Source` | `EnrichColumnSource?` | `—` | Source citation attached once settled. |
+| `Steps` | `IList<EnrichColumnSimulationStep>` | `—` | Ordered activity messages and durations played before settling. |
+| `Error` | `string?` | `—` | Optional failure message triggered on attempt `1` so Retry recovery can be demonstrated. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
+- [Table](/arc/table): Sortable, virtualized data table without AI enrichment.
+- [Spreadsheet grid](/arc/spreadsheet-grid): Full multi-column spreadsheet grid with formulas and editing.
 - [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent status](/arc/agent-status): Compact live agent activity status pill.
 
 ## Source
 

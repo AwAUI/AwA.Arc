@@ -1,25 +1,27 @@
 ---
 title: "Photo grid"
-summary: "Responsive masonry/bento photographic gallery layout."
+summary: "Uncropped justified-row or masonry photographic gallery with in-place hero expansion and live FLIP spring reflow."
 ---
 
 <Demo name="PhotoGrid" />
 
 ## When to use
 
-`PhotoGrid` — Responsive masonry/bento photographic gallery layout.
+`PhotoGrid` arranges photographs edge to edge without cropping them. In its default `Justified` layout, each row gathers photos until adding another would exceed the container width at `RowHeight`, then scales the row uniformly so edges align flush across the grid. In `Masonry` layout, each photo lands in the shortest column at its natural aspect ratio. Selecting a photo expands it wide on a dedicated row while surrounding photos smoothly FLIP-glide out of the way, and live updates to an `ObservableCollection<PhotoGridPhoto>` animate additions, removals, reordering, and layout switches in place.
 
-- Use when you need responsive masonry/bento photographic gallery layout.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Albums and camera rolls**: collections of mixed portrait, square, and landscape photos shown uncropped.
+- **Portfolios and visual archives**: editorial grids where every photograph's original framing and proportions matter.
+- **Dynamic search results or live feeds**: grids backed by `ObservableCollection<T>` that grow, shrink, or reorder while users browse.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Full-screen zoomable photo inspection**: when users need a dark backdrop, pinch/wheel zoom, and rotation controls, use [Lightbox gallery](/arc/lightbox-gallery).
+- **Uniform card grids with text and actions**: cards carrying titles, prices, and buttons belong in a standard card grid rather than an edge-to-edge photo wall.
+- **Single-product multi-angle views**: for one item beside shopping details, use [Product gallery](/arc/product-gallery).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and special visuals controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,17 +34,58 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`PhotoGrid` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Interaction states
+<PhotoGrid Label="Walking trip photos"
+           Layout="PhotoGridLayout.Justified"
+           RowHeight="160"
+           Spacing="6"
+           ShowCaptionOnHover="true"
+           Photos="@photos" />
+```
 
-- **Selected**: marks the active item with semantic accent/foreground tokens and keyboard focus tracking.
+### C#
 
-### Composition and shell properties
+```csharp
+using System.Collections.ObjectModel;
+using AwA.Arc.Special;
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+var photos = new ObservableCollection<PhotoGridPhoto>
+{
+    new PhotoGridPhoto { Id = "ridge", Title = "Dawn ridge", Description = "First light on the ridge", AspectRatio = 1.5, SceneIndex = 0 },
+    new PhotoGridPhoto { Id = "tower", Title = "Signal tower", Description = "The old stone signal tower", AspectRatio = 0.75, SceneIndex = 1 },
+    new PhotoGridPhoto { Id = "dunes", Title = "Noon dunes", Description = "Wind lines on the dunes at noon", AspectRatio = 1.78, SceneIndex = 3 },
+};
+
+var grid = new PhotoGrid
+{
+    Label = "Walking trip photos",
+    Layout = PhotoGridLayout.Justified,
+    RowHeight = 160f,
+    Spacing = 6f,
+    Photos = photos,
+    OnSelectionChanged = (index, photo) => Console.WriteLine(index < 0 ? "Collapsed" : $"Expanded: {photo?.Title}"),
+};
+```
+
+### Justified rows vs. Masonry columns
+
+- **`PhotoGridLayout.Justified`** (default): packs photos into rows aiming for `RowHeight` (`200` by default) and scales each full row to fill the exact container width; the trailing incomplete row keeps `RowHeight`.
+- **`PhotoGridLayout.Masonry`**: arranges equal-width columns (`ColumnWidth`, default `220`) and places each photo into the shortest column at its natural aspect ratio.
+
+### Live reflow and in-place selection
+
+Pass an `ObservableCollection<PhotoGridPhoto>` to `Photos` so insertions grow in at `92%` scale, removals fade out in place, and moves glide smoothly across the canvas. Clicking a photo (or pressing `Enter` / `Space`) opens it across its own full-width row up to `SelectedMaxHeight` (`520`); clicking it again or pressing `Escape` collapses it. Set `IsSelectionEnabled = false` for a non-interactive photo wall, or bind `SelectedIndex` for controlled expansion.
+
+### Best practices
+
+- Provide `AspectRatio` on each `PhotoGridPhoto` whenever known so the grid computes final geometry before bitmaps finish decoding.
+- Choose a `RowHeight` that fits three to five photos per row at your target container width.
+- Supply `Description` on each photo so screen readers announce meaningful alt text and hover/selected caption scrims display rich context.
+- Avoid mixing extreme panoramas with tiny square thumbnails in `Justified` mode, which forces tall or shallow row scaling.
 
 ### Design tokens
 
@@ -52,34 +95,24 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Selecting a photo (via click, Enter, or Space) opens it wide on a row of its own while sibling photos spring-glide around it via FLIP reflow.
-- When the grid is resized, photos are added/removed/reordered (including live INotifyCollectionChanged collections), or the layout switches between Justified and Masonry, every photo glides smoothly on a single DrawingSurface with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **FLIP spring reflow**: Every resize, selection toggle, layout switch, or collection change animates each tile from its live painted rectangle to its target rectangle on a critically damped spring (`0.5 s`) directly on a single `DrawingSurface` with zero DOM rebuilds.
+- **Collection transitions**: Newly inserted photos grow from `92%` scale and fade in; removed photos fade out at their last location while siblings glide around them.
+- **Motion levels**: Honors `ArcThemeManager.MotionLevel` — **Full** plays continuous spring reflows, **Reduced** crossfades moved photos (`240 ms`) without spatial travel, and **Off** snaps immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `list`.
-- **ARIA attributes**: `aria-label`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The stage exposes `role="list"`, `aria-label` from `Label`, and dynamically updated `aria-valuetext` formatted from `ImageNameFormat` (for example `"Photo 4 of 18"`) as keyboard focus moves across tiles.
+- The grid acts as a single focusable tab stop with spatial arrow navigation (`ArrowUp` / `ArrowDown` find the nearest neighbor above or below in the current layout).
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `Space` | Activates the focused control, toggles selection, or opens the menu. |
-
-## Responsive and performance notes
-
-- **Responsive**: Responsive masonry/bento photographic gallery layout.
-- **Responsive**: When the grid is resized, photos are added/removed/reordered (including live INotifyCollectionChanged collections), or the layout switches between Justified and Masonry, every photo glides smoothly on a single DrawingSurface with zero per-frame DOM rebuilds.
+| `ArrowLeft` / `ArrowRight` | Moves focus to the previous or next photo in sequence. |
+| `ArrowUp` / `ArrowDown` | Moves focus spatially to the nearest photo in the row above or below. |
+| `Home` / `End` | Jumps focus to the first or last photo. |
+| `Enter` / `Space` | Expands the focused photo in place, or collapses it if already selected. |
+| `Escape` | Collapses the currently expanded photo. |
 
 ## API reference
 
@@ -87,23 +120,23 @@ Public properties and callbacks on `PhotoGrid`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ColumnWidth` | `float` | `220` | The narrowest a masonry column gets before dropping a column (default 220). |
-| `DefaultSelectedIndex` | `int` | `-1` | Initial selected photo index when uncontrolled (default -1). |
-| `ImageNameFormat` | `string` | `"Photo {0} of {1}"` | How a photo is announced; {0} is its 1-based position and {1} is count (default "Photo {0} of {1}"). |
-| `IsSelectionEnabled` | `bool` | `true` | Whether clicking or pressing Enter/Space selects a photo (default true). |
-| `Label` | `string` | `"Photos"` | The grid's accessible name (default "Photos"). |
-| `Layout` | `PhotoGridLayout` | `PhotoGridLayout.Justified` | Justified rows (default) or masonry columns. |
-| `RowHeight` | `float` | `200` | The height a justified row aims for (default 200). |
-| `SelectedIndex` | `int?` | `null` | Optional controlled selected photo index (-1 for none). When null, managed internally. |
-| `SelectedMaxHeight` | `float` | `520` | The tallest the selected photo is drawn on its own row (default 520). |
-| `ShowCaptionOnHover` | `bool` | `true` | Whether hovered and selected tiles reveal a subtle bottom editorial caption scrim (default true). |
-| `Spacing` | `float` | `6` | Space between photos, both ways (default 6). |
-| `Photos` | `IReadOnlyList<PhotoGridPhoto>?` | `null` | The photos to show. Accepts any IReadOnlyList{T}, including ObservableCollection{T} (changes are tracked live and animated with FLIP reflow). Defaults to GridPhotos when null. |
-| `OnSelectionChanged` | `Action<int, PhotoGridPhoto>?` | `null` | Raised when the selected photo changes, passing the new index (-1 for none) and photo. |
-| `OnSelectionIndicesChanged` | `Action<int, int, PhotoGridPhoto>?` | `null` | Raised when the selected photo changes, passing (oldIndex, newIndex, photo). |
+| `Photos` | `IReadOnlyList<PhotoGridPhoto>?` | `null` | Photos to display; supports `ObservableCollection<PhotoGridPhoto>` for live FLIP reflow. Defaults to built-in landscape photos when null. |
+| `Layout` | `PhotoGridLayout` | `PhotoGridLayout.Justified` | Layout algorithm: justified rows (`Justified`) or shortest-column columns (`Masonry`). |
+| `RowHeight` | `float` | `200` | Target height of justified rows in px. |
+| `ColumnWidth` | `float` | `220` | Minimum column width in px before masonry drops a column. |
+| `Spacing` | `float` | `6` | Horizontal and vertical gap between photos in px. |
+| `SelectedIndex` | `int?` | `null` | Controlled selected photo index (`-1` for none); null manages selection internally. |
+| `DefaultSelectedIndex` | `int` | `-1` | Initial selected photo index when uncontrolled. |
+| `IsSelectionEnabled` | `bool` | `true` | Allows clicking or pressing `Enter` / `Space` to expand a photo in place. |
+| `SelectedMaxHeight` | `float` | `520` | Maximum height in px for an expanded selected photo. |
+| `ShowCaptionOnHover` | `bool` | `true` | Reveals a subtle bottom editorial caption scrim on hovered and selected tiles. |
+| `Label` | `string` | `"Photos"` | Accessible name (`aria-label`) for the photo grid. |
+| `ImageNameFormat` | `string` | `"Photo {0} of {1}"` | Position format string (`{0}` = 1-based index, `{1}` = total count). |
+| `OnSelectionChanged` | `Action<int, PhotoGridPhoto>?` | `null` | Invoked when selection changes (`newIndex`, `photo`). |
+| `OnSelectionIndicesChanged` | `Action<int, int, PhotoGridPhoto>?` | `null` | Invoked when selection changes (`oldIndex`, `newIndex`, `photo`). |
+| `Count` | `int` | `0` | Read-only number of photos currently laid out in the grid. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Count` | `int` | `not extracted` | Read-only count state exposed by the component. |
 
 ## Supporting types
 
@@ -111,30 +144,30 @@ Public properties and callbacks on `PhotoGrid`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Justified` | `0` | Rows of even height that fill the width exactly: each row takes photos until they would be wider than the grid at the target height, then all of them are scaled together to fit. Every photo keeps its proportions; the last row keeps the target height. |
-| `Masonry` | `1` | Columns of equal width; each photo goes to the shortest column at its own height. |
+| `Justified` | `0` | Packs photos into uniform-height rows scaled together to fill container width flush, preserving aspect ratios. |
+| `Masonry` | `1` | Places each photo into the shortest equal-width column at its natural height. |
 
 ### `PhotoGridPhoto` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Optional stable identifier for this photo. |
-| `Title` | `string` | `—` | Short editorial title shown in hover/selected captions. |
-| `Description` | `string?` | `—` | What the photo shows, read by assistive technology and shown in captions. |
-| `AspectRatio` | `double` | `—` | The picture's width divided by its height. Giving it lets the grid lay the photo out before it has loaded; 0 (the default) uses Image's intrinsic proportions when supplied, and 3:2 (1.5) until then. |
-| `AccentColor` | `Color?` | `—` | Optional accent tint override for procedural editorial artwork. |
-| `Image` | `Bitmap?` | `—` | Optional real photograph Bitmap rendered with UniformToFill cropping. |
-| `SceneIndex` | `int?` | `—` | Optional landscape scene index (0..11) from PhotoGridArt. |
-| `Painter` | `Action<DrawingContext, Rect>?` | `—` | Optional custom vector painter for procedural artwork. |
-| `Tag` | `object?` | `—` | Arbitrary caller payload associated with this photo. |
+| `Id` | `string` | `""` | Optional stable identifier for the photo. |
+| `Title` | `string` | `""` | Short editorial title shown in hover and selected caption scrims. |
+| `Description` | `string?` | `null` | Descriptive text exposed to assistive technology and caption overlays. |
+| `AspectRatio` | `double` | `0` | Width divided by height (`0` uses the bitmap's intrinsic ratio when provided, otherwise `1.5`). |
+| `AccentColor` | `Color?` | `null` | Optional accent tint override for procedural artwork. |
+| `Image` | `Bitmap?` | `null` | Optional photograph bitmap rendered with `UniformToFill` cropping. |
+| `SceneIndex` | `int?` | `null` | Optional built-in landscape scene index (`0..11`). |
+| `Painter` | `Action<DrawingContext, Rect>?` | `null` | Optional custom vector painter for procedural artwork. |
+| `Tag` | `object?` | `null` | Arbitrary caller payload associated with this photo. |
 
 ## Related
 
-- [Cover flow](/arc/cover-flow): Projective 3D perspective album carousel with mirrored floor reflections.
-- [Folder stack](/arc/folder-stack): Interactive layered folder preview fanning cards on hover/click.
-- [Infinite moodboard](/arc/infinite-moodboard): Pannable spatial moodboard canvas of curated visual tiles.
-- [Lightbox gallery](/arc/lightbox-gallery): Thumbnail grid opening into a focused lightbox preview.
-- [Product gallery](/arc/product-gallery): Multi-angle product showcase with thumbnail strip and zoom.
+- [Lightbox gallery](/arc/lightbox-gallery): Uniform tile grid opening into a zoomable full-viewport lightbox.
+- [Product gallery](/arc/product-gallery): Single-item showcase with thumbnail strip and hover zoom.
+- [Card to article](/arc/card-to-article): Story cards expanding into full reading views.
+- [Infinite moodboard](/arc/infinite-moodboard): Endless 2D spatial moodboard canvas with momentum panning.
+- [Folder stack](/arc/folder-stack): Layered folder preview fanning cards on hover or click.
 
 ## Source
 

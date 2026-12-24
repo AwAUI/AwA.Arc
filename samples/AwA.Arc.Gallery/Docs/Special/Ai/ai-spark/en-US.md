@@ -1,26 +1,28 @@
 ---
 title: "AI spark"
-summary: "Animated AI sparkle trigger button and aura."
+summary: "An animated Arc AI spark mark and interactive trigger across Mark, Pill, Avatar, Button, and Inline variants: four tapered primary rays and four lighter diagonals with OKLCH luminescence, orbiting satellite particles, and smooth spring blends."
 ---
 
 <Demo name="Interactive state blend & self-play" />
 
 ## When to use
 
-`AiSpark` — Animated AI sparkle trigger button and aura.
+`AiSpark` is the signature animated AI mark across Arc interfaces: four tapered primary rays and four lighter diagonal rays around a soft core with subtle OKLCH radial/conic luminescence. Each status—`Idle`, `Thinking`, `Writing` (`Generating`), `Done`, and `Error`—drives a distinct motion signature that blends smoothly from whatever pose and velocity the rays already hold, so transitions never hard cut.
 
-- Use when you need animated AI sparkle trigger button and aura.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Streaming reply headers**: Indicate `Thinking` while waiting for the first token and `Writing` while content streams.
+- **Interactive AI action buttons**: Use `Variant="AiSparkVariant.Button"` for a 32 px capsule button with `OnClick` and keyboard activation (`Space`/`Enter`).
+- **Inline prose and avatar badges**: Drop `Inline` (14 px) directly into text runs with `Tone="AiSparkTone.Inherit"` or `Avatar` (32 px tinted round tile) beside assistant messages.
+- **Hero empty states and onboarding**: Scale `Mark` to 64–96 px to establish AI feature identity without layout shift.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Determinate percentage progress**: Use [Progress](/arc/progress) or [Progress ring](/arc/progress-ring) when a known percentage is available.
+- **Multi-step agent runs with tool logs**: Use [Agent status](/arc/agent-status) or [Agent plan](/arc/agent-plan) when users inspect individual steps, approvals, and elapsed durations.
+- **Plain shimmering text without an emblem**: Use [Text shimmer](/arc/text-shimmer) for text-only loading hints.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,41 +35,76 @@ AwA.Arc.Special.Ai.ArcSpecialAiMascotsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+In `.awaui` markup, mount `<AiSpark>` with its `Variant`, `Status`, `Tone`, and optional `Label`:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<AiSpark
+    Variant="AiSparkVariant.Pill"
+    Status="AiSparkStatus.Thinking"
+    Tone="AiSparkTone.Accent"
+    Label="Analyzing specs" />
+```
+
+In C#, map your request lifecycle to `Status` (`Thinking` → `Writing` / `Generating` → `Done` / `Error` → `Idle`), or leave `Status` `null` to run automatic self-play (`EffectiveStatus` reports the active step):
+
+```csharp
+var spark = new AiSpark
+{
+    Variant = AiSparkVariant.Button,
+    Tone = AiSparkTone.Accent,
+    Label = "Summarize",
+    OnClick = async () =>
+    {
+        spark.Status = AiSparkStatus.Thinking;
+        await FetchSummaryAsync();
+        spark.Status = AiSparkStatus.Done;
+    },
+};
+```
+
+### Anatomy
+
+1. **Primary rays**: Four tapered rays along the cardinal axes in `MarkColor` or the active `Tone`.
+2. **Diagonal rays**: Four shorter, lighter rays between axes—simplifying into crisp dots below 18 px.
+3. **Core & OKLCH luminescence**: Soft radial core and optional radial/conic aura (`Luminescence`, default `true`).
+4. **Satellite particles**: Two orbiting spark dots that fade in around the rays during `Writing` at `40 px` and larger.
+5. **Capsule / tile chrome**: Variant-specific 28 px bordered `Pill`, 32 px `Avatar` tile, interactive 32 px `Button`, or 14 px `Inline` flow with crossfading shimmering labels.
 
 ### All five variants
 
-Mark (24 px standalone), Pill (28 px capsule with crossfading & shimmering label), Avatar (32 px OKLab tinted tile with 56% mark ratio), Button (32 px interactive capsule), and Inline (compact text-flow status).
-
 <Demo name="All five variants" />
+
+| `Variant` | Default `Size` | Presentation |
+| --- | --- | --- |
+| `Mark` | `24 px` | Standalone animated spark mark with zero outer chrome. |
+| `Pill` | `28 px` (16 px mark) | Quiet bordered capsule pairing the spark with a crossfading, shimmering status label. |
+| `Avatar` | `32 px` (56% mark) | Circular OKLab tinted tile sized for message headers and compact badges. |
+| `Button` | `32 px` (16 px mark) | Interactive capsule button with hover luminescence boost, press feedback, `OnClick`, and `Space`/`Enter` activation. |
+| `Inline` | `14 px` | Frameless inline spark + label designed to sit cleanly inside prose. |
 
 ### Optical weight hinting & satellite particles
 
-Rays automatically thicken below 32 px on a log scale (1.3× at 16 px), diagonals simplify into crisp dots below 18 px, and two orbiting satellite sparks fade in while writing at 40 px and above.
-
 <Demo name="Optical weight hinting & satellite particles" />
+
+`AiSpark` stays sharp from `12 px` to `120 px+`. Ray stroke weight scales logarithmically below `32 px` (1.3× thicker at `16 px`), diagonals convert to crisp dots below `18 px`, and at `40 px` and up two orbiting satellite sparks bloom during `Writing`. The bounding box stays fixed across every status so surrounding layouts never shift.
 
 ### Semantic tones & custom MarkColor
 
-Diagonals, core, luminescence, and avatar tiles are derived automatically in OKLab from Accent, Foreground, Muted, Soft, Inherit, or any explicit MarkColor.
-
 <Demo name="Semantic tones & custom MarkColor" />
+
+`Tone` selects `Accent`, `Foreground`, `Muted`, `Soft`, or `Inherit` (reading `InheritColor` or surrounding foreground), while `MarkColor` overrides `Tone` with any custom color. Diagonals, core, luminescence, and avatar tiles are derived automatically in OKLab; `Error` always eases toward a muted danger tone.
 
 ### Motion levels (Full, Reduced, Off)
 
-Full runs continuous loops, spin, gather, shake, particles, and shimmer. Reduced uses calm still poses with a 200 ms ease-out blend and no spin/shake. Off switches immediately with zero active timers.
-
 <Demo name="Motion levels (Full, Reduced, Off)" />
 
-## Anatomy and states
-
-Use AiSpark as a compact 16–24 px mark inside chat messages or headers, Pill for live status updates with crossfading shimmering labels, Avatar for round assistant badges, Button for AI action triggers, and Inline inside prose.
-
-`AiSpark` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+Under `Full` motion, every status runs its continuous kinematics; under `Reduced`, states blend over 200 ms into crisp still poses without spin, shake, or shimmer; under `Off`, states snap immediately with zero active timers. Use `Speed` to scale loop pace, `IsPaused` to freeze on the exact current frame, and `Advance(seconds)` for deterministic frame stepping in tests.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+`AiSpark` supports standard AwAUI composition hooks: `Class` merges utility classes onto the root container, `Rest` forwards unmatched attributes, and `Ref` exposes the mounted `Element`.
 
 ### Design tokens
 
@@ -77,16 +114,23 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Animated AI sparkle trigger button and aura.
-- An animated Arc AI spark mark: four tapered primary rays and four lighter diagonal rays (dots under 18 px) around a soft core with OKLCH radial/conic luminescence and writing satellite sparks (40 px and up).
-- Each status is its own motion: a 6.4 s breath & diagonal twinkle at rest, a 1.9 s ripple spin while thinking, a 1.04 s lub-dub heartbeat with orbiting particles while writing, a gather & monotonic spin glide home when done, and a decaying shake with OKLab danger tone easing on error.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Continuous status signatures**: `Idle` breathes over 6.4 s with diagonal twinkle (`Twinkle="true"`); `Thinking` sends a ripple crest around the ring every 1.9 s while turning at 26°/s; `Writing` pulses with a 1.04 s lub-dub heartbeat at 46°/s and orbiting particles; `Done` gathers rays over 170 ms and settles home over 510 ms; `Error` executes a single 460 ms decaying shake.
+- **Velocity-preserving blends**: Changing `Status` mid-flight blends smoothly over ~480 ms from the current ray pose and velocity.
+- **Crossfading labels**: In `Pill`, `Button`, and `Inline`, status labels crossfade (`100 ms` out / `160 ms` in + 2 px rise) while capsule width eases smoothly.
+- **Theme & clock compliance**: Honors `ArcThemeManager.MotionLevel` (`Full`, `Reduced`, `Off`) and `MotionLevelOverride`, driven through AwAUI's `UIClock` and pausing automatically off-screen or once settled.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Polite live announcements**: When `Status` is explicitly set and `Announce="true"`, transitions announce once via `aria-live="polite"` using `SpokenName` (`AccessibleName`, visible label, or `AiSparkLabels` phrase). Set `Announce="false"` on decorative duplicates.
+- **Non-color state cues**: Each status changes ray geometry, diagonal weight, and motion pose alongside text labels in `Pill`, `Button`, and `Inline`.
+- **Interactive vs indicator roles**: `Button` participates in tab navigation and fires `OnClick` on pointer click or keyboard activation; non-interactive variants (`Mark`, `Pill`, `Avatar`, `Inline`) render as status images/indicators without stealing focus.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Focuses `AiSpark` when `Variant="Button"` (non-interactive variants take no focus). |
+| `Enter` / `Space` | Activates `OnClick` when `Variant="Button"` has keyboard focus. |
 
 ## API reference
 
@@ -94,35 +138,35 @@ Public properties and callbacks on `AiSpark`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AccessibleName` | `string?` | `null` | Accessible name override; null uses the label (in labelled variants) or the status phrase. |
-| `Announce` | `bool` | `true` | Announces status changes as a polite live region when Status is explicitly set. |
-| `InheritColor` | `Color?` | `null` | Optional inherited foreground color used when Tone is Inherit. |
-| `IsPaused` | `bool` | `false` | Freezes the animation in place; resuming continues from the exact same phase. |
-| `Label` | `string?` | `null` | Explicit label override for Pill, Button, and Inline variants ("Reading 12 files"). |
-| `Labels` | `AiSparkLabels` | `AiSparkLabels` | Label and localization strings consumed by the component. |
+| `AccessibleName` | `string?` | `null` | Explicit accessible name override; `null` uses the visible label or spoken status phrase. |
+| `Announce` | `bool` | `true` | Announces status changes in a polite live region when `Status` is explicitly set. |
+| `InheritColor` | `Color?` | `null` | Inherited foreground color used when `Tone` is `AiSparkTone.Inherit`. |
+| `IsPaused` | `bool` | `false` | Freezes the animation on the current frame and resumes from the exact phase. |
+| `Label` | `string?` | `null` | Custom label override for `Pill`, `Button`, and `Inline` variants (e.g., `"Reading 12 files"`). |
+| `Labels` | `AiSparkLabels` | `Default` | Localization strings for status labels and spoken accessible phrases. |
 | `Luminescence` | `bool` | `true` | Enables soft OKLCH radial and conic luminescence behind the rays. |
-| `MarkColor` | `Color?` | `null` | Explicit color override for the mark, taking precedence over Tone. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion override (Full, Reduced, Off). |
-| `Size` | `float` | `NaN (auto)` | Mark or tile side in px; NaN uses the variant's designed default (24 / 32 / 16 / 16 / 14). |
-| `Speed` | `double` | `1` | Speed multiplier applied to every loop and spin (1.0 is the designed pace). |
-| `Status` | `AiSparkStatus?` | `null` | Idle, Thinking, Writing (Generating), Done, Error, or null for automatic self-play. |
-| `Tone` | `AiSparkTone` | `Accent` | Accent, Foreground, Muted, Soft, or Inherit. Error always eases in OKLab toward a muted danger tone. |
-| `Twinkle` | `bool` | `true` | Slow breathing twinkle while idle. Turn off for a completely still idle mark. |
-| `Variant` | `AiSparkVariant` | `Mark` | Mark (24 px), Pill (28 px capsule), Avatar (32 px tile), Button (32 px interactive), or Inline (14 px text flow). |
-| `OnClick` | `Action?` | `null` | Invoked when the spark is clicked or activated via keyboard (Space/Enter in Button). |
-| `OnReady` | `Action<AiSpark>?` | `null` | Invoked on mount with this component instance. |
-| `OnStatusChanged` | `Action<AiSparkStatus>?` | `null` | Invoked whenever EffectiveStatus changes (explicitly, via self-play, or via click cycling). |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `MarkColor` | `Color?` | `null` | Explicit color override taking precedence over `Tone`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion override (`Full`, `Reduced`, or `Off`). |
+| `Size` | `float` | `NaN` | Side length in logical px; `NaN` uses the variant default (`24` / `16` / `32` / `16` / `14`). |
+| `Speed` | `double` | `1` | Speed multiplier applied to loops and rotations (`1.0` is default pace). |
+| `Status` | `AiSparkStatus?` | `null` | Explicit status (`Idle`, `Thinking`, `Writing`/`Generating`, `Done`, `Error`), or `null` for self-play. |
+| `Tone` | `AiSparkTone` | `Accent` | Semantic color source (`Accent`, `Foreground`, `Muted`, `Soft`, `Inherit`). |
+| `Twinkle` | `bool` | `true` | Enables slow diagonal breathing twinkle while `Idle`. |
+| `Variant` | `AiSparkVariant` | `Mark` | Visual presentation (`Mark`, `Pill`, `Avatar`, `Button`, `Inline`). |
+| `OnClick` | `Action?` | `null` | Raised when the spark is clicked or activated via `Space`/`Enter` (`Button` variant). |
+| `OnReady` | `Action<AiSpark>?` | `null` | Raised once on mount with the mounted `AiSpark` instance. |
+| `OnStatusChanged` | `Action<AiSparkStatus>?` | `null` | Raised whenever `EffectiveStatus` changes. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `EffectiveStatus` | `AiSparkStatus` | `not extracted` | Read-only effective status state exposed by the component. |
-| `IsLabelCrossfading` | `bool` | `not extracted` | Read-only is label crossfading state exposed by the component. |
-| `IsLabelShimmering` | `bool` | `not extracted` | Read-only is label shimmering state exposed by the component. |
-| `IsLoopActive` | `bool` | `not extracted` | Read-only is loop active state exposed by the component. |
-| `LabelText` | `string` | `not extracted` | Read-only label text state exposed by the component. |
-| `Mark` | `AiSparkMark` | `not extracted` | Read-only mark state exposed by the component. |
-| `ResolvedSize` | `float` | `not extracted` | Read-only resolved size state exposed by the component. |
-| `SpokenName` | `string` | `not extracted` | The accessible name: AccessibleName, the visible label, or the spoken status phrase. |
+| `BuildCount` | `int` | `0` | Read-only structural build counter for diagnostics. |
+| `EffectiveStatus` | `AiSparkStatus` | `Idle` | Read-only active status currently displayed on screen. |
+| `IsLabelCrossfading` | `bool` | `false` | Read-only flag indicating whether the capsule label is currently crossfading. |
+| `IsLabelShimmering` | `bool` | `false` | Read-only flag indicating whether the label is currently shimmering. |
+| `IsLoopActive` | `bool` | `false` | Read-only flag indicating whether the `UIClock` animation loop is active. |
+| `LabelText` | `string` | `""` | Read-only resolved label text currently rendered. |
+| `Mark` | `AiSparkMark` | `computed` | Read-only live geometry and color snapshot for diagnostics and custom painting. |
+| `ResolvedSize` | `float` | `computed` | Read-only resolved pixel size after applying variant defaults. |
+| `SpokenName` | `string` | `computed` | Read-only resolved accessible name (`AccessibleName`, `LabelText`, or spoken phrase). |
 
 ## Supporting types
 
@@ -130,87 +174,87 @@ Public properties and callbacks on `AiSpark`:
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Ready` | `string` | `—` | The label while idle. |
-| `Thinking` | `string` | `—` | The label while thinking. |
-| `Writing` | `string` | `—` | The label while writing / generating. |
-| `Done` | `string` | `—` | The label once done. |
-| `Error` | `string` | `—` | The label after an error. |
-| `ReadyPhrase` | `string` | `—` | The accessible name while idle. |
-| `ThinkingPhrase` | `string` | `—` | The accessible name while thinking. |
-| `WritingPhrase` | `string` | `—` | The accessible name while writing / generating. |
-| `DonePhrase` | `string` | `—` | The accessible name once done. |
-| `ErrorPhrase` | `string` | `—` | The accessible name after an error. |
+| `Ready` | `string` | `"Ready"` | Capsule/inline label while `Idle`. |
+| `Thinking` | `string` | `"Thinking"` | Capsule/inline label while `Thinking`. |
+| `Writing` | `string` | `"Writing"` | Capsule/inline label while `Writing` / `Generating`. |
+| `Done` | `string` | `"Done"` | Capsule/inline label once `Done`. |
+| `Error` | `string` | `"Couldn't finish"` | Capsule/inline label on `Error`. |
+| `ReadyPhrase` | `string` | `"AI ready"` | Spoken accessible phrase while `Idle`. |
+| `ThinkingPhrase` | `string` | `"AI is thinking"` | Spoken accessible phrase while `Thinking`. |
+| `WritingPhrase` | `string` | `"AI is writing"` | Spoken accessible phrase while `Writing` / `Generating`. |
+| `DonePhrase` | `string` | `"AI finished"` | Spoken accessible phrase once `Done`. |
+| `ErrorPhrase` | `string` | `"AI hit an error"` | Spoken accessible phrase on `Error`. |
 
 ### `AiSparkMark` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `EffectiveStatus` | `AiSparkStatus` | `—` | Structured data supplied by the consuming application. |
-| `IsSelfPlaying` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `RequestedStatus` | `AiSparkStatus?` | `—` | Structured data supplied by the consuming application. |
-| `IsTile` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `Angle` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `SpinSpeedNow` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `IsBlending` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
-| `ErrorMix` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `ParticleOpacity` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `GatherNow` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `ShakeNow` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Pose` | `ReadOnlySpan<double>` | `—` | Structured data supplied by the consuming application. |
-| `RayColor` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `SoftColor` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `DimColor` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `TileColor` | `Color` | `—` | Structured data supplied by the consuming application. |
-| `EffectiveMotionLevel` | `ArcMotionLevel` | `—` | Structured data supplied by the consuming application. |
-| `MarkSide` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `HoverBoost` | `double` | `—` | Hover luminescence boost [0, 1] used by interactive variants. |
+| `EffectiveStatus` | `AiSparkStatus` | `—` | Current effective status rendered by the mark engine. |
+| `IsSelfPlaying` | `bool` | `—` | True when `Status` is unset and self-play tour mode is active. |
+| `RequestedStatus` | `AiSparkStatus?` | `—` | Explicitly requested `Status` property value, if any. |
+| `IsTile` | `bool` | `—` | True when rendered inside an `Avatar` tile variant. |
+| `Angle` | `double` | `—` | Current rotation angle in degrees. |
+| `SpinSpeedNow` | `double` | `—` | Current angular velocity in degrees per second. |
+| `IsBlending` | `bool` | `—` | True while transitioning smoothly between status poses. |
+| `ErrorMix` | `double` | `—` | Normalized `[0, 1]` OKLab blend factor toward danger tone. |
+| `ParticleOpacity` | `double` | `—` | Current opacity `[0, 1]` of the orbiting satellite particles. |
+| `GatherNow` | `double` | `—` | Normalized gather interpolation factor during `Done` transition. |
+| `ShakeNow` | `double` | `—` | Current decaying horizontal shake offset during `Error`. |
+| `Pose` | `ReadOnlySpan<double>` | `—` | Interpolated ray extension weights for the eight spark rays. |
+| `RayColor` | `Color` | `—` | Resolved primary ray color. |
+| `SoftColor` | `Color` | `—` | Resolved lighter core and diagonal ray color. |
+| `DimColor` | `Color` | `—` | Resolved secondary muted ray color. |
+| `TileColor` | `Color` | `—` | Resolved circular background tile color for `Avatar` variant. |
+| `EffectiveMotionLevel` | `ArcMotionLevel` | `—` | Active motion level governing this frame's calculation. |
+| `MarkSide` | `double` | `—` | Computed spark mark bounding side in logical pixels. |
+| `HoverBoost` | `double` | `—` | Hover luminescence boost `[0, 1]` applied on interactive variants. |
 
 ### `AiSparkStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Ready: a slow breath of the whole mark while one diagonal at a time reaches out (see Twinkle). |
-| `Thinking` | `1` | Thinking: one crest ripples around the ring every 1.9 s while the mark turns at 26 degrees per second. |
-| `Writing` | `2` | Writing / Generating: a lub-dub heartbeat every 1.04 s, axes firing in sequence, turning at 46 degrees per second. |
-| `Generating` | `2` | Official `AwA.Arc` alias for Writing. |
-| `Done` | `3` | Done: the rays gather toward the center and settle at rest while the spin glides home. |
-| `Error` | `4` | Failed or aborted: one small decaying shake, shorter rays, dimmer diagonals and a muted danger tone. |
+| `Idle` | `0` | Ready state with a slow 6.4 s breath and diagonal twinkle. |
+| `Thinking` | `1` | Thinking state with a 1.9 s ripple crest and 26°/s spin. |
+| `Writing` | `2` | Writing/generating state with a 1.04 s heartbeat, 46°/s spin, and satellite particles (`>= 40 px`). |
+| `Generating` | `2` | Alias for `Writing`. |
+| `Done` | `3` | Completion state where rays gather inward and settle smoothly home. |
+| `Error` | `4` | Failure state with a decaying shake, shortened rays, and muted danger tone. |
 
 ### `AiSparkTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Accent` | `0` | The theme accent color. |
-| `Foreground` | `1` | The foreground text color. |
-| `Muted` | `2` | The muted text color. |
-| `Soft` | `3` | A softened accent tone mixed toward the surface (backward-compatible Arc tone). |
-| `Inherit` | `4` | The inherited foreground color of the surrounding text. |
+| `Accent` | `0` | Uses the active theme accent color. |
+| `Foreground` | `1` | Uses the theme foreground ink color. |
+| `Muted` | `2` | Uses the muted secondary ink color. |
+| `Soft` | `3` | Softened accent tone mixed toward the surface background. |
+| `Inherit` | `4` | Uses `InheritColor` or the surrounding text color. |
 
 ### `AiSparkVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Mark` | `0` | The spark mark alone (24 px default). |
-| `Pill` | `1` | The spark with a crossfading, busy-shimmering status label in a quiet bordered 28 px capsule (16 px mark). |
-| `Avatar` | `2` | The spark in a round, lightly tinted tile (32 px default; mark is 56% of the tile). |
-| `Button` | `3` | An interactive 32 px capsule button pairing the spark mark with a crossfading label, hover/press feedback, and keyboard activation. |
-| `Inline` | `4` | A compact frameless inline spark + label designed to sit inside a line of text (14 px default mark). |
+| `Mark` | `0` | Standalone spark mark (`24 px` default). |
+| `Pill` | `1` | Bordered 28 px capsule pairing a 16 px mark with a crossfading shimmering label. |
+| `Avatar` | `2` | Circular tinted 32 px tile with a centered 56%-ratio mark. |
+| `Button` | `3` | Interactive 32 px capsule button with hover luminescence and keyboard activation. |
+| `Inline` | `4` | Frameless inline 14 px mark + label aligned with surrounding text flow. |
 
 ### `ArcMotionLevel` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full continuous loops, spring blends, satellite orbits, and label crossfades. |
+| `Reduced` | `1` | Reduced motion: 200 ms calm transitions to crisp still poses without spin or shake. |
+| `Off` | `2` | Instant state transitions with no animations or active timers. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [AiMascot](/arc/ai-mascot): Expressive animated pebble assistant character.
+- [Agent status](/arc/agent-status): Compact live agent activity pill with steps and elapsed timer.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and result card.
+- [Agent plan](/arc/agent-plan): Step-by-step editable and executable agent plan checklist.
+- [Text shimmer](/arc/text-shimmer): Lightweight shimmering text indicator without an emblem.
 
 ## Source
 

@@ -1,25 +1,27 @@
 ---
 title: "Window range"
-summary: "Sliding time-window range selector with live area chart."
+summary: "A movable, resizable window over a live monotone area chart that lets you drag edges, fling to pan with momentum coasting, wheel-zoom, and read rolling dates."
 ---
 
 <Demo name="WindowRange" />
 
 ## When to use
 
-`WindowRange` — Sliding time-window range selector with live area chart.
+`WindowRange` selects a slice of a series—such as days of an analytics report—while keeping the full data silhouette in view. The region inside the window renders in full color while surrounding data fades back, so users see exactly what they are including before they release. You can drag either edge handle to resize, pan inside the frame and flick to coast with momentum, click outside the window to glide it there, scroll the mouse wheel to zoom or pan around the cursor, or step precisely with three keyboard-accessible slider handles.
 
-- Use when you need sliding time-window range selector with live area chart.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Report date ranges over time series**: daily sessions, sign-ups, or revenue where summary totals update live as the window moves.
+- **Comparing fixed-length periods**: slide a 7-day or 30-day window across usage or latency spikes to inspect busy weeks.
+- **Overview scrubber above a detailed view**: drive a full chart or table below from the selected window.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Exact calendar date picking across months or years**: use [Date range picker](/arc/date-range-picker).
+- **Zooming a large multi-series chart with event annotations**: use [Brush chart](/arc/brush-chart).
+- **A numeric range with no underlying series**: use [Slider](/arc/slider), or [Range histogram slider](/arc/range-histogram-slider) for bucketed frequency distributions.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Visuals controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,13 +34,71 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+Pass the series in `Data` (one value per step) and format domain indices with `ValueFormatter` and `SpanFormatter`. By default `Minimum` is `0` and `Maximum` is `Data.Count - 1`.
+
+```xml
+@using AwA.Arc.Special
+
+<WindowRange Label="Report range"
+             Data="@dailySessions"
+             Start="@windowStart"
+             End="@windowEnd"
+             MinSpan="6"
+             IsLive="true"
+             ValueFormatter="@FormatDay"
+             SpanFormatter="@(span => $"{span + 1:N0} days")"
+             OnValueChanged="@OnRangePreview"
+             OnValueCommitted="@OnRangeCommitted" />
+```
+
+### Programmatic C# usage
+
+```csharp
+using System.Globalization;
+using AwA.Arc.Special;
+
+var firstDay = new DateTime(2026, 3, 2);
+
+var range = new WindowRange
+{
+    Label = "Report range",
+    Data = dailySessions,
+    Start = 150,
+    End = 181,
+    MinSpan = 6,
+    MaxSpan = 90,
+    IsLive = true,
+    ValueFormatter = index => firstDay.AddDays(index).ToString("MMM d", CultureInfo.InvariantCulture),
+    SpanFormatter = span => $"{span + 1:N0} days",
+    Ticks =
+    [
+        new WindowRangeTick(30, "Apr"),
+        new WindowRangeTick(60, "May"),
+        new WindowRangeTick(91, "Jun"),
+    ],
+    OnValueChanged = (start, end) => UpdateLiveTotals(start, end),
+    OnValueCommitted = (start, end) => FetchReport(start, end),
+};
+```
+
+### Quick ranges, snapping, and live data
+
+- **Quick presets**: capture the instance via `OnReady` and call `SetRange(start, end)`—both ends update together, `OnValueChanged` fires once, the frame glides smoothly on `GlideSpring`, and the readouts roll to the new values.
+- **Limits & steps**: both ends snap to `Step` (default `1`) from `Minimum`. `MinSpan` and `MaxSpan` constrain window length; `Arrow` keys move by `Step`, while `Shift+Arrow` and `PageUp`/`PageDown` move by `LargeStep` (defaulting to one tenth of the domain).
+- **Live data**: pass a new `Data` list (or call `SetData(...)` without rebuilding DOM nodes). When the point count matches, the monotone line and area morph smoothly in place; otherwise the chart updates cleanly. Turn on `IsLive="true"` only while the latest point is actively updating to pulse a ring on it.
+
 ## Anatomy and states
 
-`WindowRange` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Monotone area chart**: full-color plot inside the active window (`ChartHeight`, default 112 px, clamped 64–240 px) and dimmed plot outside, plus optional `Ticks` axis labels underneath.
+2. **Window frame & grips**: draggable active frame with start and end edge handles (accepting pointer hits 14 px beyond the visible handle for comfortable touch targets).
+3. **Rolling readouts**: start readout on the left, optional centered span length (`ShowSpan="true"`), and end readout on the right.
+4. **Disabled state** (`Disabled="true"`): dims contrast and suppresses pointer, wheel, and keyboard changes while keeping layout geometry intact.
 
-### Interaction states
+### Content guidelines
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
+Keep `Ticks` sparse enough that adjacent labels never collide on narrow columns (e.g., month boundaries rather than every week). Remember `SpanFormatter` receives `end - start`—add `1` when presenting an inclusive day count (`$"{span + 1:N0} days"`).
 
 ### Composition and shell properties
 
@@ -52,19 +112,23 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Drag either edge handle to resize, drag inside the frame to pan and flick to coast with momentum, click outside to glide the window there, scroll the wheel to zoom/pan, or use the three keyboard-accessible slider handles (start, window, end).
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Direct drag & rubber-band limits**: edges and window pan follow the pointer 1:1; pushing past domain bounds gives up to 18 px on the window or 10 px on an edge before springing back.
+- **Momentum coasting**: releasing a pan carries velocity forward ~0.2 s to the snapped landing spot and decelerates on a spring; grabbing mid-coast stops immediately.
+- **Readout rolling & live pulse**: programmatic changes and key presses roll individual changed digits (and month names as whole tokens) in the direction of change, while `IsLive` emits a 2.4 s expanding pulse ring on the latest point.
+- Honors `ArcThemeManager.MotionLevel` (and `MotionLevelOverride`): **Full** runs coasting, rubber-band stretch, rolling readouts, chart morphing, and live pulse; **Reduced** and **Off** snap frame and readouts immediately without coasting, stretch, or pulse. Zero per-frame DOM rebuilds occur.
 
 ## Accessibility and keyboard
 
-- Drag either edge handle to resize, drag inside the frame to pan and flick to coast with momentum, click outside to glide the window there, scroll the wheel to zoom/pan, or use the three keyboard-accessible slider handles (start, window, end).
-- **Semantic roles**: `group`, `slider`.
-- **ARIA attributes**: `aria-disabled`, `aria-label`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Renders a `role="group"` named by `Label` containing three `role="slider"` elements (`"{Label}, start"`, `"{Label}, window"`, `"{Label}, end"`), each exposing `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, and `aria-valuetext` formatted via `ValueFormatter`.
+- Decorative chart graphics and readout labels are hidden from assistive technology; keyboard focus renders a crisp focus ring around the active edge or full window frame.
 
-## Responsive and performance notes
-
-- **Responsive**: Drag either edge handle to resize, drag inside the frame to pan and flick to coast with momentum, click outside to glide the window there, scroll the wheel to zoom/pan, or use the three keyboard-accessible slider handles (start, window, end).
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves between the start edge, window, and end edge sliders |
+| `ArrowRight` / `ArrowUp` | Moves the focused edge or entire window forward by `Step` |
+| `ArrowLeft` / `ArrowDown` | Moves the focused edge or entire window backward by `Step` |
+| `Shift+Arrow`, `PageUp` / `PageDown` | Moves by `LargeStep` |
+| `Home` / `End` | Moves window to domain bounds, or edge as far as `MinSpan` / `MaxSpan` permit |
 
 ## API reference
 
@@ -72,32 +136,32 @@ Public properties and callbacks on `WindowRange`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Accent` | `Color?` | `null` | Optional single override color for both frame and chart line. |
-| `ChartHeight` | `float` | `112` | Height of the chart plot in pixels, clamped to [64, 240] (default 112). |
-| `Disabled` | `bool` | `false` | Disables pointer and keyboard interaction and dims the control. |
-| `End` | `double?` | `null` | End of the window in domain units; null defaults to the end of the domain. |
-| `IsLive` | `bool` | `false` | Pulses a dot on the latest data point to indicate live updates. |
-| `Label` | `string` | `"Date range"` | Names the group and prefixes the names of the start, window, and end sliders. |
-| `LargeStep` | `double?` | `null` | Distance moved by PageUp/PageDown and Shift+Arrow; null defaults to a tenth of the domain. |
-| `MaxSpan` | `double?` | `null` | Widest allowed window (`end - start`); null defaults to the whole domain. |
-| `Maximum` | `double?` | `null` | End of the domain; null defaults to `Minimum + Math.Max(count - 1, 0)`. |
-| `MinSpan` | `double?` | `null` | Narrowest allowed window (`end - start`); null defaults to one Step. |
-| `Minimum` | `double` | `0` | Start of the domain (default 0). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional motion level override (defaults to active ArcThemeManager setting). |
-| `ShowSpan` | `bool` | `true` | Shows the middle length readout between start and end. |
-| `Start` | `double?` | `null` | Start of the window in domain units; null defaults to the start of the last quarter. |
-| `Step` | `double` | `1` | Both ends snap to multiples of this counted from Minimum. |
-| `Data` | `IReadOnlyList<double>?` | `null` | Series values spread evenly from Minimum to Maximum. |
-| `Ticks` | `IEnumerable<WindowRangeTick>?` | `null` | Axis tick labels under the chart. |
-| `OnReady` | `Action<WindowRange>?` | `null` | Called on mount with this component instance so hosts can invoke SetRange or SetData. |
-| `OnValueChanged` | `Action<double, double>?` | `null` | Raised on every change of the window (during drag, coast, keys, wheel, or code). |
-| `OnValueCommitted` | `Action<double, double>?` | `null` | Raised once the window settles after a drag, flick coast, wheel zoom, or key press. |
-| `SpanFormatter` | `Func<double, string>?` | `null` | Formats the middle span readout from `end - start`. |
-| `ValueFormatter` | `Func<double, string>?` | `null` | Formats the start and end readouts and assistive descriptions. |
+| `Accent` | `Color?` | `null` | Optional single override color for both frame and chart series line. |
+| `ChartHeight` | `float` | `112` | Height of the chart plot in pixels, clamped to `[64, 240]`. |
+| `Disabled` | `bool` | `false` | Disables pointer, wheel, and keyboard interaction and dims contrast. |
+| `End` | `double?` | `null` | End of the window in domain units; `null` defaults to `Maximum`. |
+| `IsLive` | `bool` | `false` | Pulses an expanding ring on the latest data point to indicate live updates. |
+| `Label` | `string` | `"Date range"` | Group accessible name and prefix for the start, window, and end sliders. |
+| `LargeStep` | `double?` | `null` | Distance moved by `PageUp`/`PageDown` and `Shift+Arrow`; `null` defaults to one tenth of the domain. |
+| `MaxSpan` | `double?` | `null` | Widest allowed window (`end - start`); `null` defaults to the whole domain. |
+| `Maximum` | `double?` | `null` | End of the domain; `null` defaults to `Minimum + Math.Max(count - 1, 0)`. |
+| `MinSpan` | `double?` | `null` | Narrowest allowed window (`end - start`); `null` defaults to one `Step`. |
+| `Minimum` | `double` | `0` | Start of the domain. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
+| `ShowSpan` | `bool` | `true` | Shows the middle span readout between start and end. |
+| `Start` | `double?` | `null` | Start of the window in domain units; `null` defaults to the start of the last quarter. |
+| `Step` | `double` | `1` | Both ends snap to multiples of `Step` counted from `Minimum`. |
+| `Data` | `IReadOnlyList<double>?` | `null` | Series values spread evenly from `Minimum` to `Maximum`. |
+| `Ticks` | `IEnumerable<WindowRangeTick>?` | `null` | Axis tick labels rendered under the chart. |
+| `OnReady` | `Action<WindowRange>?` | `null` | Invoked once mounted so hosts can call `SetRange(start, end)` or `SetData(data)`. |
+| `OnValueChanged` | `Action<double, double>?` | `null` | Invoked on every window change (during drag, coast, keys, wheel, or `SetRange`). |
+| `OnValueCommitted` | `Action<double, double>?` | `null` | Invoked once the window settles after a drag, flick coast, wheel zoom, or key press. |
+| `SpanFormatter` | `Func<double, string>?` | `null` | Formats the centered span readout from `end - start`. |
+| `ValueFormatter` | `Func<double, string>?` | `null` | Formats start/end readouts and assistive slider descriptions. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `WindowEnd` | `double` | `not extracted` | Read-only window end state exposed by the component. |
-| `WindowStart` | `double` | `not extracted` | Read-only window start state exposed by the component. |
+| `WindowEnd` | `double` | `read-only` | Committed end of the window after defaults, snapping, and span limits. |
+| `WindowStart` | `double` | `read-only` | Committed start of the window after defaults, snapping, and span limits. |
 
 ## Supporting types
 
@@ -105,22 +169,23 @@ Public properties and callbacks on `WindowRange`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring physics, flick coasting, rubber-band limits, rolling readouts, chart morph, and live pulse. |
+| `Reduced` | `1` | Instant snaps for frame, readouts, and chart updates without coasting, stretch, or pulse. |
+| `Off` | `2` | All motion disabled; values and visuals update immediately. |
 
 ### `WindowRangeTick` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Value` | `double` | `—` | Primary value carried by the model. |
-| `Label` | `string` | `—` | Names the group and prefixes the names of the start, window, and end sliders. |
+| `Value` | `double` | `—` | Domain position along the horizontal axis where the tick label sits. |
+| `Label` | `string` | `—` | Short axis label rendered beneath the chart at `Value`. |
 
 ## Related
 
-- [Undo toast](/arc/undo-toast): Actionable countdown undo toast bar with vector ring sweep.
-- [ToC progress](/arc/toc-progress): Scroll-linked reading progress table-of-contents rail.
-- [Confirm popover](/arc/confirm-popover): Compact anchored destructive confirmation popover.
+- [Date range picker](/arc/date-range-picker): Calendar popover for picking exact dates across months or years.
+- [Brush chart](/arc/brush-chart): Full-featured chart zooming with event markers.
+- [Range histogram slider](/arc/range-histogram-slider): Numeric range selector over a binned frequency distribution.
+- [Slider](/arc/slider): Plain range slider without chart series context.
 
 ## Source
 

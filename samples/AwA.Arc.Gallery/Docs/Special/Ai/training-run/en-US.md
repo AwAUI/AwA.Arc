@@ -1,26 +1,27 @@
 ---
 title: "Training run"
-summary: "Live fine-tuning run telemetry, epoch and loss readout."
+summary: "Live fine-tuning dashboard card with a fixed-axis train and validation loss chart, segmented epoch progress bar, rolling KPI wheels, event log, and deploy flow."
 ---
 
 <Demo name="Live fine-tuning dashboard" />
 
 ## When to use
 
-`TrainingRun` — Live fine-tuning run telemetry, epoch and loss readout.
+`TrainingRun` monitors a single fine-tuning, RLHF, or embedding training job on one card. A retained dual-curve loss chart draws live across a fixed `TotalSteps` axis that doubles as the segmented epoch progress bar, so axes never rescale mid-run. Alongside the chart sit rolling tabular KPI wheels (`Step`, `Learning rate`, `Elapsed`, `ETA`), the newest three chronological events, lifecycle actions (**Pause**, **Resume**, two-step **Cancel**, **Retry from checkpoint**, **Run again**), and an async **Deploy** flow once completed.
 
-- Use when you need live fine-tuning run telemetry, epoch and loss readout.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Fine-tuning and training job detail pages**: Let ML engineers watch loss curves, inspect individual steps, pause or cancel jobs, and deploy checkpoints.
+- **Evaluation or distillation runs**: Stream training/validation loss samples, checkpoint saves, and final metrics into a single telemetry card.
+- **Self-serve customer model onboarding**: Guide workspace owners from queued hardware allocation through training completion to a copyable inference endpoint.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **General multi-series charts without a job lifecycle**: Use [Line chart](/arc/line-chart) instead.
+- **Short step-by-step agent runs without loss telemetry**: Use [Agent status](/arc/agent-status).
+- **Multi-job index lists**: Render a compact table row per job via [Table](/arc/table) and open `TrainingRun` for the selected run.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and ops controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,35 +34,89 @@ AwA.Arc.Special.Ai.ArcSpecialAiOpsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+When `Status` is `null` and `Simulation` is unset, `TrainingRun` plays its built-in 2,400-step, 3-epoch `TrainingRunSimulation` (set `Scenario="TrainingRunScenario.Oom"` to preview checkpoint rollback recovery). Configure job metadata and playback controls declaratively:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<TrainingRun
+    JobName="support-v4"
+    BaseModel="llama-3.3-8b"
+    DatasetName="your-org/support-tickets"
+    TotalSteps="2400"
+    Epochs="3"
+    Scenario="TrainingRunScenario.Healthy"
+    AutoPlay="true" />
+```
+
+### Programmatic C# usage
+
+Set `TotalSteps`, `Epochs`, and `Status`, then stream updates via `Apply(TrainingRunProgress)` or `FollowAsync(IAsyncEnumerable<TrainingRunProgress>, CancellationToken)` with zero throttling required—the retained chart eases smoothly toward bursts at 60 fps with zero per-frame DOM rebuilds:
+
+```csharp
+using AwA.Arc.Special.Ai;
+
+var run = new TrainingRun
+{
+    JobName = job.Name,
+    Model = new TrainingRunModel("Llama 3.3 70B", ArcIcons.Sparkles),
+    Details = ["LoRA r16", "8× H200"],
+    Dataset = new TrainingRunDataset("org/support-tickets-48k", 48210),
+    TotalSteps = job.TotalSteps,
+    Epochs = job.Epochs,
+    Status = TrainingRunStatus.Running,
+    OnPauseRequested = () => jobApi.PauseAsync(job.Id),
+    OnResumeRequested = () => jobApi.ResumeAsync(job.Id),
+    OnCancelRequested = () => jobApi.CancelAsync(job.Id),
+    OnRetryRequested = () => jobApi.RetryFromCheckpointAsync(job.Id),
+    DeployHandler = async ct =>
+    {
+        var deployment = await jobApi.DeployAsync(job.Id, ct);
+        return deployment.Endpoint;
+    },
+};
+
+// Stream updates on the UI thread without throttling:
+await run.FollowAsync(jobApi.WatchProgressAsync(job.Id, cancellationToken), cancellationToken);
+```
+
 ## Examples
 
 ### Interactive OOM recovery, scrubbing & deploy
 
-Jump across the simulated 2,400-step lifecycle to test GPU out-of-memory failure at step 940, Retry from checkpoint rollback to step 800, two-step Confirm cancel, chart hover/arrow scrubbing, and async Deploy with copyable endpoint.
+Jump across the simulated 2,400-step lifecycle to test GPU out-of-memory failure at step 940, **Retry from checkpoint** rolling back cleanly to step 800, two-step **Confirm cancel** safety, pointer/keyboard chart scrubbing, and async **Deploy** with a copyable endpoint.
 
 <Demo name="Interactive OOM recovery, scrubbing & deploy" />
 
 ### Completed results & deploy flow
 
-When a run completes, the 4 rolling KPI cells crossfade into completion metrics (Train loss with starting loss hint, Validation loss with best step hint, Steps with epoch count, and Duration) at identical reserved height, unlocking Deploy.
+Upon entering `TrainingRunStatus.Completed`, the four rolling KPI cells crossfade at identical reserved height into completion metrics (`Train loss` with starting loss hint, `Validation loss` with best step hint, `Steps` with epoch count, and `Duration`), unlocking the **Deploy** action.
 
 <Demo name="Completed results & deploy flow" />
 
 ### Narrow responsive card (< 440 px)
 
-Below 440 px card width, padding drops from 20 px to 16 px, the validation legend shortens to "Val", stats fold into a 2×2 grid, and the footer stacks actions cleanly beneath the dataset.
+Below `440 px` card width, outer padding steps down from `20 px` to `16 px`, the validation legend label shortens to `"Val"`, the 4 KPI cells fold into a 2×2 grid, and the footer stacks actions cleanly beneath the dataset row.
 
 <Demo name="Narrow responsive card (< 440 px)" />
 
 ## Anatomy and states
 
-Use TrainingRun to monitor fine-tuning, RLHF, or embedding jobs in real time. Stream updates with Apply(TrainingRunProgress) or FollowAsync(IAsyncEnumerable<TrainingRunProgress>) without throttling — the retained chart and rolling KPI wheels ease smoothly at 60 fps with zero per-frame DOM rebuilds.
+1. **Header**: Base model `24 × 24` mark (or rounded monogram when `Model.Mark` is `null`), `JobName`, model name + `Details` (`"LoRA r16 · 8× H200"`), and semantic status glyph + `160 ms` crossfading word (`Queued`, `Starting`, `Training`, `Paused`, `Completed`, `Failed`, `Cancelled`).
+2. **Loss legend & dual-curve chart**: Displays latest (or scrubbed) Train and Validation loss alongside current epoch. The `176 px` retained `TrainingRunChartEngine` paints alternating epoch bands, faint raw train loss, debiased EMA-smoothed train curve, validation sample dots, pulsing live head dot, floating crosshair tooltip, and a segmented epoch progress bar along the X-axis.
+3. **KPI / completion grid**: Four rolling tabular cells (`Step`, `Learning rate`, `Elapsed`, `ETA`) that crossfade in place into up to four `Metrics` upon completion with zero card height shift.
+4. **Event & checkpoint log**: Displays the newest three chronological `TrainingRunEvent` entries (`Start`, `Checkpoint`, `Eval`, `Epoch`, `Info`, `Warning`, `Error`, `Done`), sliding new entries down on a `0.24 s` bounce-free spring.
+5. **Footer**: Crossfading dataset (`TrainingRunDataset`), failure reason (`ErrorText`), or deployed endpoint with copy button, paired with bitmask-gated `Actions` buttons.
 
-`TrainingRun` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Host-driven lifecycle & rollback
+
+Action buttons emit `OnPauseRequested`, `OnResumeRequested`, `OnCancelRequested`, `OnRetryRequested`, and `OnRestartRequested`. **Cancel** requires a second confirmation click (`Confirm cancel`, active for 3 seconds) to avoid accidental termination. When rolling back to an earlier checkpoint after failure, call `RollbackLossAfter(step)` so the curve snaps back cleanly instead of easing forward.
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Callbacks use standard C# delegates (`Action`, `Action<T>`).
 
 ### Design tokens
 
@@ -71,21 +126,38 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- 4-cell KPI readout grid (2×2 below 440 px) with rolling tabular digit wheels (`Step`, `Learning rate`, `Elapsed`, `ETA`) that crossfades into completion results without height shift.
-- Newest-3 chronological event & checkpoint log with 0.24 s bounce-free critically damped spring slide.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All animations run on a single `UIClock` loop with zero per-frame DOM rebuilds (except button bitmask structural changes) and respect `ArcThemeManager.MotionLevel` (or `MotionLevelOverride`):
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| New loss sample | Chart head and segmented progress bar ease exponentially (`120 ms`) | Snaps to sample | Immediate |
+| Checkpoint rollback / reset | Snaps immediately to rollback step | Immediate | Immediate |
+| New log event | List slides down on a bounce-free `0.24 s` spring while new row fades in | Immediate swap | Immediate |
+| Status & footer copy | Old fades out `100 ms`; new fades in `160 ms` + `2 px` rise | Immediate swap | Immediate |
+| KPI counters | Tabular digit wheels roll on a spring | Immediate update | Immediate |
+| Spinner & empty-chart activity | Rotating spinner and shimmering queue/startup line | Static | Static |
 
 ## Accessibility and keyboard
 
-- Interactive dual-curve loss chart (`TrainingRunChartEngine`) with fixed Y-axis from initial samples, alternating epoch bands, raw + debiased EMA-smoothed train curve, validation curve with sample dots, exponential 120 ms head & progress easing, pulsing live head dot, empty-chart activity shimmer, pointer/touch/keyboard crosshair scrubbing with smart floating tooltip, and segmented epoch progress bar.
-- **ARIA attributes**: `aria-atomic`, `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Status is always conveyed by both a semantic glyph and spoken text, and failure reasons appear in both the footer and event log.
+- The loss chart exposes a descriptive `aria-label` carrying the active step and both losses, and supports full keyboard scrubbing with live legend updates.
+- A polite live region (`aria-live="polite"`, `aria-atomic="true"`) announces lifecycle status transitions, `Notice` messages, and deployed confirmations without flooding on individual steps.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves focus to the interactive loss chart and across footer action buttons (**Pause**, **Resume**, **Cancel**, **Retry**, **Run again**, **Deploy**, **Copy**). |
+| `ArrowLeft` / `ArrowRight` | On the focused chart, scrubs one loss sample backward or forward. |
+| `Shift+ArrowLeft` / `Shift+ArrowRight` | Scrubs ten loss samples backward or forward. |
+| `Home` / `End` | Jumps chart inspection to the first or latest sample. |
+| `Escape` | Clears chart inspection crosshair back to live tracking. |
+| `Enter` / `Space` | Activates the focused footer button (press **Cancel** twice within 3 s to confirm). |
 
 ## Responsive and performance notes
 
-- **Responsive**: Interactive dual-curve loss chart (`TrainingRunChartEngine`) with fixed Y-axis from initial samples, alternating epoch bands, raw + debiased EMA-smoothed train curve, validation curve with sample dots, exponential 120 ms head & progress easing, pulsing live head dot, empty-chart activity shimmer, pointer/touch/keyboard crosshair scrubbing with smart floating tooltip, and segmented epoch progress bar.
-- **Performance**: Stream updates with Apply(TrainingRunProgress) or FollowAsync(IAsyncEnumerable<TrainingRunProgress>) without throttling — the retained chart and rolling KPI wheels ease smoothly at 60 fps with zero per-frame DOM rebuilds.
+- **Responsive breakpoints**: Fluid up to `640 px`. Below `440 px` (`IsNarrow`, overridable via `ContainerWidthOverride`), outer padding reduces from `20 px` to `16 px`, the 4-column KPI grid becomes 2×2, the validation legend shortens to `"Val"`, and footer actions stack cleanly below the dataset row.
+- **Zero-throttle streaming**: The chart Y-axis locks from initial samples so curves never jump mid-run, and `Apply` / `FollowAsync` update retained `DrawingSurface` layers without rebuilding the DOM.
 
 ## API reference
 
@@ -93,48 +165,48 @@ Public properties and callbacks on `TrainingRun`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Actions` | `TrainingRunActions` | `All` | Bitmask controlling Pause, Resume, Cancel, Retry, Restart, and Deploy visibility. |
-| `Activity` | `string?` | `null` | Activity line shown over the empty chart while queued or starting. |
-| `AutoPlay` | `bool` | `true` | Whether the built-in simulation auto-advances on mount (default true). |
-| `BaseModel` | `string` | `"llama-3.3-8b"` | Backward-compatible base model name string (e.g. "llama-3.3-8b"). |
-| `ContainerWidthOverride` | `double?` | `null` | Optional explicit container width (px) for testing/showcasing the narrow (< 440 px) layout. |
-| `Dataset` | `TrainingRunDataset?` | `null` | The training dataset shown in the footer with its 14px mark and example count. |
+| `Actions` | `TrainingRunActions` | `All` | Bitmask controlling visibility of Pause, Resume, Cancel, Retry, Restart, and Deploy. |
+| `Activity` | `string?` | `null` | Activity text shown over the empty chart while `Queued` or `Starting`. |
+| `AutoPlay` | `bool` | `true` | Whether the built-in simulation auto-advances on mount. |
+| `BaseModel` | `string` | `"llama-3.3-8b"` | Backward-compatible base model name string; `Model` takes precedence. |
+| `ContainerWidthOverride` | `double?` | `null` | Optional explicit width (px) for testing the `< 440 px` narrow layout. |
+| `Dataset` | `TrainingRunDataset?` | `null` | Training dataset name, optional mark, and example count shown in the footer. |
 | `DatasetName` | `string` | `"org/support-tickets-18k"` | Backward-compatible dataset name string. |
-| `Elapsed` | `TimeSpan?` | `null` | Time spent training so far, excluding pauses. |
-| `Epochs` | `int` | `3` | Total epochs in the run; splits the chart into alternating bands and progress segments. |
-| `ErrorText` | `string?` | `null` | Failure reason shown in the footer in place of the dataset. |
-| `Eta` | `TimeSpan?` | `null` | Estimated time remaining. Shown as "About 18m 40s" while queued. |
-| `IsPaused` | `bool` | `false` | Freezes all animations and simulation clock when true (ideal for inspection/demos). |
-| `JobName` | `string?` | `Simulation name` | Title shown in the header; falls back to Simulation.JobName or Labels.DefaultName. |
-| `Labels` | `TrainingRunLabels` | `Default` | Complete localization table for statuses, stats, buttons, chart ARIA names, and formatters. |
-| `LearningRate` | `double?` | `null` | Current learning rate (formatted as "1.84e-4"). |
-| `Model` | `TrainingRunModel?` | `null` | Base model identity and optional 24px SVG mark. Takes precedence over BaseModel. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `Notice` | `string?` | `null` | One-off screen-reader announcement message. |
-| `Scenario` | `TrainingRunScenario` | `TrainingRunScenario.Healthy` | How Simulation plays while Status is null: Healthy or Oom. |
-| `Simulation` | `TrainingRunSimulation?` | `null` | Simulated job played while Status is null. Set explicitly to null for an empty queued card. |
-| `Status` | `TrainingRunStatus?` | `null (simulated)` | Explicit lifecycle state (Queued, Running, Paused, Completed, Failed, Cancelled). Leave null to play Simulation. |
-| `Step` | `int` | `0` | Optimizer steps completed. |
-| `TotalSteps` | `int` | `1200` | Total optimizer steps in the run; fixes the chart X-axis from sample 0. |
+| `Elapsed` | `TimeSpan?` | `null` | Active training duration so far (excluding pauses). |
+| `Epochs` | `int` | `3` | Total epochs; divides the chart into alternating bands and progress segments. |
+| `ErrorText` | `string?` | `null` | Failure message shown in the footer in place of the dataset when `Failed`. |
+| `Eta` | `TimeSpan?` | `null` | Estimated time remaining (prefixed with `"About"` while `Queued`). |
+| `IsPaused` | `bool` | `false` | Freezes simulation clock and animations when `true`. |
+| `JobName` | `string?` | `Simulation name` | Header job title; falls back to `Simulation.JobName` or `Labels.DefaultName`. |
+| `Labels` | `TrainingRunLabels` | `Default` | Localization table for statuses, stats, buttons, chart ARIA names, and formatters. |
+| `LearningRate` | `double?` | `null` | Current optimizer learning rate (formatted as `"1.84e-4"`). |
+| `Model` | `TrainingRunModel?` | `null` | Base model identity and optional `24 px` SVG mark; takes precedence over `BaseModel`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance `Full` / `Reduced` / `Off` motion override; `null` follows `ArcThemeManager`. |
+| `Notice` | `string?` | `null` | One-off polite live-region announcement message. |
+| `Scenario` | `TrainingRunScenario` | `Healthy` | Controls whether `Simulation` runs to completion (`Healthy`) or hits a recoverable OOM at step 940 (`Oom`). |
+| `Simulation` | `TrainingRunSimulation?` | `CreateDefault()` | Simulated job played while `Status` is `null`; set explicitly to `null` for an empty queued card. |
+| `Status` | `TrainingRunStatus?` | `null` | Explicit job lifecycle state (`Queued`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled`). |
+| `Step` | `int` | `0` | Completed optimizer steps. |
+| `TotalSteps` | `int` | `1200` | Total optimizer steps; fixes the chart X-axis from sample 0. |
 | `Curve` | `IReadOnlyList<TrainingRunLossPoint>?` | `null` | Backward-compatible loss curve samples list (oldest first). |
-| `Details` | `IReadOnlyList<string>?` | `["LoRA r16", "8× H200"]` | Concise facts joined with middle dots in the header subtitle. |
-| `Events` | `IReadOnlyList<TrainingRunEvent>?` | `Simulated` | Chronological event log (oldest first); newest 3 render with a 0.24 s spring slide. |
-| `Loss` | `IReadOnlyList<TrainingRunLossPoint>?` | `[]` | Alias for Curve matching AwA.Arc terminology. |
-| `Metrics` | `IReadOnlyList<TrainingRunMetric>?` | `Auto-computed` | Up to 4 completion results replacing live stats without changing card height. |
-| `DeployHandler` | `Func<CancellationToken, Task<string>>?` | `Simulated` | Async deploy callback returning an endpoint; aborted automatically on unmount or status change. |
-| `OnCancelRequested` | `Action?` | `null` | Invoked when the cancel requested event occurs; inspect the delegate signature for its event payload. |
-| `OnCopyEndpoint` | `Action<string>?` | `null` | Invoked when the copy endpoint event occurs; inspect the delegate signature for its event payload. |
-| `OnDeploy` | `Action?` | `null` | Invoked when the deploy event occurs; inspect the delegate signature for its event payload. |
-| `OnDeployed` | `Action<string>?` | `null` | Invoked when the deployed event occurs; inspect the delegate signature for its event payload. |
-| `OnInspectedChanged` | `Action<int?>?` | `null` | Invoked after inspected changes; inspect the delegate signature for the updated value or event payload. |
-| `OnPauseRequested` | `Action?` | `null` | Invoked when the pause requested event occurs; inspect the delegate signature for its event payload. |
-| `OnReady` | `Action<TrainingRun>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnRestartRequested` | `Action?` | `null` | Invoked when the restart requested event occurs; inspect the delegate signature for its event payload. |
-| `OnResumeRequested` | `Action?` | `null` | Invoked when the resume requested event occurs; inspect the delegate signature for its event payload. |
-| `OnRetryRequested` | `Action?` | `null` | Invoked when the retry requested event occurs; inspect the delegate signature for its event payload. |
-| `OnStatusChanged` | `Action<TrainingRunStatus>?` | `null` | Invoked after status changes; inspect the delegate signature for the updated value or event payload. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Details` | `IReadOnlyList<string>?` | `["LoRA r16", "8× H200"]` | Short facts joined by middle dots in the header subtitle. |
+| `Events` | `IReadOnlyList<TrainingRunEvent>?` | `null` | Chronological event log (oldest first; newest 3 render on top). |
+| `Loss` | `IReadOnlyList<TrainingRunLossPoint>?` | `null` | Alias for `Curve` storing ordered loss samples. |
+| `Metrics` | `IReadOnlyList<TrainingRunMetric>?` | `null` | Up to 4 completion results replacing live KPI cells on completion (auto-computed if `null`). |
+| `DeployHandler` | `Func<CancellationToken, Task<string?>>?` | `null` | Async deploy handler returning an endpoint URL; cancelled on unmount or status exit. |
+| `OnCancelRequested` | `Action?` | `null` | Invoked after the second confirmation click on **Cancel**. |
+| `OnCopyEndpoint` | `Action<string>?` | `null` | Invoked when the user copies the deployed endpoint URL. |
+| `OnDeploy` | `Action?` | `null` | Invoked when **Deploy** is triggered. |
+| `OnDeployed` | `Action<string?>?` | `null` | Invoked when `DeployHandler` (or simulation) finishes with the endpoint URL. |
+| `OnInspectedChanged` | `Action<int?>?` | `null` | Invoked when chart crosshair inspection changes step index (`null` when cleared). |
+| `OnPauseRequested` | `Action?` | `null` | Invoked when the user clicks **Pause**. |
+| `OnReady` | `Action<TrainingRun>?` | `null` | Invoked once on mount with the live `TrainingRun` instance. |
+| `OnRestartRequested` | `Action?` | `null` | Invoked when the user clicks **Run again**. |
+| `OnResumeRequested` | `Action?` | `null` | Invoked when the user clicks **Resume**. |
+| `OnRetryRequested` | `Action?` | `null` | Invoked when the user clicks **Retry from checkpoint**. |
+| `OnStatusChanged` | `Action<TrainingRunStatus>?` | `null` | Invoked whenever the effective status changes. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root. |
+| `Rest` | `AttributeDictionary?` | `null` | Unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
 
@@ -142,142 +214,142 @@ Public properties and callbacks on `TrainingRun`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full chart easing, spring log slides, rolling digit wheels, and shimmers. |
+| `Reduced` | `1` | Reduced motion: immediate updates without springs or shimmers. |
+| `Off` | `2` | Motion disabled: all telemetry and transitions snap immediately. |
 
 ### `TrainingRunActions` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` | No buttons: a read-only monitor. |
-| `Pause` | `1` | Pause while running. |
-| `Resume` | `2` | Resume while paused. |
-| `Cancel` | `4` | Cancel while queued, running or paused (a second press confirms). |
-| `Retry` | `8` | Retry from checkpoint after a failure. |
-| `Restart` | `16` | Run again after the run completed, failed or was cancelled. |
-| `Deploy` | `32` | Deploy after completion (also needs DeployHandler, OnDeploy, or simulation). |
-| `All` | `63` | Every button. |
+| `None` | `0` | Hides all action buttons for a read-only monitor card. |
+| `Pause` | `1` | Enables **Pause** while `Running`. |
+| `Resume` | `2` | Enables **Resume** while `Paused`. |
+| `Cancel` | `4` | Enables two-step **Cancel** while `Queued`, `Running`, or `Paused`. |
+| `Retry` | `8` | Enables **Retry from checkpoint** while `Failed`. |
+| `Restart` | `16` | Enables **Run again** while `Completed`, `Failed`, or `Cancelled`. |
+| `Deploy` | `32` | Enables **Deploy** while `Completed` (when `DeployHandler`, `OnDeploy`, or simulation is present). |
+| `All` | `63` | Enables all lifecycle and deploy buttons. |
 
 ### `TrainingRunDataset` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display name of the base model (e.g. "Llama 3.3 70B"). |
-| `Examples` | `int?` | `—` | How many examples it holds; null omits the count. |
-| `Mark` | `SvgDocument?` | `—` | Optional SVG mark drawn at 24px; null draws a rounded monogram badge. |
+| `Name` | `string` | `—` | Dataset identifier shown in the footer (e.g. `"org/support-tickets-48k"`). |
+| `Examples` | `int?` | `null` | Optional example count formatted beside `Name`; `null` omits the count. |
+| `Mark` | `SvgDocument?` | `null` | Optional `14 px` SVG mark; `null` draws a database glyph or monogram. |
 
 ### `TrainingRunEvent` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | A stable id, unique within the run; a new id at the top of the log slides the list down. |
-| `Kind` | `TrainingRunEventKind` | `—` | What the event reports. |
-| `Label` | `string` | `—` | The text of the row. |
-| `Step` | `int?` | `—` | The optimizer step. |
-| `Message` | `string` | `—` | Backward-compatible alias for Label. |
-| `IsWarning` | `bool` | `—` | Backward-compatible alias checking Warning. |
+| `Id` | `string` | `—` | Unique event identifier within the run; new top entries animate down on a spring. |
+| `Kind` | `TrainingRunEventKind` | `—` | Semantic icon category for the log row. |
+| `Label` | `string` | `—` | Concise single-line event description. |
+| `Step` | `int?` | `null` | Optimizer step associated with the event. |
+| `Message` | `string` | `—` | Backward-compatible alias for `Label`. |
+| `IsWarning` | `bool` | `false` | Backward-compatible helper checking whether `Kind` is `Warning`. |
 
 ### `TrainingRunEventKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Start` | `0` | The run started or resumed. |
-| `Checkpoint` | `1` | A checkpoint was saved. |
-| `Eval` | `2` | An evaluation finished. |
-| `Epoch` | `3` | An epoch finished. |
-| `Info` | `4` | Neutral information. |
-| `Warning` | `5` | Something worth a look that did not stop the run. |
-| `Error` | `6` | An error that stopped the run. |
-| `Done` | `7` | The run finished. |
+| `Start` | `0` | Job started or resumed training. |
+| `Checkpoint` | `1` | Model checkpoint saved to storage. |
+| `Eval` | `2` | Validation evaluation pass completed. |
+| `Epoch` | `3` | Training epoch boundary reached. |
+| `Info` | `4` | Neutral informational log entry. |
+| `Warning` | `5` | Non-fatal warning such as gradient clipping or loss spike. |
+| `Error` | `6` | Fatal error that halted the run. |
+| `Done` | `7` | Training run completed successfully. |
 
 ### `TrainingRunLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultName` | `string` | `—` | The title when no job name is given. |
-| `Queued` | `string` | `—` | The status while queued. |
-| `Starting` | `string` | `—` | The status while running with no loss samples yet. |
-| `Training` | `string` | `—` | The status while training. |
-| `Paused` | `string` | `—` | The status while paused. |
-| `Completed` | `string` | `—` | The status once the run completed. |
-| `Failed` | `string` | `—` | The status after a failure. |
-| `Cancelled` | `string` | `—` | The status after a cancel. |
-| `Deployed` | `string` | `—` | What screen readers hear once a deploy has finished. |
-| `WaitingInQueue` | `string` | `—` | The line over the empty chart while queued, when no activity is given. |
-| `StartingUp` | `string` | `—` | The line over the empty chart while starting, when no activity is given. |
-| `Train` | `string` | `—` | The legend entry of the train loss. |
-| `Validation` | `string` | `—` | The legend entry of the validation loss. |
-| `ValidationShort` | `string` | `—` | The validation legend entry on a narrow card (under 440px). |
-| `Step` | `string` | `—` | The step stat. |
-| `LearningRate` | `string` | `—` | The learning rate stat. |
-| `Elapsed` | `string` | `—` | The elapsed time stat. |
-| `Eta` | `string` | `—` | The time left stat. |
-| `About` | `string` | `—` | The word before the ETA while queued ("About 18m 40s"). |
-| `Missing` | `string` | `—` | A value that is not known yet. |
+| `DefaultName` | `string` | `"Fine-tuning job"` | Fallback title when neither `JobName` nor `Simulation.JobName` is set. |
+| `Queued` | `string` | `"Queued"` | Status label while waiting for compute allocation. |
+| `Starting` | `string` | `"Starting"` | Status label while running before the first loss sample arrives. |
+| `Training` | `string` | `"Training"` | Status label while actively training. |
+| `Paused` | `string` | `"Paused"` | Status label while paused. |
+| `Completed` | `string` | `"Completed"` | Status label upon completion. |
+| `Failed` | `string` | `"Failed"` | Status label after a failure. |
+| `Cancelled` | `string` | `"Cancelled"` | Status label after user cancellation. |
+| `Deployed` | `string` | `"Deployed"` | Live-region announcement emitted when deployment finishes. |
+| `WaitingInQueue` | `string` | `"Waiting in queue"` | Empty-chart overlay text while `Queued` without custom `Activity`. |
+| `StartingUp` | `string` | `"Starting up"` | Empty-chart overlay text while `Starting` without custom `Activity`. |
+| `Train` | `string` | `"Train"` | Legend label for training loss. |
+| `Validation` | `string` | `"Validation"` | Legend label for validation loss in wide mode. |
+| `ValidationShort` | `string` | `"Val"` | Compact validation legend label below `440 px`. |
+| `Step` | `string` | `"Step"` | Label for the Step KPI cell. |
+| `LearningRate` | `string` | `"Learning rate"` | Label for the Learning rate KPI cell. |
+| `Elapsed` | `string` | `"Elapsed"` | Label for the Elapsed time KPI cell. |
+| `Eta` | `string` | `"ETA"` | Label for the ETA KPI cell. |
+| `About` | `string` | `"About"` | Prefix before ETA while the run is queued. |
+| `Missing` | `string` | `"—"` | Placeholder for unavailable KPI values. |
 
 ### `TrainingRunLossPoint` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Step` | `int` | `—` | The optimizer step. |
-| `Train` | `double?` | `—` | The train loss at the step, or null when this sample only carries validation. |
-| `Validation` | `double?` | `—` | The validation loss at the step, or null when no evaluation ran there. |
-| `TrainLoss` | `double` | `—` | Backward-compatible non-nullable alias for Train. |
-| `ValidationLoss` | `double?` | `—` | Backward-compatible alias for Validation. |
+| `Step` | `int` | `—` | Optimizer step index for the sample. |
+| `Train` | `double?` | `—` | Training loss at `Step`, or `null` for validation-only points. |
+| `Validation` | `double?` | `null` | Validation loss at `Step`, or `null` if no eval ran at that step. |
+| `TrainLoss` | `double` | `—` | Backward-compatible non-nullable alias for `Train`. |
+| `ValidationLoss` | `double?` | `null` | Backward-compatible alias for `Validation`. |
 
 ### `TrainingRunMetric` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | The text of the row. |
-| `Value` | `string` | `—` | The value as shown, such as "0.468". |
-| `Hint` | `string?` | `—` | A short note under the value, or null. |
+| `Label` | `string` | `—` | Metric title shown in the completion summary cell. |
+| `Value` | `string` | `—` | Formatted metric value (e.g. `"0.468"`). |
+| `Hint` | `string?` | `null` | Optional secondary note below `Value` (e.g. `"best at 2,100"`). |
 
 ### `TrainingRunModel` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display name of the base model (e.g. "Llama 3.3 70B"). |
-| `Mark` | `SvgDocument?` | `—` | Optional SVG mark drawn at 24px; null draws a rounded monogram badge. |
-| `MarkColor` | `Color?` | `—` | Optional explicit color for Mark; null uses the card foreground. |
+| `Name` | `string` | `—` | Display name of the base model (e.g. `"Llama 3.3 70B"`). |
+| `Mark` | `SvgDocument?` | `null` | Optional `24 px` SVG mark; `null` draws a rounded monogram badge. |
+| `MarkColor` | `Color?` | `null` | Optional explicit color override for `Mark`. |
 
 ### `TrainingRunScenario` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Healthy` | `0` | A run that trains through its three epochs and completes. |
-| `Oom` | `1` | A run that runs out of GPU memory once at step 940, so Retry from checkpoint can be tried. |
+| `Healthy` | `0` | Simulates a smooth 3-epoch, 2,400-step run to completion. |
+| `Oom` | `1` | Simulates an out-of-memory failure at step 940 to demonstrate checkpoint rollback and retry. |
 
 ### `TrainingRunSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `JobName` | `string?` | `—` | The job or output model name (the card's own JobName wins). |
-| `Model` | `TrainingRunModel?` | `—` | The base model and its mark (the card's own Model / BaseModel wins). |
-| `Details` | `IReadOnlyList<string>?` | `—` | Short facts after the model, such as the method and hardware (the card's own Details win). |
-| `Dataset` | `TrainingRunDataset?` | `—` | The training data (the card's own Dataset wins). |
-| `Hardware` | `string?` | `—` | The hardware the job waits for and trains on ("8× H200"), named in the queue and start texts; "GPUs" when null. |
-| `Endpoint` | `string?` | `—` | The address a simulated deploy returns; null deploys without one. |
+| `JobName` | `string?` | `null` | Simulated job or output model name. |
+| `Model` | `TrainingRunModel?` | `null` | Simulated base model identity and mark. |
+| `Details` | `IReadOnlyList<string>?` | `null` | Short method and hardware summary chips. |
+| `Dataset` | `TrainingRunDataset?` | `null` | Simulated training dataset metadata. |
+| `Hardware` | `string?` | `null` | Hardware label named in queue/startup messages (defaults to `"GPUs"`). |
+| `Endpoint` | `string?` | `null` | Inference endpoint URL returned by simulated deploy. |
 
 ### `TrainingRunStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Queued` | `0` | Waiting for hardware: the chart is empty and the ETA reads "About 18m 40s". |
-| `Running` | `1` | Training. With no loss samples yet it reads as starting up. |
-| `Paused` | `2` | Held by the person; Resume carries on from the same step. |
-| `Completed` | `3` | Finished: the results replace the live stats and Deploy is offered. |
-| `Failed` | `4` | Stopped by an error: the reason shows in the footer and Retry from checkpoint is offered. |
-| `Cancelled` | `5` | Cancelled by the person. |
+| `Queued` | `0` | Waiting for hardware allocation; empty chart and `"About …"` ETA. |
+| `Running` | `1` | Actively training; shows startup shimmer until the first loss sample arrives. |
+| `Paused` | `2` | Paused by the user; **Resume** continues from the current step. |
+| `Completed` | `3` | Training finished; completion metrics replace live KPIs and **Deploy** unlocks. |
+| `Failed` | `4` | Halted by an error; footer displays `ErrorText` and **Retry from checkpoint**. |
+| `Cancelled` | `5` | Stopped by the user via two-step **Cancel** confirmation. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent status](/arc/agent-status): Compact live activity pill for an active agent run.
+- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments and result card.
+- [Line chart](/arc/line-chart): General-purpose multi-series line chart without job controls.
+- [Copy button](/arc/copy-button): One-click copy button with inline check confirmation.
+- [Table](/arc/table): Compact index table for browsing many training jobs at once.
 
 ## Source
 

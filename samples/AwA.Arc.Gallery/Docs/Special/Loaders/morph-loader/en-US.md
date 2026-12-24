@@ -1,25 +1,27 @@
 ---
 title: "Morph loader"
-summary: "Geometric shape-shifting spring loading indicator."
+summary: "A tiny loader whose four strokes morph smoothly between hopping dots, breathing bars, a turning ring, and a tumbling square, then fold into a check or a cross when work finishes."
 ---
 
 <Demo name="MorphLoader" />
 
 ## When to use
 
-`MorphLoader` — Geometric shape-shifting spring loading indicator.
+`MorphLoader` is a compact loading indicator drawn from only four continuous strokes on a 24-unit vector grid. While work is running, it loops in one of four variants (`Dots`, `Bars`, `Ring`, or `Square`); when `Status` transitions to `Success` or `Error`, the exact same four strokes fold in place into a checkmark or a cross with a 1.14× pop and 35 ms per-stroke stagger. Switching `Status` back to `Loading` gathers the strokes back into the active shape so a single instance can serve consecutive requests without layout shifts.
 
-- Use when you need geometric shape-shifting spring loading indicator.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Inline progress where the outcome belongs in the same spot**: inside a button, table row, field suffix, or toolbar beside the item being saved.
+- **Short operations with a clear binary result**: saving, publishing, uploading, sending, or syncing.
+- **Crisp vector indicators at icon scale**: inherits text color (`Foreground`) or theme tokens cleanly across 16–48 px footprints.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Determinate work with a known percentage**: use [Progress](/arc/progress) or [Dot matrix loader](/arc/dot-matrix-loader) with `Progress`.
+- **Content loading into structured cards or rows**: reserve space with [Skeleton](/arc/skeleton) or [Skeleton morph](/arc/skeleton-morph).
+- **Buttons whose entire label should swap and celebrate**: use [Celebrate button](/arc/celebrate-button) or [Button](/arc/button) with its loading state, or embed a decorative `MorphLoader` inside your own button.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and special motion controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,89 +34,114 @@ AwA.Arc.Special.ArcSpecialMotionControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+Bind `Status` to your request lifecycle and keep `Variant` consistent across your product. By default, `MorphLoader` renders a 24 px square of three hopping dots (with the fourth stroke hidden at the center until needed by `Bars`, `Ring`, `Square`, or a resolved glyph).
 
-`MorphLoader` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Declarative `.awaui`
 
-### Composition and shell properties
+```xml
+@using AwA.Arc.Special
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+<MorphLoader Variant="MorphLoaderVariant.Ring"
+             Size="20"
+             StrokeWidth="2.5f"
+             Status="@_saveStatus"
+             OnSettled="@HandleLoaderSettled" />
+```
 
-### Design tokens
+### Programmatic C#
 
-Tokens referenced by this component and its package stylesheet:
+```csharp
+using AwA.Arc.Special;
 
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+var loader = new MorphLoader
+{
+    Variant = MorphLoaderVariant.Ring,
+    Size = 20f,
+    StrokeWidth = 2.5f,
+    Status = MorphLoaderStatus.Loading,
+    OnSettled = e =>
+    {
+        // Fires after the check/cross finishes folding, popping, and taking its tone.
+        if (e.Status is MorphLoaderStatus.Success or MorphLoaderStatus.Error)
+        {
+            ScheduleReset();
+        }
+    },
+};
+```
+
+### Variants, sizes, and tones
+
+| Variant | Motion while `Loading` |
+| --- | --- |
+| `Dots` (default) | Three dots hop 3.2 grid units in a wave and grow slightly at the peak; the fourth stroke rests hidden at center |
+| `Bars` | Four vertical bars grow and shrink in turn from left to right (4.5 to 12 units) |
+| `Ring` | Four ring arcs rotate clockwise at 330°/s while breathing longer and shorter |
+| `Square` | A square rests, then tumbles a quarter turn as its corners open and close |
+
+| Status | Result |
+| --- | --- |
+| `Loading` | Loops the active `Variant` |
+| `Success` | Folds strokes into a checkmark in `SuccessColor` (theme `Success` when `Tone` is true) |
+| `Error` | Folds strokes into a cross in `DangerColor` (theme `Danger` when `Tone` is true) |
+
+The drawing scales a 24-unit grid to `Size` × `Size` (`24` px default) so the footprint never shifts when resolving. Use `16–32 px` for inline controls (at `16 px`, increase `StrokeWidth` to `3` to match adjacent icon strokes) and `48 px+` for empty states. Set `Tone = false` to keep `Foreground` on resolved glyphs, or enable `ShowLabel = true` to display the status label below the square.
+
+### Decorative loaders inside buttons
+
+When embedding `MorphLoader` inside a [Button](/arc/button) or row that already announces its own status, set `IsDecorative = true` so screen readers do not announce the status twice, and subscribe to `Settled` / `OnSettled` to reset the button after the pop finishes.
+
+### Best practices
+
+- Pick one `Variant` per product for predictable loading choreography.
+- Reuse the same `MorphLoader` across retries by resetting `Status` back to `MorphLoaderStatus.Loading`—every stroke spring inherits its current velocity and morphs cleanly back into the loop.
+- Supply contextual `Labels` (`"Saving"`, `"Saved"`, `"Couldn't save"`) or `Label` whenever the loader stands alone as a status region.
 
 ## Motion
 
-- Geometric shape-shifting spring loading indicator.
-- A tiny loader drawn from four continuous strokes that morph between hopping Dots, breathing Bars, a turning Ring, and a tumbling Square while loading, then fold into a check (Success) or cross (Error) with a 1.14× pop and 35 ms per-stroke stagger — matching official `AwA.Arc` 1:1.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Every stroke parameter (center, length, direction, bend, width, opacity) is driven by critically damped springs with zero per-frame DOM rebuilds or allocations; changing `Variant` mid-loop preserves momentum and settles in ~0.46 s.
+- Entering `Success` or `Error` freezes the resting loop for one frame, folds the four strokes 35 ms apart (~0.52 s visual duration), rotates upright (~0.6 s), pops `1 → 1.14 → 1` over 420 ms, and blends color in OKLab over 240 ms.
+- Honors `ArcThemeManager.MotionLevel` (or `MotionLevelOverride`): **Full** runs full springs and OKLab color eases; **Reduced** freezes static shapes, breathes opacity (`1 ↔ 0.45` over `1.8 s`) while `Loading`, and swaps results immediately; **Off** renders static shapes at full opacity with no breathing.
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Non-focusable, non-hit-testable indicator (`pointer-events: none`); accepts no keyboard input.
+- By default exposes `role="status"` and `aria-live="polite"` with `aria-label` resolved from `Label` or `Labels` (`"Loading"`, `"Done"`, `"Failed"`), distinguishing outcomes by shape (check vs. cross) as well as color.
+- Setting `IsDecorative = true` omits `role` and `aria-live` and adds `aria-hidden="true"`.
+
+## Responsive and performance notes
+
+- Always measures as an exact `Size × Size` square (plus optional vertical label when `ShowLabel = true`) and never stretches.
+- The `UIClock` loop runs only while `Loading` (under `Full` or `Reduced` motion) or settling, stopping automatically on rest or unmount.
 
 ## API reference
 
-Public properties and callbacks on `MorphLoader`:
+Public properties, callbacks, and events on `MorphLoader`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Color` | `Color?` | `null` | Backwards-compatible alias for Foreground. |
-| `DangerColor` | `Color?` | `null` | Optional override for the error cross color (defaults to theme `Danger`). |
-| `Foreground` | `Color?` | `null` | Stroke color while loading (defaults to Color if set, else theme `Foreground`). |
-| `IsDecorative` | `bool` | `false` | Drops the status announcement and hides the loader from assistive technology, for loaders inside a control that announces its own state (such as a button). |
-| `Label` | `string?` | `null` | Optional single-string accessible (and optional visible) label override. |
-| `Labels` | `MorphLoaderLabels?` | `null` | Optional accessible label override; when null, defaults resolve from the active localization catalogs. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to active MotionLevel). |
-| `ShowLabel` | `bool` | `false` | When true, displays the status label text below the loader square (defaults to false for a pure square footprint). |
-| `Size` | `float` | `24` | The rendered square side in logical px (24 by default). The drawing uses a 24-unit grid scaled to this size. |
-| `Status` | `MorphLoaderStatus` | `MorphLoaderStatus.Loading` | Loading loops the variant; Success folds the strokes into a check; Error folds them into a cross. |
-| `StrokeWidth` | `float` | `2.5` | The stroke thickness of the ring, square, check, and cross in 24-unit grid units (2.5 by default). |
-| `SuccessColor` | `Color?` | `null` | Optional override for the success check color (defaults to theme `Success`). |
-| `Tone` | `bool` | `true` | Colors the check with the success tone and the cross with the danger tone. Off keeps the foreground. |
-| `Variant` | `MorphLoaderVariant` | `MorphLoaderVariant.Dots` | The loading shape. Changing it while loading morphs the strokes smoothly into the new shape. |
+| `Variant` | `MorphLoaderVariant` | `MorphLoaderVariant.Dots` | Active loading shape (`Dots`, `Bars`, `Ring`, or `Square`). |
+| `Status` | `MorphLoaderStatus` | `MorphLoaderStatus.Loading` | Current lifecycle state (`Loading`, `Success`, or `Error`). |
+| `Size` | `float` | `24` | Square footprint side length in logical pixels (24-unit grid scaled to fit). |
+| `StrokeWidth` | `float` | `2.5` | Stroke thickness for `Ring`, `Square`, check, and cross in 24-unit grid units. |
+| `Tone` | `bool` | `true` | Applies theme `Success`/`Danger` ink to resolved states; `false` keeps `Foreground`. |
+| `IsDecorative` | `bool` | `false` | Sets `aria-hidden="true"` and suppresses live-region announcements. |
+| `Label` | `string?` | `null` | Single-string accessible (and optional visible) label override. |
+| `Labels` | `MorphLoaderLabels?` | `null` | Per-status accessible label bundle; `null` resolves from active localization catalogs. |
+| `ShowLabel` | `bool` | `false` | Renders the active status label beneath the loader square when `true`. |
+| `Foreground` | `Color?` | `null` | Stroke color while loading; falls back to `Color`, then theme `Foreground`. |
+| `Color` | `Color?` | `null` | Backwards-compatible alias for `Foreground`. |
+| `SuccessColor` | `Color?` | `null` | Optional override for the `Success` checkmark color (defaults to theme `Success`). |
+| `DangerColor` | `Color?` | `null` | Optional override for the `Error` cross color (defaults to theme `Danger`). |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
+| `OnStatusChanged` | `Action<MorphLoaderStatus>?` | `null` | Invoked when `Status` changes. |
+| `OnSettled` | `Action<MorphLoaderSettledEventArgs>?` | `null` | Callback invoked once a resolved glyph finishes folding, popping, and toning. |
+| `Settled` | `event EventHandler<MorphLoaderSettledEventArgs>?` | `—` | Event raised alongside `OnSettled` once a resolved state settles. |
 | `OnReady` | `Action<MorphLoader>?` | `null` | Invoked on mount with this component instance. |
-| `OnSettled` | `Action<MorphLoaderSettledEventArgs>?` | `null` | Callback invoked alongside Settled once a result has settled. |
-| `OnStatusChanged` | `Action<MorphLoaderStatus>?` | `null` | Invoked when Status transitions to a new value. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
 
 ## Supporting types
-
-### `ArcMotionLevel` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
-
-### `MorphLoaderLabels` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Loading` | `string` | `—` | The accessible name while loading. |
-| `Success` | `string` | `—` | The accessible name once the work succeeded. |
-| `Error` | `string` | `—` | The accessible name once the work failed. |
-
-### `MorphLoaderSettledEventArgs` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Status` | `MorphLoaderStatus` | `—` | The result the loader now shows at rest (Success or Error). |
-
-### `MorphLoaderStatus` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Loading` | `0` | The accessible name while loading. |
-| `Success` | `1` | The accessible name once the work succeeded. |
-| `Error` | `2` | The accessible name once the work failed. |
 
 ### `MorphLoaderVariant` (enum)
 
@@ -125,13 +152,42 @@ Public properties and callbacks on `MorphLoader`:
 | `Ring` | `2` | Four arcs of a ring that turns while the arcs breathe. |
 | `Square` | `3` | A square that tumbles a quarter turn at a time while its corners open. |
 
+### `MorphLoaderStatus` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Loading` | `0` | Active loading state looping the configured `Variant`. |
+| `Success` | `1` | Resolved success state folding the four strokes into a checkmark. |
+| `Error` | `2` | Resolved error state folding the four strokes into a cross. |
+
+### `MorphLoaderLabels` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Loading` | `string` | `"Loading"` | Accessible name while `Status` is `Loading`. |
+| `Success` | `string` | `"Done"` | Accessible name once `Status` is `Success`. |
+| `Error` | `string` | `"Failed"` | Accessible name once `Status` is `Error`. |
+
+### `MorphLoaderSettledEventArgs` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Status` | `MorphLoaderStatus` | `—` | The settled result status (`Success` or `Error`). |
+
+### `ArcMotionLevel` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Full` | `0` | Full spring stroke morphing, rotation, pop, and 240 ms OKLab tone easing. |
+| `Reduced` | `1` | Reduced motion: static shapes with 1.8 s opacity breathing while `Loading` and instant result swaps. |
+| `Off` | `2` | Disables motion and displays static poses at full opacity without breathing. |
+
 ## Related
 
-- [Black hole](/arc/black-hole): Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
-- [Shatter button](/arc/shatter-button): Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
-- [Arming switch](/arc/arming-switch): Guarded two-step safety arming switch for critical actions.
-- [Celebrate button](/arc/celebrate-button): Confetti-bursting milestone confirmation button.
-- [Charge session](/arc/charge-session): EV/battery charging progress session readout with pulse.
+- [Dot matrix loader](/arc/dot-matrix-loader): Multi-pattern LED dot grid supporting indeterminate patterns and determinate `Progress`.
+- [Progress](/arc/progress): Linear determinate progress bar for operations with known completion.
+- [Skeleton](/arc/skeleton): Static or pulsing placeholder blocks for initial content loading.
+- [Skeleton morph](/arc/skeleton-morph): Placeholders that stretch smoothly into loaded layout blocks.
 
 ## Source
 

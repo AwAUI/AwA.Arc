@@ -1,26 +1,27 @@
 ---
 title: "Response feedback"
-summary: "Compact thumbs-up/down and reason tag rating bar."
+summary: "An AI reply feedback card and standalone FeedbackActions bar: thumbs down expands an inline drawer of reason chips and a note, thumbs up asks what worked, and submitting reveals an animated thank-you tick before folding back into the row."
 ---
 
 <Demo name="Interactive Playground" />
 
 ## When to use
 
-`ResponseFeedback` — Compact thumbs-up/down and reason tag rating bar.
+`ResponseFeedback` packages a complete AI reply card—user prompt bubble, model mark and name, reply body, and an action bar with Copy → Check, optional Regenerate, optional Share, and thumbs up/down—while `FeedbackActions` exposes the bare action bar for message rows you already render. Pressing thumbs down springs open an inline panel with reason chips and an optional note field; pressing thumbs up fills the glyph and offers quick positive reason chips; submitting persists both stages (`Rating` and `Details`) and draws a thank-you checkmark before folding cleanly back into the row.
 
-- Use when you need compact thumbs-up/down and reason tag rating bar.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Thumbs up / down rating on AI answers** inside chat threads, copilots, or search summaries.
+- **Structured evaluation triage** collecting tagged failure reasons (`Inaccurate`, `Unsafe`, `Too verbose`) and optional user commentary.
+- **Unified reply action rows** pairing Copy → Check, Regenerate, Share, and feedback telemetry in one 36 px control strip.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Five-star or numeric product ratings**: use [Rating](/arc/rating).
+- **Lightweight emoji reactions on social or team messages**: use [Reactions](/arc/reactions).
+- **General feature requests or bug boards**: use [Feedback board](/arc/feedback-board).
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and writing controls once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,44 +34,99 @@ AwA.Arc.Special.Ai.ArcSpecialAiWritingControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+Set `MessageId`, `PromptText`, `ReplyText` (and optional `CopyText`), and wire `FeedbackHandler` to persist both `FeedbackStage.Rating` (every thumb press) and `FeedbackStage.Details` (submitted chips and comment). Throwing inside `FeedbackHandler` keeps the drawer open with an inline error and switches Submit to `Try again`.
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<ResponseFeedback MessageId="msg_0192"
+                  ModelName="Claude Sonnet 4"
+                  PromptText="How do I rotate an API key without downtime?"
+                  ReplyText="Create a secondary key, roll your services over to it, then revoke the original key."
+                  AllowsRegenerate="true"
+                  ShowCopyButton="true"
+                  RequireSelectionToSubmit="true"
+                  FeedbackHandler="@PersistFeedbackAsync"
+                  OnRatingChanged="@(r => LogRating(r))" />
+```
+
+```csharp
+var card = new ResponseFeedback
+{
+    MessageId = message.Id,
+    ModelName = "Claude Sonnet 4",
+    PromptText = message.Prompt,
+    ReplyText = message.Reply,
+    AllowsRegenerate = true,
+    AllowsShare = true,
+    AllowUndo = true,
+    FeedbackHandler = async (submission, ct) =>
+    {
+        using var resp = await http.PostAsJsonAsync("/api/feedback", new
+        {
+            submission.MessageId,
+            stage = submission.Stage.ToString(),
+            rating = submission.Rating.ToString(),
+            submission.Reasons,
+            submission.Comment,
+        }, ct);
+        resp.EnsureSuccessStatusCode();
+    },
+    OnFeedbackSubmitted = (sub, simulated) => analytics.Track("ai_feedback", sub.Stage, simulated),
+    OnRegenerate = () => RegenerateMessage(message.Id),
+};
+```
+
+### Anatomy
+
+1. **Prompt & reply**: optional right-aligned user prompt bubble (`PromptText`), 16 px `ModelMark` + `ModelName`, and wrapped `ReplyText`.
+2. **Action row**: Copy → Check spring morph (`ShowCopyButton`), spinning Regenerate (`AllowsRegenerate`), optional Share (`AllowsShare`), vertical divider, `FeedbackActions` thumbs (two 36 px circular toggles), and optional `Trailing` slot.
+3. **Inline reason drawer**: thumbs down opens `"What went wrong?"` with selectable reason chips (`NegativeReasons`), optional comment field (`AllowComment`, `CommentMaxLength = 1000`), quiet `PrivacyNote`, `Cancel`, and `Submit`; thumbs up opens `"What was good?"` (`PositiveReasons`) with `Skip` and `Send` (omitted when `PositiveReasons` is empty).
+4. **Thank-you state**: animated 280 ms checkmark, `"Thanks for your feedback"` + `ThanksMessage` (or simulated note), and optional `Undo` (`AllowUndo`) holding for `ThanksDuration` (`1.6 s`) before folding away.
 
 ### Standalone FeedbackActions Bar
 
-Use FeedbackActions directly inside your own chat bubble layout with optional Trailing metadata (timestamps, token counts) and zero extra chrome.
+Render `FeedbackActions` directly inside your own chat bubble template with `Leading` controls, optional `Trailing` metadata (such as timestamps or token counts), and zero extra card chrome.
 
 <Demo name="Standalone FeedbackActions Bar" />
 
 ### Async Persistence & Retry Recovery
 
-Wire FeedbackHandler to persist both Rating and Details stages. If the first details request fails, the drawer stays open with an inline alert and switches Submit to Try again.
+`FeedbackHandler` receives `FeedbackSubmission` on both `FeedbackStage.Rating` and `FeedbackStage.Details` with a `CancellationToken` that cancels automatically if the drawer closes or the user flips their rating. If saving fails, an inline danger alert appears beside the actions and `Submit` / `Send` switches to `Try again` so users never lose selected chips or typed notes.
 
 <Demo name="Async Persistence & Retry Recovery" />
 
-## Anatomy and states
+### Streaming guard, localization, and design tokens
 
-`ResponseFeedback` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+Set `IsRatingEnabled="false"` while an answer is still streaming so users only rate finished replies. Set `RequireSelectionToSubmit="true"` when Submit/Send should require at least one chip or non-empty comment. Replace `Labels` with a `ResponseFeedbackLabels` instance to localize every button, title, placeholder, and announcement.
 
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`ResponseFeedback` honors `Class` and `Rest`, drawing its retained surfaces against `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, and `--arc-surface`.
 
 ## Motion
 
-- AI response card with copy → check spring morph, regenerate, optional share, thumbs up/down rating, spring-expanding reason chips & optional comment drawer, animated thank-you tick confirmation & undo.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All thumb press springs, Copy → Check morphs, drawer height springs, and thank-you checkmark draws run on one `UIClock` loop with zero per-frame DOM rebuilds:
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Reason drawer open / close | 0.24 s bounce-free measured height spring + 160 ms fade | Height cuts, 160 ms fade | Instant snap |
+| Form → Thank-you swap | Crossfade (100 ms out / 160 ms in + 2 px rise) + height spring | 120 ms crossfade, height cuts | Instant snap |
+| Thumb fill & press | Filled glyph fades in over 160 ms; presses scale to `0.94` | Same fade, no scale | Instant snap |
+| Thank-you checkmark | Draws once over 280 ms | Shown immediately | Shown immediately |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-hidden`, `aria-label`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Toggle thumbs & chip groups**: thumbs expose `aria-label` (`"Good response"`, `"Bad response"`) and pressed state; reason chips sit in a group named by the panel heading and invert to solid fill when selected so state never relies on color.
+- **Managed keyboard focus**: activating thumbs down via keyboard moves focus to the first reason chip; submitting via keyboard moves focus to the thank-you status and returns it to the thumb when the drawer folds away.
+- **Polite live announcements**: `aria-live="polite"` announces rating changes, `"Sending"`, thank-you confirmation (noting simulated mode when `FeedbackHandler` is `null`), and errors.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Moves through Copy, Regenerate, Share, Thumbs Up, Thumbs Down, and into the open reason chips, note field, and footer actions. |
+| `Enter` / `Space` | Toggles a thumb (pressing the active thumb clears it to `None`), toggles a reason chip, or activates `Submit`, `Send`, `Skip`, `Cancel`, `Undo`, or `Try again`. |
+| `Cmd/Ctrl + Enter` | Submits the details form directly from inside the comment field. |
+| `Escape` | Closes the open reason drawer without clearing the rating and returns focus to the triggering thumb. |
 
 ## API reference
 
@@ -78,42 +134,42 @@ Public properties and callbacks on `ResponseFeedback`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AllowComment` | `bool` | `true` | Controls the allow comment behavior or state. |
-| `AllowUndo` | `bool` | `true` | Shows an Undo button inside the thank-you state. |
-| `AllowsRegenerate` | `bool` | `true` | Controls the allows regenerate behavior or state. |
+| `AllowComment` | `bool` | `true` | Shows the optional note field after thumbs down. |
+| `AllowUndo` | `bool` | `true` | Shows an `Undo` button inside the thank-you state to clear feedback and fold away. |
+| `AllowsRegenerate` | `bool` | `true` | Shows the Regenerate action button in the leading row. |
 | `AllowsShare` | `bool` | `false` | Shows an optional Share action button in the leading row. |
 | `CommentMaxLength` | `int` | `1000` | Maximum character length for the optional comment field. |
 | `CommentPlaceholder` | `string` | `"Add details (optional)"` | Placeholder for the optional comment field. |
-| `CopyText` | `string?` | `null` | Plain text for the copy action; when null, falls back to ReplyText. |
-| `InitialRating` | `FeedbackRating` | `FeedbackRating.None` | Initial rating loaded from storage. |
-| `IsRatingEnabled` | `bool` | `true` | Whether the rating thumbs are enabled (disable while reply is streaming). |
-| `Labels` | `ResponseFeedbackLabels` | `Default` | Complete localization table for visible labels, placeholders, errors, and polite live announcements. |
-| `MessageId` | `string?` | `"msg-42"` | Message identifier echoed on every FeedbackSubmission payload. |
-| `ModelMark` | `SvgDocument?` | `null` | The model's 24×24 mark glyph drawn at 16 px; defaults to Sparkles. |
-| `ModelName` | `string` | `"Arc Assistant"` | Text value controlling the component's model name content. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `PrivacyNote` | `string?` | `"Feedback is used to improve response quality."` | Text value controlling the component's privacy note content. |
-| `PromptText` | `string?` | `"How can we cut cold-start latency on our edge worker without sacrificing streaming?"` | Text value controlling the component's prompt text content. |
-| `ReplyText` | `string` | `"Keep the entry bundle under 40 KB by lazy-loading parser plugins, enable HTTP/2 chunked flushes before tool calls finish, and pre-warm DNS + TLS pools at boot."` | Text value controlling the component's reply text content. |
-| `RequireSelectionToSubmit` | `bool` | `false` | When true, Submit/Send requires a selected chip or note (strict AwA.Arc mode). |
+| `CopyText` | `string?` | `null` | Plain text copied by the Copy action; `null` falls back to `ReplyText`. |
+| `InitialRating` | `FeedbackRating` | `None` | Initial rating loaded from storage (`None`, `Up`, `Down`). |
+| `IsRatingEnabled` | `bool` | `true` | Enables or disables the rating thumbs (disable while reply is streaming). |
+| `Labels` | `ResponseFeedbackLabels` | `Default` | Complete localization table for visible labels, placeholders, errors, and live announcements. |
+| `MessageId` | `string?` | `"msg-42"` | Message identifier echoed on every `FeedbackSubmission` payload. |
+| `ModelMark` | `SvgDocument?` | `null` | Model 24 × 24 stroked SVG mark drawn at 16 px; defaults to `Sparkles`. |
+| `ModelName` | `string` | `"Arc Assistant"` | Model display name shown above the reply body. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance `Full` / `Reduced` / `Off` motion compliance override. |
+| `PrivacyNote` | `string?` | `"Feedback is used to improve response quality."` | Quiet privacy line beside Submit (hidden below `400 px` width or when `null`). |
+| `PromptText` | `string?` | `Sample prompt` | Optional user prompt bubble rendered above the assistant reply (`null` hides it). |
+| `ReplyText` | `string` | `Sample reply` | Assistant reply text rendered inside the card. |
+| `RequireSelectionToSubmit` | `bool` | `false` | When true, Submit/Send requires at least one selected chip or non-empty comment. |
 | `ShowCopyButton` | `bool` | `true` | Shows the Copy → Check action button in the leading row. |
-| `ThanksDuration` | `TimeSpan` | `TimeSpan` | How long the thank-you confirmation holds before folding back into the row. |
+| `ThanksDuration` | `TimeSpan` | `1.6s` | How long the thank-you confirmation holds before folding back into the row. |
 | `ThanksMessage` | `string?` | `null` | Optional override for the thank-you state's second line. |
-| `NegativeReasons` | `IReadOnlyList<string>?` | `null` | Collection or structured negative reasons data consumed by the component. |
-| `PositiveReasons` | `IReadOnlyList<string>?` | `null` | Collection or structured positive reasons data consumed by the component. |
-| `Trailing` | `Node?` | `null` | Optional content pinned to the end of the action row (e.g., timestamp or token count). |
-| `FeedbackHandler` | `Func<FeedbackSubmission, CancellationToken, Task>?` | `null (simulated)` | Async persistence callback for both FeedbackStage.Rating and FeedbackStage.Details with cancellation & inline retry. |
-| `OnCopy` | `Action<string>?` | `null` | Invoked when the copy event occurs; inspect the delegate signature for its event payload. |
-| `OnFeedbackSubmitted` | `Action<FeedbackSubmission, bool>?` | `null` | Invoked for every submission (both rating and details stages) with simulated flag. |
-| `OnRatingChanged` | `Action<FeedbackRating>?` | `null` | Invoked after rating changes; inspect the delegate signature for the updated value or event payload. |
-| `OnReady` | `Action<ResponseFeedback>?` | `null` | Invoked once mounted with this instance. |
-| `OnRegenerate` | `Action?` | `null` | Invoked when the regenerate event occurs; inspect the delegate signature for its event payload. |
-| `OnShare` | `Action<string>?` | `null` | Invoked when the Share button is clicked. |
-| `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `null` | Invoked when the submit feedback event occurs; inspect the delegate signature for its event payload. |
-| `OnUndo` | `Action?` | `null` | Invoked when the user clicks Undo inside the thank-you state. |
+| `NegativeReasons` | `IReadOnlyList<string>?` | `Default negative` | Reason chips offered after a thumbs down. |
+| `PositiveReasons` | `IReadOnlyList<string>?` | `Default positive` | Reason chips offered after a thumbs up (empty list skips the follow-up row). |
+| `Trailing` | `Node?` | `null` | Optional node pinned to the end of the action row (e.g., timestamp or token count). |
+| `FeedbackHandler` | `Func<FeedbackSubmission, CancellationToken, Task>?` | `null` | Async persistence callback for both `FeedbackStage.Rating` and `FeedbackStage.Details` (`null` simulates sends). |
+| `OnCopy` | `Action<string>?` | `null` | Invoked with copied text when Copy is clicked. |
+| `OnFeedbackSubmitted` | `Action<FeedbackSubmission, bool>?` | `null` | Invoked for every submission (rating and details) with `(submission, isSimulated)`. |
+| `OnRatingChanged` | `Action<FeedbackRating>?` | `null` | Invoked when a thumb press changes the rating (including clearing to `None`). |
+| `OnReady` | `Action<ResponseFeedback>?` | `null` | Invoked once mounted with this component instance. |
+| `OnRegenerate` | `Action?` | `null` | Invoked when the Regenerate button is clicked. |
+| `OnShare` | `Action<string>?` | `null` | Invoked with `CopyText ?? ReplyText` when Share is clicked. |
+| `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `null` | Invoked synchronously when details feedback is submitted. |
+| `OnUndo` | `Action?` | `null` | Invoked when the user clicks `Undo` inside the thank-you state. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Actions` | `FeedbackActions?` | `not extracted` | Read-only actions state exposed by the component. |
+| `Actions` | `FeedbackActions?` | `null` | Read-only reference to the inner `FeedbackActions` component once mounted. |
 
 ## Supporting types
 
@@ -121,92 +177,92 @@ Public properties and callbacks on `ResponseFeedback`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring drawer height, thumb press scale, Copy morph, and animated checkmark. |
+| `Reduced` | `1` | Reduced motion: quick fades without scale or vertical rise. |
+| `Off` | `2` | Motion disabled: drawers, thumbs, and thank-you confirmation snap immediately. |
 
 ### `FeedbackActions` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Leading` | `Node?` | `—` | Optional leading nodes rendered before the thumbs (e.g. Copy, Regenerate, Share). |
-| `Trailing` | `Node?` | `—` | Optional trailing node pinned to the end of the row (e.g. timestamp or token count). |
-| `MessageId` | `string?` | `—` | Passed back on every submission so feedback can be stored against a message. |
-| `InitialRating` | `FeedbackRating` | `—` | Initial rating (e.g. loaded from a database). |
-| `FeedbackHandler` | `Func<FeedbackSubmission, CancellationToken, Task>?` | `—` | Optional async handler to persist feedback. Called with Rating on every thumb press and Details when reasons/note are submitted. Throw to show inline error + Try again. Null simulates sends. |
-| `NegativeReasons` | `IReadOnlyList<string>?` | `—` | Reason chips offered after a thumbs down. |
-| `PositiveReasons` | `IReadOnlyList<string>?` | `—` | Reason chips offered after a thumbs up. An empty list skips the follow-up panel. |
-| `AllowComment` | `bool` | `—` | Shows the optional note field after a thumbs down. |
-| `CommentPlaceholder` | `string` | `—` | Placeholder for the optional note field. |
-| `CommentMaxLength` | `int` | `—` | Maximum character length of the note field. |
-| `PrivacyNote` | `string?` | `—` | Quiet privacy line next to Submit. Hidden below 400 px width; null hides it. |
-| `ThanksMessage` | `string?` | `—` | Optional override for the second line of the thank-you state. |
-| `ThanksDuration` | `TimeSpan` | `—` | How long the thank-you state holds before folding back into the row. |
-| `IsRatingEnabled` | `bool` | `—` | Whether the thumbs can be pressed (disable while the reply is still streaming). |
-| `RequireSelectionToSubmit` | `bool` | `—` | When true, Submit/Send requires at least one selected chip or non-empty comment (strict AwA.Arc mode). Defaults to false so quick one-click submit remains backward compatible. |
-| `AllowUndo` | `bool` | `—` | Shows an Undo button inside the thank-you state to clear feedback and fold away. |
-| `Labels` | `ResponseFeedbackLabels` | `—` | Structured data supplied by the consuming application. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `—` | Optional per-instance motion level override (defaults to Current). |
-| `OnRatingChanged` | `Action<FeedbackRating>?` | `—` | Invoked when a thumb press changes the rating (including clearing it to None). |
-| `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `—` | Invoked synchronously for every details submission (and rating submissions when EmitRatingSubmissionsToCallback is true). |
+| `Leading` | `Node?` | `null` | Optional leading nodes rendered before the thumbs (such as Copy, Regenerate, Share). |
+| `Trailing` | `Node?` | `null` | Optional trailing node pinned to the end of the row (timestamp or token count). |
+| `MessageId` | `string?` | `null` | Message identifier echoed on every `FeedbackSubmission`. |
+| `InitialRating` | `FeedbackRating` | `None` | Initial rating loaded from storage. |
+| `FeedbackHandler` | `Func<FeedbackSubmission, CancellationToken, Task>?` | `null` | Async persistence callback for rating and details stages. |
+| `NegativeReasons` | `IReadOnlyList<string>?` | `null` | Reason chips offered after a thumbs down. |
+| `PositiveReasons` | `IReadOnlyList<string>?` | `null` | Reason chips offered after a thumbs up; empty skips the follow-up row. |
+| `AllowComment` | `bool` | `true` | Shows the optional note field after a thumbs down. |
+| `CommentPlaceholder` | `string` | `"Add details (optional)"` | Placeholder text inside the note field. |
+| `CommentMaxLength` | `int` | `1000` | Maximum character count for the note field. |
+| `PrivacyNote` | `string?` | `null` | Quiet privacy line beside Submit (hidden below `400 px` or when `null`). |
+| `ThanksMessage` | `string?` | `null` | Optional override for the second line of the thank-you state. |
+| `ThanksDuration` | `TimeSpan` | `1.6s` | Hold duration before folding the thank-you confirmation back into the row. |
+| `IsRatingEnabled` | `bool` | `true` | Enables or disables the rating thumb buttons. |
+| `RequireSelectionToSubmit` | `bool` | `false` | Requires at least one selected chip or non-empty comment to enable Submit/Send. |
+| `AllowUndo` | `bool` | `true` | Shows an `Undo` button inside the thank-you state. |
+| `Labels` | `ResponseFeedbackLabels` | `Default` | Complete localization table for visible copy and screen-reader announcements. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance `Full` / `Reduced` / `Off` motion override. |
+| `OnRatingChanged` | `Action<FeedbackRating>?` | `null` | Invoked when a thumb press changes `Rating` (including clearing to `None`). |
+| `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `null` | Invoked synchronously for details submissions. |
 
 ### `FeedbackRating` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` | Not rated (or cleared by pressing the active thumb again). |
-| `Up` | `1` | Thumbs up: a good response. |
-| `Down` | `2` | Thumbs down: a bad response. |
+| `None` | `0` | Not rated, or cleared by pressing the active thumb again. |
+| `Up` | `1` | Thumbs up: positive rating. |
+| `Down` | `2` | Thumbs down: negative rating. |
 
 ### `FeedbackStage` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Rating` | `0` | A thumb press: the rating alone (None when cleared). |
-| `Details` | `1` | The reasons and optional note submitted from the panel, with the rating they belong to. |
+| `Rating` | `0` | Initial thumb press carrying `Rating` alone (`None` when cleared). |
+| `Details` | `1` | Reason chips and optional comment submitted from the inline drawer. |
 
 ### `FeedbackSubmission` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `MessageId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Rating` | `FeedbackRating` | `—` | A thumb press: the rating alone (None when cleared). |
-| `Reasons` | `IReadOnlyList<string>` | `—` | Collection data supplied by the consuming application. |
-| `Comment` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Stage` | `FeedbackStage` | `—` | Whether this submission came from a thumb press or the details panel. |
+| `MessageId` | `string?` | `—` | Message ID associated with the rated response. |
+| `Rating` | `FeedbackRating` | `—` | Active rating (`Up`, `Down`, or `None` when cleared). |
+| `Reasons` | `IReadOnlyList<string>` | `—` | Selected reason chips for `Details` submissions (empty for `Rating`). |
+| `Comment` | `string?` | `—` | Optional user note entered in the comment field. |
+| `Stage` | `FeedbackStage` | `—` | Indicates whether the submission came from `Rating` or `Details`. |
 
 ### `ResponseFeedbackLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `GoodResponse` | `string` | `—` | The thumbs up button's accessible name and tooltip. |
-| `BadResponse` | `string` | `—` | The thumbs down button's accessible name and tooltip. |
-| `NegativeTitle` | `string` | `—` | The panel's title after a thumbs down; it also names the reasons group. |
-| `PositiveTitle` | `string` | `—` | The follow-up row's title after a thumbs up; it also names the reasons group. |
-| `Other` | `string` | `—` | The reason that moves focus to the note and changes its placeholder. |
-| `OtherPlaceholder` | `string` | `—` | The note's placeholder while Other is selected. |
-| `Submit` | `string` | `—` | Sends the reasons and the note after a thumbs down. |
-| `Send` | `string` | `—` | Sends the chips of the follow-up row after a thumbs up. |
-| `Skip` | `string` | `—` | Closes the follow-up row after a thumbs up without sending. |
-| `Cancel` | `string` | `—` | Closes the panel without sending. |
-| `Close` | `string` | `—` | The accessible name and tooltip of the panel's close button. |
-| `TryAgain` | `string` | `—` | Takes the place of Submit or Send after a failed send, and retries a failed rating in the row. |
-| `Note` | `string` | `—` | The note field's accessible name. |
-| `Thanks` | `string` | `—` | The first line of the thank-you state. |
-| `ThanksMessage` | `string` | `—` | The second line of the thank-you state when the feedback was sent. |
-| `SimulatedThanks` | `string` | `—` | The second line of the thank-you state when the send was simulated (no handler). |
-| `SendFailed` | `string` | `—` | The error next to the actions when the details could not be sent. |
-| `RatingFailed` | `string` | `—` | The error in the row when the rating could not be saved. |
-| `Sending` | `string` | `—` | Announced while a send is in flight. |
-| `RatedUp` | `string` | `—` | Announced after a thumbs up. |
+| `GoodResponse` | `string` | `—` | Accessible name and tooltip of the thumbs up button. |
+| `BadResponse` | `string` | `—` | Accessible name and tooltip of the thumbs down button. |
+| `NegativeTitle` | `string` | `—` | Drawer heading and reasons group label after a thumbs down. |
+| `PositiveTitle` | `string` | `—` | Follow-up row heading and reasons group label after a thumbs up. |
+| `Other` | `string` | `—` | Reason label that focuses the note field and swaps its placeholder. |
+| `OtherPlaceholder` | `string` | `—` | Note placeholder when `Other` is selected. |
+| `Submit` | `string` | `—` | Submit button label in the negative feedback drawer. |
+| `Send` | `string` | `—` | Send button label in the positive follow-up row. |
+| `Skip` | `string` | `—` | Dismisses the positive follow-up row without sending details. |
+| `Cancel` | `string` | `—` | Closes the negative feedback drawer without sending details. |
+| `Close` | `string` | `—` | Accessible name and tooltip of the drawer's close button. |
+| `TryAgain` | `string` | `—` | Retry button label replacing Submit/Send or rating retry after failure. |
+| `Note` | `string` | `—` | Accessible name of the optional comment text field. |
+| `Thanks` | `string` | `—` | First line of the thank-you confirmation state. |
+| `ThanksMessage` | `string` | `—` | Second line of the thank-you state when persisted via `FeedbackHandler`. |
+| `SimulatedThanks` | `string` | `—` | Second line of the thank-you state when simulated (`FeedbackHandler` is `null`). |
+| `SendFailed` | `string` | `—` | Inline error text when `Details` submission fails. |
+| `RatingFailed` | `string` | `—` | Inline error text when `Rating` persistence fails. |
+| `Sending` | `string` | `—` | Polite live announcement while an async submission is in flight. |
+| `RatedUp` | `string` | `—` | Polite live announcement after selecting thumbs up. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Rating](/arc/rating): Star or numeric score input for overall product or session reviews.
+- [Reactions](/arc/reactions): Lightweight emoji reaction pills for threads and comments.
+- [Reasoning block](/arc/reasoning-block): Collapsible chain-of-thought block paired above an AI reply.
+- [Tool call](/arc/tool-call): Expandable tool invocation card inside agent transcripts.
+- [Copy button](/arc/copy-button): Standalone clipboard button with confirmation state.
 
 ## Source
 

@@ -1,26 +1,28 @@
 ---
 title: "Tool call"
-summary: "Expandable structured tool invocation arguments & result card."
+summary: "Expandable agent tool invocation card with live status, structured List/Table/JSON/Text output views, inline Retry/Allow/Deny actions, and ToolCallGroup replay."
 ---
 
 <Demo name="Interactive tool invocation card" />
 
 ## When to use
 
-`ToolCall` — Expandable structured tool invocation arguments & result card.
+`ToolCall` renders one tool invocation inside an agent transcript: a `16 px` tool mark, a plain-language verb-phrase title, quiet tabular metadata (`"4 results · 1.2s"`), a status glyph, and an expandable Input/Output panel. Its companion `ToolCallGroup` collects all tool calls of a single assistant turn under an overlapping mark stack and summary header (`"Using 3 tools"` / `"Used 4 tools"`), with optional `AutoCollapse` once settled.
 
-- Use to present an agent tool invocation, arguments, output, approval state, and retry/expand affordances.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Inspectable agent actions**: Show what tool ran, its arguments, and structured results one click away without cluttering the chat flow.
+- **Human-in-the-loop approval**: Surface `Approval` calls with an accent tint/outline, reason line, and inline **Deny** / **Allow** buttons before side effects execute.
+- **Recoverable tool failures**: Display `Error` calls with the failure reason and an inline **Retry** action right inside the row.
+- **Audit and debugging**: Copy exact Input arguments, formatted Output payloads, or error diagnostics in one click.
 
 ## When not to use
 
-- Use chat-thread for conversational messages and code-block for static source output without tool invocation semantics.
+- **Step-by-step agent checklist**: Use [Agent plan](/arc/agent-plan) when presenting an ordered multi-step plan rather than individual tool calls.
+- **Single run-level status pill**: Use [Agent status](/arc/agent-status) for the overall status of an entire agent run.
+- **Conversational turns or static code snippets**: Use [Chat thread](/arc/chat-thread) for messages and [Code block](/arc/code-block) for standalone source listings.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and agent controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,35 +35,96 @@ AwA.Arc.Special.Ai.ArcSpecialAiAgentsControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+Pass a `ToolCallItem` to render a standalone framed card (`16 px` radius border), or set `IsFlush="true"` when embedding inside a container:
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<ToolCall
+    DefaultExpanded="true"
+    ShowLiveDuration="true"
+    Item="@(new ToolCallItem(
+        "tc-tickets",
+        "Tracker",
+        "Searched tickets in finance/close",
+        ToolCallStatus.Success,
+        [new("project", "finance/close"), new("limit", "10")],
+        Summary: "4 results",
+        DurationMs: 1180) { ToolMark = ArcIcons.Inbox })" />
+```
+
+### Programmatic C# usage with `ToolCallGroup`
+
+Use `ToolCallGroup` to group all calls of one assistant turn. Set `ManagedActions = true` on standalone `ToolCall` cards (or wire `OnApprove` / `OnDeny` / `OnRetry` on `ToolCallGroup`) when your host drives status transitions asynchronously:
+
+```csharp
+using AwA.Arc.Special.Ai;
+
+var call = new ToolCallItem(
+    "tc-post",
+    "Slack",
+    "Post monthly close summary to #finance-ops",
+    ToolCallStatus.Approval,
+    [new("channel", "#finance-ops"), new("period", "2026-10")],
+    Message: "Posts a message visible to 18 workspace members.")
+{
+    ToolMark = ArcIcons.Send,
+    RunningTitle = "Posting monthly close summary to #finance-ops",
+};
+
+var group = new ToolCallGroup
+{
+    Items = [call],
+    IsActive = true,
+    AutoCollapse = true,
+    ShowLiveDuration = true,
+    OnApprove = item => RunApprovedToolAsync(item),
+    OnDeny = item => MarkDenied(item),
+    OnRetry = item => RetryToolAsync(item),
+};
+```
+
 ## Examples
 
 ### ToolCallGroup with live ToolCallSimulation replay
 
-Groups every tool call of an assistant turn into one quiet card with overlapping ToolCallMarkStack discs (up to 4, 20 px, 4 px overlap), shimmering 'Using N tools' header, staggered 20 ms row entrance, Retry on failure, Allow/Deny approval gate, and 450 ms AutoCollapse once settled.
+`ToolCallGroup` combines an entire turn's calls into one quiet surface with overlapping `ToolCallMarkStack` discs (up to 4, `20 px`, `4 px` overlap), a shimmering `"Using N tools"` header, staggered `20 ms` row entrances, inline Retry and Allow/Deny gates, and `450 ms` `AutoCollapse` after settling.
 
 <Demo name="ToolCallGroup with live ToolCallSimulation replay" />
 
 ### Structured outputs: List, Table, Tinted JSON & Error
 
-Outputs automatically render as 32 px lead/title/tag lists (folded after 5 rows), 30 px tabular tables (folded after 5 rows), OKLab-tinted mono JSON (folded after 10 lines), or wrapped error diagnostics with one-click copy.
+Outputs render automatically via `StructuredOutput` (or auto-parsed JSON / text from `Output`): `ToolCallListOutput` (`32 px` lead/title/tag rows, folded after 5), `ToolCallTableOutput` (`30 px` tabular rows, folded after 5), `ToolCallJsonOutput` (reflection-free OKLab-tinted JSON, folded after 10 lines), or `ToolCallTextOutput` / wrapped error diagnostics.
 
 <Demo name="Structured outputs: List, Table, Tinted JSON & Error" />
 
 ### Compact (< 440 px) & Tight (< 370 px) responsive breakpoints
 
-Below 440 px, action buttons stack cleanly beneath the reason line, body left inset tightens from 38 px to 12 px, and meta keeps only duration. Below 370 px, meta hides automatically with zero per-frame rebuilds.
+Below `440 px`, inline action pills stack cleanly below the reason line, body left padding tightens from `38 px` to `12 px`, and metadata keeps only duration. Below `370 px`, metadata hides cleanly with zero DOM rebuilds.
 
 <Demo name="Compact (< 440 px) & Tight (< 370 px) responsive breakpoints" />
 
 ## Anatomy and states
 
-Use ToolCall for a single inspectable agent tool invocation, or wrap a turn's tool calls inside ToolCallGroup so overlapping tool marks, shimmering active status, staggered entrance, decision auto-open, and settled auto-collapse work together.
+1. **Row header (`40 px` min-height)**: `16 px` `ToolMark`, shimmering or crossfading title (`RunningTitle`, `ApprovalTitle`, `ErrorTitle`, or `Title`), quiet tabular metadata (`Summary · Duration` or live running timer), inline pills (**Retry** on `Error`, **Deny / Allow** on `Approval`), `16 px` semantic status glyph, and spring-rotating chevron.
+2. **Reason line**: Optional `12 px` explanatory line beneath the title for `Error` or `Approval` states (`item.Message`).
+3. **Input / Output panel**: Smooth height-spring collapsible container holding a monospace Input key-value grid and the formatted Output well (or custom `OutputTemplate`), each with a Copy → Check button (`1.9 s` hold) and `"Show N more"` / `"Show less"` spring folding.
+4. **Empty row**: Setting `Item` explicitly to `null` renders a muted wrench icon and `"No tool call"` with no disclosure panel.
 
-`ToolCall` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+### Output types
+
+| Type | Appearance | Folding | Clipboard format |
+| --- | --- | --- | --- |
+| `ToolCallListOutput` | Monospace lead, title, and tag (`32 px` rows) | Folds after 5 rows | One line per entry |
+| `ToolCallTableOutput` | Column header and tabular monospace cells (`30 px` rows) | Folds after 5 rows | Tab-separated rows with header |
+| `ToolCallJsonOutput` | Two-space indented, syntax-tinted JSON (`20 px` lines) | Folds after 10 lines | Formatted JSON string |
+| `ToolCallTextOutput` | Wrapped multi-line text paragraph | Never folds | Raw text |
 
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Callbacks use standard C# delegates (`Action<T>`).
 
 ### Design tokens
 
@@ -71,21 +134,34 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- One tool call of an agent transcript built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Header: tool mark (16 px SVG), shimmering/swapping verb-phrase title (ToolCallTextEngine), quiet tabular meta (`"4 results · 1.2s"` or live running timer), inline pill actions (Retry / Deny + Allow), 16 px vector status glyph (450°/s spinner, 330 ms check stroke draw-in, circle-alert, shield-question, ban), and spring-rotating chevron.
-- Collapsible Input / Output panel: smooth spring height animation, monospace Input key/value grid, and rich Output well (List, Table, syntax-tinted JSON via ToolCallJsonEngine, Text, Error, placeholders, or custom OutputTemplate), with smooth spring folding (`"Show N more lines/rows"`) and morphing Copy → Check buttons (1.9 s hold).
-- Responsive `< 440 px` compact and `< 370 px` tight breakpoints, standalone 16 px frame vs flush group mode, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All animations run on a single `UIClock` loop with zero idle timers and zero per-frame DOM rebuilds, respecting `ArcThemeManager.MotionLevel` (or `MotionLevelOverride`):
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Expand / collapse panel or fold | Spring height transition; content fades over `160 ms` | Immediate resize | Immediate |
+| Status glyph | `450°/s` spinner while `Running`; `330 ms` check stroke draw-in on `Success` | Static breathing spinner | Immediate swap |
+| Title & header swap | New title rises `0.3 em` over `240 ms` while old lifts `-0.24 em` | `130 ms` opacity fade | Immediate |
+| Running shimmer | `1.8 s` shimmer sweep across active title and `"Using N tools"` | Static text | Static text |
+| Group row entrance | `20 ms` stagger with `6 px` spring settle when opening group | Immediate | Immediate |
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `status`.
-- **ARIA attributes**: `aria-atomic`, `aria-expanded`, `aria-hidden`, `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each row header and group header is a button reporting `aria-expanded` and an informative `aria-label` combining tool name, title, status words, and metadata.
+- Status is never communicated by color alone: every `ToolCallStatus` has a distinct vector glyph (`Loader`, `Check`, `CircleAlert`, `ShieldQuestion`, `Ban`) and spoken label.
+- Action buttons (**Retry**, **Allow**, **Deny**) generate contextual accessible names via `Labels.ActionName(action, title)` (e.g., `"Allow: Post monthly close summary to #finance-ops"`).
+- A polite live region (`role="status"`, `aria-live="polite"`) announces status transitions, copy confirmations, and simulated runs.
+
+### Keyboard interaction
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves between the group header, tool call rows, inline **Retry** / **Deny** / **Allow** buttons, Copy buttons, and Show more/less fold buttons. |
+| `Enter` / `Space` | Expands or collapses the focused group or row, or activates the focused action, copy, or fold button. |
 
 ## Responsive and performance notes
 
-- **Responsive**: Responsive `< 440 px` compact and `< 370 px` tight breakpoints, standalone 16 px frame vs flush group mode, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
+- **Responsive breakpoints**: Standalone `ToolCall` stretches up to `560 px` (`IsFlush` drops the outer border inside `ToolCallGroup`). Below `440 px` (`IsCompact`), metadata keeps only duration, reason text wraps, buttons stack underneath, and body left padding drops from `38 px` to `12 px`. Below `370 px` (`IsTight`), metadata hides completely. Wide tables and JSON blocks scroll horizontally inside their own well.
+- **Zero-reflection NativeAOT JSON**: `ToolCallJsonOutput` builds on `System.Text.Json.Nodes` and a custom tokenizer (`ToolCallJson`) painted onto a retained `DrawingSurface`.
 
 ## API reference
 
@@ -93,28 +169,28 @@ Public properties and callbacks on `ToolCall`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultExpanded` | `bool` | `true` | Initial expanded state when uncontrolled. Defaults to `true` standalone, `false` when IsFlush. |
-| `IsExpanded` | `bool?` | `null` | Controlled expanded state; null (default) manages expand/collapse internally from DefaultExpanded. |
-| `IsFlush` | `bool` | `false` | Drops the 16 px Surface frame for seamless placement inside ToolCallGroup. |
-| `Item` | `ToolCallItem?` | `Default showcase` | Tool invocation payload (Id, ToolName, ToolMark, Title, RunningTitle/ApprovalTitle/ErrorTitle, Status, Arguments, StructuredOutput, Message, Duration). Assign null explicitly for the empty state. |
-| `Labels` | `ToolCallLabels` | `Default` | Full localization table for headings, copy prompts, fold labels, buttons, durations, group headers, and screen-reader announcements. |
-| `ManagedActions` | `bool` | `false` | When true, clicking Allow, Deny, or Retry only invokes callbacks without auto-transitioning internal status. Defaults to false for backward compatibility with standalone self-simulating cards. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `ShowLiveDuration` | `bool` | `false` | Renders a live tabular elapsed duration timer while Running with 0 DOM rebuilds. |
-| `OnApprove` | `Action<ToolCallItem>?` | `null` | Invoked when the approve event occurs; inspect the delegate signature for its event payload. |
-| `OnCopied` | `Action<ToolCallItem, string>?` | `null` | Invoked when the copied event occurs; inspect the delegate signature for its event payload. |
-| `OnDeny` | `Action<ToolCallItem>?` | `null` | Invoked when the deny event occurs; inspect the delegate signature for its event payload. |
-| `OnExpandedChanged` | `Action<bool, bool>?` | `null` | Invoked after expanded changes; inspect the delegate signature for the updated value or event payload. |
-| `OnReady` | `Action<ToolCall>?` | `null` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnRetry` | `Action<ToolCallItem>?` | `null` | Invoked when the user requests a retry. |
-| `OutputTemplate` | `Func<ToolCallItem, Node>?` | `null` | Custom result renderer for the Output well; returns null to fall back to built-in List/Table/JSON/Text views. |
-| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
-| `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `DisplayedItem` | `ToolCallItem` | `not extracted` | Read-only displayed item state exposed by the component. |
-| `EffectiveExpanded` | `bool` | `not extracted` | Whether the Input/Output panel is currently expanded. |
-| `EffectiveStatus` | `ToolCallStatus` | `not extracted` | Read-only effective status state exposed by the component. |
-| `IsEmpty` | `bool` | `not extracted` | Read-only is empty state exposed by the component. |
-| `MetaText` | `string?` | `not extracted` | Read-only meta text state exposed by the component. |
+| `DefaultExpanded` | `bool` | `true` (`false` if `IsFlush`) | Initial expanded state when uncontrolled (`IsExpanded` is `null`). |
+| `IsExpanded` | `bool?` | `null` | Controlled expanded state; `null` manages expansion internally. |
+| `IsFlush` | `bool` | `false` | Drops the `16 px` standalone frame for seamless placement inside `ToolCallGroup`. |
+| `Item` | `ToolCallItem?` | `Default showcase` | Tool invocation payload; assign `null` explicitly for the `"No tool call"` empty state. |
+| `Labels` | `ToolCallLabels` | `Default` | Localization table for headings, copy prompts, fold labels, buttons, and announcements. |
+| `ManagedActions` | `bool` | `false` | When `true`, clicking Allow/Deny/Retry invokes callbacks without auto-mutating internal status. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance `Full` / `Reduced` / `Off` motion override; `null` follows `ArcThemeManager`. |
+| `ShowLiveDuration` | `bool` | `false` | Renders a live tabular elapsed timer while `Running` with zero DOM rebuilds. |
+| `OnApprove` | `Action<ToolCallItem>?` | `null` | Invoked when the user clicks **Allow** on an `Approval` call. |
+| `OnCopied` | `Action<ToolCallItem, string>?` | `null` | Invoked when the user copies Input, Output, or Error text. |
+| `OnDeny` | `Action<ToolCallItem>?` | `null` | Invoked when the user clicks **Deny** on an `Approval` call. |
+| `OnExpandedChanged` | `Action<bool, bool>?` | `null` | Invoked when expansion changes `(expanded, isAutomatic)`. |
+| `OnReady` | `Action<ToolCall>?` | `null` | Invoked once on mount with the live `ToolCall` instance. |
+| `OnRetry` | `Action<ToolCallItem>?` | `null` | Invoked when the user clicks **Retry** on an `Error` call. |
+| `OutputTemplate` | `Func<ToolCallItem, Node?>?` | `null` | Custom output renderer; returning `null` falls back to built-in output views. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root. |
+| `Rest` | `AttributeDictionary?` | `null` | Unmatched attributes forwarded to the rendered root element. |
+| `DisplayedItem` | `ToolCallItem` | `—` | Read-only resolved item currently rendered on screen. |
+| `EffectiveExpanded` | `bool` | `true` | Read-only current expanded state of the Input/Output panel. |
+| `EffectiveStatus` | `ToolCallStatus` | `Approval` | Read-only effective status currently displayed. |
+| `IsEmpty` | `bool` | `false` | Read-only flag indicating whether `Item` was explicitly set to `null`. |
+| `MetaText` | `string?` | `—` | Read-only formatted metadata string displayed in the row header. |
 
 ## Supporting types
 
@@ -122,85 +198,92 @@ Public properties and callbacks on `ToolCall`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring heights, spinner rotation, check stroke draw-in, and rise text swaps. |
+| `Reduced` | `1` | Reduced motion: opacity fades and static breathing spinner without movement. |
+| `Off` | `2` | Motion disabled: expansions, status changes, and swaps snap immediately. |
 
 ### `ToolCallArgument` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Key` | `string` | `—` | Text data supplied by the consuming application. |
-| `Value` | `string` | `—` | The parsed JSON value. |
+| `Key` | `string` | `""` | Argument parameter name rendered in the monospace Input grid. |
+| `Value` | `string` | `""` | Argument value string paired with `Key`. |
 
 ### `ToolCallItem` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Stable identifier for the model instance. |
-| `ToolName` | `string` | `—` | Text data supplied by the consuming application. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Status` | `ToolCallStatus` | `—` | Structured data supplied by the consuming application. |
-| `Arguments` | `IReadOnlyList<ToolCallArgument>` | `—` | Collection data supplied by the consuming application. |
-| `Summary` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Message` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Output` | `string?` | `—` | Text data supplied by the consuming application. |
-| `DurationMs` | `int?` | `—` | Structured data supplied by the consuming application. |
-| `Input` | `IReadOnlyList<ToolCallArgument>` | `—` | Collection data supplied by the consuming application. |
-| `ToolMark` | `SvgDocument?` | `—` | The tool's 24×24 stroked SVG mark (drawn at 16 px in rows and 12 px in group mark stacks). Null uses Wrench. |
-| `ToolMarkColor` | `Color?` | `—` | Optional explicit color for ToolMark; null follows theme Foreground. |
-| `RunningTitle` | `string?` | `—` | Present-tense verb phrase shown while Running (e.g. "Searching tickets"). Null uses Title. |
-| `ApprovalTitle` | `string?` | `—` | Request verb phrase shown while Approval. Null uses Title. |
-| `ErrorTitle` | `string?` | `—` | Failure verb phrase shown while Error. Null uses Title. |
-| `StructuredOutput` | `ToolCallOutput?` | `—` | Structured output (ToolCallListOutput, ToolCallTableOutput, ToolCallJsonOutput, or ToolCallTextOutput). |
-| `Duration` | `TimeSpan?` | `—` | Explicit duration; takes precedence over DurationMs when set. |
-| `EffectiveDuration` | `TimeSpan?` | `—` | Structured data supplied by the consuming application. |
-| `EffectiveOutput` | `ToolCallOutput?` | `—` | Effective structured output: StructuredOutput when set, or auto-parsed JSON / text from Output. |
+| `Id` | `string` | `—` | Stable unique identifier preserving row state across status updates. |
+| `ToolName` | `string` | `—` | Tool name read by screen readers before the title (e.g. `"Tracker"`). |
+| `Title` | `string` | `—` | Settled past-tense verb phrase describing the tool call. |
+| `Status` | `ToolCallStatus` | `—` | Execution status (`Running`, `Success`, `Error`, `Approval`, `Denied`). |
+| `Arguments` | `IReadOnlyList<ToolCallArgument>` | `—` | Input key-value parameters shown in the Input section. |
+| `Summary` | `string?` | `null` | Short result count/summary shown in the header metadata (derived if `null`). |
+| `Message` | `string?` | `null` | Reason line shown under the title for `Error` and `Approval` states. |
+| `Output` | `string?` | `null` | Raw output string auto-parsed as JSON or plain text when `StructuredOutput` is `null`. |
+| `DurationMs` | `int?` | `null` | Execution duration in milliseconds when `Duration` is `null`. |
+| `Input` | `IReadOnlyList<ToolCallArgument>` | `—` | Alias exposing `Arguments`. |
+| `ToolMark` | `SvgDocument?` | `null` | `24 × 24` stroked tool glyph (`16 px` in rows, `12 px` in group stacks); `null` uses Wrench. |
+| `ToolMarkColor` | `Color?` | `null` | Optional explicit color override for `ToolMark`; `null` follows theme Foreground. |
+| `RunningTitle` | `string?` | `null` | Present-tense verb phrase shown while `Running`; falls back to `Title`. |
+| `ApprovalTitle` | `string?` | `null` | Request verb phrase shown while `Approval`; falls back to `Title`. |
+| `ErrorTitle` | `string?` | `null` | Failure verb phrase shown while `Error`; falls back to `Title`. |
+| `StructuredOutput` | `ToolCallOutput?` | `null` | Explicit structured output (`List`, `Table`, `Json`, or `Text`). |
+| `Duration` | `TimeSpan?` | `null` | Explicit execution duration; takes precedence over `DurationMs`. |
+| `EffectiveDuration` | `TimeSpan?` | `null` | Resolved `TimeSpan` combining `Duration` and `DurationMs`. |
+| `EffectiveOutput` | `ToolCallOutput?` | `null` | Resolved structured output from `StructuredOutput` or auto-parsed `Output`. |
 
 ### `ToolCallLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Input` | `string` | `—` | The Input section heading. |
-| `Output` | `string` | `—` | The Output section heading. |
-| `Error` | `string` | `—` | The Output section heading when the call failed. |
-| `CopyInput` | `string` | `—` | The Input copy button accessible name. |
-| `CopyOutput` | `string` | `—` | The Output copy button accessible name. |
-| `CopyError` | `string` | `—` | The Error copy button accessible name. |
-| `Copied` | `string` | `—` | Announcement suffix after a successful copy ("Copy input: Copied"). |
-| `CopyFailed` | `string` | `—` | Announcement suffix when clipboard copy failed. |
-| `ShowMoreLines` | `Func<int, string>` | `—` | Fold button label for a JSON or text block with `n` hidden lines. |
-| `ShowMoreRows` | `Func<int, string>` | `—` | Fold button label for a list or table with `n` hidden rows. |
-| `ShowLess` | `string` | `—` | Fold button label once everything is expanded. |
-| `EmptyTitle` | `string` | `—` | Title of a row with no call (empty state). |
-| `Retry` | `string` | `—` | Retry button text on a failed call. |
-| `Allow` | `string` | `—` | Allow button text on a call waiting for approval. |
-| `Deny` | `string` | `—` | Deny button text on a call waiting for approval. |
-| `ActionName` | `Func<string, string, string>` | `—` | Action button accessible name ("Allow: Post a status note to #finance-ops"). |
-| `DeniedMeta` | `string` | `—` | Quiet meta of a denied call. |
-| `ApprovalPlaceholder` | `string` | `—` | Output placeholder while waiting for approval. |
-| `DeniedPlaceholder` | `string` | `—` | Output placeholder for a denied call. |
-| `RunningPlaceholder` | `string` | `—` | Output placeholder while running. |
+| `Input` | `string` | `"Input"` | Heading above the monospace Input arguments grid. |
+| `Output` | `string` | `"Output"` | Heading above the Output result well. |
+| `Error` | `string` | `"Error"` | Heading replacing `Output` when the call status is `Error`. |
+| `CopyInput` | `string` | `"Copy input"` | Accessible name of the Input copy button. |
+| `CopyOutput` | `string` | `"Copy output"` | Accessible name of the Output copy button. |
+| `CopyError` | `string` | `"Copy error"` | Accessible name of the Error copy button. |
+| `Copied` | `string` | `"Copied"` | Confirmation suffix announced after copying. |
+| `CopyFailed` | `string` | `"Copy failed"` | Announcement suffix when clipboard access fails. |
+| `ShowMoreLines` | `Func<int, string>` | `—` | Fold button label for JSON/text blocks with `n` hidden lines. |
+| `ShowMoreRows` | `Func<int, string>` | `—` | Fold button label for lists/tables with `n` hidden rows. |
+| `ShowLess` | `string` | `"Show less"` | Fold button label when all lines or rows are expanded. |
+| `EmptyTitle` | `string` | `"No tool call"` | Title shown when `Item` is explicitly `null`. |
+| `Retry` | `string` | `"Retry"` | Inline button label on failed calls. |
+| `Allow` | `string` | `"Allow"` | Inline approval button label on `Approval` calls. |
+| `Deny` | `string` | `"Deny"` | Inline rejection button label on `Approval` calls. |
+| `ActionName` | `Func<string, string, string>` | `—` | Formats accessible names for action buttons (`"Allow: Post note"`). |
+| `DeniedMeta` | `string` | `"Denied"` | Muted metadata label displayed on denied calls. |
+| `ApprovalPlaceholder` | `string` | `—` | Output placeholder shown while waiting for approval. |
+| `DeniedPlaceholder` | `string` | `—` | Output placeholder shown after a call is denied. |
+| `RunningPlaceholder` | `string` | `—` | Output placeholder shown while a call is running. |
 
-### `ToolCallOutput` (class)
+### `ToolCallOutput` (abstract class)
+
+| Subclass | Purpose | Default Fold Threshold | Description |
+| --- | --- | --- | --- |
+| `ToolCallListOutput` | `IReadOnlyList<ToolCallListEntry>` | `5 rows` | Compact `32 px` list rows with monospace lead, title, and tag. |
+| `ToolCallTableOutput` | `Columns` + `Rows` | `5 rows` | Tabular `30 px` rows with horizontal scroll well and tab-separated copy. |
+| `ToolCallJsonOutput` | `JsonNode?` | `10 lines` | NativeAOT-safe syntax-tinted two-space indented JSON block. |
+| `ToolCallTextOutput` | `string` | `Never` | Preserves line breaks for plain logs or sent message previews. |
 
 ### `ToolCallStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Running` | `0` | The call is running: the title shimmers and a spinner turns. |
-| `Success` | `1` | The call finished: a check draws in, with quiet summary and duration. |
-| `Error` | `2` | The call failed: the reason shows under the title with a Retry button. |
-| `Approval` | `3` | The call waits for approval: an accent tint/outline, reason line, and Deny / Allow actions. |
-| `Denied` | `4` | A person denied the call, so it never ran. |
+| `Running` | `0` | Call is executing: title shimmers and a spinner turns. |
+| `Success` | `1` | Call completed: check mark draws in with quiet summary and duration. |
+| `Error` | `2` | Call failed: reason line and inline Retry button appear. |
+| `Approval` | `3` | Waiting for human decision: accent outline, reason line, and Deny / Allow actions. |
+| `Denied` | `4` | Call was denied by the user and never executed. |
 
 ## Related
 
-- [Agent status](/arc/agent-status): Compact live agent activity status pill.
+- [Agent status](/arc/agent-status): Compact live activity pill for an entire agent run.
 - [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency, and tokens.
 - [Reasoning block](/arc/reasoning-block): Collapsible chain-of-thought reasoning disclosure block.
+- [Code block](/arc/code-block): Syntax-highlighted static code display with copy action.
 
 ## Source
 

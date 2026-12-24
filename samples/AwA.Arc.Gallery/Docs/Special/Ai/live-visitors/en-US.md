@@ -1,26 +1,27 @@
 ---
 title: "Live visitors"
-summary: "Real-time active users presence counter badge."
+summary: "A realtime active-visitors card with a place-value rolling odometer count, a pre-baked dotted world map with arrival pings, spring-reordering top pages, and a live conversions ticker."
 ---
 
 <Demo name="Realtime visitors card" />
 
 ## When to use
 
-`LiveVisitors` — Real-time active users presence counter badge.
+`LiveVisitors` answers "who is on the site right now" inside a single high-performance card. A pulsing live status dot sits beside a pause toggle and a 36 px place-value rolling odometer visitor count. Below it, a pre-baked `90 × 34` Natural Earth dotted world map (`DisplayList` cached across frames) lights up with expanding accent pings for arrivals and stronger rings with 2-second city pills for conversions. Beneath the map, **Top pages** reorders smoothly with eased traffic bars while **Signups and upgrades** streams country-code chips, cities, and live-aging relative timestamps.
 
-- Use when you need real-time active users presence counter badge.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Marketing sites and product launch days**: watch active visitors, busiest pages, and real-time signups/upgrades unfold live.
+- **Growth and operations dashboards**: dedicate one glanceable tile to current traffic health, connection status (`Live`, `Connecting`, `Reconnecting`, `Offline`), and conversions.
+- **Streaming WebSocket or SSE feeds**: update snapshots declaratively via `Count`/`Pages`/`Visitors`/`Events` or push incremental arrivals via `PushVisitor` and `PushEvent`.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Historical traffic trends over hours, days, or weeks**: use a time-series chart with axes.
+- **Exact geographic Choropleth analytics or per-country tables**: the dotted world map is decorative; use a dedicated map or data table for precise regional breakdowns.
+- **A single headline KPI without map or lists**: use [Metric card](/arc/metric-card).
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,41 +34,83 @@ AwA.Arc.Special.Ai.ArcSpecialGrowthControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<LiveVisitors Count="@_onlineCount"
+              Pages="@_topPages"
+              Visitors="@_recentPings"
+              Events="@_conversions"
+              Connection="@_connection"
+              MaxPages="4"
+              MaxEvents="4"
+              OnPausedChanged="@HandlePausedChanged" />
+```
+
+### Programmatic C# usage
+
+```csharp
+@using AwA.Arc.Special.Ai
+
+var card = new LiveVisitors
+{
+    MaxPages = 4,
+    MaxEvents = 4,
+    OnPausedChanged = paused => streamClient.SetPaused(paused),
+};
+
+// Apply full snapshots from your analytics feed:
+card.Count = snapshot.Online;
+card.Pages = snapshot.Pages.Select(p => new LiveVisitorsPage(p.Path, p.Visitors)).ToArray();
+card.Visitors = snapshot.Arrivals
+    .Select(a => new LiveVisitorsPing(a.Id, a.Latitude, a.Longitude))
+    .ToArray();
+card.Events = snapshot.Conversions
+    .Select(c => new LiveVisitorsEvent(c.Id, c.Label, c.City, c.CountryCode, c.At))
+    .ToArray();
+card.Connection = socket.IsOpen ? LiveVisitorsConnection.Live : LiveVisitorsConnection.Reconnecting;
+```
+
+Leaving `Count` unset (`null`) plays the built-in seeded `LiveVisitorsSimulation` while visible and unpaused; setting `Count` hands display immediately to your live data, and setting `Simulation = null` without `Count` displays `"No data"` with fixed-geometry placeholder bars.
+
+### Anatomy
+
+1. **Header**: pulsing status dot and crossfading status word (`Live`, `Paused`, `Connecting`, `Reconnecting`, `Offline`, or `No data`), paired with the Pause/Resume toggle (`IsPauseVisible`).
+2. **Odometer count**: `36 px` tabular digits rolling independently by place value (`280 ms` ease-out) followed by pluralized `Labels.People`.
+3. **Dotted world map**: cached `90 × 34` Natural Earth dot matrix (`80°N` to `56°S`) rendering arrival pings (`Visit`) and conversion pings (`Signup` / `Upgrade` / `Event`) with hover highlights.
+4. **Top pages & Signups and upgrades**: side-by-side lists (`MaxPages` and `MaxEvents`, `4` by default) with scaled bars, country-code chips (or optional `Flag` bitmaps), and live-aging relative times.
+
 ## Examples
 
 ### Interactive push arrivals & conversions
 
-Wire your own WebSocket or Server-Sent Events stream with PushVisitor and PushEvent. Pushed arrivals ripple onto the map and expire cleanly after 6 seconds; conversions with coordinates ping with a stronger ring and show a 2-second city pill.
+When your backend emits individual events rather than full snapshots, call `PushVisitor(latitude, longitude, kind)` or `PushEvent(conversion)`. Pushed arrivals ripple onto the map and expire cleanly after `6 seconds`, while conversions with coordinates ping with a stronger accent ring and display a `2-second` city pill label.
 
 <Demo name="Interactive push arrivals & conversions" />
 
 ### Connection & empty states
 
-Connecting and empty cards (Simulation = null) hold the exact geometry with rounded placeholder bars so nothing jumps when data arrives. Reconnecting retains the last snapshot under a warning dot.
+`LiveVisitorsConnection` keeps geometry stable across transient network states: `Connecting` renders rounded placeholder bars in the exact dimensions of the count and lists, while `Reconnecting` and `Offline` retain the last snapshot under a warning or danger dot. Setting `Simulation = null` with no `Count` renders the `"No data"` state.
 
 <Demo name="Connection & empty states" />
 
 ### Compact narrow layout (< 520 px)
 
-Below 520 px card width, padding tightens to 16 px and the Top pages and Signups and upgrades lists stack vertically.
+`LiveVisitors` is capped at `640 px` wide and measures its own width. Below `520 px` (`IsNarrow`), card padding tightens to `16 px` and **Top pages** and **Signups and upgrades** stack vertically while paths and cities truncate cleanly with ellipses so right-aligned counts and timestamps stay aligned.
 
 <Demo name="Compact narrow layout (< 520 px)" />
 
 ### Motion compliance (Reduced & Off)
 
-Reduced motion keeps fades, bar eases, and 2 s city labels while suppressing arrival rings, pulsing halo, and row slides. Off switches everything instantaneously.
+Under `ArcMotionLevel.Reduced`, rolling digits snap immediately, list rows crossfade without vertical sliding, and the pulsing halo and arrival rings are suppressed while keeping `280 ms` bar eases and `2 s` city labels. Under `ArcMotionLevel.Off`, all changes apply instantaneously.
 
 <Demo name="Motion compliance (Reduced & Off)" />
 
-## Anatomy and states
-
-Use LiveVisitors for realtime telemetry dashboards and launch-day presence monitors. Pass live snapshots via Count/Pages/Visitors/Events or push single arrivals via PushVisitor/PushEvent; never put personally identifiable data like emails in the conversion ticker.
-
-`LiveVisitors` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`OnPausedChanged`, `OnReady`, `PausedChanged`).
 
 ### Design tokens
 
@@ -77,22 +120,28 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Responsive side-by-side / stacked (below 520 px) `Top pages` (280 ms eased width bars + 0.28 s bounce-free slide spring + hover highlight) and `Signups and upgrades` (country code chip, city, live-aging relative times).
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All retained `DrawingSurface` layers update via a single `UIClock` loop with zero per-frame DOM rebuilds and stop completely when paused or off-screen:
+
+| Change | `Full` | `Reduced` | `Off` |
+| --- | --- | --- | --- |
+| Odometer count | Digits roll independently (`280 ms`, ease-out); new leading digits grow in | Changes at once | Changes at once |
+| Arrival & conversion pings | Dot fades in with `900 ms` expanding ring; conversion shows `2 s` city pill | Dot and label fade in | Appears immediately (`2 s` label exit kept) |
+| List reordering | Rows slide on a `0.28 s` bounce-free spring; new rows fade in (`160 ms`) | Rows crossfade, no slide | Immediate |
+| Page bars & status word | Bars ease over `280 ms`; status crossfades (`100 ms` out / `160 ms` in) | Bars ease; short crossfade | Immediate |
+| Live pulse dot | Ring expands to `2.6×` every `1.6 s` while connected and visible | Still dot | Still dot |
 
 ## Accessibility and keyboard
 
-- Realtime visitors analytics card built on retained DrawingSurface layers and a pre-baked static world-map DisplayList driven by a single UIClock loop with zero per-frame DOM rebuilds: Pulsing live status dot (1.6 s ring up to 2.6×) with 160 ms reserved-width crossfading status word and accessible pause toggle (`aria-pressed`).
-- **Semantic roles**: `status`.
-- **ARIA attributes**: `aria-atomic`, `aria-label`, `aria-live`, `aria-pressed`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Presents as a labeled region (`Labels.Title`, `"Live visitors"`), exposing the visitor count as plain text (`"128 people on the site now"`) while hiding animated digit strips and suppressing per-tick count announcements so screen readers are never flooded.
+- Each page row reads clearly (`"/pricing, 24 people"`), and each event row expands the ISO alpha-2 country code into its full spoken country name and spoken relative time (`"Signed up, Berlin, Germany, 12 seconds ago"`).
+- The decorative world map sets `aria-hidden="true"`, status dots always sit beside visible status words, and a polite live region announces pause/resume transitions and simulated stream notice.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: Pre-baked 90×34 Natural Earth dotted world map (DisplayList cached across frames; rebuilt only on resize/theme change) with arrival pings, 900 ms expanding rings, 2 s conversion city pill label, and hover highlight.
-- **Responsive**: Responsive side-by-side / stacked (below 520 px) `Top pages` (280 ms eased width bars + 0.28 s bounce-free slide spring + hover highlight) and `Signups and upgrades` (country code chip, city, live-aging relative times).
-- **Performance**: Pre-baked 90×34 Natural Earth dotted world map (DisplayList cached across frames; rebuilt only on resize/theme change) with arrival pings, 900 ms expanding rings, 2 s conversion city pill label, and hover highlight.
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Moves keyboard focus to the **Pause** / **Resume** toggle button (`aria-pressed`). |
+| `Enter` / `Space` | Pauses or resumes live updates and invokes `OnPausedChanged`. |
 
 ## API reference
 
@@ -100,32 +149,32 @@ Public properties and callbacks on `LiveVisitors`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AutoPlay` | `bool` | `true` | Automatically plays the simulation/loop when mounted (default true). |
-| `Connection` | `LiveVisitorsConnection` | `Live` | Stream health: Live/Connected, Connecting (placeholders), Reconnecting (warning), or Offline (danger). |
-| `Count` | `int?` | `null (simulated)` | Explicit live visitor count. Leave null to play Simulation; once set, app data wins over simulation. |
-| `IsPauseVisible` | `bool` | `true` | Shows the Pause/Resume toggle button. |
-| `IsPaused` | `bool` | `false` | Whether updates are paused. While paused the card holds its last snapshot and stops its clock. |
-| `Labels` | `LiveVisitorsLabels` | `Default` | Complete localization table for headings, statuses, relative times, country names, and screen-reader sentences. |
-| `MaxEvents` | `int` | `4` | How many conversions to list (1..12, default 4). |
-| `MaxPages` | `int` | `4` | How many pages to list (1..12, default 4). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `Simulation` | `LiveVisitorsSimulation?` | `CreateDefault()` | Deterministic seeded traffic simulation; set explicitly to null for an empty No data card. |
+| `AutoPlay` | `bool` | `true` | Automatically plays the simulation/loop when mounted. |
+| `Connection` | `LiveVisitorsConnection` | `Live` | Feed health state (`Live`/`Connected`, `Connecting`, `Reconnecting`, `Offline`). |
+| `Count` | `int?` | `null (simulated)` | Explicit live visitor count; setting a value switches from `Simulation` to live app data. |
+| `IsPauseVisible` | `bool` | `true` | Shows the Pause/Resume toggle button in the header. |
+| `IsPaused` | `bool` | `false` | Holds the last snapshot and stops the `UIClock` loop while `true`. |
+| `Labels` | `LiveVisitorsLabels` | `Default` | Complete localization table for headings, statuses, relative times, and spoken sentences. |
+| `MaxEvents` | `int` | `4` | Maximum conversion ticker rows displayed (`1..12`). |
+| `MaxPages` | `int` | `4` | Maximum active page rows displayed (`1..12`). |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null (theme)` | Per-instance `Full` / `Reduced` / `Off` motion compliance override. |
+| `Simulation` | `LiveVisitorsSimulation?` | `CreateDefault()` | Deterministic seeded traffic simulation; set `null` for an empty `"No data"` card. |
 | `Events` | `IReadOnlyList<LiveVisitorsEvent>?` | `null` | Explicit conversion ticker events (newest first). |
-| `Pages` | `IReadOnlyList<LiveVisitorsPage>?` | `null` | Explicit top active pages (sorted busiest first, ties by path). |
-| `Visitors` | `IReadOnlyList<LiveVisitorsPing>?` | `null` | Rolling window of geographic arrival pings plotted on the pre-baked Natural Earth dot matrix. |
+| `Pages` | `IReadOnlyList<LiveVisitorsPage>?` | `null` | Explicit top active pages (sorted busiest first, ties broken by path). |
+| `Visitors` | `IReadOnlyList<LiveVisitorsPing>?` | `null` | Rolling window of geographic arrival pings plotted on the dotted world map. |
 | `OnPausedChanged` | `Action<bool>?` | `null` | Invoked when the user toggles pause via the Pause/Resume button. |
-| `OnReady` | `Action<LiveVisitors>?` | `null` | Invoked when the component mounts so callers can inspect or drive it programmatically. |
+| `OnReady` | `Action<LiveVisitors>?` | `null` | Invoked once mounted so callers can push arrivals or inspect state programmatically. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `AnnouncementHistory` | `IReadOnlyList<string>` | `not extracted` | Read-only announcement history state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Read-only build count state exposed by the component. |
-| `DisplayedCount` | `int` | `not extracted` | Read-only displayed count state exposed by the component. |
-| `DisplayedStatus` | `string` | `not extracted` | Read-only displayed status state exposed by the component. |
-| `IsEmpty` | `bool` | `not extracted` | Read-only is empty state exposed by the component. |
-| `IsLoopActive` | `bool` | `not extracted` | Read-only is loop active state exposed by the component. |
-| `IsNarrow` | `bool` | `not extracted` | Read-only is narrow state exposed by the component. |
-| `IsSimulated` | `bool` | `not extracted` | Read-only is simulated state exposed by the component. |
-| `LastAnnouncement` | `string` | `not extracted` | Read-only last announcement state exposed by the component. |
+| `AnnouncementHistory` | `IReadOnlyList<string>` | `Read-only` | Read-only history of polite live-region announcements emitted by the card. |
+| `BuildCount` | `int` | `Read-only` | Read-only build counter (remains constant across animation frames). |
+| `DisplayedCount` | `int` | `Read-only` | Read-only current integer count rendered in the odometer. |
+| `DisplayedStatus` | `string` | `Read-only` | Read-only resolved status text shown beside the status dot. |
+| `IsEmpty` | `bool` | `Read-only` | Read-only flag indicating whether no data and no simulation are active. |
+| `IsLoopActive` | `bool` | `Read-only` | Read-only flag indicating whether the `UIClock` loop is active. |
+| `IsNarrow` | `bool` | `Read-only` | Read-only flag indicating whether the stacked `< 520 px` breakpoint is active. |
+| `IsSimulated` | `bool` | `Read-only` | Read-only flag indicating whether the built-in traffic simulation is driving the card. |
+| `LastAnnouncement` | `string` | `Read-only` | Read-only most recent live-region announcement text. |
 
 ## Supporting types
 
@@ -133,135 +182,134 @@ Public properties and callbacks on `LiveVisitors`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full odometer digit roll, expanding arrival rings, `0.28 s` list slides, and pulsing live dot. |
+| `Reduced` | `1` | Reduced motion: bar eases, fades, and city pills without digit roll, ring pulse, or row slides. |
+| `Off` | `2` | Motion disabled: all counts, pings, bars, and status words update immediately. |
 
 ### `LiveVisitorsConnection` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Live` | `0` | Connected: the status reads Live and its dot pulses. |
-| `Connected` | `0` | Backward-compatible alias for Live. |
-| `Reconnecting` | `1` | The connection dropped: the last data stays and the status shows a warning dot with Reconnecting. |
-| `Offline` | `2` | The stream is offline: the last data stays and the status shows a danger dot with Offline. |
-| `Connecting` | `3` | Not connected yet: placeholders hold the space of the count and the lists. |
+| `Live` | `0` | Connected: status reads `Live` and the indicator dot pulses. |
+| `Connected` | `0` | Compatibility alias for `Live`. |
+| `Reconnecting` | `1` | Connection dropped: retains last snapshot under a warning dot and `Reconnecting` label. |
+| `Offline` | `2` | Stream offline: retains last snapshot under a danger dot and `Offline` label. |
+| `Connecting` | `3` | Connecting: renders fixed-geometry placeholder bars for count and lists. |
 
 ### `LiveVisitorsEvent` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Identifies the arrival across updates. |
-| `Label` | `string` | `—` | What happened, short and in the past tense ("Signed up", "Upgraded to Pro"). |
-| `City` | `string` | `—` | Optional city name displayed on hover. |
-| `Country` | `string` | `—` | The ISO 3166 alpha-2 country code ("DE"). It shows as a small code chip and is spelled out for screen readers. |
-| `Ago` | `string` | `—` | Static relative time label used when At is not set. |
-| `At` | `DateTimeOffset` | `—` | When it happened; the ticker computes and ages how long ago every second. |
-| `Latitude` | `double?` | `—` | Alias for Lat (1:1 AwA.Arc property name). |
-| `Longitude` | `double?` | `—` | Alias for Lon (1:1 AwA.Arc property name). |
-| `Kind` | `LiveVisitorsPingKind` | `—` | A visit, or a conversion (Event/Signup/Upgrade) with a stronger ring. |
-| `Flag` | `Bitmap?` | `—` | Optional decorative flag image drawn in place of the country code chip. |
+| `Id` | `string` | `—` | Stable event identifier used for animated row transitions. |
+| `Label` | `string` | `—` | Short past-tense conversion label (`"Signed up"`, `"Upgraded to Pro"`). |
+| `City` | `string` | `—` | City name shown in the ticker and `2 s` map pill. |
+| `Country` | `string` | `—` | ISO 3166 alpha-2 country code (`"DE"`) shown as a chip and expanded for screen readers. |
+| `Ago` | `string` | `—` | Static relative time string used when `At` is not set. |
+| `At` | `DateTimeOffset` | `—` | Event timestamp; relative age updates automatically every second. |
+| `Latitude` | `double?` | `—` | Optional latitude (`80°N` to `56°S`) to ping the conversion on the map. |
+| `Longitude` | `double?` | `—` | Optional longitude to ping the conversion on the map. |
+| `Kind` | `LiveVisitorsPingKind` | `—` | Ping visual weight (`Visit`, `Signup`, `Upgrade`, or `Event`). |
+| `Flag` | `Bitmap?` | `—` | Optional decorative flag image rendered instead of the country code chip. |
 
 ### `LiveVisitorsLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Title` | `string` | `—` | The accessible name of the card. |
-| `Live` | `string` | `—` | The status while connected. |
-| `Paused` | `string` | `—` | The status while paused. |
-| `Connecting` | `string` | `—` | The status before the stream connects. |
-| `Reconnecting` | `string` | `—` | The status after the connection dropped. |
-| `Offline` | `string` | `—` | The status while offline. |
-| `NoData` | `string` | `—` | The status word when the card has no data and no simulation. |
-| `People` | `Func<int, string>` | `—` | The words after the number, pluralized from the count ("people on the site now"). |
-| `PagesHeading` | `string` | `—` | The heading of the pages list. |
-| `EventsHeading` | `string` | `—` | The heading of the conversions ticker. |
-| `NoPages` | `string` | `—` | The pages list when no page has anyone on it. |
-| `NoEvents` | `string` | `—` | The ticker before the first conversion. |
-| `Pause` | `string` | `—` | The pause button's name and tooltip while live (it names the action). |
-| `Resume` | `string` | `—` | The pause button's name and tooltip while paused. |
-| `PausedAnnouncement` | `string` | `—` | Said politely when the person pauses. |
-| `ResumedAnnouncement` | `string` | `—` | Said politely when the person resumes. |
-| `SimulatedAnnouncement` | `string` | `—` | Said politely when the card plays a simulated stream. |
-| `PageSentence` | `Func<string, int, string>` | `—` | A page row as read by screen readers ("/pricing, 24 people"). |
-| `Ago` | `Func<TimeSpan, string>` | `—` | The short time in the ticker's right column ("now", "12s", "3m", "2h", "4d"). |
-| `AgoSpoken` | `Func<TimeSpan, string>` | `—` | The time in words for screen readers ("just now", "12 seconds ago", "3 minutes ago"). |
+| `Title` | `string` | `—` | Accessible card title (`"Live visitors"`). |
+| `Live` | `string` | `—` | Status label while connected. |
+| `Paused` | `string` | `—` | Status label while paused. |
+| `Connecting` | `string` | `—` | Status label while connecting. |
+| `Reconnecting` | `string` | `—` | Status label while reconnecting. |
+| `Offline` | `string` | `—` | Status label while offline. |
+| `NoData` | `string` | `—` | Status label when neither live data nor simulation is present. |
+| `People` | `Func<int, string>` | `—` | Pluralized suffix following the visitor count (`"people on the site now"`). |
+| `PagesHeading` | `string` | `—` | Heading above the top pages list. |
+| `EventsHeading` | `string` | `—` | Heading above the conversions ticker. |
+| `NoPages` | `string` | `—` | Empty-list message when no active pages exist. |
+| `NoEvents` | `string` | `—` | Empty-list message before the first conversion arrives. |
+| `Pause` | `string` | `—` | Accessible name and tooltip of the toggle button while live. |
+| `Resume` | `string` | `—` | Accessible name and tooltip of the toggle button while paused. |
+| `PausedAnnouncement` | `string` | `—` | Live-region announcement spoken when paused. |
+| `ResumedAnnouncement` | `string` | `—` | Live-region announcement spoken when resumed. |
+| `SimulatedAnnouncement` | `string` | `—` | Live-region notice spoken when playing a simulated stream. |
+| `PageSentence` | `Func<string, int, string>` | `—` | Formats a page row for screen readers (`"/pricing, 24 people"`). |
+| `Ago` | `Func<TimeSpan, string>` | `—` | Formats short relative age in the ticker (`"now"`, `"12s"`, `"3m"`, `"2h"`). |
+| `AgoSpoken` | `Func<TimeSpan, string>` | `—` | Formats spoken relative age for screen readers (`"12 seconds ago"`). |
 
 ### `LiveVisitorsPage` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Path` | `string` | `—` | The page's path ("/pricing"). It identifies the row, so a row keeps its place while its count changes. |
-| `Visitors` | `int` | `—` | The people on the page right now. |
+| `Path` | `string` | `—` | Page route path (`"/pricing"`) used as row identity across updates. |
+| `Visitors` | `int` | `—` | Current active visitor count on this page. |
 
 ### `LiveVisitorsPing` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | Identifies the arrival across updates. |
-| `City` | `string` | `—` | Optional city name displayed on hover. |
-| `Lat` | `double` | `—` | Latitude in degrees, north positive. The map covers 80°N to 56°S; latitudes beyond sit on its edge. |
-| `Lon` | `double` | `—` | Longitude in degrees, east positive. |
-| `Latitude` | `double` | `—` | Alias for Lat (1:1 AwA.Arc property name). |
-| `Longitude` | `double` | `—` | Alias for Lon (1:1 AwA.Arc property name). |
-| `Kind` | `LiveVisitorsPingKind` | `—` | A visit, or a conversion (Event/Signup/Upgrade) with a stronger ring. |
-| `Age` | `float` | `—` | Optional initial normalized age (0–1) for legacy callers. |
+| `Id` | `string` | `—` | Stable arrival identifier across rolling snapshot updates. |
+| `City` | `string` | `—` | Optional city name displayed on hover or conversion pill. |
+| `Lat` | `double` | `—` | Latitude in degrees (north positive, clamped to map bounds `80°N..56°S`). |
+| `Lon` | `double` | `—` | Longitude in degrees (east positive). |
+| `Latitude` | `double` | `—` | Alias for `Lat`. |
+| `Longitude` | `double` | `—` | Alias for `Lon`. |
+| `Kind` | `LiveVisitorsPingKind` | `—` | Ping visual style (`Visit` or stronger conversion dot/ring). |
+| `Age` | `float` | `—` | Optional initial normalized age (`0..1`) for pre-aged pings. |
 
 ### `LiveVisitorsPingKind` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Visit` | `0` | A visitor arriving: a dot with one soft ring. |
-| `Signup` | `1` | A signup conversion arrival (stronger conversion dot and ring). |
-| `Upgrade` | `2` | An upgrade conversion arrival (stronger conversion dot and ring). |
-| `Event` | `3` | A conversion arrival (1:1 AwA.Arc event kind; stronger dot and ring). |
+| `Visit` | `0` | Standard visitor arrival dot with a single soft expanding ring. |
+| `Signup` | `1` | Signup conversion ping with larger dot, stronger ring, and `2 s` city pill. |
+| `Upgrade` | `2` | Upgrade conversion ping with larger dot, stronger ring, and `2 s` city pill. |
+| `Event` | `3` | General conversion event ping with stronger dot and ring. |
 
 ### `LiveVisitorsSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Cities` | `IReadOnlyList<LiveVisitorsSimulationCity>` | `—` | The cities people come from. |
-| `SitePages` | `IReadOnlyList<LiveVisitorsSimulationPage>` | `—` | The pages of the site, with their share of the people on it. |
-| `Conversions` | `IReadOnlyList<LiveVisitorsSimulationConversion>` | `—` | The conversions the ticker shows (signups, upgrades), with how often each happens. |
-| `TypicalCount` | `int` | `—` | About how many people are on the site: the count starts there and wanders within about 15% of it. |
-| `Seed` | `int` | `—` | Seeds the traffic: the same seed and data play the same stream. |
-| `Time` | `double` | `—` | Numeric value supplied by the consuming application. |
-| `Count` | `int` | `—` | People on the site right now. |
-| `Pages` | `IReadOnlyList<LiveVisitorsPage>` | `—` | The pages with people on them, busiest first. |
-| `Visitors` | `IReadOnlyList<LiveVisitorsPing>` | `—` | The arrivals of the last six seconds, newest first. |
-| `Events` | `IReadOnlyList<LiveVisitorsEvent>` | `—` | The recent conversions, newest first. |
+| `Cities` | `IReadOnlyList<LiveVisitorsSimulationCity>` | `—` | Weighted cities from which simulated arrivals originate. |
+| `SitePages` | `IReadOnlyList<LiveVisitorsSimulationPage>` | `—` | Weighted site pages across which simulated traffic distributes. |
+| `Conversions` | `IReadOnlyList<LiveVisitorsSimulationConversion>` | `—` | Weighted conversion event labels emitted into the ticker. |
+| `TypicalCount` | `int` | `—` | Baseline active visitor count around which traffic fluctuates (`±15%`). |
+| `Seed` | `int` | `—` | Deterministic random seed controlling traffic playback. |
+| `Time` | `double` | `—` | Current simulation clock time in seconds. |
+| `Count` | `int` | `—` | Current simulated active visitor count. |
+| `Pages` | `IReadOnlyList<LiveVisitorsPage>` | `—` | Current simulated active pages ordered busiest first. |
+| `Visitors` | `IReadOnlyList<LiveVisitorsPing>` | `—` | Arrival pings over the trailing six seconds, newest first. |
+| `Events` | `IReadOnlyList<LiveVisitorsEvent>` | `—` | Recent simulated conversions, newest first. |
 
 ### `LiveVisitorsSimulationCity` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | The city's name, shown in the ticker. |
-| `Country` | `string` | `—` | The ISO 3166 alpha-2 country code ("DE"). |
-| `Latitude` | `double` | `—` | Latitude in degrees, north positive. |
-| `Longitude` | `double` | `—` | Longitude in degrees, east positive. |
-| `Weight` | `int` | `—` | How much of the traffic comes from here, relative to the other cities. |
+| `Name` | `string` | `—` | City name displayed in the ticker and map conversion pill. |
+| `Country` | `string` | `—` | ISO 3166 alpha-2 country code (`"DE"`). |
+| `Latitude` | `double` | `—` | City latitude in degrees (north positive). |
+| `Longitude` | `double` | `—` | City longitude in degrees (east positive). |
+| `Weight` | `int` | `—` | Relative sampling weight among configured cities. |
 
 ### `LiveVisitorsSimulationConversion` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Label` | `string` | `—` | What happened, short and in the past tense ("Signed up"). |
-| `Weight` | `int` | `—` | How much of the traffic comes from here, relative to the other cities. |
+| `Label` | `string` | `—` | Past-tense event description (`"Signed up"`, `"Upgraded to Pro"`). |
+| `Weight` | `int` | `—` | Relative sampling weight among configured conversion types. |
 
 ### `LiveVisitorsSimulationPage` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Path` | `string` | `—` | The page's path ("/pricing"). |
-| `Weight` | `int` | `—` | How much of the traffic comes from here, relative to the other cities. |
+| `Path` | `string` | `—` | Simulated route path (`"/pricing"`). |
+| `Weight` | `int` | `—` | Relative traffic weight among configured pages. |
 
 ## Related
 
+- [Metric card](/arc/metric-card): Single focused KPI tile without map or streaming lists.
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Context window](/arc/context-window): Self-playing 200-cell data visualizer.
+- [Agent timeline](/arc/agent-timeline): Chronological replay of an agent run with rolling counters.
 
 ## Source
 

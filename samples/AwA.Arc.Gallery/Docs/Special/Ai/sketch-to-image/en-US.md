@@ -1,26 +1,28 @@
 ---
 title: "Sketch to image"
-summary: "Live rough-sketch-to-rendered-image transformation card."
+summary: "An image-generation canvas that paints like an artist: pencil lines sketch stroke by stroke with a travelling pen tip, a round brush blocks flat color back to front, film grain and warm light refine it, and it resolves into the finished image."
 ---
 
 <Demo name="Overview" />
 
 ## When to use
 
-`SketchToImage` — Live rough-sketch-to-rendered-image transformation card.
+`SketchToImage` turns image-generation wait time into a calm, legible visual narrative instead of a generic spinner. Pencil lines sketch the scene stroke by stroke as a pen tip lifts and travels between strokes, a wide round brush sweeps flat color regions in back to front, two pre-blurred detail passes, film grain, and warm light refine the surface, and the render crossfades cleanly into the finished picture. Beneath the 3:2 canvas sit a hairline progress bar, shimmering stage label, one-line prompt, fixed-width tabular percentage, and Replay action.
 
-- Use when you need live rough-sketch-to-rendered-image transformation card.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Image generation canvases** while the first result is being rendered.
+- **Chat replies returning generated artwork**: occupy the image slot with artist-paced progress until `Image` arrives.
+- **Landing or onboarding sections** explaining text-to-image or sketch-to-image synthesis.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Text or code streaming**: use [Text shimmer](/arc/text-shimmer) or a streaming reply block.
+- **Batch image queues** generating dozens of thumbnails at once: use an image grid with per-tile [Progress](/arc/progress) indicators.
+- **Showing real intermediate diffusion steps** emitted by your model: display the live frames directly, or use [Image generation](/arc/image-generation).
+- **Exact backend percentage readouts**: progress follows `Duration` rather than true denoising steps unless you drive `Progress` explicitly.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and multimodal controls once at application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,63 +35,89 @@ AwA.Arc.Special.Ai.ArcSpecialAiMultimodalControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Examples
+Provide a `Scene` (`SketchToImageScene`) and `Prompt`. Leave `Status` `null` to play and loop the full artist pass automatically (`IsLooping="true"`), or bind `Status` (`Idle`, `Sketching`, `Blocking`, `Refining`, `Done`) and/or `Progress` (`0..1`) to mirror a live backend job. Set `Image` to your finished `Bitmap` so the soft refining passes resolve directly into your real render. Setting `Scene="null"` with no `Image` shows the empty blank-paper state at `0%`.
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<SketchToImage Scene="@_scene"
+               Prompt="Layered alpine ridges at golden hour, warm haze"
+               Size="ControlSize.Medium"
+               Tone="SketchToImageTone.Accent"
+               ShowsReplay="true"
+               InteractiveScrub="true"
+               OnCompleted="@(() => ShowFinalActions())" />
+```
+
+```csharp
+var canvas = new SketchToImage
+{
+    Scene = myScene,
+    Prompt = "Layered alpine ridges at golden hour, warm haze",
+    Status = SketchToImageStatus.Blocking,
+    Size = ControlSize.Medium,
+    OnStageChanged = stage => Log($"Stage -> {stage}"),
+    OnCompleted = () => EnableDownloadButton(),
+    OnReplay = () => RegenerateImage(),
+};
+
+// When your backend render finishes:
+canvas.Image = renderedBitmap;
+canvas.Status = SketchToImageStatus.Done;
+```
+
+### Anatomy
+
+1. **3:2 Canvas**: blank paper surface layering pencil SVG paths, round-brush regions, two blurred detail passes, static film grain, warm light, and the final sharp `Image`.
+2. **Hairline progress line (`2 px`)**: interactive scrubbable track (`InteractiveScrub`) in the active `Tone` color.
+3. **Stage label**: icon (`Pen`, `Brush`, `Sparkles`, `Check`) paired with a crossfading label that shimmers while busy.
+4. **Prompt line**: single-line muted prompt beneath the stage label (truncates with ellipsis and full-text tooltip).
+5. **Percent & Replay**: fixed-width tabular percentage beside Replay (plus optional Play/Pause toggle when `ShowsPlayToggle="true"`).
 
 ### Controlled stages & progress
 
-Bind Status (Idle, Sketching, Blocking, Refining, Done) or Progress (0..1) to mirror a live generation pipeline. Each stage paints smoothly to its end and holds with a shimmering label until the next stage arrives; moving backward fades gently to blank paper in 520 ms before repainting.
+Bind `Status` (`Idle`, `Sketching`, `Blocking`, `Refining`, `Done`) or `Progress` (`0..1` overriding stage targets `0.38`, `0.62`, `0.88`, `1.0`) to follow a live generation pipeline. Each stage paints smoothly to its target and holds with a shimmering label until the next update arrives; moving backward fades gently to blank paper over `520 ms` before repainting.
 
 <Demo name="Controlled stages & progress" />
 
 ### Before / after compare & freehand sketch
 
-Pass CompareSplit (0..1) to turn the canvas into a draggable wireframe-vs-render split curtain, or enable AllowFreehandSketch to draw custom vector ink strokes directly onto the paper.
+Set `CompareSplit` (`0..1`) to turn the canvas into a draggable split curtain comparing the wireframe sketch on the left against the finished render on the right (`OnCompareSplitChanged`), or enable `AllowFreehandSketch="true"` so users can draw custom vector ink strokes directly onto the paper.
 
 <Demo name="Before / after compare & freehand sketch" />
 
 ### Sizes, neutral tone & motion levels
 
-Small (340 px) and narrow cards (< 400 px) automatically drop Replay to an icon-only pill. Neutral tone draws pencil lines, stage glyph, and progress bar in Foreground ink. Under Reduced motion, stage transitions crossfade cleanly in 160 ms without stroke motion.
+`Size` caps maximum card width (`Small` `340 px`, `Medium` `520 px`, `Large` `720 px`) and scales pencil stroke weight (`1.25` / `1.5` / `1.75 px`). `Small` cards and containers narrower than `400 px` collapse Replay to an icon-only pill. `Tone="SketchToImageTone.Neutral"` renders pencil ink, pen tip, stage glyph, and progress line in `Foreground` instead of `Accent`.
 
 <Demo name="Sizes, neutral tone & motion levels" />
 
-## Anatomy and states
+### Composition and design tokens
 
-Use SketchToImage to preview image generation pipelines with calm, legible artist pacing instead of generic spinners. Bind Status to real backend job phases so the canvas naturally holds with a shimmering label while waiting for the next phase, and supply a custom Image Bitmap once your real render finishes.
-
-`SketchToImage` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Variants and sizes
-
-- **`ControlSize`**: `Small`, `Medium`, `Large`
-
-### Composition and shell properties
-
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
-
-### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
-
-`--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
+`SketchToImage` supports `Class` and `Rest`, rendering on retained `DrawingSurface` layers with `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, and `--arc-surface`.
 
 ## Motion
 
-- An image generation visual that paints the way an artist does: pencil lines sketch the scene stroke by stroke with a pen tip that lifts and travels between strokes, a round brush sweeps flat color blocks in region by region from back to front, two soft blurred detail passes, a luminous diffusion scan sweep, static film grain, and warm light refine it, and it resolves into the finished picture.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+One `UIClock` loop drives the normalized `0 → 1` timeline across cached geometry and opacity layers with zero per-frame DOM rebuilds and zero steady-state paint allocations:
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| `Sketching` (`38%`), `Blocking` (`24%`), `Refining` (`26%`), `Done` (`12%`) | Stroke-by-stroke pencil, travelling pen tip, round brush sweeps, grain/light, and sharp resolve | Holds end state of current stage | Holds end state |
+| Loop cycle & Replay | Holds 2 s, fades to blank paper in 520 ms while draining progress, then repaints | 160 ms fade between end states | Instant snap |
+| Stage label | 100 ms out / 160 ms in + 2 px rise with shimmer while active | 120 ms crossfade, no shimmer | Instant snap |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-atomic`, `aria-hidden`, `aria-label`, `aria-live`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- **Named canvas & hidden drawing layers**: the canvas exposes `role="img"` named dynamically by stage and scene (`"Sketching: Layered alpine ridges..."`), while internal painting layers stay hidden from assistive technology.
+- **Progress bar & live announcements**: the hairline track exposes `aria-valuemin="0"`, `aria-valuemax="100"`, and `aria-valuenow`, while an `aria-live="polite"` region announces controlled stage transitions once per stage (looping previews announce once and stay quiet).
+- **Non-color stage cues**: every stage pairs a distinct icon (`Pen`, `Brush`, `Sparkles`, `Check`) with its localized word.
 
-## Responsive and performance notes
+### Keyboard interaction
 
-- **Responsive**: Under the canvas, a hairline progress bar, crossfading & shimmering stage label with icon, one-line prompt, fixed-width tabular percent, and Replay button keep layout rock-steady.
-- **Performance**: Live rough-sketch-to-rendered-image transformation card.
-- **Performance**: Powered by retained DrawingSurfaces and a single UIClock loop with zero per-frame DOM rebuilds (BuildCount strictly constant across frames), zero idle timers once settled/paused/unmounted, and 0 B steady-state per-frame allocations.
-- **Performance**: Bind Status to real backend job phases so the canvas naturally holds with a shimmering label while waiting for the next phase, and supply a custom Image Bitmap once your real render finishes.
+| Key | Action |
+| --- | --- |
+| `Tab` | Moves through the scrubbable progress bar, optional Play/Pause toggle, and Replay button. |
+| `Enter` / `Space` | Activates Replay (fades to paper and repaints) or Play/Pause. |
 
 ## API reference
 
@@ -97,48 +125,48 @@ Public properties and callbacks on `SketchToImage`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AllowFreehandSketch` | `bool` | `false` | Allows dragging on the canvas to sketch freehand vector ink strokes. |
-| `AutoPlay` | `bool` | `true` | Backward-compatible autoplay flag; setting pauses automatic playback. |
-| `CanvasHeight` | `float` | `329` | Optional explicit canvas height override in px (defaults to exact 3:2 ratio of CanvasWidth). |
-| `CanvasWidth` | `float` | `494` | Optional explicit canvas width override in px (defaults to responsive 3:2 within Size max width). |
-| `CompareSplit` | `double?` | `null` | When set in [0, 1], displays a draggable before (wireframe sketch) / after (finished render) split curtain. |
-| `Duration` | `TimeSpan` | `9 s` | Duration of one full 0 → 1 artist pass. |
-| `Image` | `Bitmap?` | `null` | Optional finished Bitmap stretched uniform-to-fill over the canvas, overriding Scene.Image. |
+| `AllowFreehandSketch` | `bool` | `false` | Allows dragging on the canvas to sketch custom freehand vector ink strokes. |
+| `AutoPlay` | `bool` | `true` | Controls automatic playback on mount (`false` pauses playback). |
+| `CanvasHeight` | `float` | `329` | Optional explicit canvas height override in px (defaults to 3:2 ratio of `CanvasWidth`). |
+| `CanvasWidth` | `float` | `494` | Optional explicit canvas width override in px (defaults to responsive 3:2 within `Size` max width). |
+| `CompareSplit` | `double?` | `null` | When set in `[0, 1]`, displays a draggable wireframe-sketch vs. finished-render split curtain. |
+| `Duration` | `TimeSpan` | `9s` | Duration of one full `0 → 1` artist pass. |
+| `Image` | `Bitmap?` | `null` | Optional finished `Bitmap` stretched uniform-to-fill over the canvas, overriding `Scene.Image`. |
 | `InteractiveScrub` | `bool` | `true` | Allows clicking or dragging the progress bar to scrub the timeline directly. |
-| `IsLooping` | `bool` | `true` | When it plays on its own, holds the picture for two seconds, fades back to blank paper and paints again. |
-| `IsPaused` | `bool` | `false` | Freezes playback on the current frame and resumes cleanly without jumping. |
-| `Labels` | `SketchToImageLabels` | `Default` | Localizable stage labels, Replay/Progress names, percent formatter, and screen-reader announcements. |
-| `Loop` | `bool` | `true` | Backward-compatible alias for IsLooping. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion override (Full, Reduced, Off). |
-| `Progress` | `double?` | `null` | Explicit target progress in [0, 1] overriding Status stage ends (0.38 / 0.62 / 0.88 / 1.0). |
-| `Prompt` | `string?` | `AlpinePrompt` | One-line muted prompt beneath the stage label with full-text tooltip; null or empty hides it. |
-| `Scene` | `SketchToImageScene?` | `Alpine` | 600 × 400 vector lines, color-blocking regions, warm light position, and optional finished Bitmap. Set null explicitly for blank paper. |
+| `IsLooping` | `bool` | `true` | When playing uncontrolled, holds the finished picture 2 s, fades to blank paper, and repaints. |
+| `IsPaused` | `bool` | `false` | Freezes playback on the exact current frame and resumes without jumping. |
+| `Labels` | `SketchToImageLabels` | `Default` | Localizable stage labels, button names, percentage formatter, and screen-reader announcements. |
+| `Loop` | `bool` | `true` | Backward-compatible alias for `IsLooping`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Per-instance `Full` / `Reduced` / `Off` motion compliance override. |
+| `Progress` | `double?` | `null` | Explicit target progress in `[0, 1]` overriding `Status` stage ends (`0.38` / `0.62` / `0.88` / `1.0`). |
+| `Prompt` | `string?` | `AlpinePrompt` | One-line muted prompt beneath the stage label with full-text tooltip; `null` or empty hides it. |
+| `Scene` | `SketchToImageScene?` | `Alpine` | 600 × 400 vector lines, color-blocking regions, warm light position, and optional finished `Bitmap`. |
 | `ShowsPlayToggle` | `bool` | `false` | Shows an optional Play/Pause toggle button beside Replay. |
-| `ShowsReplay` | `bool` | `true` | Shows the Replay pill button (drops to icon-only below 400 px or in Small size). |
-| `Size` | `ControlSize` | `Medium` | Caps max card width (Small 340 px, Medium 520 px, Large 720 px) and scales pencil weight (1.25 / 1.5 / 1.75 px). |
-| `Status` | `SketchToImageStatus?` | `null` | Controlled generation stage (Idle, Sketching, Blocking, Refining, Done); null plays the full pass and loops. |
-| `Tone` | `SketchToImageTone` | `Accent` | Color of pencil strokes, pen tip, brush outline, stage glyph, and progress line (Accent or Neutral foreground). |
+| `ShowsReplay` | `bool` | `true` | Shows the Replay pill button (drops to icon-only below `400 px` or in `Small` size). |
+| `Size` | `ControlSize` | `Medium` | Caps max card width (`Small` `340 px`, `Medium` `520 px`, `Large` `720 px`) and scales pencil weight. |
+| `Status` | `SketchToImageStatus?` | `null` | Controlled generation stage (`Idle`, `Sketching`, `Blocking`, `Refining`, `Done`); `null` loops automatically. |
+| `Tone` | `SketchToImageTone` | `Accent` | Color of pencil strokes, pen tip, brush outline, stage glyph, and progress line (`Accent` or `Neutral`). |
 | `OnCompareSplitChanged` | `Action<double>?` | `null` | Invoked when the user drags the before/after compare divider. |
 | `OnCompleted` | `Action?` | `null` | Invoked each time the finished picture is fully revealed. |
-| `OnReady` | `Action<SketchToImage>?` | `null` | Invoked when the component mounts so callers can inspect or drive it programmatically. |
-| `OnReplay` | `Action?` | `null` | Invoked when Replay is pressed or Replay is called. |
-| `OnStageChanged` | `Action<SketchToImageStatus>?` | `null` | Invoked once each time the stage on screen changes, never per frame. |
+| `OnReady` | `Action<SketchToImage>?` | `null` | Invoked on mount so callers can inspect or drive the canvas programmatically. |
+| `OnReplay` | `Action?` | `null` | Invoked when Replay is pressed or `Replay()` is called. |
+| `OnStageChanged` | `Action<SketchToImageStatus>?` | `null` | Invoked once each time `Stage` changes, never per frame. |
 | `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root card. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `AnnouncementHistory` | `IReadOnlyList<string>` | `not extracted` | Read-only announcement history state exposed by the component. |
-| `BuildCount` | `int` | `not extracted` | Number of times Build has executed (strictly constant across animation frames). |
-| `CanvasFade` | `double` | `not extracted` | Read-only canvas fade state exposed by the component. |
-| `FreehandStrokeCount` | `int` | `not extracted` | Read-only freehand stroke count state exposed by the component. |
-| `IsBusy` | `bool` | `not extracted` | Read-only is busy state exposed by the component. |
-| `IsCompact` | `bool` | `not extracted` | Read-only is compact state exposed by the component. |
-| `IsEmpty` | `bool` | `not extracted` | Read-only is empty state exposed by the component. |
-| `IsLoopActive` | `bool` | `not extracted` | Read-only is loop active state exposed by the component. |
-| `IsStageShimmering` | `bool` | `not extracted` | Read-only is stage shimmering state exposed by the component. |
-| `LastAnnouncement` | `string?` | `not extracted` | Read-only last announcement state exposed by the component. |
-| `PercentText` | `string` | `not extracted` | Read-only percent text state exposed by the component. |
-| `Position` | `double` | `not extracted` | Read-only position state exposed by the component. |
-| `Stage` | `SketchToImageStatus` | `not extracted` | Read-only stage state exposed by the component. |
-| `StageText` | `string` | `not extracted` | Read-only stage text state exposed by the component. |
+| `AnnouncementHistory` | `IReadOnlyList<string>` | `Empty` | Read-only history of polite `aria-live` announcements emitted so far. |
+| `BuildCount` | `int` | `0` | Read-only count of `Build` executions (stays constant across animation frames). |
+| `CanvasFade` | `double` | `1.0` | Read-only canvas opacity factor (dips to `0` while fading to blank paper). |
+| `FreehandStrokeCount` | `int` | `0` | Read-only count of user-drawn freehand ink strokes currently on the canvas. |
+| `IsBusy` | `bool` | `false` | Read-only flag indicating whether `Stage` is `Sketching`, `Blocking`, or `Refining`. |
+| `IsCompact` | `bool` | `false` | Read-only flag indicating whether Replay is icon-only (`Small` or `< 400 px`). |
+| `IsEmpty` | `bool` | `false` | Read-only flag indicating whether both `Scene` and `Image` are `null`. |
+| `IsLoopActive` | `bool` | `false` | Read-only flag indicating whether the `UIClock` animation timer is active. |
+| `IsStageShimmering` | `bool` | `false` | Read-only flag indicating whether the stage label is currently shimmering. |
+| `LastAnnouncement` | `string?` | `null` | Read-only most recent polite live-region announcement. |
+| `PercentText` | `string` | `"0%"` | Read-only formatted percentage shown beside Replay. |
+| `Position` | `double` | `0.0` | Read-only normalized timeline position (`0` blank paper to `1` finished image). |
+| `Stage` | `SketchToImageStatus` | `Idle` | Read-only stage currently visible on screen. |
+| `StageText` | `string` | `""` | Read-only active stage label text beneath the progress bar. |
 
 ## Supporting types
 
@@ -146,79 +174,79 @@ Public properties and callbacks on `SketchToImage`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full stroke-by-stroke sketching, brush sweeps, grain/light passes, and label shimmer. |
+| `Reduced` | `1` | Reduced motion: 160 ms crossfades between stage end states without stroke travel or shimmer. |
+| `Off` | `2` | Motion disabled: stages and end states snap immediately with zero animation timers. |
 
 ### `ControlSize` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Small` | `0` |  |
-| `Medium` | `1` |  |
-| `Large` | `2` |  |
+| `Small` | `0` | Caps card width at `340 px`, uses `1.25 px` pencil weight, and collapses Replay to icon-only. |
+| `Medium` | `1` | Default `520 px` max card width with `1.5 px` pencil weight. |
+| `Large` | `2` | Wide `720 px` max card width with `1.75 px` pencil weight. |
 
 ### `SketchToImageLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Idle` | `string` | `—` | The stage label before anything has started. |
-| `Sketching` | `string` | `—` | The stage label while pencil strokes sketch the scene. |
-| `Blocking` | `string` | `—` | The stage label while the brush blocks in color. |
-| `Refining` | `string` | `—` | The stage label while detail, grain and light refine the picture. |
-| `Done` | `string` | `—` | The stage label once the picture is finished. |
-| `Replay` | `string` | `—` | The Replay button's text (hidden at the small size and below 400 px, where only its icon shows). |
-| `ReplayName` | `string` | `—` | The Replay button's accessible name. |
-| `PlayName` | `string` | `—` | The Play toggle button's accessible name when paused. |
-| `PauseName` | `string` | `—` | The Pause toggle button's accessible name when playing. |
-| `Progress` | `string` | `—` | The progress line's accessible name. |
-| `Percent` | `Func<int, string>` | `—` | The percent beside the progress line, from 0 to 100. |
-| `CanvasName` | `Func<string, string, string>` | `—` | The canvas's accessible name while it paints, from the stage label and the scene's description ("Sketching: …"). |
-| `StageAnnouncement` | `Func<string, string>` | `—` | What the status region says when a controlled stage begins, from its label. |
-| `LoopingAnnouncement` | `string` | `—` | What the status region says once when the card loops on its own. |
+| `Idle` | `string` | `—` | Stage label before painting starts. |
+| `Sketching` | `string` | `—` | Stage label while pencil strokes draw the scene. |
+| `Blocking` | `string` | `—` | Stage label while the round brush blocks in flat color regions. |
+| `Refining` | `string` | `—` | Stage label while detail passes, film grain, and warm light refine the image. |
+| `Done` | `string` | `—` | Stage label once the finished picture is shown. |
+| `Replay` | `string` | `—` | Visible Replay pill text (hidden in `Small` size and below `400 px`). |
+| `ReplayName` | `string` | `—` | Accessible name of the Replay button. |
+| `PlayName` | `string` | `—` | Accessible name of the Play toggle button when paused. |
+| `PauseName` | `string` | `—` | Accessible name of the Pause toggle button while playing. |
+| `Progress` | `string` | `—` | Accessible name of the scrubbable progress bar. |
+| `Percent` | `Func<int, string>` | `—` | Percentage formatter from `0` to `100` (`"62%"`). |
+| `CanvasName` | `Func<string, string, string>` | `—` | Accessible canvas name combining stage label and scene `Alt` (`"Sketching: …"`). |
+| `StageAnnouncement` | `Func<string, string>` | `—` | Polite live announcement formatter when a controlled stage begins. |
+| `LoopingAnnouncement` | `string` | `—` | One-time announcement emitted when an uncontrolled preview loops automatically. |
 
 ### `SketchToImageRegion` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Shapes` | `IReadOnlyList<SketchToImageShape>` | `—` | The shapes, drawn in order. |
-| `Brush` | `Rect` | `—` | The rectangle the round brush sweeps back and forth through, on the canvas. Cover every visible part of the shapes. |
-| `Tip` | `Color?` | `—` | The color of the brush tip; null uses the first shape's flat color. |
+| `Shapes` | `IReadOnlyList<SketchToImageShape>` | `—` | Vector shapes within the region, painted in order. |
+| `Brush` | `Rect` | `—` | Bounding rectangle swept back and forth by the round brush across the region. |
+| `Tip` | `Color?` | `—` | Optional brush tip color; `null` uses the first shape's flat color. |
 
 ### `SketchToImageScene` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Alt` | `string` | `—` | Describes the picture; it names the canvas for assistive technology. |
-| `Lines` | `IReadOnlyList<string>` | `—` | The pencil strokes as SVG path data, drawn in this order. Each should be one open or closed figure. |
-| `Regions` | `IReadOnlyList<SketchToImageRegion>` | `—` | The regions the brush blocks in, back to front. |
-| `Light` | `Point?` | `—` | Where the warm light of the refining pass comes from, on the canvas; null puts it at the upper right. |
-| `Image` | `Bitmap?` | `—` | The finished picture, stretched (uniform-to-fill) to cover the canvas. Null paints the regions' Finish brushes instead. |
+| `Alt` | `string` | `—` | Descriptive scene text naming the canvas for assistive technology. |
+| `Lines` | `IReadOnlyList<string>` | `—` | Ordered SVG path strings drawn during `Sketching`. |
+| `Regions` | `IReadOnlyList<SketchToImageRegion>` | `—` | Color-blocking regions painted back to front during `Blocking`. |
+| `Light` | `Point?` | `—` | Warm light origin on the 600 × 400 canvas during `Refining` (`null` places it upper-right). |
+| `Image` | `Bitmap?` | `—` | Optional finished `Bitmap` stretched uniform-to-fill over the canvas; `null` paints region `Finish` brushes. |
 
 ### `SketchToImageStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | Blank paper: nothing has started (a queued request). |
-| `Sketching` | `1` | Pencil strokes sketch the scene, a pen tip travelling between them. |
-| `Blocking` | `2` | A round brush blocks in flat colors region by region, back to front, over the dimmed sketch. |
-| `Refining` | `3` | Soft detail passes, film grain and warm light refine the picture. |
-| `Done` | `4` | The finished picture. |
+| `Idle` | `0` | Blank paper waiting before generation begins. |
+| `Sketching` | `1` | Pencil lines sketch the scene with a travelling pen tip (`0`–`38%`). |
+| `Blocking` | `2` | Round brush sweeps flat color regions back to front over dimmed lines (`38%`–`62%`). |
+| `Refining` | `3` | Blurred passes, film grain, and warm light refine the image (`62%`–`88%`). |
+| `Done` | `4` | Finished picture crossfades cleanly into place (`88%`–`100%`). |
 
 ### `SketchToImageTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Accent` | `0` | The accent color. |
-| `Neutral` | `1` | The foreground color. |
+| `Accent` | `0` | Uses theme Accent color for pencil strokes, pen tip, stage glyph, and progress bar. |
+| `Neutral` | `1` | Uses theme Foreground ink for monochrome pencil, glyph, and progress bar. |
 
 ## Related
 
+- [Image generation](/arc/image-generation): Prompt-to-image gallery/workbench displaying live generated image frames.
+- [Image compare](/arc/image-compare): Standalone interactive before/after image comparison slider.
+- [Tool call](/arc/tool-call): Expandable tool invocation card for image tool calls inside agent threads.
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
+- [Text shimmer](/arc/text-shimmer): Lightweight shimmering label for text-only generation states.
 
 ## Source
 

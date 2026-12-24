@@ -1,25 +1,27 @@
 ---
 title: "Time dial"
-summary: "Rotary circular time dial with radial hand selection."
+summary: "A rotary circular dial for picking a time of day or a duration. Drag the handle around the track or tap anywhere on the ring; it snaps to steps and responds to arrow keys and scroll wheels."
 ---
 
 <Demo name="TimeDial" />
 
 ## When to use
 
-`TimeDial` — Rotary circular time dial with radial hand selection.
+`TimeDial` lets users pick a time by turning a handle around a circular track while a crisp centered readout displays the current value (`7:30 AM`, `18:45`, `25 min`, or `1:25 hr`). Values snap to `Step` as the pointer moves, so rough drags still land cleanly on 5- or 15-minute increments. In `TimeDialMode.Time`, one full turn spans twelve hours and dragging past 12 o'clock automatically switches between AM and PM (or users can click the center readout or press `A` / `P`). In `TimeDialMode.Duration`, the track fills clockwise from 12 o'clock between `Minimum` and `Maximum`, wrapping past full turns of `TurnLength`.
 
-- Use when you need rotary circular time dial with radial hand selection.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Alarms and quiet-hours pickers**: wake-up times, bedtime schedules, or reminder triggers.
+- **Timers and session lengths**: Pomodoro focus blocks, cooking timers, or meeting durations.
+- **Touch-friendly surfaces**: a large circular track with generous grab slack for thumb interaction.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Typing exact times from memory**: use [Time picker](/arc/time-picker) when desktop users prefer numeric input or dropdown lists.
+- **Multi-day or multi-week spans**: a circular dial represents hours and minutes, not calendar dates.
+- **Compact dense forms**: the dial works best around `240 px` square (`160 px` minimum comfortable diameter).
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Visuals controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,18 +34,41 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`TimeDial` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Interaction states
+<TimeDial Label="Wake-up time"
+          Value="@(new TimeSpan(7, 30, 0))"
+          Step="@(TimeSpan.FromMinutes(5))"
+          Is24Hour="false" />
+```
 
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-- **Controlled / Uncontrolled** (`Value` vs. `DefaultValue`): pass `Value` + `ValueChanged` for state ownership, or `DefaultValue` for self-managed state.
+### C#
 
-### Composition and shell properties
+```csharp
+using AwA.Arc.Special;
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+var focusDial = new TimeDial
+{
+    Label = "Focus length",
+    Mode = TimeDialMode.Duration,
+    DefaultValue = TimeSpan.FromMinutes(25),
+    Minimum = TimeSpan.FromMinutes(5),
+    Maximum = TimeSpan.FromHours(2),
+    TurnLength = TimeSpan.FromHours(1),
+    Step = TimeSpan.FromMinutes(5),
+    OnValueCommitted = duration => Console.WriteLine($"Committed {duration.TotalMinutes} min"),
+};
+```
+
+### Time mode vs. duration mode
+
+- **`TimeDialMode.Time` (default)**: `Value` represents time of day (`0:00` to `23:59`). Set `Is24Hour="true"` to render `19:05` instead of `7:05 PM`, or customize `AmText` / `PmText`. Clicking the center readout or calling `SwitchHalfOfDay()` toggles AM and PM in 12-hour mode.
+- **`TimeDialMode.Duration`**: `Value` is clamped between `Minimum` and `Maximum`. Each full clockwise turn adds `TurnLength` (1 hour default), filling the track ring per lap; customize `HoursText` and `MinutesText` for localization.
+
+`OnValueChanged` fires continuously while dragging, scrolling, or stepping; `OnValueCommitted` fires on pointer release, key/wheel steps, or AM/PM switches.
 
 ### Design tokens
 
@@ -53,31 +78,37 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- The value snaps to Step, the handle and press elevation follow on damped springs, and all frames render directly on DrawingSurface via InvalidatePaint with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- The orbital handle follows value changes on damped springs (`ArcMotionPresets.Snappy` while dragging so each `Step` clicks cleanly into place, and `ArcMotionPresets.Smooth` for track taps or programmatic jumps, always taking the shortest arc in Time mode).
+- Holding the handle smoothly scales its press elevation (`PressProgress`) up by 12% on a spring.
+- All track arcs, tick marks, handle shadows, and center readouts render directly on `DrawingSurface` via `InvalidatePaint()` with zero per-frame DOM rebuilds.
+- Honors `ArcThemeManager.MotionLevel`: **Full** runs spring following and handle press scale; **Reduced** and **Off** jump immediately to the target angle.
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Drag and key steps | Handle springs cleanly onto each step | Jumps to step | Jumps to step |
+| Press far side of track | Handle springs to target angle | Jumps to target | Jumps to target |
+| Holding handle | Press scale grows by 12% | No size change | No size change |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-disabled`, `aria-hidden`, `aria-valuemax`, `aria-valuemin`, `aria-valuenow`, `aria-valuetext`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The canvas exposes `role="slider"`, `tabindex="0"` (when not `Disabled`), `aria-label` from `Label`, numeric minute bounds (`aria-valuemin`, `aria-valuemax`, `aria-valuenow`), and spoken `aria-valuetext` (`ValueText`, such as `"7:30 AM"` or `"1 hr 25 min"`).
+- Keyboard focus draws the focus ring around the dial handle; pointer clicks omit the focus ring.
+- Setting `Disabled="true"` dims the root to 50% opacity, sets `aria-disabled="true"`, and blocks pointer, wheel, and keyboard input.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
+| `ArrowUp` / `ArrowRight` | Adds one `Step` and commits. |
+| `ArrowDown` / `ArrowLeft` | Subtracts one `Step` and commits. |
+| `PageUp` / `PageDown` | Adds or subtracts `LargeStep` (default `1 hour`). |
+| `Home` / `End` | Jumps to `MinMinutes` or `MaxMinutes` (for example `12:00 AM` or the last step before midnight). |
+| `A` / `P` | Switches directly to AM or PM in 12-hour `Time` mode. |
 
-## Responsive and performance notes
+## Responsive behavior
 
-- **Performance**: The value snaps to Step, the handle and press elevation follow on damped springs, and all frames render directly on DrawingSurface via InvalidatePaint with zero per-frame DOM rebuilds.
+- Renders as a square canvas of `Size` logical pixels (`240` default, minimum `100`).
+- Pointer hit testing includes generous slack inside and outside the track radius, and pointer capture keeps angle tracking smooth even when dragging outside the dial bounds.
 
 ## API reference
 
@@ -85,38 +116,38 @@ Public properties and callbacks on `TimeDial`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AmText` | `string` | `"AM"` | Text for times before noon (default "AM"). |
-| `DefaultValue` | `TimeSpan?` | `null` | Initial value when uncontrolled (Value is null). |
-| `Disabled` | `bool` | `false` | When true, dims the dial to 50% opacity and disables all interaction. |
-| `HoursText` | `string` | `"hr"` | Unit shown under a duration of an hour or more (default "hr"). |
-| `Is24Hour` | `bool` | `false` | Shows a time of day as 19:05 instead of 7:05 PM (time mode only). |
-| `Label` | `string` | `"Time"` | Accessible name of the dial, such as "Wake-up time" or "Focus length". |
-| `LargeStep` | `TimeSpan` | `TimeSpan` | What PageUp and PageDown move by. Default 1 hour. |
-| `Maximum` | `TimeSpan` | `TimeSpan` | The longest duration (duration mode only). Default 2 hours. |
-| `Minimum` | `TimeSpan` | `TimeSpan` | The shortest duration (duration mode only). Default zero. |
-| `MinutesText` | `string` | `"min"` | Unit shown under a duration of less than an hour (default "min"). |
-| `Mode` | `TimeDialMode` | `TimeDialMode.Time` | Whether the dial picks a time of day or a length of time. |
-| `PmText` | `string` | `"PM"` | Text for times from noon on (default "PM"). |
-| `Size` | `float` | `240` | Dial diameter in logical pixels. Default 240 px (official `TimeDialToken.DialSize`). |
-| `Step` | `TimeSpan` | `TimeSpan` | The value snaps to multiples of this while dragging, and arrow keys move by it. Default 5 minutes. |
-| `TurnLength` | `TimeSpan` | `TimeSpan` | How much one full turn of the handle adds (duration mode only). Default 1 hour. |
-| `Value` | `TimeSpan?` | `null` | Controlled time of day (0:00 to 23:59) or duration, depending on Mode. Omit for uncontrolled mode. |
-| `OnReady` | `Action<TimeDial>?` | `null` | Optional callback delivering the mounted component instance for imperative control or testing. |
-| `OnValueChanged` | `Action<TimeSpan>?` | `null` | Invoked continuously as the value changes during dragging, wheel scrolling, stepping, or AM/PM toggling. |
-| `OnValueCommitted` | `Action<TimeSpan>?` | `null` | Invoked when a drag ends, a key/wheel step moves the value, or AM and PM are switched. |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `Value` | `TimeSpan?` | `null` | Controlled time of day (`0:00`–`23:59`) or duration depending on `Mode`. Omit for uncontrolled mode. |
+| `DefaultValue` | `TimeSpan?` | `null` | Initial value when `Value` is omitted. |
+| `Mode` | `TimeDialMode` | `TimeDialMode.Time` | Whether the dial picks a time of day or a duration. |
+| `Step` | `TimeSpan` | `5 min` | Snap increment while dragging and step size for arrow keys. |
+| `LargeStep` | `TimeSpan` | `1 hr` | Increment stepped by `PageUp` and `PageDown`. |
+| `Minimum` | `TimeSpan` | `TimeSpan.Zero` | Shortest selectable duration in `Duration` mode. |
+| `Maximum` | `TimeSpan` | `2 hr` | Longest selectable duration in `Duration` mode. |
+| `TurnLength` | `TimeSpan` | `1 hr` | Duration added per full clockwise turn in `Duration` mode. |
+| `Is24Hour` | `bool` | `false` | Displays time of day in 24-hour format (such as `19:05`) in `Time` mode. |
+| `Size` | `float` | `240` | Dial diameter in logical pixels (minimum `100`). |
+| `Label` | `string` | `"Time"` | Accessible name of the slider dial. |
+| `AmText` | `string` | `"AM"` | Period label for times before noon. |
+| `PmText` | `string` | `"PM"` | Period label for times from noon onward. |
+| `HoursText` | `string` | `"hr"` | Unit label shown for durations of one hour or more. |
+| `MinutesText` | `string` | `"min"` | Unit label shown for durations under one hour. |
+| `Disabled` | `bool` | `false` | Dims the dial to 50% opacity and disables all interaction. |
+| `OnValueChanged` | `Action<TimeSpan>?` | `null` | Invoked continuously while dragging, scrolling, stepping, or toggling AM/PM. |
+| `OnValueCommitted` | `Action<TimeSpan>?` | `null` | Invoked when a drag ends, a key/wheel step completes, or AM/PM switches. |
+| `OnReady` | `Action<TimeDial>?` | `null` | Optional callback delivering the component instance on mount. |
+| `CurrentValue` | `TimeSpan` | `—` | Read-only coerced current value. |
+| `ValueText` | `string` | `—` | Read-only spoken value string for assistive technology (`"7:30 AM"`, `"1 hr 25 min"`). |
+| `ReadoutText` | `string` | `—` | Read-only formatted text drawn in the center of the dial (`"7:30 AM"`, `"18:45"`, `"25 min"`). |
+| `ShownMinutes` | `double` | `—` | Read-only spring-interpolated handle position in minutes. |
+| `PressProgress` | `double` | `—` | Read-only handle press spring value (`0` at rest, `1` while held). |
+| `IsPressed` | `bool` | `—` | Read-only flag indicating whether the track handle is currently grabbed. |
+| `TurnMinutes` | `double` | `—` | Read-only minutes represented by one full 360-degree turn. |
+| `StepMinutes` | `double` | `—` | Read-only snap step in minutes. |
+| `MinMinutes` | `double` | `—` | Read-only minimum allowed value in minutes. |
+| `MaxMinutes` | `double` | `—` | Read-only maximum allowed value in minutes. |
+| `Track` | `(Point Center, double Radius)` | `—` | Read-only center point and track midpoint radius in local coordinates. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `CurrentValue` | `TimeSpan` | `not extracted` | Read-only current value state exposed by the component. |
-| `IsPressed` | `bool` | `not extracted` | Read-only is pressed state exposed by the component. |
-| `MaxMinutes` | `double` | `not extracted` | Read-only max minutes state exposed by the component. |
-| `MinMinutes` | `double` | `not extracted` | Read-only min minutes state exposed by the component. |
-| `PressProgress` | `double` | `not extracted` | Read-only press progress state exposed by the component. |
-| `ReadoutText` | `string` | `not extracted` | The readout as drawn in the center of the dial: "7:30 AM", "18:45", "25 min", or "1:25 hr". |
-| `ShownMinutes` | `double` | `not extracted` | Read-only shown minutes state exposed by the component. |
-| `StepMinutes` | `double` | `not extracted` | Read-only step minutes state exposed by the component. |
-| `Track` | `ValueTuple<Point, double>` | `not extracted` | Read-only track state exposed by the component. |
-| `TurnMinutes` | `double` | `not extracted` | Read-only turn minutes state exposed by the component. |
-| `ValueText` | `string` | `not extracted` | Read-only value text state exposed by the component. |
 
 ## Supporting types
 
@@ -124,15 +155,15 @@ Public properties and callbacks on `TimeDial`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Time` | `0` | A time of day. One turn is twelve hours; going past 12 o'clock switches between AM and PM. |
-| `Duration` | `1` | A length of time from Minimum to Maximum; one turn is TurnLength. |
+| `Time` | `0` | Time of day: one full turn is 12 hours, and crossing 12 o'clock toggles between AM and PM. |
+| `Duration` | `1` | Elapsed duration between `Minimum` and `Maximum`, where each full turn adds `TurnLength`. |
 
 ## Related
 
-- [Activity rings](/arc/activity-rings): Concentric fitness-style multi-ring completion gauges.
-- [Booking pill](/arc/booking-pill): Compact interactive reservation pill with slot confirmation.
-- [Date reel](/arc/date-reel): Tactile horizontal scrolling date picker reel.
-- [Server rack](/arc/server-rack): Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.
+- [Time picker](/arc/time-picker): Text and list-based exact time input.
+- [Countdown](/arc/countdown): Live ticking countdown display.
+- [Date reel](/arc/date-reel): Cylindrical three-wheel picker for calendar dates.
+- [Slider](/arc/slider): Linear range slider for plain numeric values.
 
 ## Source
 

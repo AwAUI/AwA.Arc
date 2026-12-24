@@ -1,25 +1,29 @@
 ---
 title: "Sheet stack"
-summary: "Layered depth-scaled stacked modal sheets."
+summary: "Depth-scaled nested modal sheets and dialogs that keep lower levels visible, drag down to dismiss, and switch cleanly at a responsive breakpoint."
 ---
 
 <Demo name="SheetStack" />
 
 ## When to use
 
-`SheetStack` — Layered depth-scaled stacked modal sheets.
+`SheetStack` manages a short chain of nested modal panels—such as Account -> Profile -> Pick avatar—where each new level rises over the previous one while lower levels scale down by 5%, darken, and keep a thin strip of their top edge visible (`10px` for bottom sheets, `14px` for centered dialogs) so users always feel their depth and path back. Below `Breakpoint` (`640px` by default), levels present as bottom sheets up to `560px` wide with a drag grabber and rubber-band overshoot; at or above `Breakpoint`, the same declarations present as `440px` centered stacked dialogs.
 
-- Use when you need layered depth-scaled stacked modal sheets.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Account and settings drill-downs**: short 2–3 level flows where each selection opens a focused child panel.
+- **Filter panels with sub-pickers**: open a filter sheet, drill into a category or tag list, and pop right back.
+- **Responsive mobile-to-desktop flows**: deliver bottom-sheet gestures on compact widths and centered stacked dialogs on wider screens from one `Sheets` list.
+- **Critical confirmation steps**: set `IsDismissible = false` on a destructive confirmation level so dragging resists and springs back rather than accidentally dismissing.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Single modal prompt or form**: use [Dialog](/arc/dialog) when there is only one level.
+- **Single bottom sheet with detent snap points**: use [Bottom sheet](/arc/bottom-sheet) for height-detent drawers like map panels or queues.
+- **Long multi-step linear wizards**: checkout or onboarding sequences with numbered steps fit [Wizard](/arc/wizard) or [Multi-step form](/arc/multi-step-form).
+- **Deep navigation (>3–4 levels)**: use route-based pages or [Drawer](/arc/drawer) with explicit breadcrumb navigation.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Surfaces controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,45 +36,90 @@ AwA.Arc.Special.ArcSpecialSurfacesControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`SheetStack` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
+@using AwAUI.UI
 
-### Interaction states
+<SheetStack IsContained="true" Sheets="@_sheets">
+    <Content>
+        <Button data-open-sheet="account">Open settings</Button>
+    </Content>
+</SheetStack>
+```
 
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
+### C#
 
-### Composition and shell properties
+```csharp
+using AwA.Arc.Special;
+using AwAUI.UI;
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+var stack = new SheetStack
+{
+    IsContained = true,
+    Mode = SheetStackMode.Auto,
+    Breakpoint = 640.0,
+    Sheets =
+    [
+        new SheetStackSheet(
+            Id: "account",
+            Title: "Account",
+            Subtitle: "Manage workspace access",
+            NextSheetId: "profile",
+            NextActionLabel: "Profile")
+        {
+            ContentBuilder = ctx => new Div
+            {
+                Class = "flex flex-col gap-3",
+                Children =
+                [
+                    new Text($"Depth: {ctx.Depth}, Mode: {ctx.ActualMode}"),
+                    new AwA.Arc.Button { Attributes = { ["data-open-sheet"] = "profile" }, Children = [new Text("Edit profile")] },
+                ],
+            },
+        },
+        new SheetStackSheet(
+            Id: "profile",
+            Title: "Your profile",
+            Subtitle: "Public display details")
+        {
+            BackLabel = "Details",
+            IsDismissible = true,
+            Footer = new AwA.Arc.Button { Variant = ButtonVariant.Primary, Children = [new Text("Save changes")] },
+        },
+    ],
+    StackChanged = args => eventLog.Add($"{string.Join(" -> ", args.NewStack)} ({args.Reason})"),
+};
+```
+
+### Anatomy, triggers, and events
+
+1. **Scrim & host**: covers the viewport via `Portal` by default, or stays clipped inside the control's `CornerRadius` when `IsContained = true` (or when `Content` and `Children` are omitted). Clicking the scrim pops the top level.
+2. **Header, body & footer**: displays a left back pill (from level 2 upward, labeled by the previous level's `BackLabel` or `Title`), centered `Title` + optional `Description`, and circular close button (`Labels.Close` on 1 sheet, `Labels.CloseAll` on 2+ sheets). Long body content scrolls independently while the header and optional right-aligned `Footer` remain fixed.
+3. **Declarative & imperative control**: add `data-open-sheet="<id>"` to any descendant button to push a sheet declaratively, bind `Stack` (`IReadOnlyList<string>`), or call `Push(id)`, `Pop()`, `PopTo(id)`, `Close()`, and `SetStack(ids)` via `OnReady`. Intercept pushes with cancelable `Pushing` (`SheetStackPushingEventArgs`) and observe transitions via `StackChanged` (`SheetStackChangedEventArgs`).
+4. **Opting elements out of drag**: `<input>`, `<textarea>`, `<select>`, sliders (`role="slider"`), and any element with `data-sheet-drag-excluded="true"` keep their own pointer interactions without starting a sheet drag.
 
 ### Design tokens
-
-Tokens referenced by this component and its package stylesheet:
 
 `--arc-accent`, `--arc-accent-foreground`, `--arc-accent-strong`, `--arc-accent-subtle`, `--arc-background`, `--arc-border`, `--arc-border-strong`, `--arc-border-subtle`, `--arc-control-glyph`, `--arc-control-on`, `--arc-control-on-subtle`, `--arc-foreground`, `--arc-scrim`, `--arc-surface`
 
 ## Motion
 
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- **Stacked depth springs**: bottom sheets rise on critically damped/near-critical springs (`ω 12, ζ 0.945`) while lower sheets scale down by `5%` per level, darken, and shift upward (`ω 12.3, ζ 0.99`); dialogs fade in over `195ms` from `0.97×` scale and `18px` offset.
+- **Drag & rubber-band physics**: dragging the top sheet downward follows 1:1 after `6px` travel and dismisses past `35% + 24px` height or on a downward flick faster than `450 px/s`; upward drags and `IsDismissible = false` levels stretch with rubber-band resistance and spring back cleanly.
+- **Motion levels**: honors `MotionLevel` or `ArcThemeManager.MotionLevel`. Under **Reduced**, sheets crossfade in place (~`210ms` in, `140ms` out) without scaling or sliding while drag dismissal still tracks the pointer; under **Off**, all stack changes snap immediately.
 
 ## Accessibility and keyboard
 
-- **Semantic roles**: `dialog`.
-- **ARIA attributes**: `aria-disabled`, `aria-hidden`, `aria-label`, `aria-modal`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Each active top sheet acts as a modal dialog named by `Title` (with `Description` exposed for assistive text) while lower levels are inert (`pointer-events-none`, skipped by `Tab`, hidden from screen readers).
+- Opening moves focus into the top level and wraps `Tab` navigation cleanly inside it; closing restores focus to the trigger that opened the sheet.
 
 | Key | Action |
 | --- | --- |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Tab` / `Shift+Tab` | Moves keyboard focus forward or backward through focusable controls. |
-
-## Responsive and performance notes
-
-- **Responsive**: Below Breakpoint levels are bottom sheets with a grabber that can be dragged or flicked down to close with iOS rubber-band overshoot; at or above it they become 440 px centered dialogs.
+| `Tab` / `Shift+Tab` | Cycles focus forward and backward through focusable controls inside the top sheet. |
+| `Enter` / `Space` | Activates the focused trigger, back pill, close button, or footer action. |
+| `Escape` | Closes only the top sheet in the stack and returns focus to its opener. |
 
 ## API reference
 
@@ -78,28 +127,30 @@ Public properties and callbacks on `SheetStack`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Breakpoint` | `double` | `640` | Width at or above which Auto presents centered dialogs (default 640 px). |
-| `CornerRadius` | `double?` | `null` | Optional container corner radius in pixels (defaults to RadiusSurface). |
-| `IsContained` | `bool` | `false` | When true, the sheets and scrim cover only this control (clipped to its corner radius); when false (default when Content is supplied), they cover the whole window via Portal. |
-| `Labels` | `SheetStackLabels` | `SheetStackLabels` | Label and localization strings consumed by the component. |
-| `MinHeight` | `double?` | `null` | Optional minimum height for the container stage. |
-| `Mode` | `SheetStackMode` | `SheetStackMode.Auto` | Sheets, dialogs, or width-responsive (Auto, default). |
-| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to MotionLevel). |
-| `DefaultStack` | `IReadOnlyList<string>?` | `null` | Initial open sheet ids for uncontrolled mode. |
-| `Sheets` | `IReadOnlyList<SheetStackSheet>?` | `null` | The declared levels the stack can open, bottom to top in any order; each needs a unique Id. |
-| `Stack` | `IReadOnlyList<string>?` | `null` | Controlled open sheet ids, bottom first. When null, the stack manages its own open list. |
-| `Content` | `Node?` | `null` | Page content displayed underneath the modal sheet layer. |
-| `OnReady` | `Action<SheetStack>?` | `null` | Invoked when the component mounts so callers can hold a reference to call Push/Pop/PopTo/Close. |
-| `OnStackChanged` | `Action<IReadOnlyList<string>>?` | `null` | Legacy callback invoked whenever the open stack changes. |
-| `Pushing` | `Action<SheetStackPushingEventArgs>?` | `null` | Cancelable event invoked before pushing a sheet id; set Cancel to keep it closed. |
-| `StackChanged` | `Action<SheetStackChangedEventArgs>?` | `null` | Rich event invoked whenever the open stack changes, including old stack, new stack, and change reason. |
-| `Children` | `NodeList?` | `null` | Optional child nodes displayed underneath the modal sheet layer when Content is null. |
-| `Class` | `string?` | `null` | Additional CSS classes merged onto the root container. |
+| `Breakpoint` | `double` | `640` | Width in logical pixels at or above which `SheetStackMode.Auto` switches from bottom sheets to centered dialogs. |
+| `CornerRadius` | `double?` | `null` | Optional container corner radius in pixels when contained (defaults to `RadiusSurface`). |
+| `IsContained` | `bool` | `false` | When `true`, renders scrim and sheets clipped inside the control's bounds instead of a window `Portal`. |
+| `Labels` | `SheetStackLabels` | `Default` | Customizable and localized close, close-all, and back button accessible labels. |
+| `MinHeight` | `double?` | `null` | Optional minimum height in logical pixels for the container stage. |
+| `Mode` | `SheetStackMode` | `Auto` | Presentation mode (`Auto`, `Dialog`, or `Sheet`). |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to `ArcThemeManager.MotionLevel`). |
+| `DefaultStack` | `IReadOnlyList<string>?` | `null` | Initial open sheet ids (bottom first) in uncontrolled mode. |
+| `Sheets` | `IReadOnlyList<SheetStackSheet>?` | `null` | Declared sheet definitions each identified by a unique `Id`. |
+| `Stack` | `IReadOnlyList<string>?` | `null` | Controlled list of open sheet ids (bottom first); `null` enables internal state management. |
+| `Content` | `Node?` | `null` | Underlying page content rendered beneath the modal sheet layer. |
+| `OnReady` | `Action<SheetStack>?` | `null` | Invoked on mount with the component instance for calling `Push`, `Pop`, `PopTo`, `Close`, or `SetStack`. |
+| `OnStackChanged` | `Action<IReadOnlyList<string>>?` | `null` | Legacy callback raised with the updated open stack ids whenever the stack changes. |
+| `Pushing` | `Action<SheetStackPushingEventArgs>?` | `null` | Cancelable pre-push callback; set `Cancel = true` to prevent opening the sheet. |
+| `StackChanged` | `Action<SheetStackChangedEventArgs>?` | `null` | Detailed callback raised on stack updates with `OldStack`, `NewStack`, and `SheetStackChangeReason`. |
+| `Children` | `NodeList?` | `null` | Child nodes displayed underneath the sheet layer when `Content` is `null`. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActualMode` | `SheetStackMode` | `not extracted` | Read-only actual mode state exposed by the component. |
-| `CurrentStack` | `IReadOnlyList<string>` | `not extracted` | Read-only current stack state exposed by the component. |
-| `IsDragging` | `bool` | `not extracted` | Read-only is dragging state exposed by the component. |
-| `IsOpen` | `bool` | `not extracted` | Read-only is open state exposed by the component. |
+| `ActualMode` | `SheetStackMode` | `Sheet` | Read-only resolved presentation mode (`Sheet` or `Dialog`). |
+| `CurrentStack` | `IReadOnlyList<string>` | `[]` | Read-only list of currently open sheet ids, bottom first. |
+| `IsDragging` | `bool` | `false` | Read-only indicator that the top sheet is currently being dragged. |
+| `IsOpen` | `bool` | `false` | Read-only indicator that at least one sheet is open. |
+
+Public methods: `Push(string id)`, `Pop()`, `PopTo(string id)`, `Close()`, `Clear()`, `SetStack(IReadOnlyList<string> ids)`.
 
 ## Supporting types
 
@@ -107,87 +158,87 @@ Public properties and callbacks on `SheetStack`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
-
-### `SheetStackChangeReason` (enum)
-
-| Member | Value | Description |
-| --- | --- | --- |
-| `Push` | `0` | A sheet was pushed (a trigger or Push). |
-| `Back` | `1` | The top sheet's back button. |
-| `Close` | `2` | The close button while one sheet is open. |
-| `CloseAll` | `3` | The close button while more than one sheet is open: it closes them all. |
-| `Escape` | `4` | The Escape key closed the top sheet. |
-| `ScrimPress` | `5` | A press on the scrim (or on the edge of a sheet below) closed the top sheet. |
-| `Drag` | `6` | The top sheet was dragged or flicked down. |
-| `Programmatic` | `7` | Pop, PopTo, Close, Clear, or a new Stack value. |
-
-### `SheetStackChangedEventArgs` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `OldStack` | `IReadOnlyList<string>` | `—` | The open sheet ids before the change, bottom first. |
-| `NewStack` | `IReadOnlyList<string>` | `—` | The open sheet ids after the change, bottom first. |
-| `Reason` | `SheetStackChangeReason` | `—` | What caused the change. |
-
-### `SheetStackContext` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `SheetId` | `string` | `—` | Id of the sheet currently being built. |
-| `Depth` | `int` | `—` | Depth below the top sheet (0 for the top sheet). |
-| `IsTop` | `bool` | `—` | True when this sheet is at the top of the stack. |
-| `ActualMode` | `SheetStackMode` | `—` | Current presentation mode (Sheet or Dialog). |
-
-### `SheetStackLabels` (class)
-
-| Member | Type | Default | Description |
-| --- | --- | --- | --- |
-| `Close` | `string` | `—` | The close button while one sheet is open. |
-| `CloseAll` | `string` | `—` | The close button while more than one sheet is open: it closes them all. |
-| `BackName` | `Func<string, string>` | `—` | The back button's accessible name from the label it shows (the sheet below's BackLabel or title). The default is the label itself, so the button reads exactly what it says. |
+| `Full` | `0` | Full rise/fall springs, depth scaling, darkening, and velocity-preserving interruptions. |
+| `Reduced` | `1` | Reduced motion: crossfades sheets in place (`~210ms` in, `140ms` out) without scaling or sliding. |
+| `Off` | `2` | Disables all motion and opens/closes sheet levels immediately. |
 
 ### `SheetStackMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Auto` | `0` | Bottom sheets while the layer is narrower than Breakpoint, centered dialogs at or above it. |
-| `Dialog` | `1` | Always centered dialogs, 440 wide. |
-| `Sheet` | `2` | Always bottom sheets: anchored to the bottom edge, at most 560 wide, with a grabber. |
+| `Auto` | `0` | Bottom sheets below `Breakpoint`, switching to `440px` centered dialogs at or above `Breakpoint`. |
+| `Dialog` | `1` | Always renders as `440px` centered stacked dialogs. |
+| `Sheet` | `2` | Always renders as bottom-anchored sheets (up to `560px` wide) with a top grabber. |
+
+### `SheetStackChangeReason` (enum)
+
+| Member | Value | Description |
+| --- | --- | --- |
+| `Push` | `0` | A new sheet id was pushed onto the stack via trigger or `Push(id)`. |
+| `Back` | `1` | User activated the top sheet's back pill button. |
+| `Close` | `2` | User activated the close button while one sheet was open. |
+| `CloseAll` | `3` | User activated the close button while multiple sheets were open, closing the whole stack. |
+| `Escape` | `4` | User pressed `Escape` to close the top sheet. |
+| `ScrimPress` | `5` | User clicked the backdrop scrim or visible edge of a lower sheet. |
+| `Drag` | `6` | User dragged or flicked the top sheet past the dismiss threshold. |
+| `Programmatic` | `7` | Stack changed via `Pop()`, `PopTo()`, `Close()`, `Clear()`, `SetStack()`, or `Stack` property. |
+
+### `SheetStackChangedEventArgs` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `OldStack` | `IReadOnlyList<string>` | `—` | Open sheet ids before the transition, ordered bottom first. |
+| `NewStack` | `IReadOnlyList<string>` | `—` | Open sheet ids after the transition, ordered bottom first. |
+| `Reason` | `SheetStackChangeReason` | `—` | User or programmatic trigger that caused the change. |
+
+### `SheetStackContext` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `SheetId` | `string` | `—` | Identifier of the sheet currently being built. |
+| `Depth` | `int` | `—` | Stack depth below the top sheet (`0` for the active top sheet). |
+| `IsTop` | `bool` | `—` | Whether this sheet is currently the interactive top sheet. |
+| `ActualMode` | `SheetStackMode` | `—` | Current resolved presentation mode (`Sheet` or `Dialog`). |
+
+### `SheetStackLabels` (class)
+
+| Member | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Close` | `string` | `"Close"` | Accessible label for the close button when a single sheet is open. |
+| `CloseAll` | `string` | `"Close all"` | Accessible label for the close button when two or more sheets are open. |
+| `BackName` | `Func<string, string>` | `label => label` | Delegate formatting the back button's accessible name from the target level's `BackLabel` or `Title`. |
 
 ### `SheetStackPushingEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | The id of the sheet about to open. |
-| `Trigger` | `object?` | `—` | The trigger element that asked for it, or null for programmatic Push. |
+| `Id` | `string` | `—` | Identifier of the sheet about to open (inherits `CancelEventArgs.Cancel`). |
+| `Trigger` | `object?` | `null` | Element that triggered the push, or `null` when invoked programmatically. |
 
 ### `SheetStackSheet` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Id` | `string` | `—` | The id of the sheet about to open. |
-| `Title` | `string` | `—` | Display title shown in the UI. |
-| `Subtitle` | `string` | `—` | Text data supplied by the consuming application. |
-| `NextSheetId` | `string?` | `—` | Text data supplied by the consuming application. |
-| `NextActionLabel` | `string?` | `—` | Text data supplied by the consuming application. |
-| `Description` | `string?` | `—` | Optional centered line under the header that describes the panel (accessible help text). |
-| `BackLabel` | `string?` | `—` | What the back button of a level opened from this one shows; null shows this level's Title. |
-| `IsDismissible` | `bool` | `—` | Whether dragging or flicking the panel down closes it (default true). When false, the panel still follows a drag with rubber-band resistance and springs back; back/close buttons, Escape, and scrim still close it. |
-| `Content` | `Node?` | `—` | Static body content rendered inside the scrolling body area. |
-| `ContentBuilder` | `Func<SheetStackContext, Node>?` | `—` | Dynamic body builder receiving SheetStackContext. |
-| `Footer` | `Node?` | `—` | Static footer content pinned under the scrolling body, right-aligned. |
-| `FooterBuilder` | `Func<SheetStackContext, Node>?` | `—` | Dynamic footer builder receiving SheetStackContext. |
+| `Id` | `string` | `—` | Unique identifier referenced by `Stack`, `Push(id)`, and `data-open-sheet`. |
+| `Title` | `string` | `—` | Header title shown in the center of the sheet bar. |
+| `Subtitle` | `string` | `""` | Secondary line rendered beneath `Title` in default header layouts. |
+| `NextSheetId` | `string?` | `null` | Optional next sheet id used by default preview action buttons. |
+| `NextActionLabel` | `string?` | `null` | Optional button label paired with `NextSheetId`. |
+| `Description` | `string?` | `null` | Optional centered subtitle beneath the header exposed as accessible help text. |
+| `BackLabel` | `string?` | `null` | Label shown on the back pill of a child sheet opened above this level (defaults to `Title`). |
+| `IsDismissible` | `bool` | `true` | Enables downward drag/flick dismissal (`false` applies rubber-band resistance while keeping buttons, `Escape`, and scrim active). |
+| `Content` | `Node?` | `null` | Static body node rendered inside the scrollable body area. |
+| `ContentBuilder` | `Func<SheetStackContext, Node>?` | `null` | Dynamic body builder receiving `SheetStackContext`. |
+| `Footer` | `Node?` | `null` | Static footer node pinned below the scrolling body and aligned right. |
+| `FooterBuilder` | `Func<SheetStackContext, Node>?` | `null` | Dynamic footer builder receiving `SheetStackContext`. |
 
 ## Related
 
-- [Holo card](/arc/holo-card): Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
-- [Card mirror form](/arc/card-mirror-form): Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
-- [Card to article](/arc/card-to-article): Summary card expanding smoothly into a full editorial article.
-- [Control center](/arc/control-center): Compact quick-settings tile grid inspired by OS control centers.
-- [Link unfurl](/arc/link-unfurl): Rich URL preview unfurl card with metadata and favicon.
+- [Bottom sheet](/arc/bottom-sheet): Standalone bottom panel with configurable height detents.
+- [Dialog](/arc/dialog): Single-level modal dialog for focused prompts and forms.
+- [Drawer](/arc/drawer): Side slide-over panel for navigation or inspector details.
+- [Control center](/arc/control-center): Fixed-size quick-settings tile grid with single-level in-panel details.
+- [Wallet stack](/arc/wallet-stack): Interactive vertical stack of layered pass and payment cards.
 
 ## Source
 

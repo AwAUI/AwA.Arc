@@ -1,25 +1,27 @@
 ---
 title: "Booking pill"
-summary: "Compact interactive reservation pill with slot confirmation."
+summary: "A compact 64 px booking bar for place, dates, and guests. Opening a segment widens it on coupled springs while a raised chip glides underneath, the search button expands to reveal its label, and a 340 px picker opens below."
 ---
 
 <Demo name="BookingPill" />
 
 ## When to use
 
-`BookingPill` — Compact interactive reservation pill with slot confirmation.
+`BookingPill` combines three short booking facets — where, when, and who — with a search trigger inside a single 64 px rounded bar. Clicking or activating a segment widens that segment by `OpenGrow` (30% by default) on coupled springs, glides a raised pill chip underneath it, fades adjacent dividers, widens the search button to reveal `SearchText`, and opens a 340 px floating picker below: a searchable list of destinations, a `DrawingSurface` month calendar with a live stay preview band, or guest steppers with rolling odometer counters. Picking a place advances automatically to dates, and completing check-out advances to guests.
 
-- Use when you need compact interactive reservation pill with slot confirmation.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Stays and short-term rentals**: apartments, cabins, boutique hotels, or workspaces.
+- **Dining and experience reservations**: a venue, a date window, and a party size.
+- **Sequential three-facet searches**: any compact search bar where users fill destination, dates, and counts in order.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Complex multi-facet filtering**: price sliders, amenities, and property types belong in a filter toolbar or [Drawer](/arc/drawer).
+- **Single-keyword search**: a standalone [Search field](/arc/search-field) is lighter and faster.
+- **Date selection alone**: use [Date range picker](/arc/date-range-picker) or [Calendar](/arc/calendar) when destination and guest counts are unnecessary.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Visuals controls once at startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,13 +34,48 @@ AwA.Arc.Special.ArcSpecialVisualsControls.Register();
 ArcTheme.Attach(root);
 ```
 
-## Anatomy and states
+### Declarative `.awaui`
 
-`BookingPill` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+```xml
+@using AwA.Arc.Special
 
-### Composition and shell properties
+<BookingPill Places="@(new BookingPlace[]
+             {
+                 new("Lisbon", "Old town by the river"),
+                 new("Kyoto", "Temples and quiet lanes"),
+                 new("Reykjavik", "Hot springs and long light")
+             })"
+             PlaceLabel="Where"
+             DatesLabel="When"
+             GuestsLabel="Who"
+             SearchText="Search" />
+```
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+### C#
+
+```csharp
+using AwA.Arc.Special;
+
+var pill = new BookingPill
+{
+    Place = "Lisbon",
+    CheckIn = new DateOnly(2026, 6, 12),
+    CheckOut = new DateOnly(2026, 6, 16),
+    Adults = 2,
+    Children = 1,
+    CultureName = "en-US",
+    OnSearchRequested = query =>
+    {
+        Console.WriteLine($"{query.Place}: {query.CheckIn} -> {query.CheckOut}, {query.Adults + query.Children} guests");
+    },
+};
+```
+
+### Controlled, prefilled, and localized usage
+
+Every facet (`OpenPart`, `Place`, `CheckIn`, `CheckOut`, `Adults`, `Children`, `Infants`) works either uncontrolled or controlled via its `On*Changed` callbacks (`OnOpenPartChanged`, `OnPlaceChanged`, `OnDatesChanged`, `OnGuestsChanged`). Imperative helpers `Open(BookingPillPart)`, `Close()`, `Search()`, `PickPlace(string)`, `PickDay(DateOnly)`, `ClearDates()`, and `ChangeGuests(int, int)` are also available directly on the component instance (deliverable on mount via `OnReady`).
+
+All labels, placeholders, empty states (`AnyPlaceText`, `AnyDatesText`, `AnyGuestsText`), singular/plural formats (`GuestFormat`, `GuestsFormat`, `NightFormat`, `NightsFormat`), and culture-aware month/weekday formatting (`CultureName`) can be customized, while `MinDate`, `AllowPastDates`, `MaxGuests`, and `MaxInfants` enforce booking bounds.
 
 ### Design tokens
 
@@ -48,35 +85,39 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Opening a segment widens it by OpenGrow (30%) on coupled Morph springs, glides a raised chip beneath it, fades adjacent dividers, springs the search button wide to reveal its label, and opens a 340px floating picker below (filterable places, custom-rendered DrawingSurface calendar with live stay preview band, or guest steppers with rolling odometer counters).
-- All spring, hover, glide, crossfade, and odometer animations run on DrawingSurface + imperative SetStyleOverride with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+- Opening a segment widens it by `OpenGrow` while narrowing siblings on coupled `ArcSpring.Morph` springs, glides the raised surface chip underneath, fades adjacent hairline dividers, and expands the search pill to reveal `SearchText`.
+- Switching between pickers smoothly glides the floating panel anchor horizontally and crossfades panel content; guest steppers animate count changes through rolling odometer `DrawingSurface` counters.
+- Honors `ArcThemeManager.MotionLevel` (or per-instance `MotionLevelOverride`): **Full** drives all spring widths, chip glides, crossfades, and rolling digits; **Reduced** uses quick opacity fades without spatial travel; **Off** snaps immediately.
+
+| Change | Full | Reduced | Off |
+| --- | --- | --- | --- |
+| Open a segment | Segment widths and raised chip spring together | Crossfades | Snaps immediately |
+| Switch segments | Panel anchor glides and body crossfades | Crossfades | Swaps immediately |
+| Search button | Expands smoothly to reveal label | Snaps | Snaps |
+| Guest counters | Rolling odometer digits | Snaps | Snaps |
 
 ## Accessibility and keyboard
 
-- **ARIA attributes**: `aria-expanded`, `aria-hidden`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- Each segment renders as a `<button type="button">` with `aria-expanded` and a composite `aria-label` (`"{Label}, {Summary}"`, such as `"Where, Lisbon"`).
+- Opening a picker from the keyboard moves focus into its first interactive element (the place search input, the month calendar canvas, or the adults stepper); `Escape` closes the picker and returns focus to the triggering segment.
+- Calendar dates, steppers, and segment switches announce changes politely through `Announcement`.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowDown` | Moves focus or selection to the next item, row, or step. |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `ArrowUp` | Moves focus or selection to the previous item, row, or step. |
-| `End` | Jumps to the last item, maximum value, or end of the view. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Home` | Jumps to the first item, minimum value, or start of the view. |
-| `PageDown` | Moves selection or viewport forward by one page. |
-| `PageUp` | Moves selection or viewport backward by one page. |
+| `Tab` / `Shift+Tab` | Moves between segments, the Search button, and controls inside the open picker. |
+| `Enter` / `Space` | Opens or closes a segment's picker, or activates a focused place, day, or stepper button. |
+| `ArrowUp` / `ArrowDown` | Moves between the search input and destination rows in the Place picker, or by week in the Dates calendar. |
+| `ArrowLeft` / `ArrowRight` | Moves between segments on the bar, or day-by-day in the Dates calendar. |
+| `PageUp` / `PageDown` | Steps backward or forward by one month in the Dates calendar. |
+| `Home` / `End` | Jumps to the start or end of the current week in the Dates calendar. |
+| `Escape` | Closes the open floating picker and restores focus to its segment. |
 
-## Responsive and performance notes
+## Responsive behavior
 
-- **Responsive**: All spring, hover, glide, crossfade, and odometer animations run on DrawingSurface + imperative SetStyleOverride with zero per-frame DOM rebuilds.
-- **Performance**: Opening a segment widens it by OpenGrow (30%) on coupled Morph springs, glides a raised chip beneath it, fades adjacent dividers, springs the search button wide to reveal its label, and opens a 340px floating picker below (filterable places, custom-rendered DrawingSurface calendar with live stay preview band, or guest steppers with rolling odometer counters).
+- The pill expands up to `max-w-[720px]` and shares horizontal width across the three segments, truncating long summaries with ellipses.
+- The floating picker panel defaults to `PanelWidth` (340 px), aligns beneath the active segment (`Place` left, `Dates` centered, `Guests` right), and closes immediately on outside pointer presses via a transparent backdrop layer.
 
 ## API reference
 
@@ -84,75 +125,75 @@ Public properties and callbacks on `BookingPill`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Adults` | `int?` | `null` | Optional controlled or initial adults count (default 0). |
-| `AdultsDetail` | `string` | `"Ages 13 or above"` | Subtitle of the adults stepper row (default "Ages 13 or above"). |
-| `AdultsText` | `string` | `"Adults"` | Title of the adults stepper row (default "Adults"). |
-| `AllowPastDates` | `bool` | `false` | When true and MinDate is null, allows picking dates before today (default false). |
-| `AnyDatesText` | `string` | `"Add dates"` | Value of the dates segment when no dates are picked (default "Add dates"). |
-| `AnyGuestsText` | `string` | `"Add guests"` | Value of the guests segment when there are no guests (default "Add guests"). |
-| `AnyPlaceText` | `string` | `"Anywhere"` | Value of the place segment when no place is picked (default "Anywhere"). |
-| `CheckIn` | `DateOnly?` | `null` | Optional controlled or initial check-in date. |
-| `CheckInText` | `string` | `"check-in"` | Accessible suffix for check-in day (default "check-in"). |
-| `CheckOut` | `DateOnly?` | `null` | Optional controlled or initial check-out date. |
-| `CheckOutText` | `string` | `"check-out"` | Accessible suffix for check-out day (default "check-out"). |
-| `ChildrenDetail` | `string` | `"Ages 2 to 12"` | Subtitle of the children stepper row (default "Ages 2 to 12"). |
-| `ChildrenText` | `string` | `"Children"` | Title of the children stepper row (default "Children"). |
-| `ClearDatesText` | `string` | `"Clear"` | Text of the clear dates button (default "Clear"). |
-| `CultureName` | `string` | `"en-US"` | Culture name for month names, weekday initials, and date summaries (default `en-US`). |
-| `DatesLabel` | `string` | `"When"` | Label for the dates segment (default "When"). |
-| `DayCellSize` | `double` | `40` | Height of one day row in the calendar grid in logical pixels (default 40). |
-| `DecreaseText` | `string` | `"Decrease"` | Accessible prefix for minus buttons (default "Decrease"). |
-| `GuestFormat` | `string` | `"{0} guest"` | Singular guest format (default "{0} guest"). |
-| `GuestsFormat` | `string` | `"{0} guests"` | Plural guest format (default "{0} guests"). |
-| `GuestsLabel` | `string` | `"Who"` | Label for the guests segment (default "Who"). |
-| `IncreaseText` | `string` | `"Increase"` | Accessible prefix for plus buttons (default "Increase"). |
-| `InfantFormat` | `string` | `"{0} infant"` | Singular infant format (default "{0} infant"). |
-| `Infants` | `int?` | `null` | Optional controlled or initial infants count (default 0). |
-| `InfantsDetail` | `string` | `"Under 2"` | Subtitle of the infants stepper row (default "Under 2"). |
-| `InfantsFormat` | `string` | `"{0} infants"` | Plural infant format (default "{0} infants"). |
-| `InfantsText` | `string` | `"Infants"` | Title of the infants stepper row (default "Infants"). |
-| `MaxGuests` | `int` | `16` | Maximum combined adults and children (default 16). |
-| `MaxInfants` | `int` | `5` | Maximum infants (default 5; infants do not count toward MaxGuests). |
-| `MinDate` | `DateOnly?` | `null` | Earliest selectable date; defaults to today unless AllowPastDates is true. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional motion level override (defaults to MotionLevel). |
-| `NextMonthText` | `string` | `"Next month"` | Accessible name of the next month button (default "Next month"). |
-| `NightFormat` | `string` | `"{0} night"` | Singular night format (default "{0} night"). |
-| `NightsFormat` | `string` | `"{0} nights"` | Plural night format (default "{0} nights"). |
-| `NoPlacesText` | `string` | `"No places match"` | Shown when no place matches the search query (default "No places match"). |
-| `OpenGrow` | `double` | `0.3` | How much wider the open segment grows as a share of an even split (default 0.3). |
+| `Places` | `IReadOnlyList<BookingPlace>?` | `null` | Destinations offered in the Where picker; defaults to six built-in cities when null. |
 | `OpenPart` | `BookingPillPart?` | `null` | Optional controlled or initial open segment. |
-| `PanelWidth` | `double` | `340` | Width of the floating picker panel in logical pixels (default 340). |
-| `PickCheckInText` | `string` | `"Pick the first night"` | Stay guidance line while picking check-in (default "Pick the first night"). |
-| `PickCheckOutText` | `string` | `"Pick the day you leave"` | Stay guidance line while picking check-out (default "Pick the day you leave"). |
 | `Place` | `string?` | `null` | Optional controlled or initial destination name. |
-| `PlaceLabel` | `string` | `"Where"` | Label for the place segment (default "Where"). |
-| `PlaceSearchPlaceholder` | `string` | `"Search places"` | Placeholder of the search box in the place picker (default "Search places"). |
-| `PreviousMonthText` | `string` | `"Previous month"` | Accessible name of the previous month button (default "Previous month"). |
-| `SearchText` | `string` | `"Search"` | Label for the expanded search action button (default "Search"). |
-| `Places` | `IReadOnlyList<BookingPlace>?` | `null` | Destinations offered in the Where picker; defaults to six official cities. |
+| `CheckIn` | `DateOnly?` | `null` | Optional controlled or initial check-in date. |
+| `CheckOut` | `DateOnly?` | `null` | Optional controlled or initial check-out date. |
+| `Adults` | `int?` | `null` | Optional controlled or initial adults count (default `0`). |
+| `Children` | `int?` | `null` | Optional controlled or initial children count (default `0`). |
+| `Infants` | `int?` | `null` | Optional controlled or initial infants count (default `0`). |
+| `MaxGuests` | `int` | `16` | Maximum combined adults and children. |
+| `MaxInfants` | `int` | `5` | Maximum infants (infants do not count toward `MaxGuests`). |
+| `MinDate` | `DateOnly?` | `null` | Earliest selectable date; defaults to today unless `AllowPastDates` is true. |
+| `AllowPastDates` | `bool` | `false` | Allows picking dates before today when `MinDate` is null. |
+| `CultureName` | `string` | `"en-US"` | Culture name used for month names, weekday initials, and date summaries. |
+| `PlaceLabel` | `string` | `"Where"` | Heading label for the place segment. |
+| `DatesLabel` | `string` | `"When"` | Heading label for the dates segment. |
+| `GuestsLabel` | `string` | `"Who"` | Heading label for the guests segment. |
+| `AnyPlaceText` | `string` | `"Anywhere"` | Summary displayed when no place is picked. |
+| `AnyDatesText` | `string` | `"Add dates"` | Summary displayed when no dates are picked. |
+| `AnyGuestsText` | `string` | `"Add guests"` | Summary displayed when total guests is zero. |
+| `PlaceSearchPlaceholder` | `string` | `"Search places"` | Placeholder text for the destination filter input. |
+| `NoPlacesText` | `string` | `"No places match"` | Empty-state text shown when no destination matches the filter query. |
+| `SearchText` | `string` | `"Search"` | Label revealed on the expanded search button. |
+| `GuestFormat` | `string` | `"{0} guest"` | Singular guest summary format string. |
+| `GuestsFormat` | `string` | `"{0} guests"` | Plural guest summary format string. |
+| `InfantFormat` | `string` | `"{0} infant"` | Singular infant summary format string. |
+| `InfantsFormat` | `string` | `"{0} infants"` | Plural infant summary format string. |
+| `NightFormat` | `string` | `"{0} night"` | Singular night count format string in the stay summary. |
+| `NightsFormat` | `string` | `"{0} nights"` | Plural night count format string in the stay summary. |
+| `PickCheckInText` | `string` | `"Pick the first night"` | Stay guidance line shown while selecting check-in. |
+| `PickCheckOutText` | `string` | `"Pick the day you leave"` | Stay guidance line shown while selecting check-out. |
+| `CheckInText` | `string` | `"check-in"` | Accessible suffix announced for check-in dates. |
+| `CheckOutText` | `string` | `"check-out"` | Accessible suffix announced for check-out dates. |
+| `ClearDatesText` | `string` | `"Clear"` | Label of the button that clears check-in and check-out dates. |
+| `PreviousMonthText` | `string` | `"Previous month"` | Accessible label of the previous-month calendar button. |
+| `NextMonthText` | `string` | `"Next month"` | Accessible label of the next-month calendar button. |
+| `AdultsText` | `string` | `"Adults"` | Title of the adults stepper row. |
+| `ChildrenText` | `string` | `"Children"` | Title of the children stepper row. |
+| `InfantsText` | `string` | `"Infants"` | Title of the infants stepper row. |
+| `AdultsDetail` | `string` | `"Ages 13 or above"` | Subtitle of the adults stepper row. |
+| `ChildrenDetail` | `string` | `"Ages 2 to 12"` | Subtitle of the children stepper row. |
+| `InfantsDetail` | `string` | `"Under 2"` | Subtitle of the infants stepper row. |
+| `DecreaseText` | `string` | `"Decrease"` | Accessible prefix for stepper minus buttons. |
+| `IncreaseText` | `string` | `"Increase"` | Accessible prefix for stepper plus buttons. |
+| `OpenGrow` | `double` | `0.3` | Extra width share added to the open segment relative to an even split. |
+| `DayCellSize` | `double` | `40` | Height of each day row in the calendar grid in logical pixels. |
+| `PanelWidth` | `double` | `340` | Width of the floating picker panel in logical pixels. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override (defaults to `ArcThemeManager.MotionLevel`). |
+| `OnSearchRequested` | `Action<BookingPillQuery>?` | `null` | Invoked when the user triggers Search. |
+| `OnOpenPartChanged` | `Action<BookingPillPart>?` | `null` | Invoked when the open segment changes or closes. |
+| `OnPlaceChanged` | `Action<string?>?` | `null` | Invoked when the selected destination changes. |
 | `OnDatesChanged` | `Action<DateOnly?, DateOnly?>?` | `null` | Invoked when check-in or check-out dates change. |
 | `OnGuestsChanged` | `Action<int, int, int>?` | `null` | Invoked when guest counts change (`adults`, `children`, `infants`). |
-| `OnOpenPartChanged` | `Action<BookingPillPart>?` | `null` | Invoked when the active segment opens or closes. |
-| `OnPlaceChanged` | `Action<string>?` | `null` | Invoked when the selected place changes. |
-| `OnReady` | `Action<BookingPill>?` | `null` | Optional callback invoked on mount with this component instance for imperative control or testing. |
-| `OnSearchRequested` | `Action<BookingPillQuery>?` | `null` | Invoked when the user triggers Search. |
-| `Children` | `int?` | `null` | Optional controlled or initial children count (default 0). |
-| `Class` | `string?` | `null` | Additional Tailwind classes merged onto the root container. |
+| `OnReady` | `Action<BookingPill>?` | `null` | Optional callback invoked on mount with the component instance. |
+| `CurrentOpenPart` | `BookingPillPart` | `—` | Read-only currently open segment picker. |
+| `CurrentPlace` | `string?` | `—` | Read-only selected place, or `null` for anywhere. |
+| `CurrentCheckIn` | `DateOnly?` | `—` | Read-only current check-in date. |
+| `CurrentCheckOut` | `DateOnly?` | `—` | Read-only current check-out date. |
+| `CurrentAdults` | `int` | `—` | Read-only current adults count. |
+| `CurrentChildren` | `int` | `—` | Read-only current children count. |
+| `CurrentInfants` | `int` | `—` | Read-only current infants count. |
+| `PlaceSummary` | `string` | `—` | Read-only formatted summary shown in the Where segment. |
+| `DatesSummary` | `string` | `—` | Read-only formatted summary shown in the When segment. |
+| `GuestsSummary` | `string` | `—` | Read-only formatted summary shown in the Who segment. |
+| `StayLine` | `string` | `—` | Read-only guidance or night-count line shown beneath the calendar. |
+| `DisplayedMonth` | `DateOnly` | `—` | Read-only first day of the month currently shown in the date picker. |
+| `CursorDay` | `DateOnly` | `—` | Read-only current keyboard cursor day in the date picker. |
+| `Announcement` | `string?` | `—` | Read-only latest screen-reader live announcement string. |
+| `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `Announcement` | `string?` | `not extracted` | Read-only announcement state exposed by the component. |
-| `CurrentAdults` | `int` | `not extracted` | Read-only current adults state exposed by the component. |
-| `CurrentCheckIn` | `DateOnly?` | `not extracted` | Read-only current check in state exposed by the component. |
-| `CurrentCheckOut` | `DateOnly?` | `not extracted` | Read-only current check out state exposed by the component. |
-| `CurrentChildren` | `int` | `not extracted` | Read-only current children state exposed by the component. |
-| `CurrentInfants` | `int` | `not extracted` | Read-only current infants state exposed by the component. |
-| `CurrentOpenPart` | `BookingPillPart` | `not extracted` | Read-only current open part state exposed by the component. |
-| `CurrentPlace` | `string?` | `not extracted` | Read-only current place state exposed by the component. |
-| `CursorDay` | `DateOnly` | `not extracted` | Read-only cursor day state exposed by the component. |
-| `DatesSummary` | `string` | `not extracted` | Read-only dates summary state exposed by the component. |
-| `DisplayedMonth` | `DateOnly` | `not extracted` | Read-only displayed month state exposed by the component. |
-| `GuestsSummary` | `string` | `not extracted` | Read-only guests summary state exposed by the component. |
-| `PlaceSummary` | `string` | `not extracted` | Read-only place summary state exposed by the component. |
-| `StayLine` | `string` | `not extracted` | Read-only stay line state exposed by the component. |
 
 ## Supporting types
 
@@ -160,43 +201,43 @@ Public properties and callbacks on `BookingPill`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full spring physics, gliding panels, and rolling counters. |
+| `Reduced` | `1` | Reduced motion: quick fades without spatial movement. |
+| `Off` | `2` | Snaps immediately to final states without animation. |
 
 ### `BookingPillPart` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `None` | `0` | No segment is open. |
-| `Place` | `1` | Where: the place. |
-| `Dates` | `2` | When: the check-in and check-out dates. |
-| `Guests` | `3` | Who: the guests. |
+| `None` | `0` | No segment picker is open. |
+| `Place` | `1` | Where: destination search and list picker. |
+| `Dates` | `2` | When: check-in and check-out calendar range picker. |
+| `Guests` | `3` | Who: adults, children, and infants stepper picker. |
 
 ### `BookingPillQuery` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Place` | `string?` | `—` | Where: the place. |
-| `CheckIn` | `DateOnly?` | `—` | Structured data supplied by the consuming application. |
-| `CheckOut` | `DateOnly?` | `—` | Structured data supplied by the consuming application. |
-| `Adults` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Children` | `int` | `—` | Numeric value supplied by the consuming application. |
-| `Infants` | `int` | `—` | Numeric value supplied by the consuming application. |
+| `Place` | `string?` | `—` | Selected destination name, or `null` when anywhere. |
+| `CheckIn` | `DateOnly?` | `—` | Selected check-in date, or `null`. |
+| `CheckOut` | `DateOnly?` | `—` | Selected check-out date, or `null`. |
+| `Adults` | `int` | `—` | Selected adult guest count. |
+| `Children` | `int` | `—` | Selected child guest count. |
+| `Infants` | `int` | `—` | Selected infant count. |
 
 ### `BookingPlace` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Detail` | `string?` | `—` | Text data supplied by the consuming application. |
+| `Name` | `string` | `—` | Destination display name shown in the list and pill summary. |
+| `Detail` | `string?` | `null` | Optional descriptive subtitle shown beneath the destination name. |
 
 ## Related
 
-- [Activity rings](/arc/activity-rings): Concentric fitness-style multi-ring completion gauges.
-- [Date reel](/arc/date-reel): Tactile horizontal scrolling date picker reel.
-- [Server rack](/arc/server-rack): Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.
-- [Time dial](/arc/time-dial): Rotary circular time dial with radial hand selection.
+- [Date range picker](/arc/date-range-picker): Dedicated check-in/check-out range field without destination or guest pickers.
+- [Search field](/arc/search-field): Single-input search control for keyword queries.
+- [Date reel](/arc/date-reel): Tactile cylindrical wheel picker for distant single dates.
+- [Activity rings](/arc/activity-rings): Concentric fitness-style goal rings.
 
 ## Source
 

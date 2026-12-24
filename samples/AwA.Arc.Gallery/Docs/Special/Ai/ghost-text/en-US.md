@@ -1,26 +1,28 @@
 ---
 title: "Ghost text"
-summary: "Inline tab-to-accept predictive ghost-text completion."
+summary: "An inline AI predictive autocomplete field where dimmed ghost text continues from the caret, accepting whole with Tab, word by word with Cmd/Ctrl+Right, or dismissing with Escape."
 ---
 
 <Demo name="Interactive inline AI autocomplete" />
 
 ## When to use
 
-`GhostText` — Inline tab-to-accept predictive ghost-text completion.
+`GhostText` is an inline AI-assisted text editor that stays quiet until the user pauses. Once typing pauses past `Delay` (`220 ms` default) with at least `MinLength` (`3`) characters, muted ghost text continues directly from the caret inside a single unified paragraph layout. Pressing `Tab` turns the ghost solid in place with an OKLab ink-merge, `Cmd/Ctrl+Right` (or `Alt/Option+Right`) accepts one word at a time, `Alt+]` cycles alternative candidates, and `Escape` fades the suggestion away.
 
-- Use when you need inline tab-to-accept predictive ghost-text completion.
-- **Agent observability and control**: visualize live reasoning traces, tool invocations, token budgets, handoffs, and execution plans.
-- **AI-assisted authoring**: pair ghost text, code diffs, tone tuning, translation, and dictation seamlessly inside user workflows.
-- **AI platform operations**: manage model comparisons, provider API keys, usage costs, latency health, and upgrade prompts.
+- **Long-form product authoring**: pull request descriptions, emails, support replies, issue bodies, release notes, and CRM notes.
+- **Short single-line inputs**: commit messages, ticket titles, or email subjects where predictive continuation saves repetitive typing.
+- **Non-intrusive AI help**: any text input where suggestions should wait for a typing pause and never mutate user text without an explicit keypress.
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **Chat prompt boxes that send messages**: use [AI composer](/arc/ai-composer) or [Dictation button](/arc/dictation-button).
+- **Multi-line code diff review with accept/reject hunks**: use [Code suggestion](/arc/code-suggestion).
+- **Picking from discrete known options**: use [Combobox](/arc/combobox) or [Command palette](/arc/command-palette).
+- **Plain inputs without AI completion**: use [Textarea](/arc/textarea) or [Input](/arc/input), or avoid completion on sensitive fields unless policy permits.
 
 ## Usage
 
-Install `AwAUI.Arc.Special.Ai` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special.Ai` and register Arc theme tokens and controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special.Ai
@@ -33,33 +35,85 @@ AwA.Arc.Special.Ai.ArcSpecialAiWritingControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special.Ai
+
+<GhostText Label="Release summary"
+           Placeholder="Start typing to trigger inline AI completion..."
+           Rows="3"
+           MaxRows="8"
+           DelayMs="250"
+           SuggestAsync="@StreamSuggestion"
+           OnAcceptedDetail="@HandleAccepted" />
+```
+
+### Programmatic C# usage
+
+```csharp
+@using System.Runtime.CompilerServices
+@using AwA.Arc.Special.Ai
+
+var field = new GhostText
+{
+    Label = "Commit message",
+    Model = new GhostTextModel("GPT-4o mini"),
+    Rows = 3,
+    MaxRows = 10,
+    SuggestAsync = (text, cancellationToken) =>
+        GhostTextResponse.FromStream(StreamCompletionAsync(text, cancellationToken)),
+    OnAcceptedDetail = e => Analytics.Track($"accepted_{e.Mode}", e.AcceptedText.Length),
+    OnDismissedDetail = e => Analytics.Track("dismissed", e.Suggestion.Length),
+};
+
+async IAsyncEnumerable<string> StreamCompletionAsync(
+    string text,
+    [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    await foreach (var chunk in completionApi.StreamAsync(text, cancellationToken))
+    {
+        yield return chunk;
+    }
+}
+```
+
+Use `Suggest` for simple synchronous resolvers, `SuggestAsync` (`GhostTextSuggest`) for strings, `Task<string?>`, `IAsyncEnumerable<string>` streams (`GhostTextResponse.FromStream`), or multi-candidate responses (`GhostTextResponse.FromCandidates` / `SuggestCandidates`). Returning `null` skips completion without flashing `Thinking`. Every keystroke restarts the debounce timer and cancels any in-flight request.
+
+### Anatomy
+
+1. **Label (`IsMultiline` only)**: optional quiet label row above the field (`Label`).
+2. **Unified paragraph editor**: retained `DrawingSurface` (`GhostTextEditorEngine`) combining solid user text, dimmed inline ghost continuation, `530 ms` blinking caret, and smooth `180 ms` bounce-free height tweening from `Rows` to `MaxRows`.
+3. **Footer row (`IsMultiline`) / trailing bar (`!IsMultiline`)**: optional `Footer` note, keyboard shortcut hints (`⌘ → word`, `Esc dismiss`, `Alt+] next`, hidden below `520 px`), and the `24 px` pill chip (`GhostTextChipEngine`).
+
+### Suggestion states
+
+| `GhostTextStatus` | Pill chip | Editor text |
+| --- | --- | --- |
+| `Idle` | Model mark and name (`Model` / `ModelName`) | User text only |
+| `Thinking` / `Loading` | Shimmering `"Thinking"` | User text only |
+| `Ready` | `Tab` keycap + `"to accept"` (`"Tap to accept"` on touch) | User text followed by dimmed ghost suggestion |
+| `Error` | Alert icon + `"No suggestion · Retry"` | User text only |
+
+After accepting a full suggestion, the chip displays `"Accepted"` with a check mark for `1400 ms` before returning to the model name.
+
 ## Examples
 
 ### Scripted live simulation
 
-Attach GhostTextSimulation.CreateDefault() with empty text to play a looping demonstration: types each line with deterministic cadence, thinks for 520 ms, streams 3–6 word chunks every 90 ms, accepts with Tab and word-by-word, and hands over immediately on click or focus.
+Attach `GhostTextSimulation.CreateDefault()` (or your own `Script` of `GhostTextSimulationLine` entries) with empty `Text` to play a looping demonstration: types each line at natural cadence, thinks for `520 ms`, streams `3–6` word chunks every `90 ms`, alternates full `Tab` acceptance and word-by-word acceptance, and hands control over immediately on pointer click or focus.
 
 <Demo name="Scripted live simulation" />
 
 ### Single-line & Plain card variants
 
-Set IsMultiline = false to place the hints and chip inline at the trailing edge of a 44 px single-line field, or Variant = GhostTextVariant.Plain to sit flush inside your own card container.
+Set `IsMultiline="false"` to render a fixed `44 px` single-line input that scrolls horizontally with the caret and places hints and the chip inline at the trailing edge (turning pasted line breaks into spaces). Set `Variant="GhostTextVariant.Plain"` to drop outer borders, background, and focus ring so the editor sits flush inside your own custom card.
 
 <Demo name="Single-line & Plain card variants" />
 
-## Anatomy and states
-
-Use GhostText for inline predictive completions where users can type through suggestions naturally, accept with Tab, accept word-by-word with Cmd/Ctrl+Right, cycle alternatives with Alt+], or dismiss with Escape.
-
-`GhostText` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
-
-### Interaction states
-
-- **Disabled** (`Disabled`): suppresses pointer/keyboard activation and dims contrast while preserving layout geometry.
-
 ### Composition and shell properties
 
-All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`Action`, `Action<T>`, `Func<Task>`).
+All AwA.Arc controls share AwAUI composition hooks: `Class` merges Tailwind/Arc utility classes onto the root, `Rest` forwards unmatched attributes, `Ref` exposes the mounted `Element`, and `Children` accepts a `NodeList`. Events are standard C# delegate callbacks (`OnAccepted`, `OnAcceptedDetail`, `OnDismissed`, `OnDismissedDetail`, `OnReady`, `OnStatusChanged`, `OnStatusChangedDetail`, `OnTextChanged`).
 
 ### Design tokens
 
@@ -69,28 +123,32 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Inline AI ghost-text autocomplete editor engineered on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Unified single-paragraph text + dimmed inline ghost completion (GhostTextEditorEngine) using `ParagraphBuilder` fast recolor reuse: 140 ms per-chunk opacity fade-in, 110 ms exit fade-out, 200 ms OKLab ink-merge from ghost ink to text ink with subtle accept flash, and smooth 530 ms blinking caret.
-- Retained 24 px pill chip (GhostTextChipEngine) with 200 ms right-edge-anchored width tween, 100/160 ms state crossfade, shimmering `Thinking`, `Tab to accept` / `Tap to accept`, 1400 ms `Accepted` hold, and `No suggestion · Retry`.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
-- Drives time-based animations through AwAUI's `UIClock` so timing stays deterministic across desktop, headless tests, and browser frames.
+All retained `DrawingSurface` layers update via a single `UIClock` loop with zero per-frame DOM rebuilds and zero idle timers when settled:
+
+| Change | `Full` | `Reduced` | `Off` |
+| --- | --- | --- | --- |
+| Streamed ghost chunk | Fades in over `140 ms` (opacity only) | Appears immediately | Appears immediately |
+| `Escape` / blur exit | Ghost fades out over `110 ms` | Clears immediately | Clears immediately |
+| Accept (`Tab` / `Cmd+Right`) | Accepted text merges in OKLab from ghost ink to text ink over `200 ms` | Snaps immediately | Snaps immediately |
+| Multiline height growth | `180 ms` bounce-free tween between `Rows` and `MaxRows` | Snaps immediately | Snaps immediately |
+| Pill chip transition | `200 ms` right-anchored width tween + `100/160 ms` crossfade | Short crossfade | Snaps immediately |
+| `Thinking` shimmer | Calm shimmer sweep | Still | Still |
 
 ## Accessibility and keyboard
 
-- Full keyboard workflow: `Tab` full accept, `Cmd/Ctrl/Alt+Right` word-by-word partial accept, `Escape` dismiss, `Alt+]` candidate cycling, and typing through the ghost in place without re-requesting.
-- **ARIA attributes**: `aria-label`, `aria-live`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
+- The underlying input exposes `aria-label` (from `Label` or `Rest`) and a screen-reader keyboard description (`Labels.KeysDescription`) explaining `Tab`, word accept, and `Escape` when `IsHintVisible` is `true`.
+- Ghost text is painted inside the editor surface rather than injected into the editable value, so assistive technology never misreads unaccepted suggestions as user-authored text; instead, a polite live region (`aria-live="polite"`) announces completed suggestions, acceptances, dismissals, failures, and `Notice` messages.
+- The pill chip is a keyboard-reachable button during `Error` (`Retry suggestion`) while `Tab` accepts directly from the field when `Ready` without moving focus away from the caret.
 
 ### Keyboard interaction
 
 | Key | Action |
 | --- | --- |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `Escape` | Closes the active overlay, cancels editing, or clears transient focus. |
-| `Tab` / `Shift+Tab` | Moves keyboard focus forward or backward through focusable controls. |
-
-## Responsive and performance notes
-
-- **Responsive**: 180 ms bounce-free multi-line height tween (`Rows` to `MaxRows`) and single-line inline chip layout.
+| `Tab` | Accepts the entire suggestion (`AcceptAll()`) when `Ready`; otherwise moves focus normally. |
+| `Cmd+Right` / `Ctrl+Right` / `Alt+Right` | Accepts the next word (`AcceptWord()`) when `Ready`; otherwise moves the caret normally. |
+| `Alt+]` | Cycles to the next candidate (`NextCandidate()`) when multiple candidates are returned. |
+| `Escape` | Dismisses the active suggestion (`Dismiss()`); passes through unhandled when idle so surrounding dialogs still close. |
+| Typing matching prefix | Consumes matching ghost characters in place without issuing a new request; typing divergent text clears the ghost and schedules a fresh debounce. |
 
 ## API reference
 
@@ -98,43 +156,43 @@ Public properties and callbacks on `GhostText`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Delay` | `TimeSpan` | `TimeSpan` | Debounce delay before calling the suggest function (official 1:1 alias for DelayMs). |
+| `Delay` | `TimeSpan` | `220 ms` | Debounce delay before calling the suggest resolver. |
 | `DelayMs` | `int` | `220` | Debounce delay in milliseconds before requesting a new completion. |
-| `Disabled` | `bool` | `false` | Disables interaction and reduces opacity to 0.55. |
-| `IsHintVisible` | `bool` | `true` | Shows the chip and keyboard shortcut hints. |
-| `IsMultiline` | `bool` | `true` | Growing multi-line field with label/footer rows, or 44 px single-line field with inline chip. |
+| `Disabled` | `bool` | `false` | Disables interaction and reduces opacity to `0.55`. |
+| `IsHintVisible` | `bool` | `true` | Shows the pill chip and keyboard shortcut hints. |
+| `IsMultiline` | `bool` | `true` | Growing multi-line field with label/footer rows, or `44 px` single-line field with inline chip. |
 | `Label` | `string?` | `null` | Optional quiet label shown above a multi-line field. |
 | `Labels` | `GhostTextLabels` | `Default` | All localizable chip, keycap, hint, and screen-reader strings. |
-| `MaxRows` | `int` | `10` | Maximum visible lines before scrolling in multi-line mode (default 10). |
-| `MinLength` | `int` | `3` | Minimum trimmed characters required before requesting. |
-| `Model` | `GhostTextModel?` | `null` | Model metadata (name + optional 12 px mark + mark color) matching official `AwA.Arc.GhostText.Model`. |
-| `ModelName` | `string` | `"GPT-4o mini"` | Model name shown in the idle chip (legacy convenience property; overridden by Model when set). |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | Per-instance Full / Reduced / Off motion compliance. |
-| `Notice` | `string?` | `null` | A one-off polite screen-reader announcement. |
+| `MaxRows` | `int` | `10` | Maximum visible lines before scrolling in multi-line mode. |
+| `MinLength` | `int` | `3` | Minimum trimmed characters required before requesting a completion. |
+| `Model` | `GhostTextModel?` | `null` | Model metadata (name, optional `12 px` mark, and mark color). |
+| `ModelName` | `string` | `"GPT-4o mini"` | Model name shown in the idle chip when `Model` is `null`. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null (theme)` | Per-instance `Full` / `Reduced` / `Off` motion compliance override. |
+| `Notice` | `string?` | `null` | One-off polite screen-reader announcement. |
 | `Placeholder` | `string` | `"Start typing to trigger inline AI completion..."` | Placeholder shown when the field is empty. |
-| `Rows` | `int` | `3` | Minimum visible lines in multi-line mode (default 3). |
+| `Rows` | `int` | `3` | Minimum visible lines in multi-line mode. |
 | `Simulation` | `GhostTextSimulation?` | `null` | Scripted typing, streaming, and accept loop; clicking or focusing takes over. |
-| `Text` | `string?` | `Default starter / empty with Simulation` | Initial or controlled field text. |
-| `Variant` | `GhostTextVariant` | `Default / Field` | Bordered field, Compact, or Plain flush layout. |
+| `Text` | `string?` | `null` | Initial or controlled field text. |
+| `Variant` | `GhostTextVariant` | `Default` | Bordered `Default` (`Field`), `Compact`, or `Plain` flush layout. |
 | `Footer` | `string?` | `null` | Optional note shown at the start of the footer row in multi-line mode. |
-| `OnAccepted` | `Action<string>?` | `null` | Invoked when a completion (or next word) is accepted (legacy callback). |
-| `OnAcceptedDetail` | `Action<GhostTextAcceptedEventArgs>?` | `null` | Invoked with full GhostTextAcceptedEventArgs when a completion or word is accepted. |
-| `OnDismissed` | `Action?` | `null` | Invoked when a completion is dismissed (legacy callback). |
-| `OnDismissedDetail` | `Action<GhostTextDismissedEventArgs>?` | `null` | Invoked with full GhostTextDismissedEventArgs when a completion is dismissed. |
-| `OnReady` | `Action<GhostText>?` | `null` | Invoked once when the component has mounted (useful for imperative handles and tests). |
-| `OnStatusChanged` | `Action<GhostTextStatus>?` | `null` | Invoked when the suggestion status changes (legacy callback). |
-| `OnStatusChangedDetail` | `Action<GhostTextStatusChangedEventArgs>?` | `null` | Invoked with full GhostTextStatusChangedEventArgs when the status changes. |
-| `OnTextChanged` | `Action<string>?` | `null` | Invoked whenever the text changes. |
-| `Suggest` | `Func<string, string>?` | `null` | Legacy synchronous completion resolver given the current text. |
-| `SuggestAsync` | `GhostTextSuggest?` | `null` | Official 1:1 suggestion resolver supporting text, Task{TResult}, IAsyncEnumerable{T} streams, or candidates. |
-| `SuggestCandidates` | `Func<string, IReadOnlyList<string>>?` | `null` | Optional multi-candidate resolver enabling Alt+] candidate cycling. |
+| `OnAccepted` | `Action<string>?` | `null` | Invoked when a completion or word is accepted with the accepted text. |
+| `OnAcceptedDetail` | `Action<GhostTextAcceptedEventArgs>?` | `null` | Invoked with `GhostTextAcceptedEventArgs` (`AcceptedText` and `Mode`). |
+| `OnDismissed` | `Action?` | `null` | Invoked when a completion is dismissed. |
+| `OnDismissedDetail` | `Action<GhostTextDismissedEventArgs>?` | `null` | Invoked with `GhostTextDismissedEventArgs` containing the dismissed suggestion. |
+| `OnReady` | `Action<GhostText>?` | `null` | Invoked once mounted for imperative handles (`AcceptAll`, `Request`, `FocusField`). |
+| `OnStatusChanged` | `Action<GhostTextStatus>?` | `null` | Invoked when the suggestion status transitions. |
+| `OnStatusChangedDetail` | `Action<GhostTextStatusChangedEventArgs>?` | `null` | Invoked with `OldStatus` and `NewStatus`. |
+| `OnTextChanged` | `Action<string>?` | `null` | Invoked whenever the field text changes. |
+| `Suggest` | `Func<string, string?>?` | `null` | Synchronous completion resolver given the current text. |
+| `SuggestAsync` | `GhostTextSuggest?` | `null` | Async suggestion resolver supporting text, `Task<string?>`, `IAsyncEnumerable<string>`, or candidates. |
+| `SuggestCandidates` | `Func<string, IReadOnlyList<string>?>?` | `null` | Optional multi-candidate resolver enabling `Alt+]` candidate cycling. |
 | `Class` | `string?` | `null` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `CandidateCount` | `int` | `not extracted` | Read-only candidate count state exposed by the component. |
-| `CandidateIndex` | `int` | `not extracted` | Read-only candidate index state exposed by the component. |
-| `IsStreaming` | `bool` | `not extracted` | Read-only is streaming state exposed by the component. |
-| `Status` | `GhostTextStatus` | `not extracted` | Read-only status state exposed by the component. |
-| `Suggestion` | `string` | `not extracted` | Read-only suggestion state exposed by the component. |
+| `CandidateCount` | `int` | `Read-only` | Read-only number of candidates available for the current suggestion. |
+| `CandidateIndex` | `int` | `Read-only` | Read-only zero-based index of the active candidate. |
+| `IsStreaming` | `bool` | `Read-only` | Read-only flag indicating whether chunks are still streaming in. |
+| `Status` | `GhostTextStatus` | `Read-only` | Read-only suggestion status (`Idle`, `Thinking`, `Ready`, `Error`). |
+| `Suggestion` | `string` | `Read-only` | Read-only current ghost suggestion text. |
 
 ## Supporting types
 
@@ -142,111 +200,112 @@ Public properties and callbacks on `GhostText`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full chunk fade-ins, OKLab ink-merge, height tweening, and chip spring transitions. |
+| `Reduced` | `1` | Reduced motion: short chip crossfade without chunk fade, ink-merge, or height tween. |
+| `Off` | `2` | Motion disabled: all ghost text, height changes, and chip states snap immediately. |
 
 ### `GhostTextAcceptMode` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `All` | `0` | The whole suggestion (Tab, a tap on the chip, or AcceptAll). |
-| `Word` | `1` | The next word (Cmd, Ctrl, Option or Alt + Right, or AcceptWord). |
+| `All` | `0` | Whole suggestion accepted via `Tab`, chip tap, or `AcceptAll()`. |
+| `Word` | `1` | Next word accepted via `Cmd/Ctrl/Alt+Right` or `AcceptWord()`. |
 
 ### `GhostTextAcceptedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `AcceptedText` | `string` | `—` | The text that was accepted: the whole suggestion or the next word. |
-| `Mode` | `GhostTextAcceptMode` | `—` | Whether the whole suggestion or one word was accepted. |
+| `AcceptedText` | `string` | `—` | Text merged into the field (either the full suggestion or one word). |
+| `Mode` | `GhostTextAcceptMode` | `—` | Whether `All` or a single `Word` was accepted. |
 
 ### `GhostTextDismissedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Suggestion` | `string` | `—` | The suggestion that was dismissed (what was still showing). |
+| `Suggestion` | `string` | `—` | Remaining ghost suggestion text that was dismissed. |
 
 ### `GhostTextLabels` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `DefaultModelName` | `string` | `—` | The model name the idle chip shows when no model name is set. |
-| `Thinking` | `string` | `—` | The chip while a request waits for its first words (it shimmers). |
-| `ToAccept` | `string` | `—` | The words after the Tab key cap when a suggestion is ready ("Tab to accept"). |
-| `TapToAccept` | `string` | `—` | The ready chip on touch screens, where there is no Tab key. |
-| `Accepted` | `string` | `—` | The chip right after a suggestion was accepted. |
-| `NoSuggestion` | `string` | `—` | The chip when the suggest function failed. |
-| `Retry` | `string` | `—` | The action in the failed chip. |
-| `TabKey` | `string` | `—` | The Tab key cap. |
-| `EscapeKey` | `string` | `—` | The Escape key cap. |
-| `MacWordModifier` | `string` | `—` | The modifier of the word key cap on macOS. |
-| `WordModifier` | `string` | `—` | The modifier of the word key cap on other systems. |
-| `WordHint` | `string` | `—` | The words after the word key cap ("⌘ → word"). |
-| `DismissHint` | `string` | `—` | The words after the Escape key cap ("Esc dismiss"). |
-| `NextKey` | `string` | `—` | The candidate-cycle key cap shown when multiple candidates are available. |
-| `NextHint` | `string` | `—` | The words after the candidate-cycle key cap. |
-| `AcceptSuggestion` | `string` | `—` | The chip's accessible name while a suggestion is ready. |
-| `RetrySuggestion` | `string` | `—` | The chip's accessible name when the request failed. |
-| `ModelChip` | `Func<string, string>` | `—` | The chip's accessible name otherwise; the argument is the model's name. |
-| `KeysDescription` | `string` | `—` | The field's description of the keys, read by screen readers. |
-| `SuggestionAnnouncement` | `Func<string, string>` | `—` | The announcement of a finished suggestion; the argument is its text. |
+| `DefaultModelName` | `string` | `—` | Fallback model name displayed in the idle chip when unset. |
+| `Thinking` | `string` | `—` | Shimmering chip label while waiting for the first chunks. |
+| `ToAccept` | `string` | `—` | Text after the `Tab` keycap when ready (`"to accept"`). |
+| `TapToAccept` | `string` | `—` | Ready chip text on touch devices where no `Tab` key exists. |
+| `Accepted` | `string` | `—` | Temporary chip confirmation label shown after accepting. |
+| `NoSuggestion` | `string` | `—` | Error chip label when a suggestion request fails. |
+| `Retry` | `string` | `—` | Retry action label inside the error chip. |
+| `TabKey` | `string` | `—` | Display text for the `Tab` keycap. |
+| `EscapeKey` | `string` | `—` | Display text for the `Esc` keycap. |
+| `MacWordModifier` | `string` | `—` | Word-accept modifier keycap on macOS (`"⌘"`). |
+| `WordModifier` | `string` | `—` | Word-accept modifier keycap on non-macOS platforms (`"Ctrl"`). |
+| `WordHint` | `string` | `—` | Hint text following the word modifier (`"word"`). |
+| `DismissHint` | `string` | `—` | Hint text following the Escape keycap (`"dismiss"`). |
+| `NextKey` | `string` | `—` | Keycap shown when multiple candidates are available (`"Alt+]"`). |
+| `NextHint` | `string` | `—` | Hint text following `NextKey` (`"next"`). |
+| `AcceptSuggestion` | `string` | `—` | Accessible name of the chip when `Ready`. |
+| `RetrySuggestion` | `string` | `—` | Accessible name of the chip when in `Error`. |
+| `ModelChip` | `Func<string, string>` | `—` | Accessible name formatter for the idle model chip. |
+| `KeysDescription` | `string` | `—` | Accessible keyboard usage description attached to the field. |
+| `SuggestionAnnouncement` | `Func<string, string>` | `—` | Formats the polite live-region announcement for a completed suggestion. |
 
 ### `GhostTextModel` (record)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Name` | `string` | `—` | Display or lookup name for the model instance. |
-| `Mark` | `SvgDocument?` | `—` | Structured data supplied by the consuming application. |
-| `MarkColor` | `Color?` | `—` | Structured data supplied by the consuming application. |
+| `Name` | `string` | `—` | Display name shown in the idle pill chip. |
+| `Mark` | `SvgDocument?` | `—` | Optional `12 px` stroked SVG mark rendered beside `Name`. |
+| `MarkColor` | `Color?` | `—` | Optional tint color applied to `Mark`. |
 
 ### `GhostTextSimulation` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Script` | `IReadOnlyList<GhostTextSimulationLine>?` | `—` | The lines to type and the suggestions that continue them, in order. |
-| `Suggest` | `GhostTextSuggest?` | `—` | Suggestions for text the script does not cover, such as what the person types after taking the field over; null suggests nothing there. |
-| `IsRunning` | `bool` | `—` | Boolean state or feature flag supplied by the consuming application. |
+| `Script` | `IReadOnlyList<GhostTextSimulationLine>?` | `—` | Ordered typed lines and streamed ghost continuations. |
+| `Suggest` | `GhostTextSuggest?` | `—` | Fallback resolver used after the user clicks into the field to type manually. |
+| `IsRunning` | `bool` | `—` | Whether the scripted typing simulation is currently active. |
 
 ### `GhostTextSimulationLine` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Typed` | `string` | `—` | The words the simulation types (lines after the first follow a space). |
-| `Reply` | `string` | `—` | The suggestion streamed for them, usually starting with a space. |
+| `Typed` | `string` | `—` | Prefix text typed character-by-character by the simulation. |
+| `Reply` | `string` | `—` | Ghost continuation streamed after `Typed`. |
 
 ### `GhostTextStatus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Idle` | `0` | No suggestion and no request: the chip shows the model's name. |
-| `Thinking` | `1` | A request is waiting for its first words: the chip shows a shimmering "Thinking". |
-| `Loading` | `1` | 1:1 alias for Thinking matching official `AwA.Arc.GhostTextStatus.Loading`. |
-| `Ready` | `2` | A suggestion sits at the caret (it may still be streaming): Tab accepts it. |
-| `Error` | `3` | The suggest function threw or faulted: the chip shows "No suggestion" with Retry. |
+| `Idle` | `0` | No active suggestion or request; chip shows model mark and name. |
+| `Thinking` | `1` | Request in flight awaiting first chunks; chip shows shimmering `"Thinking"`. |
+| `Loading` | `1` | Alias for `Thinking`. |
+| `Ready` | `2` | Suggestion visible at the caret (may still be streaming); `Tab` accepts. |
+| `Error` | `3` | Request threw or faulted; chip shows `"No suggestion · Retry"`. |
 
 ### `GhostTextStatusChangedEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OldStatus` | `GhostTextStatus` | `—` | Structured data supplied by the consuming application. |
-| `NewStatus` | `GhostTextStatus` | `—` | Structured data supplied by the consuming application. |
+| `OldStatus` | `GhostTextStatus` | `—` | Previous suggestion status before the transition. |
+| `NewStatus` | `GhostTextStatus` | `—` | New active suggestion status. |
 
 ### `GhostTextVariant` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Default` | `0` | A bordered field with its own background, hover border and keyboard focus ring (default). |
-| `Field` | `0` | 1:1 alias for Default matching official `AwA.Arc.GhostTextVariant.Field`. |
-| `Compact` | `1` | Compact bordered field without the starter prompt row. |
-| `Plain` | `2` | No border, background or ring: the text sits flush inside a card you already have. |
+| `Default` | `0` | Bordered field with surface background, hover border, and keyboard focus ring. |
+| `Field` | `0` | Alias for `Default`. |
+| `Compact` | `1` | Compact bordered field with tighter padding. |
+| `Plain` | `2` | Borderless, backgroundless flush editor for embedding inside custom cards. |
 
 ## Related
 
+- [Textarea](/arc/textarea): Multi-line plain text input without AI completion.
+- [Input](/arc/input): Single-line plain text field.
+- [Mention input](/arc/mention-input): Composer supporting `@` mention autocomplete popovers.
+- [Code suggestion](/arc/code-suggestion): Multi-hunk inline code diff accept/reject control.
+- [Text shimmer](/arc/text-shimmer): Animated shimmer indicator used for thinking states.
 - [Agent status](/arc/agent-status): Compact live agent activity status pill.
-- [Tool call](/arc/tool-call): Expandable structured tool invocation arguments & result card.
-- [Agent plan](/arc/agent-plan): Step-by-step executable agent plan checklist.
-- [Agent timeline](/arc/agent-timeline): Chronological trace of agent steps, latency and tokens.
-- [Context window](/arc/context-window): Token budget meter visualizing system, prompt and history usage.
 
 ## Source
 

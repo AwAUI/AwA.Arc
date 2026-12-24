@@ -1,25 +1,27 @@
 ---
 title: "Confirm popover"
-summary: "Compact anchored destructive confirmation popover."
+summary: "A compact anchored confirmation popover next to the trigger button, with Cancel-first focus, Escape dismissal, async work spinner, and retry shake."
 ---
 
 <Demo name="ConfirmPopover" />
 
 ## When to use
 
-`ConfirmPopover` — Compact anchored destructive confirmation popover.
+`ConfirmPopover` asks one concise confirmation question directly beside the button that triggered it—such as `"Delete this project?"` anchored to a row's delete button with **Cancel** and **Delete**. It keeps the surrounding workspace in view, requires a deliberate second press, and places initial keyboard focus on **Cancel** (`ConfirmPopoverFocus.Cancel`) so an accidental `Enter` causes no harm. `Escape` or pressing outside cancels cleanly and restores focus to the trigger. When confirmation triggers asynchronous work, `ConfirmHandler` cross-fades the confirm button to a 60 fps spinner while disabling Cancel, and shakes on failure so the user can retry.
 
-- Use when you need compact anchored destructive confirmation popover.
-- **Signature brand interactions**: add tactile glass, dock magnification, physics particles, or kinetic surfaces sparingly to hero flows.
-- **High-craft product showcases**: elevate marketing pages, onboarding moments, or interactive explorers without breaking dark/light tokens.
+- **Deleting a single item in a list or table row**: a comment, saved view, file, or API key.
+- **Discarding unsaved changes**: confirming a draft's own Discard action in place.
+- **Irreversible or sensitive toggles**: revoking access, ending a session, or publishing to readers (with `IsDestructive="false"` or `Tone="ConfirmPopoverTone.Accent"`).
 
 ## When not to use
 
-- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+- **The action can be safely reverted**: apply it immediately and offer [Undo toast](/arc/undo-toast) instead of interrupting every user with a confirmation step.
+- **The decision needs more than a short sentence or multi-choice input**: use [Dialog](/arc/dialog).
+- **Bulk deletion of many records**: use [Dialog](/arc/dialog) so the count and impact are unmistakable.
 
 ## Usage
 
-Install `AwAUI.Arc.Special` and make sure Arc theme tokens and controls are registered once during application startup:
+Install `AwAUI.Arc.Special` and register Arc theme tokens and Special Surfaces controls once during application startup:
 
 ```bash
 dotnet add package AwAUI.Arc.Special
@@ -32,13 +34,67 @@ AwA.Arc.Special.ArcSpecialSurfacesControls.Register();
 ArcTheme.Attach(root);
 ```
 
+### Declarative `.awaui` usage
+
+```xml
+@using AwA.Arc.Special
+
+<ConfirmPopover Title="Delete these notes?"
+                Message="All annotations and version history will be removed."
+                ConfirmText="Delete"
+                CancelText="Cancel"
+                Placement="ConfirmPopoverPlacement.Bottom"
+                Alignment="ConfirmPopoverAlignment.Center"
+                OnConfirm="@HandleDelete">
+    <Trigger>
+        <Button Variant="ButtonVariant.Ghost">Delete</Button>
+    </Trigger>
+</ConfirmPopover>
+```
+
+### Programmatic C# usage and async handler
+
+```csharp
+using AwA.Arc.Special;
+
+var confirm = new ConfirmPopover
+{
+    TriggerText = "Revoke key",
+    Title = "Revoke this API key?",
+    Message = "Requests using this key will fail immediately.",
+    ConfirmText = "Revoke",
+    Tone = ConfirmPopoverTone.Destructive,
+    InitialFocus = ConfirmPopoverFocus.Cancel,
+    ConfirmHandler = async () =>
+    {
+        var ok = await apiClient.RevokeKeyAsync(keyId);
+        return ok;
+    },
+    OnCancelled = e => logger.Info($"Dismissed via {e.Reason}"),
+};
+```
+
+### Tones, typed confirmation, and imperative `ConfirmAsync()`
+
+- **Semantic tones**: `IsDestructive="true"` (default) uses Danger tokens for the mark and confirm button; set `IsDestructive="false"` or specify `Tone` (`Destructive`, `Accent`, `Warning`, `Neutral`) for publish, warning, or neutral confirmations. Pass `Icon="null"` to hide the 32 px circular mark.
+- **Typed confirmation phrase**: set `RequireConfirmationText` (and optional `ConfirmationPlaceholder`) to require typing a matching phrase before confirming; attempting to confirm without a match shakes the popover and focuses the input.
+- **Awaitable flow**: capture the component via `OnReady` and call `await confirm.ConfirmAsync()` from a command or click handler—it opens the popover and resolves to `true` if confirmed or `false` if cancelled.
+
 ## Anatomy and states
 
-`ConfirmPopover` renders custom geometry through AwAUI's retained drawing surface (`DrawingSurface` / `PaintSurface`), updating automatically when theme tokens or DPI change.
+1. **Trigger** (`Trigger` or built-in `TriggerText` button): stays anchored in place and exposes `aria-expanded` and `aria-haspopup`.
+2. **Surface & directional caret**: unified `DrawingSurface` floating panel (`SurfaceRaised`, 1 px `Border`, `ShadowFloating`) with an integrated caret pointing toward the trigger (`ShowArrow="true"`).
+3. **Mark** (`Icon`): 32 px tinted circle with a 16 px glyph (defaults to `ArcIcons.TriangleAlert`), crossfading to a checkmark on confirmation.
+4. **Question & consequence** (`Title` and `Message`): medium-weight heading over secondary copy, wrapping cleanly within 272 px.
+5. **Action row**: **Cancel** (`CancelText`) and **Confirm** (`ConfirmText`, crossfading to a 60 fps spinner while `IsBusy` is `true`).
 
-### Interaction states
+### Placement and viewport flipping
 
-- **Open / Closed** (`Open` / `DefaultOpen`): supports both controlled and uncontrolled disclosure lifecycles.
+`Placement` (`Bottom`, `Top`, `Left`, `Right`) and `Alignment` (`Start`, `Center`, `End`) position the popover `Offset` px (default 6 px) from the trigger. Whenever space is tight near a viewport edge, the surface flips automatically to the opposite side and clamps its caret within bounds (`ActualPlacement`).
+
+### Content guidelines
+
+Ask about the specific object and repeat the verb on the confirm button (`Title="Delete these notes?"`, `ConfirmText="Delete"`, `Message="They are removed for everyone."`) rather than vague `"Are you sure?"` / `"OK"` labels.
 
 ### Composition and shell properties
 
@@ -52,32 +108,22 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- Official `OverlayAnchoredMotion.Popover` spring scale (0.97 → 1.0, 5 px directional travel on 580 ms `CssSpring`, 160 ms fade; 160 ms exit at half travel / 0.98) with mid-flight reversal and origin-aligned transform.
-- Async ConfirmHandler with 60 fps DrawingSurface spinner cross-fade, disabled Cancel while busy, retry error shake on failure, and confirmed checkmark morph.
-- Initial focus on Cancel (or Confirm), Tab focus trapping, Left/Right arrow switching, Escape & outside-click dismiss with focus restoration, and Full/Reduced/Off motion compliance.
-- All animations execute via InvalidatePaint and imperative SetStyleOverrides with zero per-frame DOM rebuilds.
-- Honors `ArcThemeManager.MotionLevel`: **Full** plays spring/transition motion, **Reduced** falls back to short crossfades without spatial movement, and **Off** snaps immediately.
+- **Popover entrance & exit**: enters from 5 px toward its trigger at 97% scale on a 580 ms spring with 160 ms fade (`transform-origin` aligned to the caret) and exits over 160 ms at half travel and 98% scale, preserving mid-flight reversal.
+- **Busy spinner & error shake**: while `ConfirmHandler` runs, the confirm label cross-fades to a 60 fps `DrawingSurface` spinner; returning `false` or throwing triggers a horizontal retry shake (`ShakeX`) and keeps the popover open.
+- Honors `ArcThemeManager.MotionLevel` (and `MotionLevelOverride`): **Full** plays spring travel, scale, spinner, and error shake; **Reduced** fades over 120 ms without spatial travel or scale; **Off** opens and closes immediately. Zero per-frame DOM rebuilds occur.
 
 ## Accessibility and keyboard
 
-- Initial focus on Cancel (or Confirm), Tab focus trapping, Left/Right arrow switching, Escape & outside-click dismiss with focus restoration, and Full/Reduced/Off motion compliance.
-- **ARIA attributes**: `aria-busy`, `aria-controls`, `aria-describedby`, `aria-disabled`, `aria-expanded`, `aria-haspopup`, `aria-hidden`, `aria-label`, `aria-labelledby`.
-- Provide a descriptive `aria-label` (via `Rest` or `Attributes`) whenever a trigger uses an icon without visible text.
-
-### Keyboard interaction
+- Opens with focus trapped inside the popover on `InitialFocus` (`Cancel` by default, or `Confirm`); the panel sets `aria-labelledby` to `Title`, `aria-describedby` to `Message`, and `aria-busy` on the confirm button while `ConfirmHandler` executes.
+- Closing via `Escape` or action restores focus to the trigger with a visible focus ring when keyboard-initiated; outside-click dismissal leaves focus cleanly without a ring.
 
 | Key | Action |
 | --- | --- |
-| `ArrowLeft` | Moves left, decrements the value, or collapses an expanded item. |
-| `ArrowRight` | Moves right, increments the value, or expands a collapsed item. |
-| `Delete` | Removes the selected item or deletes the following character. |
-| `Enter` | Activates the focused control or confirms the current selection. |
-
-## Responsive and performance notes
-
-- **Responsive**: Faithfully ports `AwA.Arc.ConfirmPopover` + `OverlayAnchoredPresence` natively to AwAUI: Unified DrawingSurface floating surface (`SurfaceRaised`, 1 px `Border`, `ShadowFloating`) with seamless directional pointer caret.
-- **Responsive**: Viewport collision flipping & clamping so the surface and caret always stay in bounds.
-- **Performance**: Async ConfirmHandler with 60 fps DrawingSurface spinner cross-fade, disabled Cancel while busy, retry error shake on failure, and confirmed checkmark morph.
+| `Enter` / `Space` (on trigger) | Opens the confirmation popover |
+| `Tab` / `Shift+Tab` | Cycles focus inside the popover (confirmation input, Cancel, Confirm) |
+| `ArrowLeft` / `ArrowRight` | Switches focus between Cancel and Confirm buttons |
+| `Enter` / `Space` | Activates the focused button |
+| `Escape` | Cancels (`ConfirmPopoverDismissReason.Escape`) and restores trigger focus |
 
 ## API reference
 
@@ -85,39 +131,39 @@ Public properties and callbacks on `ConfirmPopover`:
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Alignment` | `ConfirmPopoverAlignment` | `ConfirmPopoverAlignment.Center` | Alignment along the trigger edge (defaults to Center). |
-| `CancelText` | `string` | `"Cancel"` | Cancel action label. |
-| `Command` | `ICommand?` | `null` | Optional ICommand executed after confirmation succeeds. |
-| `CommandParameter` | `object?` | `null` | Optional parameter passed to Command. |
-| `ConfirmText` | `string` | `"Delete"` | Confirm action verb label (e.g. "Delete", "Publish", "Revoke key"). |
+| `Alignment` | `ConfirmPopoverAlignment` | `ConfirmPopoverAlignment.Center` | Alignment along the trigger edge (`Start`, `Center`, `End`). |
+| `CancelText` | `string` | `"Cancel"` | Cancel button label. |
+| `Command` | `ICommand?` | `null` | Optional `ICommand` executed after confirmation succeeds. |
+| `CommandParameter` | `object?` | `null` | Optional parameter passed to `Command`. |
+| `ConfirmText` | `string` | `"Delete"` | Confirm action verb label (e.g., `"Delete"`, `"Publish"`, `"Revoke"`). |
 | `ConfirmationPlaceholder` | `string?` | `null` | Optional placeholder for the typed confirmation input. |
-| `Icon` | `SvgDocument?` | `SvgDocument` | Mark glyph beside the question (defaults to TriangleAlert); set to `null` to hide the mark. |
-| `InitialFocus` | `ConfirmPopoverFocus` | `ConfirmPopoverFocus.Cancel` | Which button receives keyboard focus when the popover opens (defaults to Cancel). |
-| `IsDestructive` | `bool` | `true` | True (default) for a destructive action using Danger color tokens; false uses Accent/Primary unless Tone is specified. |
-| `IsOpen` | `bool?` | `null` | Controlled open state; when null, the popover manages its own open state. |
-| `Message` | `string?` | `"All environments, deployments, and logs will be permanently removed."` | Optional secondary line explaining the consequence; null or empty hides it. |
-| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional motion level override (Full / Reduced / Off). |
-| `Offset` | `double` | `6` | Gap between trigger edge and popover/caret tip in logical pixels (default 6 px). |
-| `Placement` | `ConfirmPopoverPlacement` | `ConfirmPopoverPlacement.Bottom` | Preferred side of the trigger (flips automatically when near a viewport edge). |
-| `RequireConfirmationText` | `string?` | `null` | Optional confirmation phrase the user must type before Confirm becomes enabled. |
-| `ShowArrow` | `bool` | `true` | Whether to render the integrated directional pointer caret facing the trigger (default true). |
-| `Title` | `string` | `"Delete this project?"` | Short, specific confirmation question (e.g. "Delete these notes?"). |
-| `Tone` | `ConfirmPopoverTone?` | `null` | Optional explicit semantic tone overriding IsDestructive (Destructive, Accent, Warning, Neutral). |
-| `TriggerText` | `string` | `"Delete project"` | Label for the built-in trigger button when Trigger is not supplied. |
-| `ZOrder` | `int` | `60` | Optional portal Z-order override (default 60). |
-| `Trigger` | `Node?` | `null` | Optional custom trigger node (mirrors `ConfirmPopover.Trigger` / `ConfirmPopover.Attach`). |
-| `ConfirmHandler` | `Func<Task<bool>>?` | `null` | Optional async work to run on confirm; shows a spinner and disables Cancel until it returns true (closes) or false/throws (stays open with retry shake). |
-| `OnCancel` | `Action?` | `null` | Invoked when the popover is cancelled or dismissed. |
-| `OnCancelled` | `Action<ConfirmPopoverCancelledEventArgs>?` | `null` | Detailed cancel callback carrying ConfirmPopoverDismissReason. |
-| `OnConfirm` | `Action?` | `null` | Invoked when the action is confirmed. |
+| `Icon` | `SvgDocument?` | `ArcIcons.TriangleAlert` | Mark glyph beside the question; set `null` to hide the mark. |
+| `InitialFocus` | `ConfirmPopoverFocus` | `ConfirmPopoverFocus.Cancel` | Button focused when the popover opens. |
+| `IsDestructive` | `bool` | `true` | Uses Danger tokens when `true`, or Accent tokens when `false` (unless `Tone` is set). |
+| `IsOpen` | `bool?` | `null` | Controlled open state; `null` lets the popover manage its own open state. |
+| `Message` | `string?` | `"All environments, deployments, and logs will be permanently removed."` | Optional consequence detail; `null` or empty hides it. |
+| `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Optional per-instance motion level override. |
+| `Offset` | `double` | `6` | Gap between trigger edge and popover/caret tip in logical pixels. |
+| `Placement` | `ConfirmPopoverPlacement` | `ConfirmPopoverPlacement.Bottom` | Preferred trigger side (flips automatically near viewport edges). |
+| `RequireConfirmationText` | `string?` | `null` | Optional confirmation phrase users must type before Confirm succeeds. |
+| `ShowArrow` | `bool` | `true` | Whether to draw the directional pointer caret facing the trigger. |
+| `Title` | `string` | `"Delete this project?"` | Short, specific confirmation question. |
+| `Tone` | `ConfirmPopoverTone?` | `null` | Explicit semantic tone overriding `IsDestructive`. |
+| `TriggerText` | `string` | `"Delete project"` | Label for the built-in trigger button when `Trigger` is not supplied. |
+| `ZOrder` | `int` | `60` | Portal Z-order override. |
+| `Trigger` | `Node?` | `null` | Custom trigger element anchored to the popover. |
+| `ConfirmHandler` | `Func<Task<bool>>?` | `null` | Optional async work run on confirm; `true` closes as confirmed, `false` or exception shakes and keeps open. |
+| `OnCancel` | `Action?` | `null` | Invoked when cancelled or dismissed. |
+| `OnCancelled` | `Action<ConfirmPopoverCancelledEventArgs>?` | `null` | Detailed cancel callback carrying `ConfirmPopoverDismissReason`. |
+| `OnConfirm` | `Action?` | `null` | Invoked when confirmation succeeds. |
 | `OnOpenChanged` | `Action<bool>?` | `null` | Invoked when open state changes. |
-| `OnReady` | `Action<ConfirmPopover>?` | `null` | Optional callback invoked once mounted with this component instance for imperative control (e.g. ConfirmAsync). |
-| `Class` | `string?` | `null` | Additional CSS classes on the root wrapper. |
+| `OnReady` | `Action<ConfirmPopover>?` | `null` | Invoked once mounted for calling `Open()`, `Close()`, `Cancel()`, `Confirm()`, or `ConfirmAsync()`. |
+| `Class` | `string?` | `null` | Additional CSS classes merged onto the root wrapper. |
 | `Rest` | `AttributeDictionary?` | `null` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActualPlacement` | `ConfirmPopoverPlacement` | `not extracted` | Read-only actual placement state exposed by the component. |
-| `IsBusy` | `bool` | `not extracted` | Read-only is busy state exposed by the component. |
-| `IsOpenState` | `bool` | `not extracted` | Read-only is open state state exposed by the component. |
-| `LastResult` | `string?` | `not extracted` | Read-only last result state exposed by the component. |
+| `ActualPlacement` | `ConfirmPopoverPlacement` | `read-only` | Resolved placement side after viewport collision flipping. |
+| `IsBusy` | `bool` | `read-only` | `true` while `ConfirmHandler` is running. |
+| `IsOpenState` | `bool` | `read-only` | Current logical open state. |
+| `LastResult` | `string?` | `read-only` | Last outcome (`"Confirmed"`, `"Cancelled"`, or `null`). |
 
 ## Supporting types
 
@@ -125,62 +171,63 @@ Public properties and callbacks on `ConfirmPopover`:
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Full` | `0` | Full spring physics and transitions. |
-| `Reduced` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
-| `Off` | `2` |  |
+| `Full` | `0` | Full 580 ms popover spring travel/scale, spinner crossfade, and error shake. |
+| `Reduced` | `1` | Short fade-only open/close without spatial travel or scale. |
+| `Off` | `2` | All motion disabled; opens and closes immediately. |
 
 ### `ConfirmPopoverAlignment` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Start` | `0` |  |
-| `Center` | `1` |  |
-| `End` | `2` |  |
+| `Start` | `0` | Aligns the popover edge with the start (left or top) of the trigger. |
+| `Center` | `1` | Centers the popover along the trigger edge. |
+| `End` | `2` | Aligns the popover edge with the end (right or bottom) of the trigger. |
 
 ### `ConfirmPopoverCancelledEventArgs` (class)
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Reason` | `ConfirmPopoverDismissReason` | `—` | How the question was dismissed: Cancel button (Programmatic), Escape, or a press outside. |
+| `Reason` | `ConfirmPopoverDismissReason` | `—` | How the popover closed without confirming (`Programmatic`, `Escape`, or `PressOutside`). |
 
 ### `ConfirmPopoverDismissReason` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Programmatic` | `0` | Dismissed via the Cancel button, trigger toggle, or Close. |
-| `Escape` | `1` | Dismissed by pressing Escape. |
-| `PressOutside` | `2` | Dismissed by pressing or focusing outside the popover and its trigger. |
+| `Programmatic` | `0` | Dismissed via Cancel button, trigger toggle, or `Close()` / `Cancel()`. |
+| `Escape` | `1` | Dismissed by pressing `Escape`. |
+| `PressOutside` | `2` | Dismissed by pressing or focusing outside the popover and trigger. |
 
 ### `ConfirmPopoverFocus` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Cancel` | `0` | The cancel button (default): a stray Enter keeps the item. |
-| `Confirm` | `1` | The confirm button, for actions that are easy to take back. |
+| `Cancel` | `0` | Focuses Cancel on open (default) so an accidental `Enter` preserves the item. |
+| `Confirm` | `1` | Focuses Confirm on open for low-risk or easily reversible confirmations. |
 
 ### `ConfirmPopoverPlacement` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
-| `Bottom` | `0` |  |
-| `Top` | `1` |  |
-| `Left` | `2` |  |
-| `Right` | `3` |  |
+| `Bottom` | `0` | Places the popover below the trigger (flips to `Top` if clipped). |
+| `Top` | `1` | Places the popover above the trigger (flips to `Bottom` if clipped). |
+| `Left` | `2` | Places the popover to the left of the trigger (flips to `Right` if clipped). |
+| `Right` | `3` | Places the popover to the right of the trigger (flips to `Left` if clipped). |
 
 ### `ConfirmPopoverTone` (enum)
 
 | Member | Value | Description |
 | --- | --- | --- |
 | `Destructive` | `0` | Destructive action using Arc Danger color tokens. |
-| `Accent` | `1` | Non-destructive affirmative action using Arc Accent / Primary tokens. |
+| `Accent` | `1` | Non-destructive affirmative action using Arc Accent tokens. |
 | `Warning` | `2` | Cautionary action using Arc Warning tokens. |
-| `Neutral` | `3` | Neutral confirmation using muted surface & foreground tokens. |
+| `Neutral` | `3` | Neutral confirmation using muted surface and foreground tokens. |
 
 ## Related
 
 - [Undo toast](/arc/undo-toast): Actionable countdown undo toast bar with vector ring sweep.
-- [ToC progress](/arc/toc-progress): Scroll-linked reading progress table-of-contents rail.
-- [Window range](/arc/window-range): Sliding time-window range selector with live area chart.
+- [Dialog](/arc/dialog): Modal dialog for multi-choice or high-impact confirmations.
+- [Popover](/arc/popover): General-purpose anchored overlay panel.
+- [Hold to confirm](/arc/hold-to-confirm): Press-and-hold destructive button without a separate popover.
 
 ## Source
 
