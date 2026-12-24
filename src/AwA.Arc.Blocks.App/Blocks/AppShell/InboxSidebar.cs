@@ -28,6 +28,8 @@ public sealed partial class InboxSidebar : Component
     public IReadOnlyList<MailLabel> Labels { get; set; } = DefaultLabels();
     public double StorageUsedGb { get; set; } = 11.4;
     public double StorageTotalGb { get; set; } = 15.0;
+    /// <summary>Whether the <c>[</c> key folds and unfolds the sidebar. Turn it off when the app uses that key itself.</summary>
+    public bool IsShortcutEnabled { get; set; } = true;
     public Action<string>? FolderSelected { get; set; }
     public Action? OnCompose { get; set; }
     public string? Class { get; set; }
@@ -54,6 +56,7 @@ public sealed partial class InboxSidebar : Component
     protected override Node Build()
     {
         var root = Root;
+        _fold.IsShortcutEnabled = IsShortcutEnabled;
         UseEffect(() => _fold.Attach(root), root);
 
         bool collapsed = _fold.Collapsed.Value;

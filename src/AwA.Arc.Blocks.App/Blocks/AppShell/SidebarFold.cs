@@ -34,6 +34,8 @@ internal sealed class SidebarFold
 
     public State<bool> Collapsed { get; } = new(false);
 
+    public bool IsShortcutEnabled { get; set; } = true;
+
     /// <summary>Inline style of the root at rest. Inline, so a width class from the consumer cannot keep the rail open.</summary>
     public string? RootStyle => Collapsed.Value ? "width: 64px;" : null;
 
@@ -73,7 +75,7 @@ internal sealed class SidebarFold
     private void OnPreviewKeyDown(KeyEvent e)
     {
         const KeyModifiers Command = KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta;
-        if (e.DefaultPrevented || e.IsRepeat || e.IsComposing || e.Key != "[") return;
+        if (!IsShortcutEnabled || e.DefaultPrevented || e.IsRepeat || e.IsComposing || e.Key != "[") return;
         if ((e.Modifiers & Command) != 0 || OwnsTyping(e.Target)) return;
         e.PreventDefault();
         Toggle();
@@ -96,20 +98,24 @@ internal sealed class SidebarFold
 /// <summary>Row, heading and toggle building blocks shared by the foldable sidebars. Icons keep the same x on the rail.</summary>
 internal static class SidebarParts
 {
-    public static Node Toggle(SidebarFold fold, bool collapsed) => new ArcButton
+    public static Node Toggle(SidebarFold fold, bool collapsed)
     {
-        Variant = ButtonVariant.Ghost,
-        Size = ControlSize.Small,
-        Class = "shrink-0",
-        OnClick = _ => fold.Toggle(),
-        Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
-        Rest = new AttributeDictionary
+        var attributes = new AttributeDictionary
         {
             ["aria-label"] = collapsed ? "Expand sidebar" : "Collapse sidebar",
             ["aria-expanded"] = collapsed ? "false" : "true",
-            ["aria-keyshortcuts"] = "[",
-        },
-    };
+        };
+        if (fold.IsShortcutEnabled) attributes["aria-keyshortcuts"] = "[";
+        return new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            Class = "shrink-0",
+            OnClick = _ => fold.Toggle(),
+            Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
+            Rest = attributes,
+        };
+    }
 
     /// <summary>Section heading that folds to a hairline on the rail (to nothing for the first section).</summary>
     public static Node Heading(string title, bool collapsed, bool first)

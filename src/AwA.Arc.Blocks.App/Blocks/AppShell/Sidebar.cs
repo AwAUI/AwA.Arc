@@ -29,6 +29,8 @@ public sealed partial class Sidebar : Component
     ];
 
     public IReadOnlyList<SidebarSection> Sections { get; set; } = DefaultSections();
+    /// <summary>Whether the <c>[</c> key folds and unfolds the sidebar. Turn it off when the app uses that key itself.</summary>
+    public bool IsShortcutEnabled { get; set; } = true;
     public Action<string>? ItemSelected { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -59,6 +61,7 @@ public sealed partial class Sidebar : Component
     protected override Node Build()
     {
         var root = Root;
+        _fold.IsShortcutEnabled = IsShortcutEnabled;
         UseEffect(() => _fold.Attach(root), root);
 
         bool collapsed = _fold.Collapsed.Value;

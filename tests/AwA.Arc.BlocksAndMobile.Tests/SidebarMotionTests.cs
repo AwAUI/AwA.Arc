@@ -102,6 +102,35 @@ public sealed class SidebarMotionTests
         Assert.Equal("collapsed", pane.GetAttribute("data-state"));
     }
 
+    [Theory]
+    [MemberData(nameof(FoldableSidebars))]
+    public void Bracket_CanBeTurnedOff_WithoutLosingTheToggle(string name, string slot)
+    {
+        using var host = Mount(name == nameof(Sidebar) ? new Sidebar { IsShortcutEnabled = false } : new InboxSidebar { IsShortcutEnabled = false });
+        var pane = host.FindBySlot(slot)!;
+        var toggle = host.FindAll(e => e.GetAttribute("aria-label") == "Collapse sidebar").Single();
+        Assert.Null(toggle.GetAttribute("aria-keyshortcuts"));
+
+        PressBracket(host);
+        Assert.Equal("expanded", pane.GetAttribute("data-state"));
+        host.Click(toggle);
+        Assert.Equal("collapsed", pane.GetAttribute("data-state"));
+    }
+
+    [Fact]
+    public void Bracket_FollowsTheSwitch_WhileMounted()
+    {
+        var enabled = new State<bool>(false);
+        using var host = Mount(new SwitchHost { Enabled = enabled });
+        var pane = host.FindBySlot("arc-block-sidebar")!;
+        PressBracket(host);
+        Assert.Equal("expanded", pane.GetAttribute("data-state"));
+        enabled.Value = true;
+        host.Frame();
+        PressBracket(host);
+        Assert.Equal("collapsed", pane.GetAttribute("data-state"));
+    }
+
     [Fact]
     public void Bracket_StopsListening_AfterUnmount()
     {
@@ -247,4 +276,11 @@ public sealed class SidebarMotionTests
             RawKeyEventType.Down, PhysicalKey.BracketLeft, modifiers, isRepeat: false, nativeCode: 0, host.Clock.Now, "["));
         host.Frame();
     }
+}
+
+internal sealed partial class SwitchHost : Component
+{
+    public State<bool>? Enabled { get; set; }
+
+    protected override Node Build() => new Sidebar { IsShortcutEnabled = Enabled!.Value };
 }
