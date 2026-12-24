@@ -127,7 +127,8 @@ internal sealed class InlineParser
         int topKey,
         bool hasSchemeAutolink,
         bool hasWwwAutolink,
-        SearchValues<char> triggers)
+        SearchValues<char> triggers,
+        int bracketFloor = 0)
     {
         var pos = 0;
         var plainRunLen = 0;
@@ -208,7 +209,7 @@ internal sealed class InlineParser
                     }
                 case ']':
                     plainRunLen = 0;
-                    HandleCloseBracket(input, ref pos, profile, references, topKey);
+                    HandleCloseBracket(input, ref pos, profile, references, topKey, bracketFloor);
                     break;
                 case '<':
                     plainRunLen = 0;
@@ -632,9 +633,11 @@ internal sealed class InlineParser
         ref int pos,
         MarkdownProfile profile,
         ReferenceRegistry? references,
-        int topKey)
+        int topKey,
+        int bracketFloor)
     {
-        if (_bracketCount == 0)
+        // bracketFloor 以下的 '[' 属于外层源码区间（其 SourcePosition 对当前 input 无意义），此处的 ']' 按字面输出
+        if (_bracketCount <= bracketFloor)
         {
             _tape.AppendText(input.Slice(pos, 1));
             pos++;
@@ -1478,13 +1481,28 @@ internal sealed class InlineParser
             }
             var savedDelim = owner._delimCount;
             var savedBracket = owner._bracketCount;
+
+            // 未匹配定界符缓存按当前区间的扫描位置记录，slice 与外层互不通用
+            var savedBacktickMask = owner._unmatchedBacktickMask;
+            var savedLongBackticks = owner._unmatchedLongBackticks;
+            var savedParenMathEnd = owner._noClosingParenMathEnd;
+            var savedBracketMath = owner._noClosingBracketMath;
+            owner._unmatchedBacktickMask = 0;
+            owner._unmatchedLongBackticks = null;
+            owner._noClosingParenMathEnd = -1;
+            owner._noClosingBracketMath = false;
+
             if (extraStyle != InlineStyle.None)
             {
                 owner._tape.Append(new InlineNode { Kind = InlineNodeKind.EmphasisOpen, Style = extraStyle });
             }
-            owner.ScanRange(slice, profile, references, topKey, hasSchemeAutolink, hasWwwAutolink, triggers);
+            owner.ScanRange(slice, profile, references, topKey, hasSchemeAutolink, hasWwwAutolink, triggers, bracketFloor: savedBracket);
             InlineDelimiterProcessor.ProcessEmphasis(owner._tape, owner._delims, ref owner._delimCount, savedDelim);
             owner._bracketCount = savedBracket;
+            owner._unmatchedBacktickMask = savedBacktickMask;
+            owner._unmatchedLongBackticks = savedLongBackticks;
+            owner._noClosingParenMathEnd = savedParenMathEnd;
+            owner._noClosingBracketMath = savedBracketMath;
             if (extraStyle != InlineStyle.None)
             {
                 owner._tape.Append(new InlineNode { Kind = InlineNodeKind.EmphasisClose, Style = extraStyle });

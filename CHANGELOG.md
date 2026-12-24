@@ -2,6 +2,13 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [未发布]
+
+### 修复
+
+- StreamMark：相邻脚注定义之间没有空行时，后一条不再被并入前一条（[#44](https://github.com/AwAUI/AwA.Arc/issues/44)）。
+- StreamMark：自定义行内规则调用 `InlineSyntaxContext.ParseInlines` 时，子区间内未匹配的 `]` 不再弹出外层 `[` 并抛出 `ArgumentOutOfRangeException`；未匹配的反引号与公式定界符也不再影响外层文本的解析。
+
 ## [0.3.5] - 2026-12-23
 
 **AwA.Arc 0.3.5 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.13`**，以自研托管 Mermaid 引擎替换 `Mermaider`，降低基础组件的逐帧开销与内存占用，并修复 DataGrid、Terminal、StreamMark 等问题；同步更新 `agentdocs/` 至 `0.3.5`。
