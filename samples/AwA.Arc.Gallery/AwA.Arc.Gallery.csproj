@@ -9,6 +9,10 @@
     <EnableDefaultAwauiFileNesting>false</EnableDefaultAwauiFileNesting>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+
   <!-- Always-included shell & core packages -->
   <ItemGroup>
     <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />

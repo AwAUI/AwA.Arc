@@ -58,7 +58,7 @@ public sealed partial class GalleryPageView : Component
     {
         var entry = Entry ?? GalleryCatalog.AllComponents[0];
         var toasts = Toasts ?? new ToastStore();
-        _ = GalleryDocs.FontVersion.Value;
+        int fontVersion = GalleryDocs.FontVersion.Value;
         string requestedLang = GalleryDocLanguages.Normalize(GalleryDocs.CurrentLanguage.Value);
         var uiText = GalleryDocText.For(requestedLang);
 
@@ -191,8 +191,11 @@ public sealed partial class GalleryPageView : Component
             var capturedDoc = doc;
             var capturedEntry = entry;
             var capturedSpec = spec;
+            // Keyed: the doc arrives after the first render, and an unkeyed button would morph "Copy code" into "Copy page".
+            // The font version is part of the key because the morphing label keeps the glyphs it shaped with the old fonts.
             rightActions.Add(new CopyButton
             {
+                Key = $"copy-page-{fontVersion}",
                 Text = capturedDoc.BuildCopyMarkdown(capturedEntry, capturedSpec),
                 Label = uiText.CopyPage,
                 CopiedLabel = uiText.Copied,
@@ -213,6 +216,7 @@ public sealed partial class GalleryPageView : Component
             : $"<{entry.ClassName} />";
         rightActions.Add(new CopyButton
         {
+            Key = $"copy-code-{fontVersion}",
             Text = firstCode,
             Label = uiText.CopyCode,
             CopiedLabel = uiText.Copied,

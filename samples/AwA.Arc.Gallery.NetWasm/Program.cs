@@ -31,6 +31,7 @@ public static partial class Program
     static BrowserVsyncClock? s_clock;
     static FontCollection? s_fonts;
     static Task? s_cjkFontTask;
+    static UIHost? s_host;
 
     [JSExport("onClockRaf")]
     public static void OnClockRaf() => BrowserVsyncClock.DispatchRaf();
@@ -58,6 +59,13 @@ public static partial class Program
             || search.IndexOf("theme=dark", StringComparison.OrdinalIgnoreCase) >= 0;
         string? page = ResolvePageFromPath(pathname) ?? QueryParam(search, "page");
 
+        // A short link such as /arc/sidebar names no bundle, so main.mjs loads Core. Hand over to the bundle that owns the
+        // page before mounting anything; Core only has a placeholder for it.
+        if (page is not null && GalleryBundleRouter.TrySwitchForSlug(page, dark))
+        {
+            return;
+        }
+
         var textEngine = CreateTextEngine();
         GalleryDocs.LanguageFontLoader = EnsureLocaleFontAsync;
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
@@ -77,7 +85,11 @@ public static partial class Program
 
         var lifetime = new SingleViewApplicationLifetime(window, platform, s_backend, textEngine)
         {
-            HostConfiguring = host => host.Root.Clock = clock,
+            HostConfiguring = host =>
+            {
+                host.Root.Clock = clock;
+                s_host = host;
+            },
         };
         s_session = lifetime.Attach(new ArcGalleryApp(page, dark), Array.Empty<string>());
     }
@@ -89,6 +101,7 @@ public static partial class Program
         s_clock = null;
         s_session?.Dispose();
         s_session = null;
+        s_host = null;
         s_backend?.Dispose();
         s_backend = null;
     }
@@ -179,7 +192,10 @@ public static partial class Program
             if (bytes.Length > 0 && s_fonts is { } fonts)
             {
                 fonts.Register(bytes);
+                // Text already on screen was shaped without this font and would stay as empty boxes.
+                s_host?.Pipeline.InvalidateTextLayout();
                 GalleryDocs.FontVersion.Value = GalleryDocs.FontVersion.Peek() + 1;
+                s_host?.RequestFrame();
             }
         }
         catch
