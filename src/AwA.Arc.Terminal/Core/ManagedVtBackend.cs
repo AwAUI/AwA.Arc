@@ -56,6 +56,21 @@ public sealed class ManagedVtBackend : ITerminalBackend
             _lastStyleIndex = 0;
         }
 
+        public void Recycle(ulong rowId)
+        {
+            RowId = rowId;
+            Version = 0;
+            Array.Clear(Cells);
+            Styles.Clear();
+            Styles.Add(ResolvedStyle.Default);
+            _styleLookup = null;
+            _lastStyle = ResolvedStyle.Default;
+            _lastStyleIndex = 0;
+            Graphemes = null;
+            Flags = default;
+            CachedSnapshot = null;
+        }
+
         public int InternStyle(in ResolvedStyle style)
         {
             if (style.Equals(_lastStyle)) return _lastStyleIndex;
@@ -178,9 +193,69 @@ public sealed class ManagedVtBackend : ITerminalBackend
         }
     }
 
+    /// <summary>
+    /// Scrollback rows, oldest first. A full scrollback drops its oldest row for every line printed; with a list that moves every
+    /// remaining row, which made heavy output spend most of its time there.
+    /// </summary>
+    private sealed class RowRing
+    {
+        private MutableRow?[] _items = [];
+        private int _head;
+
+        public int Count { get; private set; }
+
+        public MutableRow this[int index]
+        {
+            get
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(index);
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
+                return _items[Slot(index)]!;
+            }
+        }
+
+        public void Add(MutableRow row)
+        {
+            if (Count == _items.Length)
+            {
+                var grown = new MutableRow?[Math.Max(16, _items.Length * 2)];
+                int first = Math.Min(Count, _items.Length - _head);
+                Array.Copy(_items, _head, grown, 0, first);
+                Array.Copy(_items, 0, grown, first, Count - first);
+                _items = grown;
+                _head = 0;
+            }
+
+            _items[Slot(Count)] = row;
+            Count++;
+        }
+
+        public MutableRow RemoveOldest()
+        {
+            var row = this[0];
+            _items[_head] = null;
+            _head = Slot(1);
+            Count--;
+            return row;
+        }
+
+        public void Clear()
+        {
+            Array.Clear(_items);
+            _head = 0;
+            Count = 0;
+        }
+
+        private int Slot(int index)
+        {
+            int slot = _head + index;
+            return slot >= _items.Length ? slot - _items.Length : slot;
+        }
+    }
+
     private sealed class ScreenBuffer
     {
-        public readonly List<MutableRow> Scrollback = new();
+        public readonly RowRing Scrollback = new();
         public readonly List<MutableRow> Active = new();
         public readonly KittyGraphicsState Graphics = new();
         public readonly List<KittyKeyboardFlags> KittyKeyboardStack = new();
@@ -315,6 +390,14 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
     private MutableRow NewRow() => new(_nextRowId++, _columns);
 
+    /// <summary>A blank row, made from a discarded one when its width fits. Snapshots own copies of their cells, so none can see the reuse.</summary>
+    private MutableRow NewRow(MutableRow? spare)
+    {
+        if (spare is null || spare.Cells.Length != _columns) return NewRow();
+        spare.Recycle(_nextRowId++);
+        return spare;
+    }
+
     public void Feed(string text)
     {
         if (_disposed || string.IsNullOrEmpty(text)) return;
@@ -407,7 +490,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
     private void ResizeScreen(ScreenBuffer buf)
     {
-        foreach (var row in buf.Scrollback) row.Resize(_columns);
+        for (int i = 0; i < buf.Scrollback.Count; i++) buf.Scrollback[i].Resize(_columns);
         foreach (var row in buf.Active) row.Resize(_columns);
 
         while (buf.Active.Count < _rows)
@@ -843,16 +926,20 @@ public sealed class ManagedVtBackend : ITerminalBackend
         return buf.Active[Math.Clamp(activeIdx, 0, buf.Active.Count - 1)];
     }
 
-    private void PushScrollback(ScreenBuffer buf, MutableRow row)
+    /// <summary>Moves a row into the scrollback and returns the row that is no longer on screen or in the scrollback, if any.</summary>
+    private MutableRow? PushScrollback(ScreenBuffer buf, MutableRow row)
     {
-        if (_maxScrollback <= 0) return;
-        buf.Scrollback.Add(row);
-        if (buf.Scrollback.Count > _maxScrollback)
+        if (_maxScrollback <= 0) return row;
+        MutableRow? dropped = null;
+        if (buf.Scrollback.Count >= _maxScrollback)
         {
-            buf.Scrollback.RemoveAt(0);
+            dropped = buf.Scrollback.RemoveOldest();
             buf.Graphics.TrimScrollback(1);
             if (!buf.PinnedToBottom && buf.ViewportOffset > 0) buf.ViewportOffset--;
         }
+
+        buf.Scrollback.Add(row);
+        return dropped;
     }
 
     // ---- VT100/ANSI/xterm State Machine ----
@@ -1378,13 +1465,13 @@ public sealed class ManagedVtBackend : ITerminalBackend
         count = Math.Clamp(count, 1, bottom - top + 1);
         for (int i = 0; i < count; i++)
         {
-            var removed = _current.Active[top];
+            MutableRow? spare = _current.Active[top];
             _current.Active.RemoveAt(top);
             if (top == 0 && ReferenceEquals(_current, _primary))
             {
-                PushScrollback(_current, removed);
+                spare = PushScrollback(_current, spare);
             }
-            _current.Active.Insert(bottom, NewRow());
+            _current.Active.Insert(bottom, NewRow(spare));
         }
         ClampViewport(_current);
     }
