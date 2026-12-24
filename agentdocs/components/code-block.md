@@ -151,7 +151,7 @@ new CodeBlock
 {
     Language = "bash",
     ShowLineNumbers = false,
-    Code = "dotnet add package AwA.Arc",
+    Code = "dotnet add package AwAUI.Arc",
 };
 ````
 
@@ -162,7 +162,7 @@ new CodeBlock
 
 <CodeBlock Language="bash"
            ShowLineNumbers="false"
-           Code="dotnet add package AwA.Arc" />
+           Code="dotnet add package AwAUI.Arc" />
 ````
 
 ## Related

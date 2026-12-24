@@ -1,6 +1,6 @@
 # Inbox sidebar
 
-> A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+> A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ## Identity
 
@@ -15,7 +15,7 @@
 ## Agent selection contract
 
 ### Use this when
-- Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+- Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -92,7 +92,7 @@ Public record used by the component API.
 
 ## Implementation notes
 
-Mail sidebar with Compose action, folders with unread counts, colored labels, storage meter, and icon-rail collapse toggle.
+Mail sidebar with Compose action, folders with unread counts, colored labels and a storage meter. It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips.
 
 ## Accessibility and interaction
 
@@ -100,7 +100,8 @@ Mail sidebar with Compose action, folders with unread counts, colored labels, st
 
 ## Motion
 
-- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+- A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
+- It springs to a 64px icon rail from the toggle or the `[` key, where counts become dots and rows get tooltips.
 
 ## Responsive and platform behavior
 
@@ -120,7 +121,7 @@ Mail sidebar with Compose action, folders with unread counts, colored labels, st
 
 ### Inbox sidebar
 
-A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ````csharp
 using AwA.Arc.Blocks;
@@ -132,7 +133,7 @@ var byName = BlockRegistry.Create("InboxSidebar");
 
 ## Related
 
-- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.

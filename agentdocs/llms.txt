@@ -525,7 +525,7 @@ Version: 0.3.6
   - [Agent builder](https://awaui.com/arc/blocks/agent-builder.md): Set up an AI agent beside a live test chat: name and description, instructions with a token count, the model, tools with switches, knowledge sources that index in place, a save bar with Discard, and Publish with a status badge.
   - [Agent gallery](https://awaui.com/arc/blocks/agent-gallery.md): A browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
 - **App shell**
-  - [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+  - [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
   - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
   - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
   - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
@@ -533,7 +533,7 @@ Version: 0.3.6
   - [Empty states](https://awaui.com/arc/blocks/empty-states.md): Four empty states in one illustration whose shapes morph between scenes as you switch tabs.
   - [Search results](https://awaui.com/arc/blocks/search-results.md): A workspace search page with a suggestions popup, filters whose counts follow the query, a date range, sorting, removable filter chips, highlighted results and a detail sheet.
   - [Docs sidebar](https://awaui.com/arc/blocks/docs-sidebar.md): A documentation sidebar with a version switcher, search that narrows the pages, sections and pages that fold open, and the current page marked and scrolled into view.
-  - [Inbox sidebar](https://awaui.com/arc/blocks/inbox-sidebar.md): A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+  - [Inbox sidebar](https://awaui.com/arc/blocks/inbox-sidebar.md): A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 - **Auth**
   - [Login](https://awaui.com/arc/blocks/login.md): Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
   - [Onboarding illustration](https://awaui.com/arc/blocks/onboarding-illustration.md): A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.

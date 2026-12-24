@@ -381,7 +381,7 @@
 - agent-gallery: Agent gallery — A browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
 
 ## Blocks / App shell
-- sidebar: Sidebar — Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- sidebar: Sidebar — Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.
 - page-header: Page header — A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
 - command-palette: Command palette — A complete keyboard driven action surface with search, grouped results, and shortcuts.
 - notification-center: Notification center — A home for updates with read state, grouped information, and animated disclosure.
@@ -389,7 +389,7 @@
 - empty-states: Empty states — Four empty states in one illustration whose shapes morph between scenes as you switch tabs.
 - search-results: Search results — A workspace search page with a suggestions popup, filters whose counts follow the query, a date range, sorting, removable filter chips, highlighted results and a detail sheet.
 - docs-sidebar: Docs sidebar — A documentation sidebar with a version switcher, search that narrows the pages, sections and pages that fold open, and the current page marked and scrolled into view.
-- inbox-sidebar: Inbox sidebar — A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+- inbox-sidebar: Inbox sidebar — A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which springs to an icon rail with tooltips from the toggle or the [ key.
 
 ## Blocks / Auth
 - login: Login — Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.

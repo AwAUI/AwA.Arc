@@ -119,6 +119,14 @@ internal sealed class BlocksAndMobileHost : IDisposable
         Frame();
     }
 
+    public void Hover(Element element)
+    {
+        var rect = element.GetBoundingClientRect();
+        var pt = new Point(rect.Left + rect.Width * 0.5f, rect.Top + rect.Height * 0.5f);
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Move, pt, PointerButtons.None, PointerButtons.None));
+        Frame();
+    }
+
     private RawPointerEvent Pointer(RawPointerEventType type, Point p, PointerButtons changed, PointerButtons buttons)
     {
         _inputTime += TimeSpan.FromMilliseconds(16);

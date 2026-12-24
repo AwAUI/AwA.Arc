@@ -2111,7 +2111,7 @@ public static partial class ComponentDemoRegistry
             .Corners(ArcCornerStyle.Half));
         """;
 
-    private const string BatchCCodeSnippetBash = "dotnet add package AwA.Arc";
+    private const string BatchCCodeSnippetBash = "dotnet add package AwAUI.Arc";
 
     private const string BatchCWebhookJson = """
         {
@@ -2509,7 +2509,7 @@ public static partial class ComponentDemoRegistry
                     {
                         Language = "bash",
                         ShowLineNumbers = false,
-                        Code = "dotnet add package AwA.Arc",
+                        Code = "dotnet add package AwAUI.Arc",
                     };
                     """,
                     AwauiCode: """
@@ -2517,7 +2517,7 @@ public static partial class ComponentDemoRegistry
 
                     <CodeBlock Language="bash"
                                ShowLineNumbers="false"
-                               Code="dotnet add package AwA.Arc" />
+                               Code="dotnet add package AwAUI.Arc" />
                     """),
             ],
             [

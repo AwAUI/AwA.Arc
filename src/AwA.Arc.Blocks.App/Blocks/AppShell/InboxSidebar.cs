@@ -1,22 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Svg;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
-using UIButton = AwAUI.UI.Button;
+using Side = AwAUI.Controls.Primitives.Side;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Mail sidebar with Compose action, folders with unread counts, colored labels, storage meter, and icon-rail collapse toggle.</summary>
+/// <summary>
+/// Mail sidebar with Compose action, folders with unread counts, colored labels and a storage meter. It springs to a 64px
+/// icon rail from the toggle or the <c>[</c> key, where counts become dots and rows get tooltips.
+/// </summary>
 public sealed partial class InboxSidebar : Component
 {
     public sealed record MailFolder(string Id, string Label, SvgDocument Icon, int UnreadCount);
     public sealed record MailLabel(string Id, string Name, string DotClass, int Count);
 
     private readonly State<string> _selectedId = new("inbox");
-    private readonly State<bool> _collapsed = new(false);
+    private readonly SidebarFold _fold = new();
     private readonly State<int> _draftCount = new(3);
     private readonly State<string?> _status = new((string?)null);
 
@@ -49,49 +53,47 @@ public sealed partial class InboxSidebar : Component
 
     protected override Node Build()
     {
-        bool collapsed = _collapsed.Value;
+        var root = Root;
+        UseEffect(() => _fold.Attach(root), root);
+
+        bool collapsed = _fold.Collapsed.Value;
         string selected = _selectedId.Value;
         int drafts = _draftCount.Value;
 
+        // Compose slides under the toggle on the rail; both are placed so they end on the rail's center line.
         var topBar = new Div
         {
-            Class = BlockParts.Cn("flex items-center gap-2 border-b border-border-subtle p-3", collapsed ? "justify-center flex-col" : "justify-between"),
-            Children = collapsed
-                ? new NodeList
+            Class = BlockParts.Cn("arc-app-fold-size relative shrink-0 border-b border-border-subtle", collapsed ? "h-[105px]" : "h-[61px]"),
+            Children =
+            [
+                new Div
                 {
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Ghost,
-                        Size = ControlSize.Small,
-                        OnClick = _ => _collapsed.Value = false,
-                        Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Primary,
-                        Size = ControlSize.Small,
-                        OnClick = _ => HandleCompose(),
-                        Children = [BlockParts.Glyph(ArcIcons.SquarePen, "size-4")],
-                    },
-                }
-                : new NodeList
-                {
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Primary,
-                        Size = ControlSize.Small,
-                        Class = "flex-1",
-                        OnClick = _ => HandleCompose(),
-                        Children = [BlockParts.Glyph(ArcIcons.SquarePen, "size-3.5"), new UIText("Compose")],
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Ghost,
-                        Size = ControlSize.Small,
-                        OnClick = _ => _collapsed.Value = true,
-                        Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
-                    },
+                    Class = BlockParts.Cn("arc-app-fold-size absolute left-2.5 flex", collapsed ? "right-2.5 top-14" : "right-[60px] top-3"),
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Primary,
+                            Size = ControlSize.Small,
+                            Class = "min-w-0 flex-1 overflow-hidden px-0",
+                            OnClick = _ => HandleCompose(),
+                            Children =
+                            [
+                                BlockParts.Glyph(ArcIcons.SquarePen, "size-4 shrink-0"),
+                                new Span
+                                {
+                                    Class = BlockParts.Cn(
+                                        "arc-app-fold-label overflow-hidden whitespace-nowrap",
+                                        collapsed ? "-ml-1.5 max-w-0 opacity-0" : "ml-0 max-w-[80px] opacity-100"),
+                                    Children = [new UIText("Compose")],
+                                },
+                            ],
+                            Rest = new AttributeDictionary { ["aria-label"] = "Compose" },
+                        },
+                    ],
                 },
+                new Div { Class = "absolute right-2.5 top-3 flex", Children = [SidebarParts.Toggle(_fold, collapsed)] },
+            ],
         };
 
         var folderNodes = new NodeList();
@@ -99,119 +101,116 @@ public sealed partial class InboxSidebar : Component
         {
             bool active = string.Equals(folder.Id, selected, StringComparison.Ordinal);
             int count = string.Equals(folder.Id, "drafts", StringComparison.Ordinal) ? drafts : folder.UnreadCount;
-            string fid = folder.Id;
-
-            var btnChildren = new NodeList
-            {
-                BlockParts.Glyph(folder.Icon, BlockParts.Cn("size-4 shrink-0", active ? "text-accent" : "text-secondary")),
-            };
-            if (!collapsed)
-            {
-                btnChildren.Add(new Span { Class = "flex-1 truncate text-left", Children = [new UIText(folder.Label)] });
-                if (count > 0)
-                {
-                    btnChildren.Add(new Span
-                    {
-                        Class = BlockParts.Cn(
-                            "rounded-pill px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
-                            active ? "bg-accent text-accent-foreground" : "bg-surface-muted text-secondary"),
-                        Children = [new UIText(count.ToString(CultureInfo.InvariantCulture))],
-                    });
-                }
-            }
-
-            var btn = new UIButton
-            {
-                Class = BlockParts.Cn(
-                    "arc-app-row flex items-center gap-2.5 rounded-control px-2.5 py-2 text-xs font-medium cursor-pointer outline-none",
-                    collapsed ? "justify-center" : "w-full",
-                    active ? "bg-accent-subtle text-accent" : "text-foreground hover:bg-surface-muted"),
-                OnClick = _ =>
-                {
-                    _selectedId.Value = fid;
-                    _status.Value = "Opened " + folder.Label;
-                    FolderSelected?.Invoke(fid);
-                },
-                Children = btnChildren,
-            };
-            btn.Attributes["type"] = "button";
-            folderNodes.Add(btn);
+            folderNodes.Add(SidebarParts.Row(
+                SidebarParts.Icon(folder.Icon, active),
+                folder.Label,
+                count > 0 ? count.ToString(CultureInfo.InvariantCulture) : null,
+                active,
+                active ? "page" : "false",
+                collapsed,
+                () => Select(folder.Id, "Opened " + folder.Label)));
         }
 
-        var bodyNodes = new NodeList
+        var labelNodes = new NodeList { SidebarParts.Heading("Labels", collapsed, first: true) };
+        foreach (var label in Labels ?? Array.Empty<MailLabel>())
         {
-            new Div { Class = "flex flex-col gap-0.5 p-2", Children = folderNodes },
-        };
-
-        if (!collapsed)
-        {
-            var labelNodes = new NodeList
-            {
-                new Div { Class = "px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted", Children = [new UIText("Labels")] },
-            };
-            foreach (var lbl in Labels ?? Array.Empty<MailLabel>())
-            {
-                bool active = string.Equals(lbl.Id, selected, StringComparison.Ordinal);
-                string lid = lbl.Id;
-                var btn = new UIButton
-                {
-                    Class = BlockParts.Cn(
-                        "arc-app-row flex w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-xs cursor-pointer outline-none",
-                        active ? "bg-surface-muted font-semibold text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
-                    OnClick = _ =>
-                    {
-                        _selectedId.Value = lid;
-                        _status.Value = "Filtered by " + lbl.Name;
-                        FolderSelected?.Invoke(lid);
-                    },
-                    Children =
-                    [
-                        new Div { Class = BlockParts.Cn("size-2.5 rounded-pill shrink-0", lbl.DotClass) },
-                        new Span { Class = "flex-1 truncate text-left", Children = [new UIText(lbl.Name)] },
-                        new Span { Class = "text-[11px] text-muted tabular-nums", Children = [new UIText(lbl.Count.ToString(CultureInfo.InvariantCulture))] },
-                    ],
-                };
-                btn.Attributes["type"] = "button";
-                labelNodes.Add(btn);
-            }
-            bodyNodes.Add(new Div { Class = "flex flex-col gap-0.5 border-t border-border-subtle p-2", Children = labelNodes });
-
-            bodyNodes.Add(new Div
-            {
-                Class = "border-t border-border-subtle p-3.5 bg-surface-muted/30",
-                Children =
-                [
-                    new UsageMeter
-                    {
-                        Label = "Mailbox storage",
-                        Used = StorageUsedGb,
-                        Total = StorageTotalGb,
-                        Unit = "GB",
-                    },
-                ],
-            });
+            labelNodes.Add(RenderLabel(label, string.Equals(label.Id, selected, StringComparison.Ordinal), collapsed));
         }
 
-        if (!string.IsNullOrEmpty(_status.Value) && !collapsed)
-        {
-            bodyNodes.Add(new Div
-            {
-                Class = "border-t border-border-subtle px-3.5 py-2 text-[11px] text-muted",
-                Children = [new UIText(_status.Value)],
-            });
-        }
-
-        bodyNodes.Add(new BlockAnnouncer { Message = _status.Value });
-
-        var children = new NodeList { topBar };
-        foreach (var n in bodyNodes) children.Add(n);
-
-        return BlockParts.Shell(
+        string? status = _status.Value;
+        var shell = BlockParts.Shell(
             "arc-block-inbox-sidebar",
             Class,
             Rest,
-            children,
-            collapsed ? "w-16" : "w-64");
+            [
+                topBar,
+                new Div { Class = "flex flex-col gap-0.5 p-2", Children = folderNodes },
+                new Div { Class = "flex flex-col gap-0.5 border-t border-border-subtle p-2", Children = labelNodes },
+                new ArcSpringDisclosure
+                {
+                    IsOpen = !collapsed,
+                    Spring = ArcSpring.Quick,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "min-w-[254px] border-t border-border-subtle p-3.5 bg-surface-muted/30",
+                            Children =
+                            [
+                                new UsageMeter
+                                {
+                                    Label = "Mailbox storage",
+                                    Used = StorageUsedGb,
+                                    Total = StorageTotalGb,
+                                    Unit = "GB",
+                                },
+                            ],
+                        },
+                    ],
+                },
+                new ArcSpringDisclosure
+                {
+                    IsOpen = !collapsed && !string.IsNullOrEmpty(status),
+                    Spring = ArcSpring.Quick,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "border-t border-border-subtle px-3.5 py-2 text-[11px] text-muted whitespace-nowrap",
+                            Children = [new UIText(status ?? "")],
+                        },
+                    ],
+                },
+                new BlockAnnouncer { Message = status },
+            ],
+            "w-64");
+        shell.Ref = _fold.RootRef;
+        shell.Style = _fold.RootStyle;
+        shell.Attributes["data-state"] = collapsed ? "collapsed" : "expanded";
+        return shell;
+    }
+
+    private Node RenderLabel(MailLabel label, bool active, bool collapsed)
+    {
+        string fade = collapsed ? "opacity-0" : "opacity-100";
+        string count = label.Count.ToString(CultureInfo.InvariantCulture);
+        var button = SidebarParts.RowButton(
+            [
+                new Span
+                {
+                    Class = "flex size-4 shrink-0 items-center justify-center",
+                    Children = [new Div { Class = BlockParts.Cn("size-2.5 rounded-pill", label.DotClass) }],
+                },
+                new Span
+                {
+                    Class = BlockParts.Cn("arc-app-fold-fade min-w-0 flex-1 truncate text-left", fade),
+                    Children = [new UIText(label.Name)],
+                },
+                new Span
+                {
+                    Class = BlockParts.Cn("arc-app-fold-fade shrink-0 text-[11px] text-muted tabular-nums", fade),
+                    Children = [new UIText(count)],
+                },
+            ],
+            highlighted: false,
+            active ? "page" : "false",
+            () => Select(label.Id, "Filtered by " + label.Name),
+            active
+                ? "px-[15px] py-1.5 bg-surface-muted font-semibold text-foreground"
+                : "px-[15px] py-1.5 font-normal text-secondary hover:text-foreground");
+        return new Tooltip
+        {
+            Content = collapsed ? label.Name + " · " + count : null,
+            Side = Side.Right,
+            Children = [button],
+        };
+    }
+
+    private void Select(string id, string status)
+    {
+        _selectedId.Value = id;
+        _status.Value = status;
+        FolderSelected?.Invoke(id);
     }
 
     private void HandleCompose()
