@@ -37,7 +37,7 @@ public sealed partial class GalleryPageView : Component
     private readonly Ref<Element> _scrollContentRef = new();
     private readonly ScrollController _scroll = new();
     private readonly State<int> _activeToc = new(0);
-    private readonly State<GalleryDocPage?> _asyncDoc = new(null);
+    private readonly State<GalleryDocPage?> _asyncDoc = new((GalleryDocPage?)null);
 
     public GalleryEntry? Entry { get; set; }
     public ToastStore? Toasts { get; set; }
@@ -306,7 +306,7 @@ public sealed partial class GalleryPageView : Component
 
         if (doc is not null)
         {
-            var rendered = GalleryDocMarkdownView.Render(doc, entry, spec, toasts, OnNavigate, BuildApiTableSection);
+            var rendered = GalleryDocMarkdownView.Render(doc, entry, spec, toasts, OnNavigate, BuildApiTableSection, OpenExternalUrl);
             bodyChildren.Add(rendered.Content);
 
             foreach (var kv in rendered.SectionAnchors)
@@ -552,6 +552,16 @@ public sealed partial class GalleryPageView : Component
         }
         offsetY = anchorRect.Y - contentRect.Y;
         return true;
+    }
+
+    private void OpenExternalUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && Platform.Launcher is { IsSupported: true } launcher
+            && launcher.CanLaunchUri(uri))
+        {
+            _ = launcher.LaunchUriAsync(uri);
+        }
     }
 
     private static UISvg Glyph(SvgDocument doc, string cls)

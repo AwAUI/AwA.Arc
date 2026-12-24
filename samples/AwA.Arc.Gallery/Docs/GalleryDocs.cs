@@ -144,20 +144,20 @@ public static partial class GalleryDocs
 
     private static async Task<string?> TryReadAsync(string relativePath)
     {
-        if (GalleryAssets.NetworkLoader is null)
+        if (GalleryAssets.NetworkLoader is { } loader)
         {
-            return TryReadDisk(relativePath);
+            try
+            {
+                byte[] bytes = await loader(relativePath).ConfigureAwait(false);
+                return bytes.Length > 0 ? Encoding.UTF8.GetString(bytes) : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
-        try
-        {
-            byte[] bytes = await GalleryAssets.LoadBytesAsync(relativePath).ConfigureAwait(false);
-            return bytes.Length > 0 ? Encoding.UTF8.GetString(bytes) : null;
-        }
-        catch
-        {
-            return null;
-        }
+        return TryReadDisk(relativePath);
     }
 
     /// <summary>Expands embedded demo tags and API directives into self-contained Markdown for Copy page.</summary>
@@ -325,7 +325,7 @@ public static partial class GalleryDocs
 
         // Index alias such as Demo-0, Demo-1
         if (name.StartsWith("Demo", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(name.AsSpan(4).TrimStart('-', '_'), out int parsed)
+            && int.TryParse(name.AsSpan(4).TrimStart("-_"), out int parsed)
             && parsed >= 0 && parsed < spec.Examples.Count)
         {
             return parsed;

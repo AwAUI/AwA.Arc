@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwA.Arc.Gallery.Catalog;
 using AwA.Arc.Gallery.Docs;
+using AwAUI;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -29,7 +30,8 @@ internal static class GalleryDocMarkdownView
         ComponentPageSpec spec,
         ToastStore toasts,
         Action<GalleryRoute>? onNavigate,
-        Func<Node?> renderApiTable)
+        Func<Node?> renderApiTable,
+        Action<string>? onOpenExternal = null)
     {
         var nodes = new NodeList();
         var renderedDemos = new List<int>();
@@ -66,7 +68,7 @@ internal static class GalleryDocMarkdownView
                     {
                         Ref = anchorRef,
                         Class = cls,
-                        Children = RenderInlines(h.Text, onNavigate),
+                        Children = RenderInlines(h.Text, onNavigate, onOpenExternal),
                     };
                     el.Attributes["data-doc-anchor"] = h.AnchorId;
                     nodes.Add(el);
@@ -77,8 +79,8 @@ internal static class GalleryDocMarkdownView
                 {
                     nodes.Add(new Div
                     {
-                        Class = "my-2.5 text-[14px] leading-7 text-secondary flex flex-wrap items-baseline gap-x-0.5",
-                        Children = RenderInlines(p.Text, onNavigate),
+                        Class = "my-2.5 text-[14px] leading-7 text-secondary",
+                        Children = RenderInlines(p.Text, onNavigate, onOpenExternal),
                     });
                     break;
                 }
@@ -88,7 +90,7 @@ internal static class GalleryDocMarkdownView
                     nodes.Add(new Div
                     {
                         Class = "my-4 rounded-r-control border-l-[3px] border-accent bg-surface-muted/60 px-4 py-3 text-[13.5px] leading-relaxed text-secondary",
-                        Children = RenderInlines(q.Text.Replace('\n', ' '), onNavigate),
+                        Children = RenderInlines(q.Text.Replace('\n', ' '), onNavigate, onOpenExternal),
                     });
                     break;
                 }
@@ -109,8 +111,8 @@ internal static class GalleryDocMarkdownView
                                 marker,
                                 new Div
                                 {
-                                    Class = "flex-1 min-w-0 flex flex-wrap items-baseline gap-x-0.5",
-                                    Children = RenderInlines(l.Items[j], onNavigate),
+                                    Class = "flex-1 min-w-0",
+                                    Children = RenderInlines(l.Items[j], onNavigate, onOpenExternal),
                                 },
                             ],
                         });
@@ -151,7 +153,7 @@ internal static class GalleryDocMarkdownView
 
                 case DocTableBlock t:
                 {
-                    nodes.Add(BuildMarkdownTable(t, onNavigate));
+                    nodes.Add(BuildMarkdownTable(t, onNavigate, onOpenExternal));
                     break;
                 }
 
@@ -167,6 +169,7 @@ internal static class GalleryDocMarkdownView
                         {
                             anchors["sec-preview"] = anchorRef;
                         }
+                        bool hasPrecedingIntro = i > 0 && page.Blocks[i - 1] is DocHeadingBlock or DocParagraphBlock;
                         nodes.Add(new Div
                         {
                             Ref = d.IsHero ? anchorRef : null,
@@ -178,7 +181,7 @@ internal static class GalleryDocMarkdownView
                                     Key = $"{entry.Slug}-docdemo-{demoIdx}",
                                     Section = ex,
                                     Toasts = toasts,
-                                    ShowHeading = !d.IsHero,
+                                    ShowHeading = !d.IsHero && !hasPrecedingIntro,
                                 },
                             ],
                         });
@@ -215,7 +218,7 @@ internal static class GalleryDocMarkdownView
             anchors);
     }
 
-    private static Node BuildMarkdownTable(DocTableBlock table, Action<GalleryRoute>? onNavigate)
+    private static Node BuildMarkdownTable(DocTableBlock table, Action<GalleryRoute>? onNavigate, Action<string>? onOpenExternal)
     {
         int colCount = table.Headers.Count;
         string gridCols = colCount switch
@@ -234,7 +237,7 @@ internal static class GalleryDocMarkdownView
             headerCells.Add(new Div
             {
                 Class = "px-3.5 py-2.5 text-xs font-semibold text-foreground",
-                Children = RenderInlines(table.Headers[c], onNavigate),
+                Children = RenderInlines(table.Headers[c], onNavigate, onOpenExternal),
             });
         }
 
@@ -257,7 +260,7 @@ internal static class GalleryDocMarkdownView
                 cells.Add(new Div
                 {
                     Class = "px-3.5 py-2.5 text-[13px] leading-relaxed text-secondary break-words min-w-0",
-                    Children = RenderInlines(val, onNavigate),
+                    Children = RenderInlines(val, onNavigate, onOpenExternal),
                 });
             }
             string rowBorder = r < table.Rows.Count - 1 ? "border-b border-border-subtle/60" : string.Empty;
@@ -282,7 +285,7 @@ internal static class GalleryDocMarkdownView
     /// Renders inline Markdown (<c>`code`</c>, <c>**bold**</c>, <c>*italic*</c>, <c>[text](url)</c>)
     /// as compact flex-wrapped nodes without allocations for plain paragraphs.
     /// </summary>
-    private static NodeList RenderInlines(string text, Action<GalleryRoute>? onNavigate)
+    private static NodeList RenderInlines(string text, Action<GalleryRoute>? onNavigate, Action<string>? onOpenExternal)
     {
         var nodes = new NodeList();
         if (string.IsNullOrEmpty(text))
@@ -315,7 +318,7 @@ internal static class GalleryDocMarkdownView
                     string code = text.Substring(i + 1, close - i - 1);
                     nodes.Add(new Span
                     {
-                        Class = "rounded-[calc(var(--arc-radius-control)*0.33)] bg-surface-muted px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-foreground",
+                        Class = "inline rounded-[calc(var(--arc-radius-control)*0.33)] bg-surface-muted px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-foreground",
                         Children = [new UIText(code)],
                     });
                     i = close + 1;
@@ -334,8 +337,8 @@ internal static class GalleryDocMarkdownView
                     string bold = text.Substring(i + 2, close - i - 2);
                     nodes.Add(new Span
                     {
-                        Class = "font-semibold text-foreground",
-                        Children = [new UIText(bold)],
+                        Class = "inline font-semibold text-foreground",
+                        Children = RenderInlines(bold, onNavigate, onOpenExternal),
                     });
                     i = close + 2;
                     plainStart = i;
@@ -353,8 +356,8 @@ internal static class GalleryDocMarkdownView
                     string italic = text.Substring(i + 1, close - i - 1);
                     nodes.Add(new Span
                     {
-                        Class = "italic text-secondary",
-                        Children = [new UIText(italic)],
+                        Class = "inline italic text-secondary",
+                        Children = RenderInlines(italic, onNavigate, onOpenExternal),
                     });
                     i = close + 1;
                     plainStart = i;
@@ -374,7 +377,7 @@ internal static class GalleryDocMarkdownView
                         FlushPlain(i);
                         string label = text.Substring(i + 1, mid - i - 1);
                         string href = text.Substring(mid + 2, endParen - mid - 2).Trim();
-                        nodes.Add(BuildInlineLink(label, href, onNavigate));
+                        nodes.Add(BuildInlineLink(label, href, onNavigate, onOpenExternal));
                         i = endParen + 1;
                         plainStart = i;
                         continue;
@@ -389,20 +392,20 @@ internal static class GalleryDocMarkdownView
         return nodes;
     }
 
-    private static Node BuildInlineLink(string label, string href, Action<GalleryRoute>? onNavigate)
+    private static Node BuildInlineLink(string label, string href, Action<GalleryRoute>? onNavigate, Action<string>? onOpenExternal)
     {
         var btn = new UIButton
         {
             Class = "inline bg-transparent border-0 p-0 text-accent-strong hover:underline cursor-pointer outline-none font-medium",
-            OnClick = _ => HandleLink(href, onNavigate),
-            Children = [new UIText(label)],
+            OnClick = _ => HandleLink(href, onNavigate, onOpenExternal),
+            Children = RenderInlines(label, onNavigate: null, onOpenExternal: null),
         };
         btn.Attributes["type"] = "button";
         btn.Attributes["title"] = href;
         return btn;
     }
 
-    private static void HandleLink(string href, Action<GalleryRoute>? onNavigate)
+    private static void HandleLink(string href, Action<GalleryRoute>? onNavigate, Action<string>? onOpenExternal)
     {
         if (string.IsNullOrWhiteSpace(href))
         {
@@ -431,12 +434,7 @@ internal static class GalleryDocMarkdownView
             }
         }
 
-        if (Uri.TryCreate(href, UriKind.Absolute, out var uri)
-            && Platform.Launcher is { IsSupported: true } launcher
-            && launcher.CanLaunchUri(uri))
-        {
-            _ = launcher.LaunchUriAsync(uri);
-        }
+        onOpenExternal?.Invoke(href);
     }
 
     private static string NormalizeCodeLanguage(string raw) => raw.Trim().ToLowerInvariant() switch
