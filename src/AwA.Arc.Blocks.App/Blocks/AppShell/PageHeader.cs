@@ -18,6 +18,7 @@ public sealed partial class PageHeader : Component
     private readonly State<int> _issueCount = new(18);
     private readonly State<bool> _starred = new(true);
     private readonly State<string?> _notice = new((string?)null);
+    private IDisposable? _noticeTimer;
 
     public IReadOnlyList<string> Breadcrumbs { get; set; } = ["Workspace", "Core Platform", "Arc Design System"];
     public string Title { get; set; } = "Arc Design System";
@@ -35,6 +36,24 @@ public sealed partial class PageHeader : Component
         new("team", "Contributors", 12),
         new("settings", "Settings", 0),
     ];
+
+    protected override void OnUnmount()
+    {
+        _noticeTimer?.Dispose();
+        _noticeTimer = null;
+    }
+
+    /// <summary>Shows a result in place of the contributors, then gives them their place back.</summary>
+    private void ShowNotice(string text)
+    {
+        _notice.Value = text;
+        _noticeTimer?.Dispose();
+        _noticeTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(2400), () =>
+        {
+            _noticeTimer = null;
+            if (IsMounted) _notice.Value = null;
+        });
+    }
 
     protected override Node Build()
     {
@@ -110,7 +129,7 @@ public sealed partial class PageHeader : Component
                     OnClick = _ =>
                     {
                         _starred.Value = !starred;
-                        _notice.Value = !starred ? "Starred project" : "Removed star";
+                        ShowNotice(!starred ? "Starred project" : "Removed star");
                     },
                     Children =
                     [
@@ -126,7 +145,7 @@ public sealed partial class PageHeader : Component
                     {
                         _issueCount.Value = issues + 1;
                         _activeTab.Value = "issues";
-                        _notice.Value = "Created issue #" + (issues + 1).ToString(CultureInfo.InvariantCulture);
+                        ShowNotice("Created issue #" + (issues + 1).ToString(CultureInfo.InvariantCulture));
                     },
                     Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5"), new UIText("New issue")],
                 },

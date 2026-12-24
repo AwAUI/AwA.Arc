@@ -44,6 +44,7 @@ public sealed partial class RevenueGlobe : Component
     private bool _dragMoved;
     private Point _downPos;
     private double _lastUiClockSync;
+    private double _replayHour;
 
     // ---- Diagnostics ----
     internal int BuildCount { get; private set; }
@@ -129,6 +130,7 @@ public sealed partial class RevenueGlobe : Component
         if (EffectiveMotionLevel != ArcMotionLevel.Full) return;
         bool next = !_playing.Peek();
         if (next && _hourFloat.Peek() >= 23.95) _hourFloat.Value = 0.0;
+        _replayHour = _hourFloat.Peek();
         _playing.Value = next;
         _engine.IsReplaying = next;
         _announcement.Value = next ? "Replaying 24-hour global payment stream." : "Paused payment stream replay.";
@@ -183,6 +185,7 @@ public sealed partial class RevenueGlobe : Component
 
         if (AutoPlay && EffectiveMotionLevel == ArcMotionLevel.Full)
         {
+            _replayHour = _hourFloat.Peek();
             _playing.Value = true;
             _engine.IsReplaying = true;
             EnsureAnimationLoop();
@@ -252,8 +255,10 @@ public sealed partial class RevenueGlobe : Component
         if (playing)
         {
             // Official 1500x speed: 24h in ~57.6s (~0.42 hr/sec)
-            double nextHour = _hourFloat.Peek() + dt * 0.42;
+            // Advances every tick; the bound UI state only takes a sample every 120ms.
+            double nextHour = _replayHour + dt * 0.42;
             if (nextHour >= 24.0) nextHour = 0.0;
+            _replayHour = nextHour;
             _lastUiClockSync += dt;
             if (_lastUiClockSync >= 0.12)
             {
@@ -571,7 +576,8 @@ public sealed partial class RevenueGlobe : Component
                             Class = "flex items-center gap-2",
                             Children =
                             [
-                                playBtn,
+                                // Replay is motion only, so it is not offered when motion is reduced.
+                                EffectiveMotionLevel == ArcMotionLevel.Full ? playBtn : new Fragment(),
                                 new Div
                                 {
                                     Class = "inline-flex items-center gap-1.5 text-xs text-secondary tabular-nums",
@@ -705,6 +711,7 @@ public sealed partial class RevenueGlobe : Component
             ],
         };
         root.Attributes["data-slot"] = "arc-block-revenue-globe";
+        root.Children.Add(new BlockAnnouncer { Message = _announcement.Value });
         ShowpieceHelpers.ApplyRest(root, Rest);
         return root;
     }

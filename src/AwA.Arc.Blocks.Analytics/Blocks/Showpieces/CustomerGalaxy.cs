@@ -1109,6 +1109,7 @@ public sealed partial class CustomerGalaxy : Component
             ],
         };
         root.Attributes["data-slot"] = "arc-block-customer-galaxy";
+        root.Children.Add(new BlockAnnouncer { Message = _announcement.Value });
         ShowpieceHelpers.ApplyRest(root, Rest);
         return root;
     }

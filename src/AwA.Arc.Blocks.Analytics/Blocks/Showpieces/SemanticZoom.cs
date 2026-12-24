@@ -1104,12 +1104,16 @@ public sealed partial class SemanticZoom : Component
             return;
         }
 
-        int hit = HitTestBox(local);
-        if (hit != _hoveredBox)
-        {
-            _hoveredBox = hit;
-            (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        }
+        SetHoveredBox(HitTestBox(local));
+    }
+
+    private void OnStagePointerLeave(PointerEvent e) => SetHoveredBox(-1);
+
+    private void SetHoveredBox(int hit)
+    {
+        if (hit == _hoveredBox) return;
+        _hoveredBox = hit;
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void OnStagePointerUp(PointerEvent e)
@@ -1182,6 +1186,7 @@ public sealed partial class SemanticZoom : Component
     private void OnMinimapPointerDown(PointerEvent e)
     {
         _minimapDragging = true;
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
         JumpToMinimapPoint(ToLocal(_minimapRef.Current, e.Position));
     }
 
@@ -1190,7 +1195,11 @@ public sealed partial class SemanticZoom : Component
         if (_minimapDragging) JumpToMinimapPoint(ToLocal(_minimapRef.Current, e.Position));
     }
 
-    private void OnMinimapPointerUp(PointerEvent e) => _minimapDragging = false;
+    private void OnMinimapPointerUp(PointerEvent e)
+    {
+        _minimapDragging = false;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+    }
 
     private void JumpToMinimapPoint(Point pt)
     {
@@ -1255,6 +1264,7 @@ public sealed partial class SemanticZoom : Component
             OnPointerDown = OnStagePointerDown,
             OnPointerMove = OnStagePointerMove,
             OnPointerUp = OnStagePointerUp,
+            OnPointerLeave = OnStagePointerLeave,
             OnWheel = OnStageWheel,
             OnKeyDown = OnStageKeyDown,
         };
@@ -1268,6 +1278,7 @@ public sealed partial class SemanticZoom : Component
             OnPointerDown = OnMinimapPointerDown,
             OnPointerMove = OnMinimapPointerMove,
             OnPointerUp = OnMinimapPointerUp,
+            OnPointerCancel = OnMinimapPointerUp,
         };
 
         var tourBtn = new UIButton
@@ -1347,6 +1358,7 @@ public sealed partial class SemanticZoom : Component
             ],
         };
         root.Attributes["data-slot"] = "arc-block-semantic-zoom";
+        root.Children.Add(new BlockAnnouncer { Message = _announcement.Value });
         ShowpieceHelpers.ApplyRest(root, Rest);
         return root;
     }

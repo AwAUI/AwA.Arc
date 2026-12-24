@@ -54,6 +54,8 @@ public sealed partial class CommandPalette : Component
                 c.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 c.Group.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 (c.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+        // Same order as the grouped list below, so the highlighted row is the one that runs.
+        filtered = filtered.GroupBy(c => c.Group, StringComparer.Ordinal).SelectMany(g => g).ToList();
 
         int activeIdx = filtered.Count == 0 ? -1 : Math.Clamp(_activeIndex.Value, 0, filtered.Count - 1);
 
@@ -65,7 +67,6 @@ public sealed partial class CommandPalette : Component
             Class = "flex items-center gap-2.5 border-b border-border-subtle px-4 py-3",
             Children =
             [
-                BlockParts.Glyph(ArcIcons.Search, "size-4 text-muted shrink-0"),
                 new SearchField
                 {
                     Value = _query.Value,
@@ -265,10 +266,6 @@ public sealed partial class CommandPalette : Component
             else if (string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
             {
                 _activeIndex.Value = (activeIdx - 1 + filtered.Count) % filtered.Count;
-            }
-            else if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) && activeIdx >= 0)
-            {
-                Execute(filtered[activeIdx]);
             }
         };
         return root;
