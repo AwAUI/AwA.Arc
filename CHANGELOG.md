@@ -2,6 +2,43 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.7] - 2026-12-24
+
+**AwA.Arc 0.3.7 补丁版**，修复 TreeView、JsonViewer、TreeTable 展开后内容消失，以及另外 9 个组件动画结束后没有停在最终状态的问题；侧栏补齐折叠与展开动画；修复约 55 个组件和页面块的功能缺陷；同步更新 `agentdocs/` 至 `0.3.7`。
+
+### 行为变化
+
+- `SpendAlert`：提醒阈值的上限由 200% 改为 100%，与 Arc 官方一致。花费比例本身封顶 100%，更高的阈值原本就不会触发。
+- `PricingCalculator`：座位数超出上限的方案不可再选。
+- `Sidebar`、`InboxSidebar`：窗口内按 `[` 键会折叠或展开侧栏；焦点在输入框、菜单或对话框内时不触发。应用自己要用这个键时，设 `IsShortcutEnabled = false` 关闭。
+
+### 新特性
+
+- **侧栏动画**：`Sidebar`、`InboxSidebar` 以弹簧折叠为 64px 图标栏，图标位置不变，计数变为圆点，行显示悬停提示；`Sidebar` 分组与 `DocsSidebar` 章节按高度展开收起。补充 `aria-label`、`aria-expanded` 与焦点环，并遵守减少动态效果的设置。
+- 新增可选 API：`TwoFactorSetup.OnDone`、`SignIn.OnSignedOut`、`AiComposer.OnSendWithTools`、`Sidebar.IsShortcutEnabled` 与 `InboxSidebar.IsShortcutEnabled`、`SeatMap.Tiers` 与 `SeatMap.Seats`。
+
+### 修复
+
+- **TreeView、JsonViewer、TreeTable**：展开动画结束后，新展开的行不再变为空白（[AwAUI#218](https://github.com/AwAUI/AwAUI/issues/218)）。
+- **动画结束后的状态**：`VoiceTranscript` 的新文字、`NowPlaying` 切歌后的曲名、`MorphNav` 的品牌名、`TicketTear` 重置后的票根、`UndoToast` 的重新打开按钮、`PageCurl` 的书页不再停留在不可见状态；`BottomSheet`、`StretchRefresh` 与 `NowPlaying` 下拉后会回到原位；`SourceCards` 展开后显示全部卡片。
+- **CodeBlock**：复制按钮现在会写入剪贴板，此前只显示“已复制”。
+- **OtpInput**：六个格子完整显示在卡片内；在已填的格子里输入只替换该位；支持退格、方向键、Home / End、回车与粘贴。
+- **CommandPalette**：命令分组不连续时，回车执行的是高亮的命令，且只执行一次。
+- **表单与流程**：`LiveCheckout` 校验公司与邮箱后才能付款；`RolesPermissions` 放弃修改时回到上次保存的状态；`SmartScheduler` 的自然语言输入会影响时长、时段与排序；`TwoFactorSetup` 只接受数字验证码；多个表单的错误改为在界面上可见。
+- **展示块**：`RevenueGlobe` 回放速度、`LayoutMorph` 关闭卡片后的位置、`ActivityTerrain` 在减少动态效果时的悬停卡片、`ExplodedView` 的图层高亮。
+- **AI 与 Agent 块**：播放、暂停与流式状态由时钟驱动；提示词、变量与筛选会影响结果；`AiInlineEdit` 全部接受时保留已拒绝的修改。
+- 以 `Div` 实现的可点击卡片改为按钮，可用键盘操作。
+
+### Gallery
+
+- 新增 510 个目录条目的中英文文档，支持 NativeAOT 与 NetWasm；中文字体按需加载。
+- 安装命令改为实际发布的包名 `AwAUI.Arc.*`。
+
+### 测试与验证
+
+- main（含 PR #46 – #48）与 PR #49 的 CI 在 Ubuntu、macOS 与 Windows 上全部通过，包含全解决方案构建、全部测试项目、AOT 与裁剪分析、`AwA.Arc.AgentDocs` 校验和 Gallery 的 NetWasm 构建。
+- 新增七组回归测试，通过真实点击、按键、时钟推进与画面比对断言界面上可见的结果，而不只检查文本是否存在。
+
 ## [0.3.6] - 2026-12-24
 
 **AwA.Arc 0.3.6 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.16`**，并修复 StreamMark 的脚注解析与自定义行内规则递归解析问题；同步更新 `agentdocs/` 至 `0.3.6`。
