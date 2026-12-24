@@ -69,6 +69,45 @@ public sealed class PrimitiveAllocationTests
         Assert.True(perButton < 700, $"unchanged Button costs {perButton:0} B per parent rebuild");
     }
 
+    private sealed class CountingItems(params ArcMenuItem[] items) : IReadOnlyList<ArcMenuItem>
+    {
+        public int Reads { get; private set; }
+        public int Count { get { Reads++; return items.Length; } }
+        public ArcMenuItem this[int index] { get { Reads++; return items[index]; } }
+        public IEnumerator<ArcMenuItem> GetEnumerator() { Reads++; return ((IEnumerable<ArcMenuItem>)items).GetEnumerator(); }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public void ClosedMenu_IsNotBuiltUntilItOpens_AndCanBeOpenedAgain()
+    {
+        using var host = new ArcTestHost();
+        var items = new CountingItems(new ArcMenuItem(Id: "a", Label: "First"), new ArcMenuItem(Id: "b", Label: "Second"));
+        var open = new State<bool>(false);
+        var tick = new State<int>(0);
+        host.Mount(() =>
+        {
+            _ = tick.Value;
+            return new DropdownMenu { Trigger = new Button { Children = ["Actions"] }, Items = items, Open = open.Value };
+        });
+        tick.Value++;
+        host.Frame();
+        Assert.Equal(0, items.Reads);
+        Assert.Null(host.FindBySlot("arc-menu-content"));
+
+        for (int round = 0; round < 2; round++)
+        {
+            open.Value = true;
+            host.Frame();
+            Assert.Equal(2, host.FindAllBySlot("arc-menu-item").Count);
+
+            open.Value = false;
+            host.Frame();
+            host.AdvanceClock(1000);
+            Assert.Null(host.FindBySlot("arc-menu-content"));
+        }
+    }
+
     [Fact]
     public void Button_PicksUpChangedChildrenAndAttributes()
     {

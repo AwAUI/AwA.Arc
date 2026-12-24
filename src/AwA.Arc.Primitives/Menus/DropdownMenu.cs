@@ -65,6 +65,7 @@ internal sealed partial class ArcMenuSurface : Component
 
     private ArcListHighlight _highlight => field ??= new();
     private int _buildCount;
+    private bool _opened;
 
     internal int BuildCount => _buildCount;
 
@@ -93,6 +94,10 @@ internal sealed partial class ArcMenuSurface : Component
             }
             return null;
         }, open);
+
+        // Content that has never been shown would be built only for the gate to throw it away, for every closed menu on screen.
+        if (!open && !_opened) return new PresenceGate();
+        _opened = true;
 
         var menuChildren = new NodeList();
         if (Header is not null)

@@ -121,6 +121,8 @@ public sealed partial class HoverCardContent : Component
     public NodeList? Children { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    private bool _opened;
+
     protected override Node Build()
     {
         var scope = Use<HoverCard.Scope>();
@@ -128,6 +130,10 @@ public sealed partial class HoverCardContent : Component
         var interaction = scope.Interaction;
         var shared = context.Shared;
         bool open = context.Open;
+
+        // Content that has never been shown would be built only for the gate to throw it away, for every closed card on screen.
+        if (!open && !_opened) return new PresenceGate();
+        _opened = true;
 
         var attrs = ArcParts.AttributesFor("arc-hover-card-content", SurfaceClass, Class, Rest);
         attrs["data-state"] = open ? "open" : "closed";
