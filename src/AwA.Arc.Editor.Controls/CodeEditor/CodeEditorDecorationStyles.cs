@@ -84,6 +84,8 @@ internal sealed record CodeEditorDecorationStyle
     public double MarginWidth { get; init; }
     public DecorationBrush InlineBackground { get; init; }
     public double InlineCornerRadius { get; init; }
+    public double InlineHorizontalPadding { get; init; }
+    public double InlineVerticalInset { get; init; }
     public double InlineBoxSize { get; init; }
     public string? ContentText { get; init; }
     public double ContentMarginEm { get; init; }
@@ -92,6 +94,9 @@ internal sealed record CodeEditorDecorationStyle
 
 internal sealed class CodeEditorDecorationStyles
 {
+    public const string InlayHintClass = "arc-inlay-hint";
+    public const string InlayHintPaddingClass = "arc-inlay-hint-pad";
+
     private readonly Dictionary<string, List<(object Token, CodeEditorDecorationStyle Style, CodeEditorDecorationStyle[] Single)>> _styles = new(StringComparer.Ordinal);
     private int _batchDepth;
     private bool _batchDirty;
@@ -107,6 +112,15 @@ internal sealed class CodeEditorDecorationStyles
             Register(DecorationClassNames.EditorUnnecessaryDecoration, new CodeEditorDecorationStyle());
             Register(DecorationClassNames.EditorUnnecessaryInlineDecoration, new CodeEditorDecorationStyle { Opacity = 0.67 });
             Register(DecorationClassNames.EditorDeprecatedInlineDecoration, new CodeEditorDecorationStyle { FontStyle = TokenFontStyle.Strikethrough });
+            Register(InlayHintClass, new CodeEditorDecorationStyle
+            {
+                InlineBackground = CodeEditorThemeColor.InlayHintBackground,
+                Foreground = CodeEditorThemeColor.InlayHintForeground,
+                InlineCornerRadius = 3,
+                InlineHorizontalPadding = 2,
+                InlineVerticalInset = 2,
+            });
+            Register(InlayHintPaddingClass, new CodeEditorDecorationStyle());
         }
     }
 

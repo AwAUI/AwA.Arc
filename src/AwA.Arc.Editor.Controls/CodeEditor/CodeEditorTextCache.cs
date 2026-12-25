@@ -215,6 +215,12 @@ internal sealed class CodeEditorTextCache : IDisposable
         Clear();
     }
 
+    /// <summary>Replaces the palette array after appending new custom foreground entries without invalidating existing color IDs.</summary>
+    internal void AppendPaletteEntries(Color[] palette)
+    {
+        _palette = palette;
+    }
+
     public Color ResolveColor(int colorId, Color defaultForeground)
     {
         if (_palette is not null && colorId > 1 && colorId < _palette.Length)

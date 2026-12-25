@@ -475,34 +475,101 @@ internal sealed class InlayHintsController : ICodeEditorContribution
                 Clear();
                 if (hints.Count == 0) return;
 
-                var decs = new List<ModelDeltaDecoration>(hints.Count);
+                var decs = new List<ModelDeltaDecoration>(hints.Count * 2);
+                var renderedHintCount = 0;
                 for (var i = 0; i < hints.Count; i++)
                 {
                     var h = hints[i];
                     var text = h.Label ?? string.Concat(h.LabelParts?.Select(static p => p.Label) ?? []);
                     if (string.IsNullOrEmpty(text)) continue;
-                    var renderedText = h.PaddingRight ? text + " " : text;
-                    var cls = $"arc-inlay-{i}";
-                    _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
-                    {
-                        ContentText = renderedText,
-                        ContentMarginEm = h.PaddingLeft ? 0.35 : 0.15,
-                        Background = CodeEditorThemeColor.InlayHintBackground,
-                        Foreground = CodeEditorThemeColor.InlayHintForeground,
-                    }));
+
+                    SplitInlayHintText(text, h.PaddingLeft, h.PaddingRight, out var leadingPad, out var coreText, out var trailingPad);
+                    if (coreText.Length == 0) continue;
+
                     var clampedLine = Math.Clamp(h.Position.LineNumber, 1, model.GetLineCount());
                     var clampedCol = Math.Clamp(h.Position.Column, 1, model.GetLineMaxColumn(clampedLine));
+                    var anchor = new TextRange(clampedLine, clampedCol, clampedLine, clampedCol);
+
+                    // All fragments use After so LineInjectedText's stable sort preserves strict provider order
+                    // even when multiple hints share the same (line, column) anchor.
+                    if (leadingPad.Length > 0)
+                    {
+                        decs.Add(new ModelDeltaDecoration(
+                            anchor,
+                            new ModelDecorationOptions("inlay-hint-pad")
+                            {
+                                ShowIfCollapsed = true,
+                                After = new ModelDecorationInjectedTextOptions(leadingPad)
+                                {
+                                    InlineClassName = CodeEditorDecorationStyles.InlayHintPaddingClass,
+                                    CursorStops = InjectedTextCursorStops.None,
+                                },
+                            }));
+                    }
+
                     decs.Add(new ModelDeltaDecoration(
-                        new TextRange(clampedLine, clampedCol, clampedLine, clampedCol),
-                        new ModelDecorationOptions("inlay-hint") { AfterContentClassName = cls }));
+                        anchor,
+                        new ModelDecorationOptions("inlay-hint")
+                        {
+                            ShowIfCollapsed = true,
+                            After = new ModelDecorationInjectedTextOptions(coreText)
+                            {
+                                InlineClassName = CodeEditorDecorationStyles.InlayHintClass,
+                                CursorStops = InjectedTextCursorStops.None,
+                            },
+                        }));
+
+                    if (trailingPad.Length > 0)
+                    {
+                        decs.Add(new ModelDeltaDecoration(
+                            anchor,
+                            new ModelDecorationOptions("inlay-hint-pad")
+                            {
+                                ShowIfCollapsed = true,
+                                After = new ModelDecorationInjectedTextOptions(trailingPad)
+                                {
+                                    InlineClassName = CodeEditorDecorationStyles.InlayHintPaddingClass,
+                                    CursorStops = InjectedTextCursorStops.None,
+                                },
+                            }));
+                    }
+
+                    renderedHintCount++;
                 }
-                _hintCount = decs.Count;
+
+                _hintCount = renderedHintCount;
                 if (decs.Count > 0)
                 {
                     _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
                 }
             }
         });
+    }
+
+    private static void SplitInlayHintText(
+        string text,
+        bool paddingLeft,
+        bool paddingRight,
+        out string leadingPad,
+        out string coreText,
+        out string trailingPad)
+    {
+        var start = 0;
+        while (start < text.Length && text[start] == ' ') start++;
+        var end = text.Length;
+        while (end > start && text[end - 1] == ' ') end--;
+
+        if (start >= end)
+        {
+            leadingPad = string.Empty;
+            coreText = string.Empty;
+            trailingPad = string.Empty;
+            return;
+        }
+
+        leadingPad = start > 0 ? text[..start] : (paddingLeft ? " " : string.Empty);
+        coreText = start == 0 && end == text.Length ? text : text[start..end];
+        trailingPad = end < text.Length ? text[end..] : (paddingRight ? " " : string.Empty);
     }
 
     private void CancelAndDisposeCurrentRequest()

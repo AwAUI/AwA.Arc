@@ -534,4 +534,128 @@ public sealed class InlaySignatureAndSnippetTests
         Assert.False(editor.InsertSnippet("var ${1:x} = 0;$0"));
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public async Task InlayHints_InjectInlineSpaceWithoutOverlappingOrCoveringSourceCode()
+    {
+        // Reproduces AwA.Code #77: multi-parameter LINQ lambda with long type hints before short param names.
+        const string source = ".Select((a, b, c) => equipmentApplication)\n";
+        using var doc = new EditorDocument(new Uri("file:///workspace/LinqLambda.cs"), source, "csharp");
+
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 1100f, height: 240f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = ArcAppearance.Dark });
+        host.Mount(new CodeEditor(doc)
+        {
+            UseVsCodeDarkModernPalette = true,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+        var colA = source.IndexOf("(a,", StringComparison.Ordinal) + 2;
+        var colB = source.IndexOf(", b,", StringComparison.Ordinal) + 3;
+        var colC = source.IndexOf(", c)", StringComparison.Ordinal) + 3;
+
+        var provider = new DemoInlayHintsProvider(
+        [
+            new CodeEditorInlayHint(new EditorPosition(1, colA), "equipmentApplication", CodeEditorInlayHintKind.Type, PaddingRight: true),
+            new CodeEditorInlayHint(new EditorPosition(1, colB), "organization", CodeEditorInlayHintKind.Type, PaddingRight: true),
+            new CodeEditorInlayHint(new EditorPosition(1, colC), "eqp_status", CodeEditorInlayHintKind.Type, PaddingRight: true),
+        ]);
+
+        using var reg = doc.RegisterInlayHintsProvider(provider);
+        await editor!.RefreshInlayHintsAsync();
+        host.Frame();
+
+        Assert.Equal(3, editor.InlayHintCount);
+
+        var vm = editor.ViewModel!;
+        var viewLine = vm.GetViewLineRenderingData(1);
+        Assert.Equal(".Select((equipmentApplication a, organization b, eqp_status c) => equipmentApplication)", viewLine.Content);
+
+        // Verify the 3 inline hint decorations occupy strictly non-overlapping, strictly increasing x-intervals
+        // and that the trailing source code ("equipmentApplication") is shifted right past all hints.
+        var hintDecs = viewLine.InlineDecorations
+            .Where(static d => d.InlineClassName == CodeEditorDecorationStyles.InlayHintClass)
+            .OrderBy(static d => d.Range.StartColumn)
+            .ToList();
+        Assert.Equal(3, hintDecs.Count);
+
+        var shaped = editor.Surface.GetShapedLine(1, new EditorRange(1, 1, 1, viewLine.MaxColumn));
+        double prevEndX = -1;
+        foreach (var dec in hintDecs)
+        {
+            var x1 = shaped.GetX(dec.Range.StartColumn);
+            var x2 = shaped.GetX(dec.Range.EndColumn);
+            Assert.True(x2 > x1, $"Hint pill width must be positive: [{x1}, {x2}]");
+            Assert.True(x1 > prevEndX, $"Adjacent inlay hints must not overlap: prevEndX={prevEndX}, x1={x1}");
+            prevEndX = x2;
+        }
+
+        var trailingCodeModelCol = source.IndexOf("equipmentApplication", StringComparison.Ordinal) + 1;
+        var trailingViewPos = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(new EditorPosition(1, trailingCodeModelCol));
+        var trailingCodeX = shaped.GetX(trailingViewPos.Column);
+        Assert.True(trailingCodeX > prevEndX, $"Trailing source code X ({trailingCodeX}) must be shifted right of last hint ({prevEndX}).");
+
+        // Paint full frame to verify background pill & foreground rendering has zero diagnostics.
+        using var bmp = host.RenderBitmap(Color.Black);
+        Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.Black) > 200);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public async Task InlayHints_CjkTextMeasuresTrueWideAdvanceForBackgroundPill()
+    {
+        // Reproduces AwA.Code #77 comment: Git Inline Blame with CJK commit summary must not clip pill background.
+        const string source = "var value = 42;\n";
+        const string cjkBlame = "WangK-notebook, 11 months ago · 修复内嵌提示背景宽度溢出问题";
+        using var doc = new EditorDocument(new Uri("file:///workspace/BlameDemo.cs"), source, "csharp");
+
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 1200f, height: 240f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = ArcAppearance.Dark });
+        host.Mount(new CodeEditor(doc)
+        {
+            UseVsCodeDarkModernPalette = true,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+        var provider = new DemoInlayHintsProvider(
+        [
+            new CodeEditorInlayHint(new EditorPosition(1, source.Length), cjkBlame, CodeEditorInlayHintKind.Other, PaddingLeft: true),
+        ]);
+
+        using var reg = doc.RegisterInlayHintsProvider(provider);
+        await editor!.RefreshInlayHintsAsync();
+        host.Frame();
+
+        var vm = editor.ViewModel!;
+        var viewLine = vm.GetViewLineRenderingData(1);
+        var pillDec = Assert.Single(viewLine.InlineDecorations, static d => d.InlineClassName == CodeEditorDecorationStyles.InlayHintClass);
+        var shaped = editor.Surface.GetShapedLine(1, new EditorRange(1, 1, 1, viewLine.MaxColumn));
+
+        // 1. Line containing CJK inlay hint must use real TextLayout shaping (not ASCII fast-path) and span the exact text.
+        Assert.False(shaped.IsFastPath);
+        Assert.Equal(cjkBlame, viewLine.Content.Substring(pillDec.Range.StartColumn - 1, pillDec.Range.EndColumn - pillDec.Range.StartColumn));
+        Assert.True(shaped.GetX(pillDec.Range.EndColumn) > shaped.GetX(pillDec.Range.StartColumn));
+
+        // 2. With real SystemFonts shaping (unlike ArcTestHost's mock TestTextEngine), CJK glyphs measure true wide advance.
+        var realMetrics = CodeEditorTextMetrics.GetOrCreate(
+            ["SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", "monospace"],
+            13.5,
+            engine: CodeEditorTextMetrics.DefaultEngine);
+        using var realCache = new CodeEditorTextCache(realMetrics);
+        var realShaped = realCache.GetLine(viewLine.Content, 4, colors: null);
+        Assert.False(realShaped.IsFastPath);
+        var realPillWidth = realShaped.GetX(pillDec.Range.EndColumn) - realShaped.GetX(pillDec.Range.StartColumn);
+        var naiveUtf16Width = cjkBlame.Length * realMetrics.CharWidth;
+        Assert.True(
+            realPillWidth > naiveUtf16Width + realMetrics.CharWidth * 4,
+            $"Expected real shaped CJK pill width ({realPillWidth:F1}px) to exceed naive char-count width ({naiveUtf16Width:F1}px).");
+
+        using var bmp = host.RenderBitmap(Color.Black);
+        Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.Black) > 200);
+        Assert.Empty(host.Diagnostics);
+    }
 }

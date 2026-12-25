@@ -40,6 +40,42 @@ public sealed partial class EditorDocument : IDisposable
         Decorations = new MarkerDecorationsService(Markers, Services.LanguageConfigurationService);
         markers = Decorations.AddModel(Model);
         Model.DidChangeContent += Notify;
+        CodeEditorLanguages.Changed += OnCustomLanguageChanged;
+    }
+
+    private void OnCustomLanguageChanged(string? affectedLanguageId)
+    {
+        if (closing || Model.IsDisposed()) return;
+        if (affectedLanguageId is not null &&
+            !string.Equals(affectedLanguageId, LanguageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() => RefreshCustomLanguageOnUi(affectedLanguageId));
+            return;
+        }
+
+        RefreshCustomLanguageOnUi(affectedLanguageId);
+    }
+
+    private void RefreshCustomLanguageOnUi(string? affectedLanguageId)
+    {
+        if (closing || Model.IsDisposed()) return;
+        if (affectedLanguageId is not null &&
+            !string.Equals(affectedLanguageId, LanguageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (CodeEditorLanguages.TryApplyTo(Services, RegisteredLanguages, LanguageId, forceRebind: true))
+        {
+            BuiltInLanguageSupport.EnsureTokenizerReady(Services, LanguageId);
+            Model.Tokenization.ResetTokenization();
+        }
     }
 
     private IDisposable ScheduleDocumentIdle(Action callback)
@@ -147,6 +183,7 @@ public sealed partial class EditorDocument : IDisposable
     public void Dispose()
     {
         closing = true;
+        CodeEditorLanguages.Changed -= OnCustomLanguageChanged;
         ReleaseIfClosed();
     }
 
@@ -154,6 +191,7 @@ public sealed partial class EditorDocument : IDisposable
     {
         // Closing a tab can precede the renderer's unmount phase by a frame.
         if (!closing || Model.IsDisposed() || ViewCount != 0) return;
+        CodeEditorLanguages.Changed -= OnCustomLanguageChanged;
         Model.DidChangeContent -= Notify;
         Changed = null;
         ContentChanged = null;

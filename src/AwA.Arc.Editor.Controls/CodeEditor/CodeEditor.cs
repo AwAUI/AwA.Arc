@@ -1304,7 +1304,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 if (dec.Event.AffectsInlineText)
                 {
                     _surface.InvalidateLineCache();
-                    decoLayers |= CodeEditorLayers.Text;
+                    _surface.UpdateMaxLineWidth(reset: false);
+                    decoLayers |= CodeEditorLayers.Text | CodeEditorLayers.Selection | CodeEditorLayers.Cursors | CodeEditorLayers.ScrollBars;
                 }
                 if (dec.Event.AffectsGlyphMargin || dec.Event.AffectsLineNumber) decoLayers |= CodeEditorLayers.Gutter;
                 if (dec.Event.AffectsOverviewRuler) decoLayers |= CodeEditorLayers.OverviewRuler;

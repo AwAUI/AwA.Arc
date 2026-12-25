@@ -233,6 +233,28 @@ public sealed record CodeEditorSignatureHelp(
     int ActiveSignature = 0,
     int ActiveParameter = 0);
 
+/// <summary>Public reflection-free semantic tokens legend mirroring LSP / Monaco <c>SemanticTokensLegend</c>.</summary>
+public sealed record CodeEditorSemanticTokensLegend(
+    IReadOnlyList<string> TokenTypes,
+    IReadOnlyList<string> TokenModifiers);
+
+/// <summary>Public reflection-free semantic tokens payload (5 uint values per token: deltaLine, deltaStart, length, tokenType, tokenModifiers).</summary>
+public sealed record CodeEditorSemanticTokens(
+    uint[] Data,
+    string? ResultId = null);
+
+/// <summary>Public document semantic tokens provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorSemanticTokensProvider
+{
+    event Action? Changed { add { } remove { } }
+
+    CodeEditorSemanticTokensLegend Legend { get; }
+
+    ValueTask<CodeEditorSemanticTokens?> ProvideDocumentSemanticTokensAsync(
+        EditorDocument document,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>Public signature help (parameter hints) provider contract registered on an <see cref="EditorDocument"/>.</summary>
 public interface ICodeEditorSignatureHelpProvider
 {
@@ -548,6 +570,24 @@ public sealed partial class EditorDocument
         });
     }
 
+    /// <summary>
+    /// Registers a document-scoped semantic tokens provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterSemanticTokensProvider(ICodeEditorSemanticTokensProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicSemanticTokensProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.DocumentSemanticTokensProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
     private LanguageSelector CreateDocumentScopedSelector()
     {
         var scheme = LanguageSelector.GetScheme(Resource);
@@ -731,6 +771,62 @@ public sealed partial class EditorDocument
             _disposed = true;
             _inner.Changed -= _onInnerChanged;
             DidChangeInlayHints = null;
+        }
+    }
+
+    private sealed class PublicSemanticTokensProviderAdapter : IDocumentSemanticTokensProvider, IDisposable
+    {
+        private readonly EditorDocument _document;
+        private readonly ICodeEditorSemanticTokensProvider _inner;
+        private readonly Action _onInnerChanged;
+        private bool _disposed;
+
+        public PublicSemanticTokensProviderAdapter(EditorDocument document, ICodeEditorSemanticTokensProvider inner)
+        {
+            _document = document;
+            _inner = inner;
+            _onInnerChanged = () =>
+            {
+                if (!_disposed) DidChange?.Invoke();
+            };
+            _inner.Changed += _onInnerChanged;
+        }
+
+        public event Action? DidChange;
+
+        public SemanticTokensLegend GetLegend()
+        {
+            var legend = _inner.Legend;
+            return new SemanticTokensLegend(
+                legend?.TokenTypes ?? [],
+                legend?.TokenModifiers ?? []);
+        }
+
+        public async Task<SemanticTokensOrEdits?> ProvideDocumentSemanticTokens(
+            TextModel model,
+            string? lastResultId,
+            CancellationToken token)
+        {
+            if (_disposed || _document.IsDisposed || model.IsDisposed() || model.Uri != _document.Resource)
+                return null;
+
+            var provided = await _inner.ProvideDocumentSemanticTokensAsync(_document, token).ConfigureAwait(false);
+            if (_disposed || provided is null || provided.Data is null || provided.Data.Length == 0)
+                return null;
+
+            return new SemanticTokens(provided.Data) { ResultId = provided.ResultId };
+        }
+
+        public void ReleaseDocumentSemanticTokens(string? resultId)
+        {
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _inner.Changed -= _onInnerChanged;
+            DidChange = null;
         }
     }
 

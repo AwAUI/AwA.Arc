@@ -124,10 +124,22 @@ internal static class BuiltInLanguageSupport
             return LanguageIds.PlaintextLanguageId;
         }
 
+        if (CodeEditorLanguages.TryResolveAliasToId(idOrAlias, out var customId)
+            && (CodeEditorLanguages.ShouldOverrideBuiltIn(customId) || !s_index.Value.ContainsKey(idOrAlias)))
+        {
+            CodeEditorLanguages.TryApplyTo(services, registered, customId);
+            return customId;
+        }
+
         if (s_index.Value.TryGetValue(idOrAlias, out var lang))
         {
             RegisterLanguageAndEmbedded(services, registered, lang);
             return lang.Id;
+        }
+
+        if (CodeEditorLanguages.TryApplyTo(services, registered, idOrAlias))
+        {
+            return idOrAlias;
         }
 
         var langs = services.LanguageService;

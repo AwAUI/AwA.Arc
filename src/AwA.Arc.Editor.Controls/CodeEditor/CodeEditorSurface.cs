@@ -209,6 +209,8 @@ internal sealed class CodeEditorSurface : IDisposable
     private Color[] _tokenPalette = [];
     private int _bracketColorBase = -1;
     private int _bracketColorCount;
+    private int _inlayHintColorId = -1;
+    private readonly Dictionary<Color, int> _extraForegroundColors = [];
 
     private int _paintDepth;
     private CodeEditorLayers _deferredLayers;
@@ -695,11 +697,33 @@ internal sealed class CodeEditorSurface : IDisposable
             _bracketColorBase = -1;
         }
 
+        _extraForegroundColors.Clear();
+        _inlayHintColorId = list.Count;
+        list.Add(_palette.InlayHintForeground);
+        _extraForegroundColors[_palette.InlayHintForeground] = _inlayHintColorId;
+
         _tokenPalette = [.. list];
         _textCache.SetPalette(_tokenPalette, _palette.Foreground);
         ClearViewLineCache();
         _minimapThemeRevision++;
         ResetMinimap();
+    }
+
+    private int GetOrRegisterForegroundColorId(Color color)
+    {
+        if (_extraForegroundColors.TryGetValue(color, out var existing))
+        {
+            return existing;
+        }
+
+        var nextId = _tokenPalette.Length;
+        var expanded = new Color[nextId + 1];
+        Array.Copy(_tokenPalette, expanded, nextId);
+        expanded[nextId] = color;
+        _tokenPalette = expanded;
+        _extraForegroundColors[color] = nextId;
+        _textCache.AppendPaletteEntries(_tokenPalette);
+        return nextId;
     }
 
     internal Color ResolveTokenColor(int colorId) => _textCache.ResolveColor(colorId, _palette.Foreground);
@@ -1110,9 +1134,11 @@ internal sealed class CodeEditorSurface : IDisposable
 
             foreach (var style in _editor.DecorationStyles.GetAll(cls))
             {
-                if (style.FontStyle != AwA.Arc.Editor.Tokens.FontStyle.None)
+                var fg = style.Foreground.Resolve(_palette);
+                var colorId = fg is { } resolvedFg ? GetOrRegisterForegroundColorId(resolvedFg) : -1;
+                if (colorId >= 0 || style.FontStyle != AwA.Arc.Editor.Tokens.FontStyle.None)
                 {
-                    _overrideScratch.Add(new ColorOverride(startCol - 1, endCol - 1, -1, style.FontStyle));
+                    _overrideScratch.Add(new ColorOverride(startCol - 1, endCol - 1, colorId, style.FontStyle));
                 }
             }
         }
@@ -1269,6 +1295,79 @@ internal sealed class CodeEditorSurface : IDisposable
                         if (border is { } stroke)
                         {
                             dc.StrokeRect(rect, stroke, new Stroke((float)Math.Max(1, st.BorderThickness)));
+                        }
+                    }
+                }
+            }
+
+            // 2b. Injected-text background pills (inlay hints, etc.) with exact shaped widths
+            if (_editor.Model.HasInjectedText)
+            {
+                for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
+                {
+                    var lineData = vm.GetViewportViewLineRenderingData(visibleRange, line);
+                    var inlineDecs = lineData.InlineDecorations;
+                    if (inlineDecs.Count == 0) continue;
+
+                    CodeEditorShapedLine? shaped = null;
+                    double? lineY = null;
+                    double lineH = 0;
+
+                    for (var i = 0; i < inlineDecs.Count; i++)
+                    {
+                        var dec = inlineDecs[i];
+                        var cls = dec.InlineClassName;
+                        if (string.IsNullOrEmpty(cls)) continue;
+
+                        var r = dec.Range;
+                        var sCol = r.StartLineNumber < line ? 1 : r.StartColumn;
+                        var eCol = r.EndLineNumber > line ? lineData.MaxColumn : r.EndColumn;
+                        if (eCol <= sCol) continue;
+
+                        if (vm.GetInjectedTextAt(new TextPosition(line, sCol)) is null)
+                            continue;
+
+                        var styles = _editor.DecorationStyles.GetAll(cls);
+                        if (styles.Count == 0) continue;
+
+                        for (var sIdx = 0; sIdx < styles.Count; sIdx++)
+                        {
+                            var st = styles[sIdx];
+                            var bg = st.Background.Resolve(_palette) ?? st.InlineBackground.Resolve(_palette);
+                            var border = st.Border.Resolve(_palette);
+                            if (bg is null && border is null) continue;
+
+                            shaped ??= GetShapedLine(line, visibleRange);
+                            if (lineY is null)
+                            {
+                                lineY = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
+                                lineH = vm.ViewLayout.GetLineHeightForLineNumber(line);
+                            }
+
+                            var x1 = _gutterWidth + shaped.GetX(sCol) - scrollLeft;
+                            var x2 = _gutterWidth + shaped.GetX(eCol) - scrollLeft;
+                            if (x2 <= x1 && st.CollapsedWidth > 0) x2 = x1 + st.CollapsedWidth;
+                            if (x2 <= x1) continue;
+
+                            var hPad = Math.Max(0, st.InlineHorizontalPadding);
+                            var vInset = Math.Clamp(st.InlineVerticalInset, 0, Math.Max(0, lineH * 0.4));
+                            var rect = new Rect(
+                                (float)(x1 - hPad),
+                                (float)(lineY.Value + vInset),
+                                (float)(x2 - x1 + hPad * 2),
+                                (float)Math.Max(2, lineH - vInset * 2));
+
+                            if (bg is { } fill)
+                            {
+                                if (st.InlineCornerRadius > 0)
+                                    dc.FillRoundRect(new RoundRect(rect, (float)st.InlineCornerRadius), fill);
+                                else
+                                    dc.FillRect(rect, fill);
+                            }
+                            if (border is { } stroke)
+                            {
+                                dc.StrokeRect(rect, stroke, new Stroke((float)Math.Max(1, st.BorderThickness)));
+                            }
                         }
                     }
                 }
@@ -1476,7 +1575,7 @@ internal sealed class CodeEditorSurface : IDisposable
                     if (line < vp.StartLineNumber || line > vp.EndLineNumber) continue;
                     var x = GetX(line, d.Range.EndColumn) + st.ContentMarginEm * _metrics.FontSize;
                     var y = GetY(line);
-                    var textW = st.ContentText.Length * _metrics.CharWidth + 8;
+                    var textW = MeasureSimpleMonoTextWidth(st.ContentText) + 6;
                     if (st.Background.Resolve(_palette) is { } pillBg)
                     {
                         dc.FillRoundRect(new RoundRect(new Rect((float)x - 3, (float)y + 2, (float)textW, (float)_metrics.LineHeight - 4), 3f), pillBg);
@@ -2611,6 +2710,47 @@ internal sealed class CodeEditorSurface : IDisposable
         var layout = pb.Build();
         layout.Layout(float.PositiveInfinity);
         layout.Paint(dc, new Point((float)x, (float)(y + Math.Max(0, (_metrics.LineHeight - layout.Height) * 0.5))));
+    }
+
+    internal double MeasureSimpleMonoTextWidth(string text, bool italic = false)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        if (!italic && _metrics.SupportsFastPath)
+        {
+            var allAscii = true;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c < ' ' || c > '~') { allAscii = false; break; }
+            }
+            if (allAscii)
+            {
+                return text.Length * _metrics.CharWidth;
+            }
+        }
+
+        var lineHeight = AwAUI.Text.LineHeight.Pixels((float)_metrics.LineHeight);
+        var style = new TextStyle
+        {
+            FontFamilies = _metrics.FontFamilies,
+            FontSize = (float)_metrics.FontSize,
+            LineHeight = lineHeight,
+            FontStyle = italic ? AwAUI.Graphics.Text.FontStyle.Italic : AwAUI.Graphics.Text.FontStyle.Normal,
+            Color = _palette.Foreground,
+        };
+        var pb = new ParagraphBuilder(new ParagraphStyle
+        {
+            TextStyle = style,
+            TextAlign = TextAlign.Left,
+            LineHeight = lineHeight,
+            WhiteSpace = WhiteSpace.Pre,
+        }, _metrics.Engine);
+        pb.PushStyle(style);
+        pb.AddText(text);
+        pb.Pop();
+        var layout = pb.Build();
+        layout.Layout(float.PositiveInfinity);
+        return layout.MaxIntrinsicWidth;
     }
 
     private static void DrawDashedUnderline(DrawingContext dc, float x1, float x2, float y, Color color)
