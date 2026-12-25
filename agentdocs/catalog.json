@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-24T18:13:07.4324510Z",
-  "version": "0.3.8",
+  "generatedAt": "2026-12-25T00:43:40.7063660Z",
+  "version": "0.3.9",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
