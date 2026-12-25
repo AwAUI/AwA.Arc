@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AwAUI;
@@ -650,9 +651,22 @@ public sealed class InlaySignatureAndSnippetTests
         Assert.False(realShaped.IsFastPath);
         var realPillWidth = realShaped.GetX(pillDec.Range.EndColumn) - realShaped.GetX(pillDec.Range.StartColumn);
         var naiveUtf16Width = cjkBlame.Length * realMetrics.CharWidth;
-        Assert.True(
-            realPillWidth > naiveUtf16Width + realMetrics.CharWidth * 4,
-            $"Expected real shaped CJK pill width ({realPillWidth:F1}px) to exceed naive char-count width ({naiveUtf16Width:F1}px).");
+        var cjkCount = cjkBlame.Count(static c => c is >= '\u4E00' and <= '\u9FFF');
+        var cjkAdvance = realCache.GetLine("修", 4, colors: null).GetX(2);
+
+        // The pill must cover the advance the installed fonts really give each CJK glyph.
+        var expectedPillWidth = naiveUtf16Width + cjkCount * (cjkAdvance - realMetrics.CharWidth);
+        Assert.InRange(realPillWidth, expectedPillWidth - realMetrics.CharWidth, expectedPillWidth + realMetrics.CharWidth);
+
+        // Linux CI images ship no CJK font: the missing glyph is one mono cell wide there, so nothing exceeds the naive width.
+        var hasCjkFont = cjkAdvance > realMetrics.CharWidth * 1.2;
+        Assert.True(hasCjkFont || OperatingSystem.IsLinux(), $"No CJK font found (advance {cjkAdvance:F1}px).");
+        if (hasCjkFont)
+        {
+            Assert.True(
+                realPillWidth > naiveUtf16Width + realMetrics.CharWidth * 4,
+                $"Expected real shaped CJK pill width ({realPillWidth:F1}px) to exceed naive char-count width ({naiveUtf16Width:F1}px).");
+        }
 
         using var bmp = host.RenderBitmap(Color.Black);
         Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.Black) > 200);
