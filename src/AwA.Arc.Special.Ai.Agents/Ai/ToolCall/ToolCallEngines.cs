@@ -1118,6 +1118,7 @@ internal sealed class ToolCallMetaEngine
     private TextEngine? _engine;
     private string? _cachedText;
     private TextLayout? _layout;
+    private float _lastMeasuredWidth = -1f;
 
     public string? DisplayedText => _liveRunning ? _formattedLive : _text;
 
@@ -1162,9 +1163,12 @@ internal sealed class ToolCallMetaEngine
         return changed;
     }
 
-    public bool Step(double dt, ArcMotionLevel level)
+    public bool Step(double dt, ArcMotionLevel level) => Step(dt, level, out _);
+
+    public bool Step(double dt, ArcMotionLevel level, out bool layoutChanged)
     {
         bool dirty = false;
+        layoutChanged = false;
         if (_liveRunning)
         {
             _elapsedSeconds += dt;
@@ -1173,6 +1177,18 @@ internal sealed class ToolCallMetaEngine
             {
                 _formattedLive = formatted;
                 dirty = true;
+                if (_engine is not null)
+                {
+                    float nextW = MathF.Ceiling(EnsureLayout(_engine, formatted).Width);
+                    if (nextW != _lastMeasuredWidth)
+                    {
+                        layoutChanged = true;
+                    }
+                }
+                else
+                {
+                    layoutChanged = true;
+                }
             }
         }
         if (_fading)
@@ -1205,10 +1221,13 @@ internal sealed class ToolCallMetaEngine
         string? text = DisplayedText;
         if (string.IsNullOrEmpty(text))
         {
+            _lastMeasuredWidth = 0f;
             return new Size(0f, ToolCallTokens.MetaLineHeight);
         }
         var layout = EnsureLayout(engine, text);
-        return new Size(MathF.Ceiling(layout.Width), ToolCallTokens.MetaLineHeight);
+        float w = MathF.Ceiling(layout.Width);
+        _lastMeasuredWidth = w;
+        return new Size(w, ToolCallTokens.MetaLineHeight);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens)
