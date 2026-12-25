@@ -289,7 +289,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 | `samples/AwA.Arc.Gallery` | 跨平台交互式组件画廊核心应用。 |
 | `samples/AwA.Arc.Gallery.Desktop` | macOS / Windows / Linux 桌面宿主（支持 `--dark`、`--devtools`、`--software`、`--page`）。 |
 | `tests/` | 7 个 xUnit 测试项目，覆盖核心算法、无头 UI 渲染、生产力、特效/AI、区块/移动端及媒体/协议包。 |
-| `.github/workflows/ci.yml` | GitHub Actions 跨平台持续集成配置（`ubuntu-latest` 与 `macos-latest`）。 |
+| `.github/workflows/ci.yml` | GitHub Actions 跨平台持续集成配置（`ubuntu-latest`、`windows-latest` 与自有的 macOS ARM64 runner）。 |
 
 ## 许可证
 
