@@ -23,84 +23,6 @@ namespace AwA.Arc.Special.Ai;
 ///   <item>Interactive hover/focus preview (<see cref="SourceCardsPreviewEngine"/>): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, <c>Escape</c> dismiss, and automatic left/right edge alignment.</item>
 /// </list>
 /// </summary>
-/// <summary>
-/// Tiny isolated host for simulated streaming answer text so word-by-word streaming
-/// never forces a structural rebuild of the parent <see cref="SourceCards"/> component.
-/// </summary>
-internal sealed partial class SourceCardsSimulatedAnswerHost : Component
-{
-    private SourceCardsSimulation? _sim;
-    private int _shown;
-
-    public SourceCardsSimulation? InitialSimulation { get; set; }
-    public Action<SourceCardsSimulatedAnswerHost>? OnHostMounted { get; set; }
-
-    protected override void OnMount()
-    {
-        _sim = InitialSimulation;
-        _shown = _sim?.AnswerShown ?? 0;
-        OnHostMounted?.Invoke(this);
-    }
-
-    public void Sync(SourceCardsSimulation? sim)
-    {
-        int nextShown = sim?.AnswerShown ?? 0;
-        if (ReferenceEquals(_sim, sim) && _shown == nextShown) return;
-        _sim = sim;
-        _shown = nextShown;
-        if (IsMounted) Invalidate();
-    }
-
-    protected override Node Build()
-    {
-        var sim = _sim ?? InitialSimulation;
-        int shown = sim is not null ? Math.Min(sim.AnswerShown, sim.AnswerWords.Count) : 0;
-        if (sim is null || shown <= 0)
-        {
-            return new Div { Style = "display:none;" };
-        }
-
-        var parts = new NodeList(shown * 2);
-        var textBuf = new System.Text.StringBuilder(64);
-        for (int i = 0; i < shown; i++)
-        {
-            string token = sim.AnswerWords[i];
-            if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
-            {
-                if (textBuf.Length > 0)
-                {
-                    parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
-                    textBuf.Clear();
-                }
-                parts.Add(new SourceCitation
-                {
-                    Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
-                    Number = num,
-                });
-                if (trailing.Length > 0)
-                {
-                    textBuf.Append(trailing);
-                }
-                textBuf.Append(' ');
-            }
-            else
-            {
-                textBuf.Append(token).Append(' ');
-            }
-        }
-        if (textBuf.Length > 0)
-        {
-            parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
-        }
-
-        return new Div
-        {
-            Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
-            Children = parts,
-        };
-    }
-}
-
 public sealed partial class SourceCards : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
@@ -2415,4 +2337,82 @@ public sealed partial class SourceCards : Component
         SourceCardsStatus.Error => "error",
         _ => "done",
     };
+}
+
+/// <summary>
+/// Tiny isolated host for simulated streaming answer text so word-by-word streaming
+/// never forces a structural rebuild of the parent <see cref="SourceCards"/> component.
+/// </summary>
+internal sealed partial class SourceCardsSimulatedAnswerHost : Component
+{
+    private SourceCardsSimulation? _sim;
+    private int _shown;
+
+    public SourceCardsSimulation? InitialSimulation { get; set; }
+    public Action<SourceCardsSimulatedAnswerHost>? OnHostMounted { get; set; }
+
+    protected override void OnMount()
+    {
+        _sim = InitialSimulation;
+        _shown = _sim?.AnswerShown ?? 0;
+        OnHostMounted?.Invoke(this);
+    }
+
+    public void Sync(SourceCardsSimulation? sim)
+    {
+        int nextShown = sim?.AnswerShown ?? 0;
+        if (ReferenceEquals(_sim, sim) && _shown == nextShown) return;
+        _sim = sim;
+        _shown = nextShown;
+        if (IsMounted) Invalidate();
+    }
+
+    protected override Node Build()
+    {
+        var sim = _sim ?? InitialSimulation;
+        int shown = sim is not null ? Math.Min(sim.AnswerShown, sim.AnswerWords.Count) : 0;
+        if (sim is null || shown <= 0)
+        {
+            return new Div { Style = "display:none;" };
+        }
+
+        var parts = new NodeList(shown * 2);
+        var textBuf = new System.Text.StringBuilder(64);
+        for (int i = 0; i < shown; i++)
+        {
+            string token = sim.AnswerWords[i];
+            if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
+            {
+                if (textBuf.Length > 0)
+                {
+                    parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
+                    textBuf.Clear();
+                }
+                parts.Add(new SourceCitation
+                {
+                    Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
+                    Number = num,
+                });
+                if (trailing.Length > 0)
+                {
+                    textBuf.Append(trailing);
+                }
+                textBuf.Append(' ');
+            }
+            else
+            {
+                textBuf.Append(token).Append(' ');
+            }
+        }
+        if (textBuf.Length > 0)
+        {
+            parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
+        }
+
+        return new Div
+        {
+            Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
+            Children = parts,
+        };
+    }
 }
