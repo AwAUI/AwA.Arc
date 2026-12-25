@@ -127,7 +127,7 @@ Presentation variant of CtaSection.
 
 ## Implementation notes
 
-Faithful call-to-action block matching official `uiarc.dev/components/blocks/cta-section`: Centered with overlapping portrait faces, Split with the self-completing `Northwind` workspace setup card (`520 + i × 620ms` timeline, dashed→solid→green checkmark, progress line, staggered teammate avatars, and `Setting up` ↔ `Ready` swap), and Banner with smooth spring height collapse dismissal (`Smooth 0.40s`).
+Call to action ported from Arc's cta-section block: a closing card (Centered), copy beside a setup card that completes itself once it is in view (Split), and a banner that closes its gap when dismissed (Banner). It adapts to the width of its container.
 
 ## Accessibility and interaction
 
@@ -135,7 +135,7 @@ Faithful call-to-action block matching official `uiarc.dev/components/blocks/cta
 
 ## Motion
 
-- Faithful call-to-action block matching official `uiarc.dev/components/blocks/cta-section`: Centered with overlapping portrait faces, Split with the self-completing `Northwind` workspace setup card (`520 + i × 620ms` timeline, dashed→solid→green checkmark, progress line, staggered teammate avatars, and `Setting up` ↔ `Ready` swap), and Banner with smooth spring height collapse dismissal (`Smooth 0.40s`).
+- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
 
 ## Responsive and platform behavior
 

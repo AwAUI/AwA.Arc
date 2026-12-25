@@ -146,7 +146,7 @@ Presentation variant of NewsletterSignup.
 
 ## Implementation notes
 
-Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
+Newsletter signup ported from Arc's newsletter-signup block, as a two-column band (Inline) or a card (Card). Subscribing deals the upcoming issue, addressed to the subscriber, onto the front of the stack. An invalid or failed submission shakes the form and keeps the address.
 
 ## Accessibility and interaction
 
@@ -154,11 +154,11 @@ Faithful newsletter signup block matching official `uiarc.dev/components/blocks/
 
 ## Motion
 
-- Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
+- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
 
 ## Responsive and platform behavior
 
-- Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
+- No component-specific responsive notes were extracted. Use layout constraints and touch target sizes appropriate to the host platform.
 
 ## Performance
 

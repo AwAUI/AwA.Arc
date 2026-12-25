@@ -161,7 +161,7 @@ Status indicator dot tone in SiteFooter.
 
 ## Implementation notes
 
-Faithful marketing website footer matching official `uiarc.dev/components/blocks/site-footer`: Columns, Minimal, and Logo (with 900ms rising oversized fading brand-gradient arch mark), inline validated newsletter signup with loading and confirmation morph, status dot with halo ring, and outward-nudging external arrows.
+Marketing website footer ported from Arc's site-footer block: link columns beside an inline newsletter signup (Columns), two quiet rows (Minimal), or a closing arch that rises in when it scrolls into view (Logo). It adapts to the width of its container.
 
 ## Accessibility and interaction
 
@@ -169,7 +169,7 @@ Faithful marketing website footer matching official `uiarc.dev/components/blocks
 
 ## Motion
 
-- Faithful marketing website footer matching official `uiarc.dev/components/blocks/site-footer`: Columns, Minimal, and Logo (with 900ms rising oversized fading brand-gradient arch mark), inline validated newsletter signup with loading and confirmation morph, status dot with halo ring, and outward-nudging external arrows.
+- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
 
 ## Responsive and platform behavior
 

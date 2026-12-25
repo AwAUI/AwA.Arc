@@ -131,7 +131,7 @@ Navigation event emitted when a link inside FooterMarquee is clicked.
 
 ## Implementation notes
 
-Faithful editorial marketing footer with kinetic wordmark marquee matching official `FooterMarquee`: brand intro with concave 4-point star, tagline, and live headquarters local clock (`Zurich · HH:mm`), 4 responsive link columns with badges and external arrows, legal &amp; utility bar (Pause/Play + Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (`0.008 rad/px`), fine-pointer hover slowdown (`0.18×`), 1:1 horizontal pointer drag &amp; momentum fling (`τ=0.55s`, up to `3600 px/s`), wheel scroll boost (`k=180, c=26`), and velocity-coupled dynamic horizontal skew (`k=220, c=26`, ±12°). Below Full, renders one centered upright wordmark with zero idle timers.
+Marketing footer that closes with a moving wordmark: brand intro with a local clock, link columns, a legal row, and a strip that cruises, slows under the pointer, follows drags and flings, speeds up with the page scroll, and leans with its velocity. Below Full the strip is one still wordmark.
 
 ## Accessibility and interaction
 
@@ -144,12 +144,11 @@ Faithful editorial marketing footer with kinetic wordmark marquee matching offic
 ## Responsive and platform behavior
 
 - A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
-- Faithful editorial marketing footer with kinetic wordmark marquee matching official `FooterMarquee`: brand intro with concave 4-point star, tagline, and live headquarters local clock (`Zurich · HH:mm`), 4 responsive link columns with badges and external arrows, legal &amp; utility bar (Pause/Play + Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (`0.008 rad/px`), fine-pointer hover slowdown (`0.18×`), 1:1 horizontal pointer drag &amp; momentum fling (`τ=0.55s`, up to `3600 px/s`), wheel scroll boost (`k=180, c=26`), and velocity-coupled dynamic horizontal skew (`k=220, c=26`, ±12°).
+- Marketing footer that closes with a moving wordmark: brand intro with a local clock, link columns, a legal row, and a strip that cruises, slows under the pointer, follows drags and flings, speeds up with the page scroll, and leans with its velocity.
 
 ## Performance
 
-- Faithful editorial marketing footer with kinetic wordmark marquee matching official `FooterMarquee`: brand intro with concave 4-point star, tagline, and live headquarters local clock (`Zurich · HH:mm`), 4 responsive link columns with badges and external arrows, legal &amp; utility bar (Pause/Play + Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (`0.008 rad/px`), fine-pointer hover slowdown (`0.18×`), 1:1 horizontal pointer drag &amp; momentum fling (`τ=0.55s`, up to `3600 px/s`), wheel scroll boost (`k=180, c=26`), and velocity-coupled dynamic horizontal skew (`k=220, c=26`, ±12°).
-- Below Full, renders one centered upright wordmark with zero idle timers.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
