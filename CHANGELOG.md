@@ -2,6 +2,30 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.10] - 2026-12-25
+
+**AwA.Arc 0.3.10 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.21`**；代码编辑器支持 TextMate 语法、自定义语言与语义高亮，并修复内联提示遮挡代码的问题；同步更新 `agentdocs/` 至 `0.3.10`。本版只新增公开 API，没有移除或改名。
+
+### 新增
+
+- **CodeEditor**：
+  - `CodeEditorLanguages.RegisterLanguage` 注册自定义语言。
+  - `CodeEditorLanguages.RegisterTextMateGrammar` 注册 TextMate 语法，支持 JSON 与 Plist XML 两种格式，兼容 NativeAOT。
+  - `EditorDocument.RegisterSemanticTokensProvider` 为文档提供语义高亮。
+
+### 修复
+
+- **CodeEditor**：内联提示（inlay hints）现在会在行内占据宽度，不再盖住代码；含中文等全角字符的内联提示与行内 Git Blame 标签不再被截断。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.20` 升级至 **`0.3.21`**，随之而来的变化：
+  - 修复 Windows 10 上点击任务栏图标无法最小化无边框窗口。窗口最小化后，系统菜单里的「还原」也不再被误置灰。
+
+### 验证范围
+
+- 在 macOS 上运行了全部测试，并对比过 `MagnifyDock` 的局部重绘：软件渲染与 Metal 均与整帧重画一致。Windows 10 上的窗口修复来自 AwAUI，未在 Windows 真机上单独验证。
+
 ## [0.3.9] - 2026-12-25
 
 **AwA.Arc 0.3.9 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.20`**；同步更新 `agentdocs/` 至 `0.3.9`。组件代码与 0.3.8 相同，没有公开 API 变化。
