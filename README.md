@@ -289,7 +289,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 | `samples/AwA.Arc.Gallery` | Cross-platform interactive component gallery application. |
 | `samples/AwA.Arc.Gallery.Desktop` | Desktop host for macOS, Windows, and Linux (`--dark`, `--devtools`, `--software`, `--page`). |
 | `tests/` | 7 xUnit test suites covering core math, headless UI rendering, productivity, special/AI, blocks/mobile, and media/protocol packages. |
-| `.github/workflows/ci.yml` | Cross-platform GitHub Actions CI (`ubuntu-latest` & `macos-latest`). |
+| `.github/workflows/ci.yml` | Cross-platform GitHub Actions CI (`ubuntu-latest`, `windows-latest` & a self-hosted macOS ARM64 runner). |
 
 ## License
 
