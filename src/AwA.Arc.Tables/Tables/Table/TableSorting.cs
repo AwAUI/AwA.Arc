@@ -102,6 +102,16 @@ public static class TableValues
         bool descending,
         Func<string, string, int>? customComparer = null)
     {
+        if (customComparer is not null)
+        {
+            int customCmp = customComparer(left ?? string.Empty, right ?? string.Empty);
+            if (descending)
+            {
+                customCmp = -customCmp;
+            }
+            return customCmp != 0 ? customCmp : leftOriginalIndex.CompareTo(rightOriginalIndex);
+        }
+
         bool emptyLeft = IsEmpty(left);
         bool emptyRight = IsEmpty(right);
         if (emptyLeft || emptyRight)
@@ -111,7 +121,7 @@ public static class TableValues
                 : emptyLeft ? 1 : -1;
         }
 
-        int cmp = Compare(left!, right!, customComparer);
+        int cmp = Compare(left!, right!);
         if (descending)
         {
             cmp = -cmp;
@@ -226,6 +236,7 @@ internal sealed class TableViewIndex
     private Func<string, string, int>? _cachedComparer;
     private string? _cachedFilterQuery;
     private Func<TableRow, bool>? _cachedFilterPredicate;
+    private bool _cachedExternalSort;
 
     private int[] _order = [];
     private int[] _positionBySource = [];
@@ -244,7 +255,8 @@ internal sealed class TableViewIndex
         TableSortDirection sortDirection,
         Func<string, string, int>? customComparer,
         string? filterQuery,
-        Func<TableRow, bool>? filterPredicate)
+        Func<TableRow, bool>? filterPredicate,
+        bool externalSort = false)
     {
         bool sameInputs =
             ReferenceEquals(_cachedRows, rows) &&
@@ -253,7 +265,8 @@ internal sealed class TableViewIndex
             _cachedSortDirection == sortDirection &&
             ReferenceEquals(_cachedComparer, customComparer) &&
             string.Equals(_cachedFilterQuery, filterQuery, StringComparison.Ordinal) &&
-            ReferenceEquals(_cachedFilterPredicate, filterPredicate);
+            ReferenceEquals(_cachedFilterPredicate, filterPredicate) &&
+            _cachedExternalSort == externalSort;
 
         if (sameInputs)
         {
@@ -267,6 +280,7 @@ internal sealed class TableViewIndex
         _cachedComparer = customComparer;
         _cachedFilterQuery = filterQuery;
         _cachedFilterPredicate = filterPredicate;
+        _cachedExternalSort = externalSort;
 
         int sourceCount = rows.Count;
         _sourceIndexById.Clear();
@@ -309,7 +323,7 @@ internal sealed class TableViewIndex
             order = matched.ToArray();
         }
 
-        if (!string.IsNullOrEmpty(sortKey) && sortDirection != TableSortDirection.None && order.Length > 1)
+        if (!externalSort && !string.IsNullOrEmpty(sortKey) && sortDirection != TableSortDirection.None && order.Length > 1)
         {
             string key = sortKey;
             bool desc = sortDirection == TableSortDirection.Descending;

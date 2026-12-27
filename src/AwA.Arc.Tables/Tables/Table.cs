@@ -58,6 +58,7 @@ public sealed partial class Table : Component
     private readonly ScrollController _scrollController = new();
     private readonly RowFlipAnimator _flipAnimator = new();
     private readonly Ref<Element> _tableRootRef = new();
+    private readonly Ref<Element> _innerWrapperRef = new();
     private readonly Ref<Element> _bodyRef = new();
     private readonly List<Element> _resizingColElements = new();
 
@@ -147,6 +148,9 @@ public sealed partial class Table : Component
     /// <summary>When true (default), a third click on a sorted column clears the sort; when false, toggles Asc/Desc.</summary>
     public bool IsSortClearable { get; set; } = true;
 
+    /// <summary>When true, displays sort indicators and invokes <see cref="SortChanged"/> without reordering <see cref="Rows"/> (for server-side / SQL sorting).</summary>
+    public bool ExternalSort { get; set; }
+
     /// <summary>Optional substring filter applied across row IDs and cell values (cached in view index).</summary>
     public string? FilterQuery { get; set; }
 
@@ -191,6 +195,9 @@ public sealed partial class Table : Component
 
     /// <summary>Optional fixed viewport height (in logical pixels) for internal vertical scrolling.</summary>
     public double? MaxHeight { get; set; }
+
+    /// <summary>When true, stretches the scroller and body via flex (<c>flex-1 min-h-0</c>) to fill the parent height without fixed pixel height overflow.</summary>
+    public bool FillHeight { get; set; }
 
     /// <summary>Controls viewport row virtualization. Null enables virtualization automatically above <see cref="TableTokens.VirtualizationThreshold"/> rows.</summary>
     public bool? Virtualize { get; set; }
@@ -417,7 +424,7 @@ public sealed partial class Table : Component
         }
 
         // Memoized O(1) cache hit when rows/sort/filter are unchanged
-        _viewIndex.Ensure(rows, sortKey, sortDir, sortComparer, FilterQuery, FilterPredicate);
+        _viewIndex.Ensure(rows, sortKey, sortDir, sortComparer, FilterQuery, FilterPredicate, ExternalSort);
         int[] order = _viewIndex.Order;
         int totalRows = order.Length;
         _lastTotalRows = totalRows;
@@ -586,18 +593,20 @@ public sealed partial class Table : Component
 
         _flipAnimator.EndBuild(Root, _bodyRef.Current, motion);
 
-        // Scrollable body container
-        bool scrollableBody = isVirtualized || MaxHeight.HasValue;
+        // Scrollable body container (lock orthogonal axis with overflow-x-hidden to prevent duplicate scrollbars under Classic style)
+        bool scrollableBody = isVirtualized || MaxHeight.HasValue || FillHeight;
+        string? bodyStyle = FillHeight
+            ? (MaxHeight.HasValue ? FormattableString.Invariant($"max-height: {MaxHeight.Value:F0}px;") : null)
+            : (scrollableBody ? FormattableString.Invariant($"height: {viewportHeight:F0}px; max-height: {viewportHeight:F0}px;") : null);
         var bodyDiv = new Div
         {
             Ref = _bodyRef,
             Role = Role.Group,
             Class = ArcParts.Cn(
-                "relative flex flex-col w-full",
-                scrollableBody ? "overflow-y-auto overscroll-contain" : null),
-            Style = scrollableBody
-                ? FormattableString.Invariant($"height: {viewportHeight:F0}px; max-height: {viewportHeight:F0}px;")
-                : null,
+                "relative flex flex-col w-full overflow-x-hidden",
+                scrollableBody ? "overflow-y-auto overscroll-contain" : null,
+                FillHeight ? "flex-1 min-h-0" : null),
+            Style = bodyStyle,
             ScrollController = scrollableBody ? _scrollController : null,
             OnScroll = scrollableBody ? HandleScroll : null,
             Children = bodyChildren,
@@ -611,7 +620,7 @@ public sealed partial class Table : Component
             var loadingVeil = BuildLoadingVeil(palette, motion);
             bodySection = new Div
             {
-                Class = "relative flex flex-col w-full",
+                Class = ArcParts.Cn("relative flex flex-col w-full", FillHeight ? "flex-1 min-h-0" : null),
                 Children = [bodyDiv, loadingVeil],
             };
         }
@@ -620,18 +629,21 @@ public sealed partial class Table : Component
             bodySection = bodyDiv;
         }
 
-        // Horizontal scroller enforcing official Arc min-width (560px) so columns never collapse to "..."
-        bool enforceMinWidth = columns.Count >= 3;
+        // Horizontal scroller: lock orthogonal axis (overflow-y-hidden) and sync min-width with resized/explicit column widths
+        double? innerMinWidth = ComputeInnerMinWidth(columns, isMultiSelect, scrollableBody);
         var tableScroller = new Div
         {
-            Class = "relative w-full overflow-x-auto overscroll-x-contain",
+            Class = ArcParts.Cn(
+                "relative w-full overflow-x-auto overflow-y-hidden overscroll-x-contain",
+                FillHeight ? "flex flex-1 min-h-0 flex-col" : null),
             Children =
             [
                 new Div
                 {
-                    Class = "flex flex-col w-full",
-                    Style = enforceMinWidth
-                        ? FormattableString.Invariant($"min-width: {TableTokens.MinTableWidth:F0}px;")
+                    Ref = _innerWrapperRef,
+                    Class = ArcParts.Cn("flex flex-col w-full", FillHeight ? "flex-1 min-h-0" : null),
+                    Style = innerMinWidth.HasValue
+                        ? FormattableString.Invariant($"min-width: {innerMinWidth.Value:F0}px;")
                         : null,
                     Children = [headerRow, bodySection],
                 },
@@ -952,11 +964,7 @@ public sealed partial class Table : Component
             string? colTint = null;
             if (ci == sortedColumnIndex)
             {
-                colTint = isSelected
-                    ? $"background-color: {palette.SelectedColumnCss};"
-                    : isStriped
-                        ? $"background-color: {palette.StripeColumnCss};"
-                        : $"background-color: {palette.ColumnTintCss};";
+                colTint = $"background-color: {TableTokens.SortedCellOverlayCss(palette)};";
             }
 
             var cellDiv = new Div
@@ -1015,6 +1023,7 @@ public sealed partial class Table : Component
                 capturedDisabled ? "opacity-45 cursor-not-allowed" : (clickable ? "cursor-pointer" : null)),
             Style = CombineStyles(bgStyle, heightStyle),
             OnClick = e => HandleRowClick(e, row, capturedDisplay, capturedOriginal),
+            OnDoubleClick = e => HandleRowDoubleClick(e, row, capturedDisplay, capturedOriginal),
             Children = cellNodes,
         };
         rowEl.Attributes["data-slot"] = "arc-table-row";
@@ -1166,6 +1175,15 @@ public sealed partial class Table : Component
                             cell.SetStyleOverrides([new("width", wStr), new("flex", "0 0 auto")]);
                         }
                     }
+                    if (_innerWrapperRef.Current is { IsAttached: true } innerEl)
+                    {
+                        bool scrollable = _lastVirtualized || MaxHeight.HasValue || FillHeight;
+                        double? nextMinW = ComputeInnerMinWidth(Columns ?? Array.Empty<TableColumn>(), ResolveSelectionMode() == TableSelectionMode.Multiple, scrollable);
+                        if (nextMinW.HasValue)
+                        {
+                            innerEl.SetStyleOverride("min-width", FormattableString.Invariant($"{nextMinW.Value:0.##}px"));
+                        }
+                    }
                 }
             },
             OnPointerUp = e => FinishColumnResize(e, colKey, cancelled: false),
@@ -1213,6 +1231,10 @@ public sealed partial class Table : Component
             var cell = _resizingColElements[i];
             cell.SetStyleOverride("width", null);
             cell.SetStyleOverride("flex", null);
+        }
+        if (_innerWrapperRef.Current is { } innerEl)
+        {
+            innerEl.SetStyleOverride("min-width", null);
         }
         _resizingColElements.Clear();
     }
@@ -1499,6 +1521,45 @@ public sealed partial class Table : Component
         }
     }
 
+    private void HandleRowDoubleClick(PointerEvent e, TableRow row, int displayIndex, int originalIndex)
+    {
+        if (row.Disabled || OnRowActivated is null || IsInteractiveEventTarget(e.Target, e.CurrentTarget))
+        {
+            return;
+        }
+        _focusedDisplayIndex.Value = displayIndex;
+        OnRowActivated(row, originalIndex);
+    }
+
+    private static bool IsInteractiveEventTarget(Element? target, Element? boundary)
+    {
+        for (var cur = target; cur is not null && !ReferenceEquals(cur, boundary); cur = cur.Parent)
+        {
+            string tag = cur.Tag;
+            if (string.Equals(tag, "button", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(tag, "input", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(tag, "a", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(tag, "select", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(tag, "textarea", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            string? role = cur.GetAttribute("role");
+            if (string.Equals(role, "button", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(role, "checkbox", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(role, "link", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(role, "switch", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (string.Equals(cur.GetAttribute("data-slot"), "arc-table-checkbox", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void ToggleSelectAll()
     {
         var rows = Rows ?? Array.Empty<TableRow>();
@@ -1712,7 +1773,7 @@ public sealed partial class Table : Component
         {
             e.PreventDefault();
             _focusedDisplayIndex.Value = nextFocus.Value;
-            if (_lastVirtualized || MaxHeight.HasValue)
+            if (_lastVirtualized || MaxHeight.HasValue || FillHeight)
             {
                 ScrollToRow(nextFocus.Value);
             }
@@ -1861,6 +1922,61 @@ public sealed partial class Table : Component
             return FormattableString.Invariant($"min-width: {col.MinWidth.Value:F0}px;");
         }
         return null;
+    }
+
+    private double? ComputeInnerMinWidth(IReadOnlyList<TableColumn> columns, bool isMultiSelect, bool scrollableBody)
+    {
+        bool enforceDefault = columns.Count >= 3;
+        bool hasExplicitOrResized = _resizedWidths.Count > 0;
+        double sum = isMultiSelect ? TableTokens.SelectColumnWidthFor(Density) : 0.0;
+
+        for (int i = 0; i < columns.Count; i++)
+        {
+            var col = columns[i];
+            if (_resizedWidths.TryGetValue(col.Key, out double resizedPx))
+            {
+                sum += resizedPx;
+                hasExplicitOrResized = true;
+            }
+            else if (TryParsePixelWidth(col.Width, out double explicitPx))
+            {
+                sum += explicitPx;
+                hasExplicitOrResized = true;
+            }
+            else
+            {
+                sum += col.MinWidth ?? TableTokens.MinColumnWidth;
+            }
+        }
+
+        if (!enforceDefault && !hasExplicitOrResized)
+        {
+            return null;
+        }
+
+        // Reserve classic vertical scrollbar gutter so resized/explicit columns never trigger horizontal overflow inside arc-table-body.
+        double gutter = scrollableBody && hasExplicitOrResized ? 12.0 : 0.0;
+        double total = sum + gutter;
+        return enforceDefault ? Math.Max(TableTokens.MinTableWidth, total) : total;
+    }
+
+    private static bool TryParsePixelWidth(string? width, out double px)
+    {
+        px = 0.0;
+        if (string.IsNullOrWhiteSpace(width))
+        {
+            return false;
+        }
+        ReadOnlySpan<char> span = width.AsSpan().Trim();
+        if (span.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[..^2].TrimEnd();
+        }
+        else if (span.EndsWith("%", StringComparison.Ordinal) || span.EndsWith("rem", StringComparison.OrdinalIgnoreCase) || span.EndsWith("em", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return double.TryParse(span, NumberStyles.Float, CultureInfo.InvariantCulture, out px) && px > 0.0;
     }
 
     private static double ParseWidthOrDefault(string? width, double fallback)

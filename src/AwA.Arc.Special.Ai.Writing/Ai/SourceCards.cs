@@ -1029,6 +1029,7 @@ public sealed partial class SourceCards : Component
             Ref = _previewSurfaceRef,
             Measure = _measurePreview,
             ClipToBounds = false,
+            PaintOverflow = new Thickness(40.0, 36.0, 40.0, 48.0),
             Class = "block pointer-events-none",
         };
         previewSurface.Attributes["aria-hidden"] = "true";
@@ -1167,6 +1168,7 @@ public sealed partial class SourceCards : Component
             Ref = surfRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
+            PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
             Class = "block h-[78px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -1244,6 +1246,7 @@ public sealed partial class SourceCards : Component
             Ref = _stackSurfaceRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
+            PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
             Class = "block h-[78px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";

@@ -58,14 +58,24 @@ public sealed partial class TimePicker : Component
     private ArcListHighlight _listHighlight => field ??= new();
     private Dictionary<string, ArcListHighlight> _columnHighlights => field ??= new(StringComparer.Ordinal);
     private int _buildCount;
+    private TimeOnly? _selectedTime;
+    private bool _selectedTimeExplicit;
 
     internal int BuildCount => _buildCount;
 
-    /// <summary>Controlled selected time. Leave null for uncontrolled mode.</summary>
-    public TimeOnly? SelectedTime { get; set; }
+    /// <summary>Controlled selected time. Leave unset for uncontrolled mode; assign <c>null</c> explicitly to stay controlled with no selection.</summary>
+    public TimeOnly? SelectedTime
+    {
+        get => _selectedTime;
+        set
+        {
+            _selectedTimeExplicit = true;
+            _selectedTime = value;
+        }
+    }
 
-    /// <summary>Initial selected time when uncontrolled (default 09:00).</summary>
-    public TimeOnly? DefaultTime { get; set; } = new TimeOnly(9, 0);
+    /// <summary>Initial selected time when uncontrolled (defaults to <c>null</c> so empty inputs display <see cref="Placeholder"/>).</summary>
+    public TimeOnly? DefaultTime { get; set; }
 
     /// <summary>Callback invoked when the selected time changes.</summary>
     public Action<TimeOnly>? SelectedTimeChanged { get; set; }
@@ -99,12 +109,51 @@ public sealed partial class TimePicker : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not TimePicker o) return false;
+        return _selectedTimeExplicit == o._selectedTimeExplicit
+            && _selectedTime == o._selectedTime
+            && DefaultTime == o.DefaultTime
+            && Equals(SelectedTimeChanged, o.SelectedTimeChanged)
+            && MinuteStep == o.MinuteStep
+            && SecondStep == o.SecondStep
+            && Precision == o.Precision
+            && DropDownLayout == o.DropDownLayout
+            && ClockFormat == o.ClockFormat
+            && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+            && Size == o.Size
+            && Disabled == o.Disabled
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (TimePicker)other;
+        _selectedTimeExplicit = o._selectedTimeExplicit;
+        _selectedTime = o._selectedTime;
+        DefaultTime = o.DefaultTime;
+        SelectedTimeChanged = o.SelectedTimeChanged;
+        MinuteStep = o.MinuteStep;
+        SecondStep = o.SecondStep;
+        Precision = o.Precision;
+        DropDownLayout = o.DropDownLayout;
+        ClockFormat = o.ClockFormat;
+        Placeholder = o.Placeholder;
+        Size = o.Size;
+        Disabled = o.Disabled;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     protected override Node Build()
     {
         _buildCount++;
+        bool isControlled = _selectedTimeExplicit || _selectedTime.HasValue;
         var selected = _selected.Sync(
-            SelectedTime.HasValue,
-            SelectedTime,
+            isControlled,
+            _selectedTime,
             DefaultTime,
             next =>
             {

@@ -12,9 +12,19 @@ public sealed partial class DatePicker : Component
 {
     private ControllableState<DateOnly?> _selected => field ??= new();
     private State<bool> _open => field ??= new(false);
+    private DateOnly? _selectedDate;
+    private bool _selectedDateExplicit;
 
-    /// <summary>Controlled selected date. Leave null for uncontrolled mode.</summary>
-    public DateOnly? SelectedDate { get; set; }
+    /// <summary>Controlled selected date. Leave unset for uncontrolled mode; assign <c>null</c> explicitly to stay controlled with no selection.</summary>
+    public DateOnly? SelectedDate
+    {
+        get => _selectedDate;
+        set
+        {
+            _selectedDateExplicit = true;
+            _selectedDate = value;
+        }
+    }
 
     /// <summary>Initial selected date when uncontrolled.</summary>
     public DateOnly? DefaultDate { get; set; }
@@ -37,11 +47,40 @@ public sealed partial class DatePicker : Component
     /// <summary>Additional Tailwind classes merged onto the trigger button.</summary>
     public string? Class { get; set; }
 
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not DatePicker o) return false;
+        return _selectedDateExplicit == o._selectedDateExplicit
+            && _selectedDate == o._selectedDate
+            && DefaultDate == o.DefaultDate
+            && Equals(SelectedDateChanged, o.SelectedDateChanged)
+            && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+            && string.Equals(Format, o.Format, StringComparison.Ordinal)
+            && Size == o.Size
+            && Disabled == o.Disabled
+            && string.Equals(Class, o.Class, StringComparison.Ordinal);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DatePicker)other;
+        _selectedDateExplicit = o._selectedDateExplicit;
+        _selectedDate = o._selectedDate;
+        DefaultDate = o.DefaultDate;
+        SelectedDateChanged = o.SelectedDateChanged;
+        Placeholder = o.Placeholder;
+        Format = o.Format;
+        Size = o.Size;
+        Disabled = o.Disabled;
+        Class = o.Class;
+    }
+
     protected override Node Build()
     {
+        bool isControlled = _selectedDateExplicit || _selectedDate.HasValue;
         var selected = _selected.Sync(
-            SelectedDate.HasValue,
-            SelectedDate,
+            isControlled,
+            _selectedDate,
             DefaultDate,
             next =>
             {

@@ -13,14 +13,24 @@ public sealed partial class Calendar : Component
     private ControllableState<DateOnly?> _selected => field ??= new();
     private readonly State<DateOnly> _viewMonth;
     private bool _displayMonthSynced;
+    private DateOnly? _selectedDate;
+    private bool _selectedDateExplicit;
 
     public Calendar()
     {
         _viewMonth = new State<DateOnly>(() => FirstOfMonth(DisplayMonth ?? SelectedDate ?? DefaultDate ?? DateOnly.FromDateTime(DateTime.Today)));
     }
 
-    /// <summary>Controlled selected date. Leave null for uncontrolled mode.</summary>
-    public DateOnly? SelectedDate { get; set; }
+    /// <summary>Controlled selected date. Leave unset for uncontrolled mode; assign <c>null</c> explicitly to stay controlled with no selection.</summary>
+    public DateOnly? SelectedDate
+    {
+        get => _selectedDate;
+        set
+        {
+            _selectedDateExplicit = true;
+            _selectedDate = value;
+        }
+    }
 
     /// <summary>Initial selected date when uncontrolled.</summary>
     public DateOnly? DefaultDate { get; set; }
@@ -34,11 +44,34 @@ public sealed partial class Calendar : Component
     /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not Calendar o) return false;
+        return _selectedDateExplicit == o._selectedDateExplicit
+            && _selectedDate == o._selectedDate
+            && DefaultDate == o.DefaultDate
+            && Equals(SelectedDateChanged, o.SelectedDateChanged)
+            && DisplayMonth == o.DisplayMonth
+            && string.Equals(Class, o.Class, StringComparison.Ordinal);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (Calendar)other;
+        _selectedDateExplicit = o._selectedDateExplicit;
+        _selectedDate = o._selectedDate;
+        DefaultDate = o.DefaultDate;
+        SelectedDateChanged = o.SelectedDateChanged;
+        DisplayMonth = o.DisplayMonth;
+        Class = o.Class;
+    }
+
     protected override Node Build()
     {
+        bool isControlled = _selectedDateExplicit || _selectedDate.HasValue;
         var selected = _selected.Sync(
-            SelectedDate.HasValue,
-            SelectedDate,
+            isControlled,
+            _selectedDate,
             DefaultDate,
             next =>
             {

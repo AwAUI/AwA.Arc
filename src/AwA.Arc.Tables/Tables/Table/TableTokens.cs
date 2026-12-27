@@ -133,6 +133,16 @@ public static class TableTokens
         return palette;
     }
 
+    /// <summary>
+    /// Returns a translucent overlay tint for cells in the active sorted column so row inset focus rings,
+    /// hover washes, zebra striping, and selected row tints remain visibly unbroken.
+    /// </summary>
+    public static string SortedCellOverlayCss(TablePalette palette)
+    {
+        ArgumentNullException.ThrowIfNull(palette);
+        return Oklch.ToCssHex(Oklch.WithAlpha(palette.Foreground, palette.IsDark ? 0.045 : 0.035));
+    }
+
     private static TablePalette BuildPalette(ArcDesignTokens t)
     {
         Color surface = t.Surface;
