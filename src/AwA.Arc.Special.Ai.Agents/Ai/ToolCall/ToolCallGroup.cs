@@ -98,6 +98,9 @@ public sealed partial class ToolCallGroup : Component
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
+    private ToolCallGroupHeaderMarkMode _headerMarkMode = ToolCallGroupHeaderMarkMode.Stack;
+    private AwAUI.Svg.SvgDocument? _headerMark;
+    private bool? _showRetry;
 
     // Runtime state
     private bool _uncontrolledExpanded;
@@ -129,11 +132,28 @@ public sealed partial class ToolCallGroup : Component
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
         _onSimSnapshot = HandleSimulationSnapshot;
-        _measureStack = _ => _stackEngine.Measure();
+        _measureStack = ctx =>
+        {
+            if (_headerMarkMode == ToolCallGroupHeaderMarkMode.None) return default;
+            if (_headerMarkMode == ToolCallGroupHeaderMarkMode.Single)
+            {
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", null, ToolCallTokens.HeadCell);
+                return new Size(sz, sz);
+            }
+            return _stackEngine.Measure();
+        };
         _paintStack = PaintStackSurface;
-        _measureLabel = ctx => _labelEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _measureLabel = ctx =>
+        {
+            ApplyLabelStyle(ctx.Style);
+            return _labelEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        };
         _paintLabel = PaintLabelSurface;
-        _measureMeta = ctx => _metaEngine.Measure(ctx.TextEngine, float.PositiveInfinity);
+        _measureMeta = ctx =>
+        {
+            ApplyMetaStyle(ctx.Style);
+            return _metaEngine.Measure(ctx.TextEngine, float.PositiveInfinity);
+        };
         _paintMeta = PaintMetaSurface;
         _paintChevron = PaintChevronSurface;
         _paintHeaderHover = PaintHeaderHoverSurface;
@@ -150,6 +170,9 @@ public sealed partial class ToolCallGroup : Component
         && ReferenceEquals(_labels, o._labels)
         && _outputTemplate == o._outputTemplate
         && _showLiveDuration == o._showLiveDuration
+        && _headerMarkMode == o._headerMarkMode
+        && ReferenceEquals(_headerMark, o._headerMark)
+        && _showRetry == o._showRetry
         && _motionLevelOverride == o._motionLevelOverride
         && OnApprove == o.OnApprove
         && OnDeny == o.OnDeny
@@ -171,6 +194,9 @@ public sealed partial class ToolCallGroup : Component
         if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
         OutputTemplate = o._outputTemplate;
         ShowLiveDuration = o._showLiveDuration;
+        HeaderMarkMode = o._headerMarkMode;
+        HeaderMark = o._headerMark;
+        ShowRetry = o._showRetry;
         MotionLevelOverride = o._motionLevelOverride;
         OnApprove = o.OnApprove;
         OnDeny = o.OnDeny;
@@ -304,6 +330,50 @@ public sealed partial class ToolCallGroup : Component
         {
             if (_showLiveDuration == value) return;
             _showLiveDuration = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Controls how tool marks render in the group header (<see cref="ToolCallGroupHeaderMarkMode.Stack"/> by default).</summary>
+    public ToolCallGroupHeaderMarkMode HeaderMarkMode
+    {
+        get => _headerMarkMode;
+        set
+        {
+            if (_headerMarkMode == value) return;
+            _headerMarkMode = value;
+            if (IsMounted)
+            {
+                (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+                (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Optional single icon used when <see cref="HeaderMarkMode"/> is <see cref="ToolCallGroupHeaderMarkMode.Single"/> (defaults to <see cref="ArcIcons.Wrench"/>).</summary>
+    public AwAUI.Svg.SvgDocument? HeaderMark
+    {
+        get => _headerMark;
+        set
+        {
+            if (ReferenceEquals(_headerMark, value)) return;
+            _headerMark = value;
+            if (IsMounted)
+            {
+                (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
+        }
+    }
+
+    /// <summary>Controls whether failed child rows show a Retry button. Defaults to showing Retry only when <see cref="OnRetry"/> or a <see cref="Simulation"/> is attached.</summary>
+    public bool? ShowRetry
+    {
+        get => _showRetry;
+        set
+        {
+            if (_showRetry == value) return;
+            _showRetry = value;
             if (IsMounted) Invalidate();
         }
     }
@@ -744,7 +814,11 @@ public sealed partial class ToolCallGroup : Component
             Ref = _stackSurfaceRef,
             Measure = _measureStack,
             ClipToBounds = false,
-            Class = "block shrink-0 -ml-0.5 select-none pointer-events-none",
+            Class = _headerMarkMode == ToolCallGroupHeaderMarkMode.None
+                ? "hidden"
+                : _headerMarkMode == ToolCallGroupHeaderMarkMode.Single
+                    ? "block shrink-0 select-none pointer-events-none"
+                    : "block shrink-0 -ml-0.5 select-none pointer-events-none",
         };
         stackSurface.Attributes["aria-hidden"] = "true";
         stackSurface.Attributes["data-slot"] = "arc-tool-call-group-stack";
@@ -754,7 +828,7 @@ public sealed partial class ToolCallGroup : Component
             Ref = _labelSurfaceRef,
             Measure = _measureLabel,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[14px] leading-[19.6px] select-none pointer-events-none",
         };
         labelSurface.Attributes["data-slot"] = "arc-tool-call-group-label";
 
@@ -763,14 +837,18 @@ public sealed partial class ToolCallGroup : Component
             Ref = _metaSurfaceRef,
             Measure = _measureMeta,
             ClipToBounds = false,
-            Class = "block shrink-0 select-none pointer-events-none",
+            Class = "block shrink-0 text-[12px] leading-[16.8px] select-none pointer-events-none",
         };
         metaSurface.Attributes["data-slot"] = "arc-tool-call-group-meta";
 
         var chevronSurface = new DrawingSurface(_paintChevron)
         {
             Ref = _chevronSurfaceRef,
-            Measure = static _ => new Size(ToolCallTokens.HeadCell, ToolCallTokens.HeadCell),
+            Measure = static ctx =>
+            {
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", ToolCallTokens.HeadCell);
+                return new Size(sz, sz);
+            },
             ClipToBounds = false,
             Class = "block size-4 shrink-0 select-none pointer-events-none",
         };
@@ -817,6 +895,7 @@ public sealed partial class ToolCallGroup : Component
                 Labels = labels,
                 OutputTemplate = _outputTemplate,
                 ShowLiveDuration = _showLiveDuration,
+                ShowRetry = _showRetry ?? (OnRetry is not null || ShownSimulation is not null),
                 MotionLevelOverride = _motionLevelOverride,
                 ManagedActions = true,
                 OnUserToggledInternal = OnChildRowToggled,
@@ -1021,17 +1100,64 @@ public sealed partial class ToolCallGroup : Component
             ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * ToolCallTokens.HoverOpacity * (float)_headerHoverStrength));
     }
 
+    private void ApplyLabelStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-title-size",
+            "--arc-tool-call-title-line-height",
+            ToolCallTokens.TitleFontSize,
+            ToolCallTokens.GroupLabelLineHeight);
+        _labelEngine.FontSize = fs;
+        _labelEngine.LineHeight = lh;
+    }
+
+    private void ApplyMetaStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-meta-size",
+            "--arc-tool-call-meta-line-height",
+            ToolCallTokens.MetaFontSize,
+            ToolCallTokens.MetaLineHeight);
+        _metaEngine.FontSize = fs;
+        _metaEngine.LineHeight = lh;
+    }
+
     private void PaintStackSurface(DrawingSurfacePaintContext ctx)
-        => _stackEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+    {
+        if (_headerMarkMode == ToolCallGroupHeaderMarkMode.None) return;
+        var tokens = ArcThemeManager.PeekTokens();
+        if (_headerMarkMode == ToolCallGroupHeaderMarkMode.Single)
+        {
+            float sz = MathF.Min(ctx.ContentBox.Width, ctx.ContentBox.Height);
+            if (sz <= 0.5f) sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", null, ToolCallTokens.HeadCell);
+            float x = (ctx.ContentBox.Width - sz) * 0.5f;
+            float y = (ctx.ContentBox.Height - sz) * 0.5f;
+            _icons.Draw(ctx.DrawingContext, _headerMark ?? ArcIcons.Wrench, new Rect(x, y, sz, sz), tokens.TextSecondary);
+            return;
+        }
+        _stackEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), tokens, _icons);
+    }
 
     private void PaintLabelSurface(DrawingSurfacePaintContext ctx)
-        => _labelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    {
+        ApplyLabelStyle(ctx.Style);
+        _labelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    }
 
     private void PaintMetaSurface(DrawingSurfacePaintContext ctx)
-        => _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    {
+        ApplyMetaStyle(ctx.Style);
+        _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    }
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
-        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 16f);
+    {
+        float sz = MathF.Min(ctx.ContentBox.Width, ctx.ContentBox.Height);
+        if (sz <= 0.5f) sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", 16f);
+        _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, sz);
+    }
 
     private void InvalidateHeaderSurfaces()
     {

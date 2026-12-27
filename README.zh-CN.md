@@ -64,6 +64,11 @@ public sealed class WelcomeView : Component
 
 引入其他扩展包时，在 `Initialize()` 中一并调用对应注册入口即可（如 `ArcProControls.Register()`、`ArcAdvancedChartsControls.Register()`、`ArcSpecialControls.Register()`、`ArcSpecialAiControls.Register()`、`ArcBlocksControls.Register()`、`ArcMobileControls.Register()`、`ArcDockControls.Register()`、`ArcRibbonControls.Register()`、`ArcWorkflowControls.Register()`、`ArcRichTextEditorControls.Register()`、`ArcDataGridControls.Register()`、`ArcHighlighting.Enable()` 等）。
 
+> **快速上手注意事项**
+> - **深色主题根选择器**：Arc 在绑定的根节点上使用 `[data-arc-theme="dark"]`（而非 `.arc-dark` 或 `[data-theme="dark"]`）。
+> - **数值步进控件**：桌面端表单请使用 `AwA.Arc.Primitives` 中的 `NumberField`；`NumberStepper` 为 `AwA.Arc.Mobile` 触控专用控件。
+> - **音视频原生后端平台说明**：`AwA.Arc.Audio` 与 `AwA.Arc.Video` 目前内置 macOS 原生 AVFoundation 后端，在 Windows / Linux 默认回落至模拟后端（可通过 `AudioPlayer.IsSimulated` / `VideoPlayer.IsSimulated` 判断，或通过 `ArcAudio.Backend` / `ArcVideo.Backend` 注入自定义/跨平台 `AwAUI.Media` 后端）。
+
 ## 运行时主题切换
 
 将 `ArcTheme` 绑定到 `UIRoot`（或局部 `Element`）后，可在运行时实时切换明暗外观、强调色预设或自定义种子色、布局密度、圆角风格、像素风主题与动效档位：

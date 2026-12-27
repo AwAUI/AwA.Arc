@@ -88,6 +88,8 @@ public sealed partial class DrawerContent : Component
     public int ZOrder { get; set; }
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
+    /// <summary>Lazy body factory invoked only while the drawer portal is mounted (avoids eager construction when closed).</summary>
+    public Func<Node>? RenderBody { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public Action<FocusScopeAutoFocusEvent>? OnOpenAutoFocus { get; set; }
@@ -100,6 +102,10 @@ public sealed partial class DrawerContent : Component
     protected override Node Build()
     {
         var children = new NodeList(Children);
+        if (RenderBody is not null)
+        {
+            children.Add(new LazyOverlayBody { Render = RenderBody });
+        }
         if (ShowCloseButton)
         {
             children.Add(new DrawerClose

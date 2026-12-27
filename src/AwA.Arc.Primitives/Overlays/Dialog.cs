@@ -79,6 +79,8 @@ public sealed partial class DialogContent : Component
     public int ZOrder { get; set; }
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
+    /// <summary>Lazy body factory invoked only while the dialog portal is mounted (avoids eager construction when closed).</summary>
+    public Func<Node>? RenderBody { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public Action<FocusScopeAutoFocusEvent>? OnOpenAutoFocus { get; set; }
@@ -91,6 +93,10 @@ public sealed partial class DialogContent : Component
     protected override Node Build()
     {
         var children = new NodeList(Children);
+        if (RenderBody is not null)
+        {
+            children.Add(new LazyOverlayBody { Render = RenderBody });
+        }
         if (ShowCloseButton)
         {
             children.Add(new DialogClose
@@ -182,4 +188,11 @@ public sealed partial class DialogFooter : Component
         "flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end",
         Class,
         Rest);
+}
+
+internal sealed partial class LazyOverlayBody : Component
+{
+    public Func<Node>? Render { get; set; }
+
+    protected override Node Build() => Render?.Invoke() ?? new Fragment();
 }

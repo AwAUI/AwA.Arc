@@ -173,6 +173,11 @@ internal sealed class ReasoningTimeEngine
     private TextEngine? _engine;
     private string? _cachedText;
     private TextLayout? _layout;
+    private float _cachedFontSize = -1f;
+    private float _cachedLineHeight = -1f;
+
+    public float FontSize { get; set; } = ReasoningBlockTokens.LabelFontSize;
+    public float LineHeight { get; set; } = ReasoningBlockTokens.LabelLineHeight;
 
     private Color _cachedColor;
     private bool _hasPaint;
@@ -193,12 +198,13 @@ internal sealed class ReasoningTimeEngine
 
     public Size Measure(TextEngine engine)
     {
+        float lh = LineHeight > 0f ? LineHeight : FontSize * 1.4f;
         if (string.IsNullOrEmpty(_text))
         {
-            return new Size(0f, ReasoningBlockTokens.LabelLineHeight);
+            return new Size(0f, lh);
         }
         var layout = EnsureLayout(engine, _text);
-        return new Size(MathF.Ceiling(layout.Width), ReasoningBlockTokens.LabelLineHeight);
+        return new Size(MathF.Ceiling(layout.Width), lh);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens)
@@ -220,18 +226,22 @@ internal sealed class ReasoningTimeEngine
 
     private TextLayout EnsureLayout(TextEngine engine, string text)
     {
-        if (_layout is not null && ReferenceEquals(_engine, engine) && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        if (_layout is not null
+            && ReferenceEquals(_engine, engine)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal)
+            && MathF.Abs(_cachedFontSize - FontSize) < 0.05f
+            && MathF.Abs(_cachedLineHeight - LineHeight) < 0.05f)
         {
             return _layout;
         }
         var style = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ReasoningBlockTokens.LabelFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
             LetterSpacing = ReasoningBlockTokens.LabelLetterSpacing,
-            LineHeight = new LineHeight(new PixelLineHeight(ReasoningBlockTokens.LabelLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(LineHeight > 0f ? LineHeight : FontSize * 1.4f)),
             Features = s_tabular,
         };
         var para = new ParagraphStyle
@@ -243,6 +253,8 @@ internal sealed class ReasoningTimeEngine
         _layout = engine.CreateLayout(text, para, float.PositiveInfinity);
         _engine = engine;
         _cachedText = text;
+        _cachedFontSize = FontSize;
+        _cachedLineHeight = LineHeight;
         return _layout;
     }
 }
@@ -391,7 +403,12 @@ internal sealed class ReasoningPreviewEngine
     private TextLayout? _cachedSolid;
     private string? _cachedSolidText;
     private float _cachedSolidWidth = float.NaN;
+    private float _cachedFontSize = -1f;
+    private float _cachedLineHeight = -1f;
     private uint _paletteStamp;
+
+    public float FontSize { get; set; } = ReasoningBlockTokens.PreviewFontSize;
+    public float LineHeight { get; set; } = ReasoningBlockTokens.PreviewLineHeight;
 
     public string Text => _text;
     public double GlideOffset => _glide.Value;
@@ -511,7 +528,8 @@ internal sealed class ReasoningPreviewEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) ? MathF.Max(0f, availableWidth) : 480f;
-        return new Size(w, ReasoningBlockTokens.PreviewHeight);
+        float lh = LineHeight > 0f ? LineHeight : ReasoningBlockTokens.PreviewLineHeight;
+        return new Size(w, ReasoningBlockTokens.PreviewMaxLines * lh);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, ArcMotionLevel level)
@@ -563,18 +581,21 @@ internal sealed class ReasoningPreviewEngine
             && ReferenceEquals(_engine, engine)
             && string.Equals(_cachedSolidText, _text, StringComparison.Ordinal)
             && MathF.Abs(_cachedSolidWidth - wrapWidth) <= 0.75f
+            && MathF.Abs(_cachedFontSize - FontSize) < 0.05f
+            && MathF.Abs(_cachedLineHeight - LineHeight) < 0.05f
             && _paletteStamp == stamp)
         {
             return _cachedSolid;
         }
 
+        float lh = LineHeight > 0f ? LineHeight : ReasoningBlockTokens.PreviewLineHeight;
         var baseStyle = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ReasoningBlockTokens.PreviewFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = tokens.TextMuted,
-            LineHeight = new LineHeight(new PixelLineHeight(ReasoningBlockTokens.PreviewLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(lh)),
         };
         var paraStyle = new ParagraphStyle
         {
@@ -589,6 +610,8 @@ internal sealed class ReasoningPreviewEngine
             _cachedSolid = solid;
             _cachedSolidText = _text;
             _cachedSolidWidth = wrapWidth;
+            _cachedFontSize = FontSize;
+            _cachedLineHeight = LineHeight;
             _paletteStamp = stamp;
             return solid;
         }
@@ -676,7 +699,12 @@ internal sealed class ReasoningStepsEngine
     private TextEngine? _engine;
     private uint _paletteStamp;
     private float _measuredWidth = float.NaN;
+    private float _cachedFontSize = -1f;
+    private float _cachedLineHeight = -1f;
     private float _totalHeight;
+
+    public float FontSize { get; set; } = ReasoningBlockTokens.StepFontSize;
+    public float LineHeight { get; set; } = ReasoningBlockTokens.StepTextLineHeight;
 
     public int StepCount => _slots.Count;
     public float NaturalHeight => _totalHeight;
@@ -952,13 +980,16 @@ internal sealed class ReasoningStepsEngine
     private void EnsureLaidOut(TextEngine engine, float totalWidth, ArcDesignTokens tokens, ArcMotionLevel level)
     {
         uint stamp = ComputeStamp(tokens);
-        bool paletteChanged = _paletteStamp != stamp || !ReferenceEquals(_engine, engine);
+        bool fontChanged = MathF.Abs(_cachedFontSize - FontSize) >= 0.05f || MathF.Abs(_cachedLineHeight - LineHeight) >= 0.05f;
+        bool paletteChanged = _paletteStamp != stamp || !ReferenceEquals(_engine, engine) || fontChanged;
         bool widthChanged = float.IsNaN(_measuredWidth) || MathF.Abs(_measuredWidth - totalWidth) > 0.75f;
 
         if (paletteChanged)
         {
             _engine = engine;
             _paletteStamp = stamp;
+            _cachedFontSize = FontSize;
+            _cachedLineHeight = LineHeight;
             for (int i = 0; i < _slots.Count; i++)
             {
                 _slots[i].HeadingLayout = null;
@@ -968,14 +999,15 @@ internal sealed class ReasoningStepsEngine
         _measuredWidth = totalWidth;
 
         float textWidth = MathF.Max(40f, totalWidth - ReasoningBlockTokens.RailWidth - ReasoningBlockTokens.RailTextGap);
+        float lh = LineHeight > 0f ? LineHeight : ReasoningBlockTokens.StepTextLineHeight;
 
         var headingStyle = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ReasoningBlockTokens.StepFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Medium,
             Color = tokens.Foreground,
-            LineHeight = new LineHeight(new PixelLineHeight(ReasoningBlockTokens.StepHeadingLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(lh)),
         };
         var headingPara = new ParagraphStyle
         {
@@ -986,10 +1018,10 @@ internal sealed class ReasoningStepsEngine
         var bodyStyle = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ReasoningBlockTokens.StepFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = tokens.TextSecondary,
-            LineHeight = new LineHeight(new PixelLineHeight(ReasoningBlockTokens.StepTextLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(lh)),
         };
         var bodyPara = new ParagraphStyle
         {

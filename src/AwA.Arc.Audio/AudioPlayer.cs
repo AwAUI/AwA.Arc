@@ -66,6 +66,9 @@ public sealed partial class AudioPlayer : Component
 
     public IAudioPlayer ActivePlayer => Player ?? (_ownedPlayer ??= ArcAudio.CreatePlayer());
 
+    /// <summary>True when playback is running on a simulated (silent) backend rather than an audible native backend.</summary>
+    public bool IsSimulated => Player is null ? ArcAudio.IsSimulated : Player is SimulatedAudioPlayer;
+
     protected override void OnUnmount()
     {
         Unsubscribe();

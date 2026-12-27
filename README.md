@@ -64,6 +64,11 @@ public sealed class WelcomeView : Component
 
 Additional packages register their Tailwind stylesheets in `Initialize()` via their companion registrar (`ArcProControls.Register()`, `ArcAdvancedChartsControls.Register()`, `ArcSpecialControls.Register()`, `ArcSpecialAiControls.Register()`, `ArcBlocksControls.Register()`, `ArcMobileControls.Register()`, `ArcDockControls.Register()`, `ArcRibbonControls.Register()`, `ArcWorkflowControls.Register()`, `ArcRichTextEditorControls.Register()`, `ArcDataGridControls.Register()`, `ArcHighlighting.Enable()`, etc.).
 
+> **Common Quickstart Notes**
+> - **Dark theme CSS selector**: Arc applies `[data-arc-theme="dark"]` on the attached root element (not `.arc-dark` or `[data-theme="dark"]`).
+> - **Numeric steppers**: Use `NumberField` (in `AwA.Arc.Primitives`) for desktop forms; `NumberStepper` is the touch-first control in `AwA.Arc.Mobile`.
+> - **Audio / Video native backends**: `AwA.Arc.Audio` and `AwA.Arc.Video` currently ship native AVFoundation backends on macOS and fall back to simulated backends on Windows/Linux (inspect `AudioPlayer.IsSimulated` / `VideoPlayer.IsSimulated`, or plug in a custom `ArcAudio.Backend` / `ArcVideo.Backend` such as `AwAUI.Media`).
+
 ## Theme Switching
 
 Attach `ArcTheme` to a `UIRoot` (or scoped `Element`) and update appearance, accent, density, corner style, pixel theme, or motion level live at runtime:

@@ -1118,7 +1118,12 @@ internal sealed class ToolCallMetaEngine
     private TextEngine? _engine;
     private string? _cachedText;
     private TextLayout? _layout;
+    private float _cachedFontSize = -1f;
+    private float _cachedLineHeight = -1f;
     private float _lastMeasuredWidth = -1f;
+
+    public float FontSize { get; set; } = ToolCallTokens.MetaFontSize;
+    public float LineHeight { get; set; } = ToolCallTokens.MetaLineHeight;
 
     public string? DisplayedText => _liveRunning ? _formattedLive : _text;
 
@@ -1219,15 +1224,16 @@ internal sealed class ToolCallMetaEngine
     public Size Measure(TextEngine engine)
     {
         string? text = DisplayedText;
+        float lh = LineHeight > 0f ? LineHeight : FontSize * 1.4f;
         if (string.IsNullOrEmpty(text))
         {
             _lastMeasuredWidth = 0f;
-            return new Size(0f, ToolCallTokens.MetaLineHeight);
+            return new Size(0f, lh);
         }
         var layout = EnsureLayout(engine, text);
         float w = MathF.Ceiling(layout.Width);
         _lastMeasuredWidth = w;
-        return new Size(w, ToolCallTokens.MetaLineHeight);
+        return new Size(w, lh);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens)
@@ -1246,17 +1252,21 @@ internal sealed class ToolCallMetaEngine
 
     private TextLayout EnsureLayout(TextEngine engine, string text)
     {
-        if (_layout is not null && ReferenceEquals(_engine, engine) && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        if (_layout is not null
+            && ReferenceEquals(_engine, engine)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal)
+            && MathF.Abs(_cachedFontSize - FontSize) < 0.05f
+            && MathF.Abs(_cachedLineHeight - LineHeight) < 0.05f)
         {
             return _layout;
         }
         var style = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ToolCallTokens.MetaFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
-            LineHeight = new LineHeight(new PixelLineHeight(ToolCallTokens.MetaLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(LineHeight > 0f ? LineHeight : FontSize * 1.4f)),
             Features = s_tabular,
         };
         var para = new ParagraphStyle
@@ -1268,6 +1278,8 @@ internal sealed class ToolCallMetaEngine
         _layout = engine.CreateLayout(text, para, float.PositiveInfinity);
         _engine = engine;
         _cachedText = text;
+        _cachedFontSize = FontSize;
+        _cachedLineHeight = LineHeight;
         return _layout;
     }
 }
@@ -1336,22 +1348,24 @@ internal sealed class ToolCallMarkStackEngine
 
     public bool SetMarks(IReadOnlyList<ToolCallItem> items, ArcMotionLevel level, bool animate)
     {
-        var wanted = new List<(string Key, ToolCallItem Item)>(ToolCallTokens.MarkStackMaxDiscs);
+        var wanted = new List<(string Key, ToolCallItem Item, SvgDocument EffectiveMark)>(ToolCallTokens.MarkStackMaxDiscs);
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
             string key = string.IsNullOrEmpty(item.ToolName) ? "#" + item.Id : item.ToolName;
+            var effectiveMark = item.ToolMark ?? ArcIcons.Wrench;
             bool exists = false;
             for (int w = 0; w < wanted.Count; w++)
             {
-                if (string.Equals(wanted[w].Key, key, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(wanted[w].Key, key, StringComparison.OrdinalIgnoreCase)
+                    || (ReferenceEquals(wanted[w].EffectiveMark, effectiveMark) && Nullable.Equals(wanted[w].Item.ToolMarkColor, item.ToolMarkColor)))
                 {
                     exists = true;
                     break;
                 }
             }
             if (exists) continue;
-            wanted.Add((key, item));
+            wanted.Add((key, item, effectiveMark));
             if (wanted.Count == ToolCallTokens.MarkStackMaxDiscs) break;
         }
 
@@ -1377,7 +1391,7 @@ internal sealed class ToolCallMarkStackEngine
         bool grow = animate && level == ArcMotionLevel.Full;
         for (int i = 0; i < wanted.Count; i++)
         {
-            var (key, item) = wanted[i];
+            var (key, item, _) = wanted[i];
             int idx = -1;
             for (int d = 0; d < _discs.Count; d++)
             {

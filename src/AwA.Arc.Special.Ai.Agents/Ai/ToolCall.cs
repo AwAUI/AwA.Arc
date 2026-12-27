@@ -125,6 +125,7 @@ public sealed partial class ToolCall : Component
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
+    private bool _showRetry = true;
     private bool _managedActions;
 
     // Runtime state
@@ -169,9 +170,17 @@ public sealed partial class ToolCall : Component
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
         _paintBackdrop = PaintBackdropSurface;
-        _measureTitle = ctx => _titleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _measureTitle = ctx =>
+        {
+            ApplyTitleStyle(ctx.Style);
+            return _titleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        };
         _paintTitle = PaintTitleSurface;
-        _measureMeta = ctx => _metaEngine.Measure(ctx.TextEngine);
+        _measureMeta = ctx =>
+        {
+            ApplyMetaStyle(ctx.Style);
+            return _metaEngine.Measure(ctx.TextEngine);
+        };
         _paintMeta = PaintMetaSurface;
         _paintStatus = PaintStatusSurface;
         _paintChevron = PaintChevronSurface;
@@ -192,6 +201,7 @@ public sealed partial class ToolCall : Component
         && ReferenceEquals(_labels, o._labels)
         && _outputTemplate == o._outputTemplate
         && _showLiveDuration == o._showLiveDuration
+        && _showRetry == o._showRetry
         && _managedActions == o._managedActions
         && _motionLevelOverride == o._motionLevelOverride
         && OnApprove == o.OnApprove
@@ -218,6 +228,7 @@ public sealed partial class ToolCall : Component
         if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
         OutputTemplate = o._outputTemplate;
         ShowLiveDuration = o._showLiveDuration;
+        ShowRetry = o._showRetry;
         ManagedActions = o._managedActions;
         MotionLevelOverride = o._motionLevelOverride;
         OnApprove = o.OnApprove;
@@ -359,6 +370,18 @@ public sealed partial class ToolCall : Component
                 SyncVisualEngines(animate: false);
                 UpdateClock();
             }
+        }
+    }
+
+    /// <summary>When true (default), renders the Retry button on failed tool calls.</summary>
+    public bool ShowRetry
+    {
+        get => _showRetry;
+        set
+        {
+            if (_showRetry == value) return;
+            _showRetry = value;
+            if (IsMounted) Invalidate();
         }
     }
 
@@ -624,7 +647,7 @@ public sealed partial class ToolCall : Component
             Ref = _titleSurfaceRef,
             Measure = _measureTitle,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[14px] leading-[20px] select-none pointer-events-none",
         };
         titleSurface.Attributes["data-slot"] = "arc-tool-call-title";
 
@@ -633,14 +656,18 @@ public sealed partial class ToolCall : Component
             Ref = _metaSurfaceRef,
             Measure = _measureMeta,
             ClipToBounds = false,
-            Class = "block shrink-0 select-none pointer-events-none",
+            Class = "block shrink-0 text-[12px] leading-[16.8px] select-none pointer-events-none",
         };
         metaSurface.Attributes["data-slot"] = "arc-tool-call-meta";
 
         var statusSurface = new DrawingSurface(_paintStatus)
         {
             Ref = _statusSurfaceRef,
-            Measure = static _ => new Size(ToolCallTokens.HeadCell, ToolCallTokens.HeadCell),
+            Measure = static ctx =>
+            {
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", null, ToolCallTokens.HeadCell);
+                return new Size(sz, sz);
+            },
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = empty ? string.Empty : ToolCallFormat.StatusWords(item, labels, status),
@@ -651,7 +678,11 @@ public sealed partial class ToolCall : Component
         var chevronSurface = new DrawingSurface(_paintChevron)
         {
             Ref = _chevronSurfaceRef,
-            Measure = static _ => new Size(ToolCallTokens.HeadCell, ToolCallTokens.HeadCell),
+            Measure = static ctx =>
+            {
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", ToolCallTokens.HeadCell);
+                return new Size(sz, sz);
+            },
             ClipToBounds = false,
             Class = empty ? "hidden" : "block size-4 shrink-0 select-none pointer-events-none",
         };
@@ -659,7 +690,8 @@ public sealed partial class ToolCall : Component
         chevronSurface.Attributes["data-slot"] = "arc-tool-call-chevron";
 
         // Inline action buttons (Retry / Deny + Allow) rendered only for Error / Approval
-        Node? actionsNode = !empty && ToolCallFormat.ShowsActions(status)
+        bool showActions = !empty && (status == ToolCallStatus.Approval || (status == ToolCallStatus.Error && _showRetry));
+        Node? actionsNode = showActions
             ? BuildActionsNode(item, status, labels)
             : null;
 
@@ -1683,17 +1715,51 @@ public sealed partial class ToolCall : Component
     private void PaintBackdropSurface(DrawingSurfacePaintContext ctx)
         => _backdropEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
 
+    private void ApplyTitleStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-title-size",
+            "--arc-tool-call-title-line-height",
+            ToolCallTokens.TitleFontSize,
+            ToolCallTokens.TitleLineHeight);
+        _titleEngine.FontSize = fs;
+        _titleEngine.LineHeight = lh;
+    }
+
+    private void ApplyMetaStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-meta-size",
+            "--arc-tool-call-meta-line-height",
+            ToolCallTokens.MetaFontSize,
+            ToolCallTokens.MetaLineHeight);
+        _metaEngine.FontSize = fs;
+        _metaEngine.LineHeight = lh;
+    }
+
     private void PaintTitleSurface(DrawingSurfacePaintContext ctx)
-        => _titleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    {
+        ApplyTitleStyle(ctx.Style);
+        _titleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    }
 
     private void PaintMetaSurface(DrawingSurfacePaintContext ctx)
-        => _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    {
+        ApplyMetaStyle(ctx.Style);
+        _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
 
     private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
         => _statusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _icons);
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
-        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 16f);
+    {
+        float sz = MathF.Min(ctx.ContentBox.Width, ctx.ContentBox.Height);
+        if (sz <= 0.5f) sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", 16f);
+        _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, sz);
+    }
 
     private void PaintFoldChevronSurface(DrawingSurfacePaintContext ctx)
         => _foldChevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 14f);
