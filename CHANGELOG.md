@@ -2,6 +2,12 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [Unreleased]
+
+### 修复与改进
+
+- **Markdown 与会话面板拖选到边缘时自动滚动**：`MarkdownView` 与 `TranscriptView` 在按住指针拖选到滚动容器边缘或容器外时，沿拖动方向滚动并继续扩展选区；指针停在边缘时持续滚动，抬起后停止。
+
 ## [0.3.11] - 2026-12-27
 
 **AwA.Arc 0.3.11 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.25`**、NetWasm 示例升级至 **`NetWasm.Sdk 0.18.1`**；一次性解决 16 个社区议题（`#42`、`#50`、`#54`、`#57`–`#60`、`#66`–`#67`、`#69`–`#75`），涵盖 ERP 核心扩展能力（可编辑 `TreeTable`、独立 `QueryBuilder`、可视化 `FormDesigner` / `FormSchemaRenderer`、`PivotGrid` 自定义聚合、`Reporting` 图表与自定义元素、`WorkflowCanvas` 自定义边渲染）、原生 OS 浮动停靠窗口宿主、主题化滚动条与变高虚拟列表、PDF 框选标注、全 30 个本地化包的俄语（`ru`）词典，以及终端 VT/Unicode 与多项基础控件缺陷修复；同步更新 `agentdocs/` 至 `0.3.11`。没有破坏性公开 API 变更。

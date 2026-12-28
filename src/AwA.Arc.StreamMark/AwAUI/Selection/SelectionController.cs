@@ -19,6 +19,7 @@ public interface ISelectionHost
     DocumentSnapshot? GetSnapshot(int entry);
     string GetSource(int entry, int start, int length);
     void OnSelectionDrag(Point clientPoint) { }
+    void OnSelectionDragEnd() { }
     Plugins.PluginRegistry? Plugins => null;
     void ScrollToPoint(TextPoint point) { }
     void OnContextMenuRequested(Point clientPoint) { }
@@ -121,7 +122,13 @@ public sealed class SelectionController
         }
         if (!_dragging || e.PointerId != _pressPointerId) return;
         _host.OnSelectionDrag(e.Position);
-        if (FindPoint(e.Position) is { } hit)
+        ExtendToClientPoint(e.Position);
+    }
+
+    /// <summary>把选区焦点端扩展到客户区坐标处的文本位置。</summary>
+    public void ExtendToClientPoint(Point clientPoint)
+    {
+        if (FindPoint(clientPoint) is { } hit)
         {
             Selection.Extend(hit.Point);
         }
@@ -133,6 +140,7 @@ public sealed class SelectionController
         _pressPending = false;
         if (!_dragging) return;
         _dragging = false;
+        _host.OnSelectionDragEnd();
         _host.HostElement?.ReleasePointerCapture(e.PointerId);
     }
 

@@ -111,6 +111,114 @@ public sealed class StreamMarkTests
     }
 
     [Fact]
+    public void MarkdownView_DragSelectionToScrollerEdge_ScrollsAndExtendsSelection()
+    {
+        MarkdownView? live = null;
+        using var host = new ArcTestHost(width: 800f, height: 600f);
+        host.Mount(new Div
+        {
+            Id = "scroller",
+            Style = "width:760px;height:280px;overflow-y:auto;",
+            Children =
+            [
+                new MarkdownView
+                {
+                    Markdown = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} with enough words to select.")),
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        var scroller = host.FindById("scroller")!;
+        var rect = scroller.BoundingRect;
+        var start = new Point(rect.Left + 36, rect.Top + 28);
+        var edge = new Point(rect.Left + 80, rect.Bottom - 6);
+
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        var held = live!.SelectionController.GetSelectedText().Length;
+        var offsetBefore = scroller.ScrollController.OffsetY;
+
+        for (var i = 0; i < 12; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.Frame();
+        }
+
+        Assert.True(scroller.ScrollController.OffsetY > offsetBefore + 8,
+            $"markdown offset {scroller.ScrollController.OffsetY} did not advance from {offsetBefore}");
+        Assert.True(live.SelectionController.GetSelectedText().Length > held,
+            $"markdown selection stayed at {held} after edge scrolling");
+
+        host.PointerUp(edge);
+        var stopped = scroller.ScrollController.OffsetY;
+        host.Clock.Advance(TimeSpan.FromMilliseconds(80));
+        host.Frame();
+        Assert.Equal(stopped, scroller.ScrollController.OffsetY, 1);
+    }
+
+    [Fact]
+    public void TranscriptView_DragSelectionToScrollerEdge_ScrollsAndExtendsSelection()
+    {
+        TranscriptView? live = null;
+        var entries = Enumerable.Range(1, 24)
+            .Select(i => (TranscriptEntry)MarkdownEntry.FromText($"Reply {i}\n\nAssistant paragraph {i} with enough words to select across the transcript."))
+            .ToList();
+
+        using var host = new ArcTestHost(width: 800f, height: 600f);
+        host.Mount(new Div
+        {
+            Style = "width:760px;height:320px;",
+            Children =
+            [
+                new TranscriptView
+                {
+                    ItemsSource = entries,
+                    MaxContentWidth = 720,
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        Assert.NotNull(live);
+        var scroller = FindScrollable(host.Root.RootElement);
+        Assert.NotNull(scroller);
+        Assert.True(scroller!.ScrollController.MaxOffset.Y > 0, "transcript should overflow");
+        Assert.True(scroller.ScrollController.OffsetY > 8, "transcript starts pinned to the bottom");
+
+        var rect = scroller.BoundingRect;
+        var start = new Point(rect.Left + 36, rect.Bottom - 36);
+        var edge = new Point(rect.Left + 80, rect.Top + 6);
+
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        var held = live!.SelectionController.GetSelectedText().Length;
+        var offsetBefore = scroller.ScrollController.OffsetY;
+
+        for (var i = 0; i < 16; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.Frame();
+        }
+
+        Assert.True(scroller.ScrollController.OffsetY < offsetBefore - 8,
+            $"transcript offset {scroller.ScrollController.OffsetY} did not move up from {offsetBefore}");
+        Assert.True(live.SelectionController.GetSelectedText().Length > held,
+            $"transcript selection stayed at {held} after edge scrolling");
+        host.PointerUp(edge);
+    }
+
+    private static Element? FindScrollable(Element root)
+    {
+        if (root.ScrollController.MaxOffset.Y > 0) return root;
+        foreach (var child in root.Children)
+        {
+            if (FindScrollable(child) is { } found) return found;
+        }
+        return null;
+    }
+
+    [Fact]
     public void MarkdownView_RendersHeadless_SupportsSearchSelectionOutlineRefreshAndTaskToggle()
     {
         const string markdown = """
