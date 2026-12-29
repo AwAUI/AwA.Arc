@@ -37,13 +37,19 @@ public sealed partial class NumberField : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-2 text-[15px]",
         });
 
-    private ControllableState<double> _value => field ??= new();
+    private InputValue<double?> _valueProp;
+    private ControllableState<double?> _value => field ??= new();
     private State<string?> _draft => field ??= new((string?)null);
     private State<int> _shakeCount => field ??= new(0);
     private State<bool> _shaking => field ??= new(false);
     private IDisposable? _shakeTimer;
 
-    public double? Value { get; set; }
+    /// <summary>Controlled number. Supply null for an empty field, or omit to use local state.</summary>
+    public double? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
     public double DefaultValue { get; set; }
     public Action<double>? ValueChanged { get; set; }
     public double? Min { get; set; }
@@ -77,10 +83,25 @@ public sealed partial class NumberField : Component
         _shakeTimer = null;
     }
 
+    private void OnValueChanged(double? next)
+    {
+        if (next.HasValue) ValueChanged?.Invoke(next.Value);
+    }
+
+    protected override bool CanAdoptProps(Component other) =>
+        other is NumberField next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
-        double clampedDefault = Clamp(DefaultValue);
-        double current = Clamp(_value.Sync(Value, clampedDefault, ValueChanged));
+        double? selected = _value.Sync(_valueProp.IsSpecified, Value, Clamp(DefaultValue), OnValueChanged);
+        double current = Clamp(selected ?? 0);
+        bool cleared = _valueProp.IsSpecified && !selected.HasValue;
+        UseEffect(() =>
+        {
+            if (cleared) _draft.Value = null;
+            return null;
+        }, cleared);
+
         double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
         bool shaking = _shaking.Value;
         int shakeCount = _shakeCount.Value;
@@ -136,7 +157,7 @@ public sealed partial class NumberField : Component
         incBtn.Attributes["aria-label"] = "Increase value";
         incBtn.Attributes["data-slot"] = "arc-number-increment";
 
-        string display = _draft.Value ?? FormatValue(current);
+        string display = _draft.Value ?? (selected.HasValue ? FormatValue(current) : string.Empty);
 
         var input = new UIInput
         {
@@ -196,7 +217,7 @@ public sealed partial class NumberField : Component
                 },
             };
             input.Attributes["data-slot"] = "arc-number-input";
-            input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
+            if (selected.HasValue) input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
             if (effMin.HasValue) input.Attributes["aria-valuemin"] = effMin.Value.ToString("R", CultureInfo.InvariantCulture);
             if (Max.HasValue) input.Attributes["aria-valuemax"] = Max.Value.ToString("R", CultureInfo.InvariantCulture);
 
@@ -270,7 +291,7 @@ public sealed partial class NumberField : Component
         for (int i = 0; i < presets.Count; i++)
         {
             double preset = presets[i];
-            bool active = Math.Abs(current - preset) < 1e-9;
+            bool active = selected.HasValue && Math.Abs(current - preset) < 1e-9;
             string label = FormatPresetLabel(preset, effectiveUnit);
             var btn = new UIButton
             {
@@ -381,7 +402,7 @@ public sealed partial class NumberField : Component
         if (!AllowZero && Math.Abs(clamped) < 1e-12)
         {
             TriggerLimitShake();
-            _value.Set(fallback);
+            if (_value.Value.HasValue) _value.Set(fallback);
             return;
         }
         _value.Set(clamped);
