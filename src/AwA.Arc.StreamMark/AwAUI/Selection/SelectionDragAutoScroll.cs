@@ -20,8 +20,7 @@ internal sealed class SelectionDragAutoScroll
     private Point _last;
     private IDisposable? _timer;
     private int _generation;
-    private bool _active;
-    private bool _followUpQueued;
+    private bool _scheduled;
 
     public SelectionDragAutoScroll(UIRoot root, Func<ScrollController?> scroller, Action<Point> extend)
     {
@@ -33,109 +32,51 @@ internal sealed class SelectionDragAutoScroll
     public void Update(Point pointer)
     {
         _last = pointer;
-        _active = true;
-        if (ScrollOnce() || NeedsScroll())
-        {
-            Schedule();
-        }
-        else
-        {
-            StopTimer();
-        }
+        // Pointer reports may arrive much faster than frames. Only update the target
+        // between ticks, never add a scroll step for each report.
+        if (!_scheduled && TryDelta(out _, out _, out _)) Schedule();
     }
 
     public void Stop()
     {
         _generation++;
-        _active = false;
-        _followUpQueued = false;
-        StopTimer();
-    }
-
-    private void Tick()
-    {
-        _timer = null;
-        if (!_active)
-        {
-            return;
-        }
-
-        _extend(_last);
-        if (ScrollOnce() || NeedsScroll())
-        {
-            Schedule();
-        }
-    }
-
-    private void Schedule()
-    {
-        if (!_active)
-        {
-            return;
-        }
-
-        int generation = _generation;
-        if (_root.Clock is { } clock)
-        {
-            if (_timer is not null)
-            {
-                return;
-            }
-
-            _timer = clock.Schedule(Interval, () =>
-            {
-                if (generation != _generation)
-                {
-                    return;
-                }
-
-                Tick();
-            });
-            return;
-        }
-
-        if (_followUpQueued)
-        {
-            return;
-        }
-
-        _followUpQueued = true;
-        _root.RequestAfterLayout(() =>
-        {
-            _followUpQueued = false;
-            if (generation != _generation || !_active)
-            {
-                return;
-            }
-
-            Tick();
-        });
-    }
-
-    private void StopTimer()
-    {
+        _scheduled = false;
         _timer?.Dispose();
         _timer = null;
     }
 
-    private bool NeedsScroll() => TryDelta(out _, out _, out _);
-
-    private bool ScrollOnce()
+    private void Schedule()
     {
+        _scheduled = true;
+        int generation = _generation;
+        if (_root.Clock is { } clock)
+        {
+            var start = clock.Now;
+            _timer = clock.Schedule(Interval, () => Tick(generation, clock.Now - start));
+        }
+        else
+        {
+            _root.RequestAfterLayout(() => Tick(generation, Interval));
+        }
+    }
+
+    private void Tick(int generation, TimeSpan elapsed)
+    {
+        if (generation != _generation) return;
+        _timer = null;
+        // Re-hit-test after the previous scroll, including the last step at the limit.
+        _extend(_last);
+        if (generation != _generation) return;
         if (!TryDelta(out var scroller, out float dx, out float dy) || scroller is null)
         {
-            return false;
+            _scheduled = false;
+            return;
         }
 
-        double nextX = scroller.OffsetX + dx;
-        double nextY = scroller.OffsetY + dy;
-        if (Math.Abs(nextX - scroller.OffsetX) < 0.01 && Math.Abs(nextY - scroller.OffsetY) < 0.01)
-        {
-            return false;
-        }
-
-        scroller.JumpTo(nextX, nextY);
-        return true;
+        // Bound catch-up after a stalled frame.
+        double scale = Math.Clamp(elapsed / Interval, 0, 2);
+        scroller.JumpTo(scroller.OffsetX + dx * scale, scroller.OffsetY + dy * scale);
+        if (generation == _generation) Schedule();
     }
 
     private bool TryDelta(out ScrollController? scroller, out float dx, out float dy)
@@ -190,19 +131,16 @@ internal sealed class SelectionDragAutoScroll
 
     private static float EdgeDelta(float pointer, float start, float end)
     {
-        if (end - start <= EdgeSize * 2)
+        float edge = Math.Min(EdgeSize, (end - start) / 3f);
+
+        if (pointer < start + edge)
         {
-            return 0;
+            return -Step(start + edge - pointer);
         }
 
-        if (pointer < start + EdgeSize)
+        if (pointer > end - edge)
         {
-            return -Step(start + EdgeSize - pointer);
-        }
-
-        if (pointer > end - EdgeSize)
-        {
-            return Step(pointer - (end - EdgeSize));
+            return Step(pointer - (end - edge));
         }
 
         return 0;

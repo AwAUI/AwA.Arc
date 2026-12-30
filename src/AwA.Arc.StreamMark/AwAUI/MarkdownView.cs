@@ -160,7 +160,8 @@ public class MarkdownView : Component, ISelectionHost
     {
         _attached = false;
         Subscribe(null);
-        _selectionAutoScroll?.Stop();
+        _selectionController.EndDrag();
+        _selectionAutoScroll = null;
         if (Root is not null) Root.LayoutCompleted -= OnLayoutCompletedForAnchor;
         _state.Clear();
     }
@@ -569,6 +570,7 @@ public class MarkdownView : Component, ISelectionHost
             OnPointerDown = _selectionController.HandlePointerDown,
             OnPointerMove = _selectionController.HandlePointerMove,
             OnPointerUp = _selectionController.HandlePointerUp,
+            OnPointerCancel = _selectionController.HandlePointerUp,
             OnKeyDown = _selectionController.HandleKeyDown,
             Children = children,
         };
@@ -642,7 +644,7 @@ public class MarkdownView : Component, ISelectionHost
         _selectionAutoScroll ??= new SelectionDragAutoScroll(
             root,
             () => _hostRef.Current?.GetScrollContainer(),
-            point => _selectionController.ExtendToClientPoint(point));
+            _selectionController.ExtendToClientPoint);
         _selectionAutoScroll.Update(clientPoint);
     }
     void ISelectionHost.OnSelectionDragEnd() => _selectionAutoScroll?.Stop();

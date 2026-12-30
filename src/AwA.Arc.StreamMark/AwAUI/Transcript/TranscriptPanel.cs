@@ -103,7 +103,7 @@ public sealed class TranscriptPanel : ISelectionHost
     {
         if (_scroll is not null) _scroll.Scrolled -= OnScrolled;
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
-        _selectionAutoScroll?.Stop();
+        _selection.EndDrag();
         _selectionAutoScroll = null;
         _scroll = null;
         _hostElement = null;
@@ -637,7 +637,7 @@ public sealed class TranscriptPanel : ISelectionHost
         _selectionAutoScroll ??= new SelectionDragAutoScroll(
             root,
             () => _scroll ?? _hostElement?.GetScrollContainer(),
-            point => _selection.ExtendToClientPoint(point));
+            _selection.ExtendToClientPoint);
         _selectionAutoScroll.Update(clientPoint);
     }
 
