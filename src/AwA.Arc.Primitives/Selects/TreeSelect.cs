@@ -64,6 +64,8 @@ public sealed partial class TreeSelect : Component
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
+    private InputValue<string?> _valueProp;
+    private InputValue<IReadOnlyList<string>?> _valuesProp;
     private ControllableState<string> _singleValue => field ??= new(StringComparer.Ordinal);
     private ControllableState<IReadOnlyList<string>> _multiValues => field ??= new(TreeValueListComparer.Instance);
     private State<bool> _open => field ??= new(false);
@@ -100,7 +102,11 @@ public sealed partial class TreeSelect : Component
     public TreeSelectCheckStrategy CheckStrategy { get; set; } = TreeSelectCheckStrategy.Leaves;
 
     /// <summary>Controlled selected node value (Single mode).</summary>
-    public string? Value { get; set; }
+    public string? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Default selected value when uncontrolled (Single mode).</summary>
     public string DefaultValue { get; set; } = "";
@@ -109,7 +115,11 @@ public sealed partial class TreeSelect : Component
     public Action<string>? ValueChanged { get; set; }
 
     /// <summary>Controlled selected node values (Multiple mode).</summary>
-    public IReadOnlyList<string>? Values { get; set; }
+    public IReadOnlyList<string>? Values
+    {
+        get => _valuesProp.Value;
+        set => _valuesProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Default selected values when uncontrolled (Multiple mode).</summary>
     public IReadOnlyList<string>? DefaultValues { get; set; }
@@ -155,7 +165,9 @@ public sealed partial class TreeSelect : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
+    protected override void OnUnmount() => CancelLoads();
+
+    private void CancelLoads()
     {
         foreach (var kv in _loadCts)
         {
@@ -165,18 +177,33 @@ public sealed partial class TreeSelect : Component
         _loadCts.Clear();
     }
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is TreeSelect next && _valueProp.IsSpecified == next._valueProp.IsSpecified
+            && _valuesProp.IsSpecified == next._valuesProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
         var roots = Nodes ?? Array.Empty<TreeSelectNode>();
         bool isMultiple = SelectionMode == TreeSelectMode.Multiple;
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+                _query.Value = "";
+                CancelLoads();
+                if (_loadingNodes.Peek().Count > 0) _loadingNodes.Value = new(StringComparer.Ordinal);
+            }
+            return null;
+        }, Disabled);
         string query = _query.Value;
         string trimmed = query.Trim();
 
-        string singleSelected = _singleValue.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
+        string singleSelected = _singleValue.Sync(_valueProp.IsSpecified, Value ?? "", DefaultValue, ValueChanged);
         var multiRaw = _multiValues.Sync(
-            Values is not null,
+            _valuesProp.IsSpecified,
             Values ?? Array.Empty<string>(),
             DefaultValues ?? Array.Empty<string>(),
             ValuesChanged);
@@ -927,13 +954,9 @@ public sealed partial class TreeSelect : Component
             loading.Remove(node.Value);
             _loadingNodes.Value = loading;
         }
-        catch (OperationCanceledException)
-        {
-            // Ignored on collapse/unmount.
-        }
         catch (Exception ex)
         {
-            if (!IsMounted) return;
+            if (!IsMounted || cts.IsCancellationRequested) return;
             var loading = new HashSet<string>(_loadingNodes.Peek(), StringComparer.Ordinal);
             loading.Remove(node.Value);
             _loadingNodes.Value = loading;

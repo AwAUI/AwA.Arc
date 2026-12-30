@@ -233,6 +233,14 @@ public sealed class SpreadsheetSheet
         return maxR < 0 ? null : new SpreadsheetRange(new SpreadsheetAddress(minR, minC), new SpreadsheetAddress(maxR, maxC));
     }
 
+    internal void ResetDimensions(double defaultColumnWidth, double defaultRowHeight)
+    {
+        _columnWidths.Clear();
+        _rowHeights.Clear();
+        DefaultColumnWidth = defaultColumnWidth;
+        DefaultRowHeight = defaultRowHeight;
+    }
+
     public double GetColumnWidth(int column)
         => _columnWidths.TryGetValue(column, out double w) ? w : DefaultColumnWidth;
 
@@ -293,8 +301,10 @@ public sealed class SpreadsheetSheet
             ? merge.Anchor
             : new SpreadsheetAddress(row, column);
 
+    /// <summary>Checks whether the range can be merged without clearing any read-only input.</summary>
     public bool CanMerge(SpreadsheetRange range)
     {
+        if (ReadOnly) return false;
         SpreadsheetRange norm = range.Normalize();
         if (!norm.Start.IsValid || !norm.End.IsValid) return false;
         if (norm.IsSingleCell) return false;
@@ -302,6 +312,16 @@ public sealed class SpreadsheetSheet
         for (int i = 0; i < _merges.Count; i++)
         {
             if (_merges[i].Intersects(norm)) return false;
+        }
+
+        // The top-left cell keeps its input. Every other input, including a formula displaying blank, is cleared.
+        for (int r = norm.Start.Row; r <= norm.End.Row; r++)
+        {
+            for (int c = norm.Start.Column; c <= norm.End.Column; c++)
+            {
+                if (r == norm.Start.Row && c == norm.Start.Column) continue;
+                if (GetCell(r, c) is { ReadOnly: true, RawInput.Length: > 0 }) return false;
+            }
         }
         return true;
     }

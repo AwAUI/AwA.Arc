@@ -983,14 +983,14 @@ public sealed class ManagedVtBackend : ITerminalBackend
     public void NextMatch()
     {
         if (_searchMatches.Count == 0) return;
-        _selectedMatchIndex = (_selectedMatchIndex - 1 + _searchMatches.Count) % _searchMatches.Count;
+        _selectedMatchIndex = (_selectedMatchIndex + 1) % _searchMatches.Count;
         ScrollToMatch(_searchMatches[_selectedMatchIndex].AbsRow);
     }
 
     public void PreviousMatch()
     {
         if (_searchMatches.Count == 0) return;
-        _selectedMatchIndex = (_selectedMatchIndex + 1) % _searchMatches.Count;
+        _selectedMatchIndex = (_selectedMatchIndex - 1 + _searchMatches.Count) % _searchMatches.Count;
         ScrollToMatch(_searchMatches[_selectedMatchIndex].AbsRow);
     }
 

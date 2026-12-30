@@ -244,7 +244,7 @@ public sealed partial class ResizablePanels : Component
             return;
 
         _isDragging = false;
-        _handleRef.Current?.SetAttributeOverride("data-dragging", null);
+        _handleRef.Current?.SetAttributeOverride("data-dragging", "false");
         double committed = CurrentRatio;
         ClearRatioOverride();
         _ratio.Set(committed);
@@ -256,7 +256,7 @@ public sealed partial class ResizablePanels : Component
             return;
 
         _isDragging = false;
-        _handleRef.Current?.SetAttributeOverride("data-dragging", null);
+        _handleRef.Current?.SetAttributeOverride("data-dragging", "false");
         double committed = CurrentRatio;
         ClearRatioOverride();
         _ratio.Set(committed);

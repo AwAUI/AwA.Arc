@@ -430,4 +430,42 @@ public sealed class WorkflowTests
         var restored = WorkflowGraph.ImportJson(json);
         Assert.Equal(graph.Edges.Count, restored.Edges.Count);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NodeDesignChanges_RoundTripInOneHistoryEntry(bool changeTitle)
+    {
+        var graph = new WorkflowGraph();
+        graph.AddNode(new WorkflowNode("n", "Original") { Kind = "action", Category = "Approval", IconKey = "check" });
+        var before = graph.ExportJson();
+        int depth = graph.History.UndoCount;
+        graph.UpdateNode("n", n => n.Kind = "action");
+        Assert.Equal(depth, graph.History.UndoCount);
+        graph.UpdateNode("n", n =>
+        {
+            if (changeTitle) n.Title = "Changed";
+            n.Kind = "trigger";
+            n.Category = "Input";
+            n.IconKey = "zap";
+        });
+        var after = graph.ExportJson();
+        Assert.Equal(depth + 1, graph.History.UndoCount);
+        Assert.True(graph.History.Undo());
+        Assert.Equal(before, graph.ExportJson());
+        Assert.True(graph.History.Redo());
+        Assert.Equal(after, graph.ExportJson());
+    }
+
+    [Theory]
+    [InlineData("{\"nodes\":null}")]
+    [InlineData("{\"edges\":null}")]
+    [InlineData("{\"edges\":[null]}")]
+    [InlineData("{\"nodes\":[{\"ports\":[null]}]}")]
+    [InlineData("{\"nodes\":false}")]
+    public void TryImportJson_RejectsMalformedCollections(string json)
+    {
+        Assert.False(WorkflowGraph.TryImportJson(json, out var graph));
+        Assert.Null(graph);
+    }
 }
