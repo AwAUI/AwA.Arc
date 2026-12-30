@@ -10,6 +10,7 @@ const BUNDLE_LABELS = {
 };
 
 let activeApp = null;
+let activeBundle = null;
 let lifetime = null;
 let starting = true;
 let redirecting = false;
@@ -38,14 +39,25 @@ function loadIndex() {
     });
 }
 
-async function resolveBundleFromLocation() {
-    const url = new URL(location.href);
+function routeParts(url) {
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0]?.toLowerCase() === 'arc') parts.shift();
+    return parts;
+}
+
+function explicitBundle(url, parts) {
     const prefix = parts[0]?.toLowerCase();
     if (parts.length >= 2 && VALID_BUNDLES.has(prefix)) return prefix;
     const requested = url.searchParams.get('bundle')?.toLowerCase();
-    if (VALID_BUNDLES.has(requested)) return requested;
+    return VALID_BUNDLES.has(requested) ? requested : null;
+}
+
+async function resolveBundleFromLocation() {
+    const url = new URL(location.href);
+    const parts = routeParts(url);
+    const bundle = explicitBundle(url, parts);
+    if (bundle) return bundle;
+    const prefix = parts[0]?.toLowerCase();
     if (parts.length > 1 || prefix === 'components') return 'core';
     const slug = prefix || url.searchParams.get('page');
     if (!slug) return 'core';
@@ -207,6 +219,7 @@ async function mountBundle(bundle) {
             },
         });
 
+        activeBundle = target;
         await app.start();
         starting = false;
         if (!redirecting) hideOverlay();
@@ -251,10 +264,17 @@ globalThis.__awauiSwitchBundle = (bundle, slug, dark) => {
     }
 };
 
-// pushRoutePath only pushes states for pages in this bundle. Restore them
-// without downloading another module or recreating the renderer.
+// A shared guide can be pushed by Blocks, then reloaded in Core. Its earlier
+// component entries still belong to Blocks. Reload in place to keep Forward.
 window.addEventListener('popstate', () => {
-    if (!reading && !starting) activeApp?.restoreRoute();
+    if (reading || redirecting) return;
+    const url = new URL(location.href);
+    const bundle = explicitBundle(url, routeParts(url));
+    if (starting || (bundle && bundle !== activeBundle)) {
+        location.reload();
+        return;
+    }
+    activeApp?.restoreRoute();
 });
 
 window.addEventListener('pagehide', event => {

@@ -1,6 +1,5 @@
 const languageKey = 'awa-arc-gallery-language';
 const url = new URL(location.href);
-const forced = url.searchParams.get('reader') === '1';
 const dark = url.searchParams.get('theme') === 'dark' || url.searchParams.get('dark') === '1';
 
 function language() {
@@ -30,7 +29,8 @@ function link(label, href) {
 function docURL(path) {
     const dest = new URL(path, location.href);
     if (dest.origin === location.origin && dest.pathname.startsWith('/arc/')) {
-        if (forced) dest.searchParams.set('reader', '1');
+        // Keep automatic fallbacks in reading mode until the explicit retry.
+        dest.searchParams.set('reader', '1');
         if (dark) dest.searchParams.set('dark', '1');
         dest.searchParams.set('lang', locale);
     }
@@ -173,7 +173,7 @@ export async function showDocs(reason, { entries, byName }) {
     const bar = element('header');
     const home = link('AwA.Arc', route(byName.get('getting-started')));
     const label = element('span', text('Documentation', '文档'));
-    const switchURL = new URL(url);
+    const switchURL = docURL(url);
     const nextLanguage = zh ? 'en-US' : 'zh-CN';
     switchURL.searchParams.set('lang', nextLanguage);
     const toggle = link(zh ? 'English' : '中文', switchURL);

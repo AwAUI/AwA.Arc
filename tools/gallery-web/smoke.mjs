@@ -105,6 +105,16 @@ async function interactive() {
     await page.locator('[data-awaui-a11y]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('textarea').count(), 1);
     assert.equal(await page.locator('[data-awaui-a11y]').count(), 1);
+
+    // Reloading a shared guide selects Core even when Blocks pushed it.
+    await page.reload();
+    await page.locator('#loading').waitFor({ state: 'detached' });
+    await page.goBack();
+    await page.waitForURL('**/arc/blocks/agent-run?dark=1');
+    await retry.waitFor({ state: 'attached' });
+    await page.goForward();
+    await page.waitForURL('**/arc/docs/getting-started?dark=1');
+    await retry.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     await page.close();
 }
@@ -256,6 +266,10 @@ async function fontRecovery() {
 
 async function startupFailure(interpreter) {
     const { page, errors, indices } = await pageForTests();
+    const entries = [];
+    page.on('request', request => {
+        if (request.url().endsWith('/AwA.Arc.Gallery.NetWasm.mjs')) entries.push(request.url());
+    });
     await page.route('**/bundles/core/AwA.Arc.Gallery.NetWasm.mjs', route => route.fulfill({
         contentType: 'text/javascript',
         body: interpreter
@@ -267,6 +281,13 @@ async function startupFailure(interpreter) {
     if (interpreter) {
         assert.equal(await page.locator('article h1').innerText(), 'Button');
         assert.equal(indices.length, 1);
+        await page.locator('nav a[href*="/blocks/agent-run?"]').click();
+        assert.equal(await page.locator('article h1').innerText(), 'Agent run');
+        await page.locator('header a', { hasText: '中文' }).click();
+        assert.equal(await page.locator('article h1').innerText(), '智能体运行追踪');
+        assert.equal(entries.length, 1);
+        const live = await page.locator('header a').last().getAttribute('href');
+        assert.equal(new URL(live).searchParams.has('reader'), false);
     } else {
         await page.locator('#loading[role=alert] button').waitFor();
         assert.equal(await page.locator('article').count(), 0);
