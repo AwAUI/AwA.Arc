@@ -238,6 +238,8 @@ public sealed class SpreadsheetSheet
 
     internal void ResetDimensions(double defaultColumnWidth, double defaultRowHeight)
     {
+        if (_columnWidths.Count != 0) ColumnSizeVersion++;
+        if (_rowHeights.Count != 0) RowSizeVersion++;
         _columnWidths.Clear();
         _rowHeights.Clear();
         DefaultColumnWidth = defaultColumnWidth;

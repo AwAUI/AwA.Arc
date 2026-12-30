@@ -350,7 +350,7 @@ public sealed class SpreadsheetUiTests
         host.Click(cell);
         var editor = Assert.IsType<InputElement>(host.FindBySlot("arc-spreadsheet-inline-editor"));
         Assert.Same(editor, host.Root.FocusManager.FocusedElement);
-        host.PressKey(PhysicalKey.KeyA, "a", KeyModifiers.Control);
+        host.PressKey(PhysicalKey.KeyA, "a", ArcPlatformShortcuts.PrimaryModifier());
         var formula = Assert.IsType<InputElement>(host.FindBySlot("arc-spreadsheet-formula-input"));
         foreach (char c in "12384")
         {

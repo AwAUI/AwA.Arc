@@ -156,7 +156,15 @@ public sealed partial class Spreadsheet
         if (SpreadsheetRange.TryParse(targetRef.AsSpan(), out SpreadsheetRange range))
         {
             _selection.SelectRange(sheet, range);
-            RevealCell(sheet, _selection.ActiveCell);
+            // JumpTo clamps against the previous sheet until the new grid has been laid out.
+            if (ReferenceEquals(sheet, _cachedSheet))
+                RevealCell(sheet, _selection.ActiveCell);
+            else
+                Root?.RequestAfterLayout(() =>
+                {
+                    if (IsMounted && ReferenceEquals(sheet, ActiveSheet))
+                        RevealCell(sheet, _selection.ActiveCell);
+                });
             OnSelectionChanged?.Invoke(_selection);
             BumpRevision();
         }

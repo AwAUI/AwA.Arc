@@ -120,9 +120,10 @@ public sealed partial class Spreadsheet
         scrollChildren.Add(_columnHeaders);
 
         // 2. Sticky Frozen Rows Band
+        NodeList? frozenNodes = null;
         if (frozenRows > 0)
         {
-            var frozenNodes = new NodeList(frozenRows);
+            frozenNodes = new NodeList(frozenRows);
             for (int r = 0; r < frozenRows; r++)
             {
                 frozenNodes.Add(BuildSheetRow(
@@ -163,13 +164,14 @@ public sealed partial class Spreadsheet
             for (int m = 0; m < sheet.MergedRanges.Count; m++)
             {
                 SpreadsheetMergeRange mr = sheet.MergedRanges[m];
-                if (mr.StartRow < frozenRows || mr.EndRow < firstBodyRow || mr.StartRow > lastBodyRow) continue;
+                bool frozen = mr.StartRow < frozenRows;
+                if (!frozen && (mr.EndRow < firstBodyRow || mr.StartRow > lastBodyRow)) continue;
                 if (mr.StartColumn > lastScrollCol || (mr.EndColumn < firstScrollCol && mr.StartColumn >= frozenCols)) continue;
                 bool columnRendered = mr.StartColumn < frozenCols || mr.StartColumn >= firstScrollCol;
-                if (mr.StartRow >= firstBodyRow && columnRendered) continue;
+                if ((frozen || mr.StartRow >= firstBodyRow) && columnRendered) continue;
 
                 double anchorX = RowHeaderWidth + _colOffsets[mr.StartColumn];
-                double anchorY = _rowOffsets[mr.StartRow] - bodyTopOffset;
+                double anchorY = _rowOffsets[mr.StartRow] - (frozen ? 0 : bodyTopOffset);
                 double mergedW = MergedWidth(mr);
                 double mergedH = MergedHeight(mr);
                 var overlayCell = BuildCellNode(
@@ -177,7 +179,8 @@ public sealed partial class Spreadsheet
                     editing, editingInBar, stickyLeft: null, isLastFrozenCol: false, isOverlayAnchor: true);
                 overlayCell.Style = (overlayCell.Style.Text ?? string.Empty) +
                     FormattableString.Invariant($" position: absolute; left: {anchorX:0.##}px; top: {anchorY:0.##}px; z-index: 5;");
-                bodyKids.Add(overlayCell);
+                if (frozen) frozenNodes!.Add(overlayCell);
+                else bodyKids.Add(overlayCell);
             }
         }
 

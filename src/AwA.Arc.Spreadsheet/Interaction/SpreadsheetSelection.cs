@@ -104,7 +104,8 @@ public sealed class SpreadsheetSelection
         int maxRow = sheet.RowCount - 1;
         int maxCol = sheet.ColumnCount - 1;
         SpreadsheetAddress cur = extend ? Extent : ActiveCell;
-        SpreadsheetMergeRange? activeMerge = sheet.GetMergedRangeAt(ActiveCell);
+        // Move past the entire merge at the moving edge, including on reverse selections.
+        SpreadsheetMergeRange? merge = sheet.GetMergedRangeAt(cur);
 
         int nextRow = cur.Row;
         int nextCol = cur.Column;
@@ -113,29 +114,29 @@ public sealed class SpreadsheetSelection
         {
             case SpreadsheetNavKey.Up:
                 if (ctrl) nextRow = 0;
-                else nextRow = Math.Max(0, (activeMerge.HasValue && !extend ? activeMerge.Value.StartRow : cur.Row) - 1);
+                else nextRow = Math.Max(0, (merge?.StartRow ?? cur.Row) - 1);
                 break;
 
             case SpreadsheetNavKey.Down:
             case SpreadsheetNavKey.Enter:
                 if (ctrl && key == SpreadsheetNavKey.Down) nextRow = maxRow;
-                else nextRow = Math.Min(maxRow, (activeMerge.HasValue && !extend ? activeMerge.Value.EndRow : cur.Row) + 1);
+                else nextRow = Math.Min(maxRow, (merge?.EndRow ?? cur.Row) + 1);
                 break;
 
             case SpreadsheetNavKey.ShiftEnter:
-                nextRow = Math.Max(0, (activeMerge.HasValue ? activeMerge.Value.StartRow : cur.Row) - 1);
+                nextRow = Math.Max(0, (merge?.StartRow ?? cur.Row) - 1);
                 break;
 
             case SpreadsheetNavKey.Left:
             case SpreadsheetNavKey.ShiftTab:
                 if (ctrl && key == SpreadsheetNavKey.Left) nextCol = 0;
-                else nextCol = Math.Max(0, (activeMerge.HasValue && !extend ? activeMerge.Value.StartColumn : cur.Column) - 1);
+                else nextCol = Math.Max(0, (merge?.StartColumn ?? cur.Column) - 1);
                 break;
 
             case SpreadsheetNavKey.Right:
             case SpreadsheetNavKey.Tab:
                 if (ctrl && key == SpreadsheetNavKey.Right) nextCol = maxCol;
-                else nextCol = Math.Min(maxCol, (activeMerge.HasValue && !extend ? activeMerge.Value.EndColumn : cur.Column) + 1);
+                else nextCol = Math.Min(maxCol, (merge?.EndColumn ?? cur.Column) + 1);
                 break;
 
             case SpreadsheetNavKey.Home:
