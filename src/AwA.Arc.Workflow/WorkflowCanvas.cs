@@ -73,6 +73,7 @@ public sealed partial class WorkflowCanvas : Component
     // Running-edge animation phase [0, 1)
     private float _flowPhase;
     private IDisposable? _animTimer;
+    private DemoViewport? _viewport;
 
     // ------------------------------------------------------------ Props
 
@@ -709,6 +710,9 @@ public sealed partial class WorkflowCanvas : Component
         {
             _animTimer = null;
             if (!IsMounted || !HasAnimatedEdges()) return;
+            if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, UpdateAnimationLoop)).WaitIfHidden(Root))
+                return;
+
             _flowPhase = (_flowPhase + 0.025f) % 1f;
             UpdatePulseDotPositionsImperatively();
             ScheduleNext();
@@ -719,6 +723,7 @@ public sealed partial class WorkflowCanvas : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _animTimer?.Dispose();
         _animTimer = null;
     }
