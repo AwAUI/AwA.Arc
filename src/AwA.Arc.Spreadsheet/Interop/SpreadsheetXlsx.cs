@@ -862,6 +862,19 @@ public static class SpreadsheetXlsx
                         break;
                     }
 
+                    case "sheetFormatPr":
+                        if (double.TryParse(r.GetAttribute("defaultColWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+                            && width > 0 && double.IsFinite(width * PixelsPerCharWidth))
+                        {
+                            sheet.DefaultColumnWidth = width * PixelsPerCharWidth;
+                        }
+                        if (double.TryParse(r.GetAttribute("defaultRowHeight"), NumberStyles.Float, CultureInfo.InvariantCulture, out double height)
+                            && height > 0 && double.IsFinite(height / PointsPerPixel))
+                        {
+                            sheet.DefaultRowHeight = height / PointsPerPixel;
+                        }
+                        break;
+
                     case "col":
                         if (int.TryParse(r.GetAttribute("min"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int minC) &&
                             int.TryParse(r.GetAttribute("max"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxC) &&

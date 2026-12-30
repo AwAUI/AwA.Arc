@@ -233,6 +233,14 @@ public sealed class SpreadsheetSheet
         return maxR < 0 ? null : new SpreadsheetRange(new SpreadsheetAddress(minR, minC), new SpreadsheetAddress(maxR, maxC));
     }
 
+    internal void ResetDimensions(double defaultColumnWidth, double defaultRowHeight)
+    {
+        _columnWidths.Clear();
+        _rowHeights.Clear();
+        DefaultColumnWidth = defaultColumnWidth;
+        DefaultRowHeight = defaultRowHeight;
+    }
+
     public double GetColumnWidth(int column)
         => _columnWidths.TryGetValue(column, out double w) ? w : DefaultColumnWidth;
 

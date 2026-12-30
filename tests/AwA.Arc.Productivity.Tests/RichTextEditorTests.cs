@@ -357,4 +357,29 @@ public sealed class RichTextEditorTests
         host.Frame();
         Assert.True(handle.VisualOverride.Opacity <= 0.02f, "Handle should fade out cleanly after leaving editor.");
     }
+
+    [Theory]
+    [InlineData("**not bold** and `literal` *x* ~~x~~ _word_ [x](a)")]
+    [InlineData("# not a heading")]
+    [InlineData("1. not a list")]
+    [InlineData(@"- not a list \* <u>literal</u>")]
+    [InlineData("> not a quote")]
+    public void Markdown_PreservesLiteralMarkup(string text)
+    {
+        var doc = RichTextDocument.FromPlainText(text);
+        var restored = RichTextDocument.FromMarkdown(doc.ToMarkdown());
+        Assert.True(doc.ContentEquals(restored), restored.PlainText);
+    }
+
+    [Theory]
+    [InlineData("a`b")]
+    [InlineData("`**code**`")]
+    [InlineData("a``b")]
+    [InlineData(" padded ")]
+    public void Markdown_PreservesInlineCode(string text)
+    {
+        var run = new RichTextRun(text, RichTextMarks.InlineCode);
+        var doc = new RichTextDocument([new RichTextBlock(RichTextBlockKind.Paragraph, [run])]);
+        Assert.True(doc.ContentEquals(RichTextDocument.FromMarkdown(doc.ToMarkdown())), doc.ToMarkdown());
+    }
 }
