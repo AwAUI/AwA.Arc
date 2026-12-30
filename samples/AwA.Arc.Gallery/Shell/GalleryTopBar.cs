@@ -159,7 +159,7 @@ public sealed partial class GalleryTopBar : Component
                 ? "inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[13px] font-medium text-foreground shadow-resting transition-all cursor-pointer outline-none"
                 : "inline-flex h-8 items-center rounded-full bg-transparent px-3.5 text-[13px] font-medium text-secondary hover:text-foreground transition-colors cursor-pointer outline-none",
             OnClick = _ => onClick(),
-            Children = [new UIText(label)],
+            Children = [GalleryShell.ButtonText(label)],
         };
         btn.Attributes["type"] = "button";
         return btn;
