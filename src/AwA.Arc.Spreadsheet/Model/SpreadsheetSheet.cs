@@ -27,6 +27,9 @@ public sealed class SpreadsheetSheet
     public bool ReadOnly { get; set; }
     public string? TabColor { get; set; }
     public bool GridLinesVisible { get; set; } = true;
+    // Cell edits change Workbook.Version, but leave the viewport's axis offsets intact.
+    internal int ColumnSizeVersion { get; private set; }
+    internal int RowSizeVersion { get; private set; }
     public double DefaultColumnWidth { get; set; } = SpreadsheetLimits.DefaultColumnWidth;
     public double DefaultRowHeight { get; set; } = SpreadsheetLimits.DefaultRowHeight;
     public int FrozenRows { get; internal set; }
@@ -250,11 +253,12 @@ public sealed class SpreadsheetSheet
         double clamped = Math.Clamp(double.IsFinite(width) ? width : DefaultColumnWidth, SpreadsheetLimits.MinColumnWidth, SpreadsheetLimits.MaxColumnWidth);
         if (Math.Abs(clamped - DefaultColumnWidth) < 0.01)
         {
-            _columnWidths.Remove(column);
+            if (_columnWidths.Remove(column)) ColumnSizeVersion++;
         }
-        else
+        else if (!_columnWidths.TryGetValue(column, out double previous) || previous != clamped)
         {
             _columnWidths[column] = clamped;
+            ColumnSizeVersion++;
         }
         if (column > _maxUsedCol) _maxUsedCol = column;
     }
@@ -268,11 +272,12 @@ public sealed class SpreadsheetSheet
         double clamped = Math.Clamp(double.IsFinite(height) ? height : DefaultRowHeight, SpreadsheetLimits.MinRowHeight, SpreadsheetLimits.MaxRowHeight);
         if (Math.Abs(clamped - DefaultRowHeight) < 0.01)
         {
-            _rowHeights.Remove(row);
+            if (_rowHeights.Remove(row)) RowSizeVersion++;
         }
-        else
+        else if (!_rowHeights.TryGetValue(row, out double previous) || previous != clamped)
         {
             _rowHeights[row] = clamped;
+            RowSizeVersion++;
         }
         if (row > _maxUsedRow) _maxUsedRow = row;
     }
@@ -362,6 +367,14 @@ public sealed class SpreadsheetSheet
         }
         _boundsDirty = true;
         return true;
+    }
+
+    internal bool IntersectsMerge(SpreadsheetRange range)
+    {
+        var norm = range.Normalize();
+        for (int i = 0; i < _merges.Count; i++)
+            if (_merges[i].Intersects(norm)) return true;
+        return false;
     }
 
     internal List<SpreadsheetMergeRange> GetIntersectingMerges(SpreadsheetRange range)
