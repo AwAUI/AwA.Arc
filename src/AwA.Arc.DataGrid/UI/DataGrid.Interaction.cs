@@ -303,19 +303,35 @@ public sealed partial class DataGrid
         BumpRevision();
     }
 
-    private void BeginColumnResize(PointerEvent e, string colKey, double startWidth)
+    private readonly List<(Element Cell, double Offset)> _resizePinnedNeighbors = new();
+    private string _resizeEdge = "left";
+
+    private void BeginColumnResize(PointerEvent e, int index, double startWidth,
+        IReadOnlyList<DataGridColumn> columns, double[] stickyLeft, double[] stickyRight)
     {
         if (e.Button != PointerButtons.Left) return;
         e.StopPropagation();
         e.PreventDefault();
         ClearColumnResizeOverrides();
+        string colKey = columns[index].Key;
         _resizingColKey = colKey;
         _resizeStartX = e.Position.X;
         _resizeStartW = startWidth;
         _resizePendingW = startWidth;
         _hasPendingResize = false;
         _resizePointerId = e.PointerId;
-        CollectColumnElements(_rootRef.Current, colKey, _resizingColElements);
+        // Only pins farther from the same viewport edge depend on this width.
+        var offsets = stickyLeft[index] >= 0 ? stickyLeft : stickyRight;
+        _resizeEdge = offsets == stickyLeft ? "left" : "right";
+        Dictionary<string, double>? neighbors = null;
+        if (offsets[index] >= 0)
+        {
+            for (int i = 0; i < columns.Count; i++)
+            {
+                if (offsets[i] > offsets[index]) (neighbors ??= new(StringComparer.Ordinal))[columns[i].Key] = offsets[i];
+            }
+        }
+        CollectColumnElements(_rootRef.Current, colKey, neighbors);
         if (e.CurrentTarget is { } handleEl)
         {
             handleEl.SetPointerCapture(e.PointerId);
@@ -340,6 +356,10 @@ public sealed partial class DataGrid
             {
                 cell.SetStyleOverrides([new("flex", flexVal), new("width", widthVal)]);
             }
+        }
+        foreach (var (cell, offset) in _resizePinnedNeighbors)
+        {
+            if (cell.IsAttached) cell.SetStyleOverride(_resizeEdge, FormattableString.Invariant($"{offset + nextW - _resizeStartW:0}px"));
         }
     }
 
@@ -379,20 +399,23 @@ public sealed partial class DataGrid
             cell.SetStyleOverride("width", null);
         }
         _resizingColElements.Clear();
+        foreach (var (cell, _) in _resizePinnedNeighbors) cell.SetStyleOverride(_resizeEdge, null);
+        _resizePinnedNeighbors.Clear();
     }
 
-    private static void CollectColumnElements(Element? root, string colKey, List<Element> results)
+    private void CollectColumnElements(Element? root, string colKey, Dictionary<string, double>? neighbors)
     {
-        results.Clear();
         if (root is null) return;
         var stack = new Stack<Element>();
         stack.Push(root);
         while (stack.Count > 0)
         {
             var cur = stack.Pop();
-            if (string.Equals(cur.GetAttribute("data-col-key"), colKey, StringComparison.Ordinal))
+            string? key = cur.GetAttribute("data-col-key");
+            if (key == colKey) _resizingColElements.Add(cur);
+            else if (key is not null && neighbors is not null && neighbors.TryGetValue(key, out double offset))
             {
-                results.Add(cur);
+                _resizePinnedNeighbors.Add((cur, offset));
             }
             for (int i = cur.Children.Count - 1; i >= 0; i--)
             {

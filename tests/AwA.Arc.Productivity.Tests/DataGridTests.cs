@@ -417,4 +417,61 @@ public sealed class DataGridTests
             PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
         host.Frame();
     }
+
+    [Theory]
+    [InlineData(DataGridPinSide.Left, -60)]
+    [InlineData(DataGridPinSide.Left, 40)]
+    [InlineData(DataGridPinSide.Right, -60)]
+    [InlineData(DataGridPinSide.Right, 40)]
+    public void ResizePinnedColumn_UpdatesAdjacentOffsetsBeforePointerUp(DataGridPinSide side, int delta)
+    {
+        using var host = new ProductivityHost(1000, 600);
+        bool left = side == DataGridPinSide.Left;
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Rows = [new DataGridRow("row", new Dictionary<string, object?>())],
+            Columns = Enumerable.Range(0, 10).Select(i => new DataGridColumn($"c{i}", $"Column{i}", width: 140,
+                pinSide: (left ? i < 3 : i >= 7) ? side : DataGridPinSide.None)).ToList(),
+            ShowToolbar = false,
+            ShowTotals = false,
+            ShowStatusBar = false,
+            Height = 400,
+        };
+        host.Mount(grid);
+        var handles = host.FindAllBySlot("arc-datagrid-resize-handle");
+        var pt = handles[left ? 0 : handles.Count - 2].GetBoundingClientRect().Center;
+        var target = new Point(pt.X + delta, pt.Y);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, pt,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(16)));
+        host.Frame();
+        int builds = grid.BuildCount;
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, target,
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(32)));
+        host.Frame();
+        Assert.Equal(builds, grid.BuildCount);
+        var headers = host.FindAll(e => e.GetAttribute("role") == "columnheader");
+        var pinned = (left ? headers.Take(3) : headers.TakeLast(3)).Select(e => e.GetBoundingClientRect()).ToArray();
+        Assert.Equal(140 + delta, pinned[left ? 0 : 1].Width, 1);
+        for (int i = 1; i < pinned.Length; i++)
+            Assert.True(Math.Abs(pinned[i].Left - pinned[i - 1].Right) < 1, string.Join(";", pinned));
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, target,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(48)));
+        host.Frame();
+    }
+
+    [Theory]
+    [InlineData("A", "C", "BACD")]
+    [InlineData("D", "B", "ADBC")]
+    [InlineData("A", "B", "ABCD")]
+    public void MoveColumnBefore_HonorsDropAnchorInBothDirections(string source, string target, string expected)
+    {
+        using var host = new ProductivityHost(900, 500);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Columns = "ABCD".Select(c => new DataGridColumn(c.ToString(), c.ToString())).ToList(),
+        };
+        host.Mount(grid);
+        grid.MoveColumnBefore(source, target, grid.ActiveStore);
+        Assert.Equal(expected, string.Concat(grid.GetLayoutState().ColumnOrder!));
+    }
 }

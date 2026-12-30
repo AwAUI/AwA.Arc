@@ -482,7 +482,7 @@ public sealed partial class DataGrid
             var resizeHandle = new Div
             {
                 Class = "absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-accent/60 transition-colors",
-                OnPointerDown = e => BeginColumnResize(e, col.Key, colW),
+                OnPointerDown = e => BeginColumnResize(e, colIdx, colW, visibleCols, stickyLeft, stickyRight),
                 OnPointerMove = e => MoveColumnResize(e, col),
                 OnPointerUp = e => EndColumnResize(e),
                 OnPointerCancel = e => EndColumnResize(e),
@@ -861,6 +861,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Key = "flt-" + col.Key,
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "flex h-8 shrink-0 items-center gap-0.5 border-r border-border-subtle/60 bg-surface px-1.5"),
@@ -1100,6 +1101,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Key = "gc-" + col.Key,
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "flex shrink-0 items-center bg-surface-muted/65 px-3",
@@ -1195,6 +1197,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Key = "gfc-" + col.Key,
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "relative flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
