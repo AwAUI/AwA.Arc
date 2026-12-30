@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.Docs;
 using AwAUI.UI;
 
 namespace AwA.Arc.Gallery.Shell;
@@ -11,12 +12,20 @@ namespace AwA.Arc.Gallery.Shell;
 /// </summary>
 public sealed partial class GalleryShell : Component
 {
-    private readonly State<GalleryRoute> _route = new(GalleryRoute.Home);
+    private readonly State<GalleryRoute?> _route = new(null);
     private readonly ToastStore _toasts = new();
-    private bool _hasNavigated;
     private readonly Action<GalleryRoute> _onNavigate;
     private readonly Action<GalleryEntry> _onSelectEntry;
     private readonly Action _onFocusSearch;
+
+    // The label and count already form the button's accessible name. They are
+    // presentation inside that control and should be read only once.
+    internal static AwAUI.UI.Text ButtonText(string value, string? classes = null)
+    {
+        var text = new AwAUI.UI.Text(value) { Class = classes };
+        text.Attributes["role"] = "presentation";
+        return text;
+    }
 
     public GalleryShell()
     {
@@ -26,7 +35,7 @@ public sealed partial class GalleryShell : Component
             : GalleryRoute.ForComponent(selected.Slug));
         _onFocusSearch = () =>
         {
-            if (_route.Peek().Kind is GalleryRouteKind.Home or GalleryRouteKind.ComponentsIndex)
+            if ((_route.Peek() ?? ResolvePage(InitialPage)).Kind is GalleryRouteKind.Home or GalleryRouteKind.ComponentsIndex)
             {
                 Navigate(GalleryRoute.ForComponent("button"));
             }
@@ -55,8 +64,7 @@ public sealed partial class GalleryShell : Component
 
     protected override Node Build()
     {
-        var stateRoute = _route.Value;
-        var route = _hasNavigated ? stateRoute : ResolveInitialRoute();
+        var route = _route.Value ?? ResolvePage(InitialPage);
 
         Node body;
 
@@ -118,15 +126,24 @@ public sealed partial class GalleryShell : Component
         };
     }
 
-    private GalleryRoute ResolveInitialRoute()
+    // A history traversal must not create another history entry.
+    public void RestorePage(string? page) => SetRoute(ResolvePage(page));
+
+    private void SetRoute(GalleryRoute next)
     {
-        if (!string.IsNullOrWhiteSpace(InitialPage))
+        GalleryDocs.PrepareForNavigation(next.Slug);
+        _route.Value = next;
+    }
+
+    private static GalleryRoute ResolvePage(string? page)
+    {
+        if (!string.IsNullOrWhiteSpace(page))
         {
-            if (string.Equals(InitialPage, "components", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(page, "components", StringComparison.OrdinalIgnoreCase))
             {
                 return GalleryRoute.ComponentsIndex;
             }
-            if (GalleryCatalog.FindBySlug(InitialPage) is { } found)
+            if (GalleryCatalog.FindBySlug(page) is { } found)
             {
                 return found.IsDoc
                     ? GalleryRoute.ForDoc(found.Slug)
@@ -144,8 +161,7 @@ public sealed partial class GalleryShell : Component
         {
             return;
         }
-        _hasNavigated = true;
-        _route.Value = next;
+        SetRoute(next);
         GalleryBundleRouter.PushPathHandler?.Invoke(GalleryBundleRouter.PathForRoute(next));
     }
 }

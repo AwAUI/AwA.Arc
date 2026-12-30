@@ -256,26 +256,29 @@ public static partial class ToolCallDemo
 
     private sealed partial class LiveToolCallGroupDemo : Component
     {
-        private readonly State<int> _runId = new(1);
+        // Status notes rebuild the parent. Keep the same simulation attached
+        // to the group so those renders cannot restart its pending step.
+        private readonly ToolCallSimulation _simulation = ToolCallSimulation.CreateDefault();
         private readonly State<string> _statusNote = new("Replay watches Search → Postgres → Export (Retry) → Slack (Allow / Deny).");
+
+        protected override void OnMount() => _simulation.Changed += OnProgress;
+        protected override void OnUnmount() => _simulation.Changed -= OnProgress;
+
+        private void OnProgress(object? sender, ToolCallSimulationEventArgs args)
+        {
+            _statusNote.Value = args.Phase switch
+            {
+                ToolCallSimulationPhase.Started => "Agent turn started...",
+                ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName}: {args.Item?.TitleFor(args.Item.Status)}",
+                ToolCallSimulationPhase.CallFailed => "Export failed — click Retry to continue the run.",
+                ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval — click Allow or Deny.",
+                ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
+                _ => _statusNote.Peek(),
+            };
+        }
 
         protected override Node Build()
         {
-            int runId = _runId.Value;
-            var sim = ToolCallSimulation.CreateDefault();
-            sim.Changed += (_, args) =>
-            {
-                _statusNote.Value = args.Phase switch
-                {
-                    ToolCallSimulationPhase.Started => "Agent turn started...",
-                    ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName}: {args.Item?.TitleFor(args.Item.Status)}",
-                    ToolCallSimulationPhase.CallFailed => "Export failed — click Retry to continue the run.",
-                    ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval — click Allow or Deny.",
-                    ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
-                    _ => _statusNote.Peek(),
-                };
-            };
-
             return new Div
             {
                 Class = "flex w-full flex-col items-center gap-3 py-2",
@@ -289,7 +292,7 @@ public static partial class ToolCallDemo
                             new UIButton
                             {
                                 Class = "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                                OnClick = _ => _runId.Value = _runId.Peek() + 1,
+                                OnClick = _ => _simulation.Start(),
                                 Children =
                                 [
                                     new AwAUI.UI.Svg(ArcIcons.RotateCcw) { Class = "size-3.5 pointer-events-none" },
@@ -301,8 +304,7 @@ public static partial class ToolCallDemo
                     },
                     new ToolCallGroup
                     {
-                        Key = FormattableString.Invariant($"tcg-live-{runId}"),
-                        Simulation = sim,
+                        Simulation = _simulation,
                         AutoCollapse = true,
                     },
                 ],

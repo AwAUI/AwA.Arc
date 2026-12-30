@@ -10,6 +10,10 @@ public sealed partial class Spreadsheet
     {
         if (e.Button != PointerButtons.Left) return;
 
+        // A click inside the active editor moves the text caret, not the grid selection.
+        if (_editing.Peek() && !_editingInFormulaBar.Peek()
+            && _selection.ActiveCell == sheet.ResolveAnchor(row, col)) return;
+
         // Close popovers on grid click
         _fgPaletteOpen.Value = false;
         _bgPaletteOpen.Value = false;
@@ -116,14 +120,12 @@ public sealed partial class Spreadsheet
         {
             double nextW = Math.Clamp(_resizeStartSize + (e.Position.X - _resizeStartPos), SpreadsheetLimits.MinColumnWidth, SpreadsheetLimits.MaxColumnWidth);
             sheet.SetColumnWidth(_resizingColIndex, nextW);
-            _axisCacheVersion = -1;
             BumpRevision();
         }
         else if (_resizingRowIndex >= 0)
         {
             double nextH = Math.Clamp(_resizeStartSize + (e.Position.Y - _resizeStartPos), SpreadsheetLimits.MinRowHeight, SpreadsheetLimits.MaxRowHeight);
             sheet.SetRowHeight(_resizingRowIndex, nextH);
-            _axisCacheVersion = -1;
             BumpRevision();
         }
     }
@@ -138,12 +140,12 @@ public sealed partial class Spreadsheet
         if ((!_draggingSelection && !_draggingFill) || _dragPointerId != e.PointerId) return;
         if (_viewportRef.Current is not { } vp) return;
 
-        double localX = e.Position.X - vp.BoundingRect.X - RowHeaderWidth + _scrollLeft.Peek();
-        double localY = e.Position.Y - vp.BoundingRect.Y - ColumnHeaderHeight + _scrollTop.Peek();
+        double localX = e.Position.X - vp.BoundingRect.X - RowHeaderWidth;
+        double localY = e.Position.Y - vp.BoundingRect.Y - ColumnHeaderHeight;
+        if (localX >= _colOffsets[frozenCols]) localX += vp.ScrollController.OffsetX;
+        if (localY >= _rowOffsets[frozenRows]) localY += vp.ScrollController.OffsetY;
         int col = FindIndexAtOffset(_colOffsets, sheet.ColumnCount, Math.Max(0.0, localX));
         int row = FindIndexAtOffset(_rowOffsets, sheet.RowCount, Math.Max(0.0, localY));
-        _ = frozenRows;
-        _ = frozenCols;
 
         var next = new SpreadsheetAddress(row, col);
         if (_draggingFill)
@@ -213,6 +215,34 @@ public sealed partial class Spreadsheet
         _lastDragCell = null;
     }
 
+    private void RevealCell(SpreadsheetSheet sheet, SpreadsheetAddress cell, bool home = false, bool top = false)
+    {
+        if (_viewportRef.Current is not { IsAttached: true } viewport) return;
+        var scroll = viewport.ScrollController;
+        var view = scroll.ViewportSize;
+        if (view.Width <= 0 || view.Height <= 0) return;
+
+        EnsureAxisCaches(sheet);
+        var merge = sheet.GetMergedRangeAt(cell);
+        double x = home ? 0 : Reveal(scroll.OffsetX, view.Width - RowHeaderWidth, _colOffsets,
+            sheet.FrozenColumns, merge?.StartColumn ?? cell.Column, merge?.EndColumn ?? cell.Column);
+        double y = top ? 0 : Reveal(scroll.OffsetY, view.Height - ColumnHeaderHeight, _rowOffsets,
+            sheet.FrozenRows, merge?.StartRow ?? cell.Row, merge?.EndRow ?? cell.Row);
+        if (x == scroll.OffsetX && y == scroll.OffsetY) return;
+        SyncMeasuredViewportWidth();
+        scroll.JumpTo(x, y);
+
+        // Keep the cell between the sticky band and the far viewport edge. If it is
+        // wider or taller than the available space, show the editor's leading edge.
+        static double Reveal(double offset, double size, AxisOffsets offsets, int frozen, int first, int last)
+        {
+            if (first < frozen || last >= offsets.Count) return offset;
+            double leading = offsets[first] - offsets[frozen];
+            double trailing = offsets[last + 1] - size;
+            return Math.Min(leading, Math.Max(offset, trailing));
+        }
+    }
+
     internal void HandleGridKeyDown(KeyEvent e, SpreadsheetWorkbook wb, SpreadsheetSheet sheet, int pageSize = 15)
     {
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
@@ -271,68 +301,34 @@ public sealed partial class Spreadsheet
             }
         }
 
+        SpreadsheetNavKey? navigation = e.Key switch
+        {
+            "ArrowUp" => SpreadsheetNavKey.Up,
+            "ArrowDown" => SpreadsheetNavKey.Down,
+            "ArrowLeft" => SpreadsheetNavKey.Left,
+            "ArrowRight" => SpreadsheetNavKey.Right,
+            "Tab" => shift ? SpreadsheetNavKey.ShiftTab : SpreadsheetNavKey.Tab,
+            "Enter" => shift ? SpreadsheetNavKey.ShiftEnter : SpreadsheetNavKey.Enter,
+            "Home" => SpreadsheetNavKey.Home,
+            "End" => SpreadsheetNavKey.End,
+            "PageUp" => SpreadsheetNavKey.PageUp,
+            "PageDown" => SpreadsheetNavKey.PageDown,
+            _ => null,
+        };
+        if (navigation is { } key)
+        {
+            e.PreventDefault();
+            bool extend = shift && e.Key is not ("Tab" or "Enter");
+            _selection.Navigate(sheet, key, extend, ctrl, pageSize);
+            RevealCell(sheet, extend ? _selection.Extent : _selection.ActiveCell,
+                home: key == SpreadsheetNavKey.Home, top: ctrl && key == SpreadsheetNavKey.Home);
+            OnSelectionChanged?.Invoke(_selection);
+            BumpRevision();
+            return;
+        }
+
         switch (e.Key)
         {
-            case "ArrowUp":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.Up, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "ArrowDown":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.Down, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "ArrowLeft":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.Left, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "ArrowRight":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.Right, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "Tab":
-                e.PreventDefault();
-                _selection.Navigate(sheet, shift ? SpreadsheetNavKey.ShiftTab : SpreadsheetNavKey.Tab);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "Enter":
-                e.PreventDefault();
-                _selection.Navigate(sheet, shift ? SpreadsheetNavKey.ShiftEnter : SpreadsheetNavKey.Enter);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "Home":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.Home, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "End":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.End, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "PageUp":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.PageUp, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
-            case "PageDown":
-                e.PreventDefault();
-                _selection.Navigate(sheet, SpreadsheetNavKey.PageDown, extend: shift, ctrl: ctrl, pageSize: pageSize);
-                OnSelectionChanged?.Invoke(_selection);
-                BumpRevision();
-                return;
             case "F2":
                 e.PreventDefault();
                 BeginEdit();

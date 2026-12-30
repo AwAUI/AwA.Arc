@@ -148,6 +148,7 @@ public sealed partial class TicketRouter : Component
     private Action _stepFrameAction => Rt.StepFrameAction;
     private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
+    private DemoViewport? _viewport;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
     private bool _themeSubscribed;
@@ -1589,6 +1590,7 @@ public sealed partial class TicketRouter : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _animLoop?.Dispose();
         _animLoop = null;
         _hasLastFrameTime = false;
@@ -1601,6 +1603,10 @@ public sealed partial class TicketRouter : Component
         {
             return;
         }
+        if (DemoViewport.Enabled && ShowsSimulation && Classifier is null &&
+            (_viewport ??= new(_rootRef, SyncAnimationLoop)).WaitIfHidden(Root))
+            return;
+
         var clock = Root?.Clock;
         if (clock is null)
         {

@@ -188,6 +188,7 @@ public sealed partial class SourceCards : Component
 
     // Single UIClock frame loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -2137,12 +2138,16 @@ public sealed partial class SourceCards : Component
         return false;
     }
 
+    // A delayed preview, dismiss or highlight must still expire on time.
+    private bool HasInteractionDeadline() =>
+        _previewIntentRemainingSec > 0.0 || _previewGraceRemainingSec > 0.0 ||
+        (_highlightRemainingSec > 0.0 && _timedHighlightNumber.HasValue);
+
     private bool NeedsClock()
     {
         if (!IsMounted) return false;
         if (ActiveSimulation is { HasMoreBeats: true }) return true;
-        if (_previewIntentRemainingSec > 0.0 || _previewGraceRemainingSec > 0.0) return true;
-        if (_highlightRemainingSec > 0.0 && _timedHighlightNumber.HasValue) return true;
+        if (HasInteractionDeadline()) return true;
 
         var motion = EffectiveMotionLevel;
         if (motion == ArcMotionLevel.Off) return false;
@@ -2176,6 +2181,7 @@ public sealed partial class SourceCards : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -2189,6 +2195,10 @@ public sealed partial class SourceCards : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && !HasInteractionDeadline() && !_previewedCardNumber.HasValue &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double rawDt = 0.016;
         if (Root?.Clock is { } clock)

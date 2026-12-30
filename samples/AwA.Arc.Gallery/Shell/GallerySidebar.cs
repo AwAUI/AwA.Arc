@@ -294,14 +294,15 @@ public sealed partial class GallerySidebar : Component
             Children =
             [
                 Glyph(icon, "size-4 text-secondary pointer-events-none"),
-                new UIText(title) { Class = "flex-1 text-left text-sm font-medium text-foreground" },
-                new UIText(count.ToString(CultureInfo.InvariantCulture)) { Class = "text-xs text-muted" },
+                GalleryShell.ButtonText(title, "flex-1 text-left text-sm font-medium text-foreground"),
+                GalleryShell.ButtonText(count.ToString(CultureInfo.InvariantCulture), "text-xs text-muted"),
                 Glyph(ArcIcons.ChevronDown, expanded
                     ? "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-0"
                     : "size-3.5 text-muted pointer-events-none transition-transform duration-200 -rotate-90"),
             ],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-expanded"] = expanded ? "true" : "false";
         return btn;
     }
 
@@ -317,15 +318,16 @@ public sealed partial class GallerySidebar : Component
                 Glyph(ArcIcons.ChevronRight, expanded
                     ? "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-90"
                     : "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-0"),
-                new UIText(cat.Title) { Class = "flex-1 min-w-0 truncate text-left text-sm font-normal text-foreground" },
+                GalleryShell.ButtonText(cat.Title, "flex-1 min-w-0 truncate text-left text-sm font-normal text-foreground"),
                 new Span
                 {
                     Class = "inline-flex items-center justify-center rounded-full bg-surface-muted px-[7px] py-[1px] text-[11px] text-muted",
-                    Children = [new UIText(count.ToString(CultureInfo.InvariantCulture))],
+                    Children = [GalleryShell.ButtonText(count.ToString(CultureInfo.InvariantCulture))],
                 },
             ],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-expanded"] = expanded ? "true" : "false";
         return btn;
     }
 
@@ -333,7 +335,7 @@ public sealed partial class GallerySidebar : Component
     {
         var rowChildren = new NodeList
         {
-            new UIText(entry.Title) { Class = "flex-1 truncate text-left" },
+            GalleryShell.ButtonText(entry.Title, "flex-1 truncate text-left"),
         };
 
         var btn = new UIButton

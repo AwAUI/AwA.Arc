@@ -115,6 +115,7 @@ public sealed partial class DictationButton : Component
     private PendingFocus _pendingFocus;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _inTick;
@@ -1693,6 +1694,7 @@ public sealed partial class DictationButton : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1706,6 +1708,11 @@ public sealed partial class DictationButton : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && Recognizer is null && !_isSending &&
+            _autoPhase != AutoPlayPhase.Stopped &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         // Keep responsive breakpoints synchronized if container resized
         double measuredW = ContainerWidthOverride

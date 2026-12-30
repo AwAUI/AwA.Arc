@@ -29,8 +29,6 @@ public sealed partial class Spreadsheet : Component
 
     // Reactive UI state (NEVER written inside Build())
     private readonly State<int> _revision = new(0);
-    private readonly State<float> _scrollTop = new(0f);
-    private readonly State<float> _scrollLeft = new(0f);
     private readonly State<double> _measuredViewportWidth = new(0.0);
     private readonly State<bool> _editing = new(false);
     private readonly State<bool> _editingInFormulaBar = new(false);
@@ -46,6 +44,7 @@ public sealed partial class Spreadsheet : Component
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _viewportRef = new();
+    private readonly Ref<Element> _inlineEditorRef = new();
 
     // Pointer interaction state
     private bool _draggingSelection;
@@ -61,15 +60,8 @@ public sealed partial class Spreadsheet : Component
     private double _resizeStartSize;
     private long? _resizePointerId;
 
-    // Cached axis prefix sums for active sheet
-    private string? _axisCacheSheetId;
-    private int _axisCacheVersion = -1;
-    private double[] _colOffsets = Array.Empty<double>();
-    private double[] _colWidths = Array.Empty<double>();
-    private double[] _rowOffsets = Array.Empty<double>();
-    private double[] _rowHeights = Array.Empty<double>();
-    private double _totalContentWidth;
-    private double _totalContentHeight;
+    private readonly AxisOffsets _colOffsets = new();
+    private readonly AxisOffsets _rowOffsets = new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -144,13 +136,11 @@ public sealed partial class Spreadsheet : Component
         }
         _boundWorkbook = target;
         _boundWorkbook.Changed += HandleWorkbookChanged;
-        _axisCacheVersion = -1;
         _selection.Clamp(target.ActiveSheet);
     }
 
     private void HandleWorkbookChanged(SpreadsheetChangeEvent evt)
     {
-        _axisCacheVersion = -1;
         _selection.Clamp(ActiveSheet);
         OnWorkbookChanged?.Invoke(evt);
         BumpRevision();
@@ -158,6 +148,9 @@ public sealed partial class Spreadsheet : Component
 
     protected override void OnUnmount()
     {
+        ClearCellCache();
+        _colOffsets.Clear();
+        _rowOffsets.Clear();
         if (_boundWorkbook is not null)
         {
             _boundWorkbook.Changed -= HandleWorkbookChanged;
@@ -168,53 +161,71 @@ public sealed partial class Spreadsheet : Component
 
     private void BumpRevision() => _revision.Value = _revision.Peek() + 1;
 
-    private void EnsureAxisCaches(SpreadsheetWorkbook wb, SpreadsheetSheet sheet)
+    // Store prefix corrections only for explicitly sized rows/columns. A large
+    // sparse sheet needs no per-row arrays. Changing cell contents or extending
+    // the grid does not invalidate the offsets of the existing rows.
+    private sealed class AxisOffsets
     {
-        if (_axisCacheVersion == wb.Version && string.Equals(_axisCacheSheetId, sheet.Id, StringComparison.Ordinal))
+        private IReadOnlyDictionary<int, double>? _sizes;
+        private int _version;
+        private double _step;
+        private int[] _indices = [];
+        private double[] _corrections = [];
+
+        public int Count { get; private set; }
+
+        public void Clear()
         {
-            return;
+            _sizes = null;
+            _indices = [];
+            _corrections = [];
         }
 
-        int colCount = sheet.ColumnCount;
-        int rowCount = sheet.RowCount;
+        public void Update(int count, double step, IReadOnlyDictionary<int, double> sizes, int version)
+        {
+            Count = count;
+            if (ReferenceEquals(sizes, _sizes) && _version == version && _step == step) return;
+            if (_indices.Length != sizes.Count)
+            {
+                _indices = new int[sizes.Count];
+                _corrections = new double[sizes.Count];
+            }
+            int n = 0;
+            foreach (int index in sizes.Keys) _indices[n++] = index;
+            Array.Sort(_indices);
+            double delta = 0;
+            for (int i = 0; i < n; i++)
+            {
+                delta += sizes[_indices[i]] - step;
+                _corrections[i] = delta;
+            }
+            _sizes = sizes;
+            _version = version;
+            _step = step;
+        }
 
-        if (_colWidths.Length != colCount)
+        public double this[int boundary]
         {
-            _colWidths = new double[colCount];
-            _colOffsets = new double[colCount + 1];
+            get
+            {
+                double baseline = boundary * _step;
+                if (_indices.Length == 0 || boundary <= _indices[0]) return baseline;
+                if (boundary > _indices[^1]) return baseline + _corrections[^1];
+                // A size override changes the next boundary, never its own.
+                int index = Array.BinarySearch(_indices, boundary);
+                int previous = (index < 0 ? ~index : index) - 1;
+                return baseline + _corrections[previous];
+            }
         }
-        double x = 0.0;
-        for (int c = 0; c < colCount; c++)
-        {
-            _colOffsets[c] = x;
-            double w = sheet.GetColumnWidth(c);
-            _colWidths[c] = w;
-            x += w;
-        }
-        _colOffsets[colCount] = x;
-        _totalContentWidth = x;
-
-        if (_rowHeights.Length != rowCount)
-        {
-            _rowHeights = new double[rowCount];
-            _rowOffsets = new double[rowCount + 1];
-        }
-        double y = 0.0;
-        for (int r = 0; r < rowCount; r++)
-        {
-            _rowOffsets[r] = y;
-            double h = sheet.GetRowHeight(r);
-            _rowHeights[r] = h;
-            y += h;
-        }
-        _rowOffsets[rowCount] = y;
-        _totalContentHeight = y;
-
-        _axisCacheSheetId = sheet.Id;
-        _axisCacheVersion = wb.Version;
     }
 
-    private static int FindIndexAtOffset(double[] offsets, int count, double pos)
+    private void EnsureAxisCaches(SpreadsheetSheet sheet)
+    {
+        _colOffsets.Update(sheet.ColumnCount, sheet.DefaultColumnWidth, sheet.ColumnWidths, sheet.ColumnSizeVersion);
+        _rowOffsets.Update(sheet.RowCount, sheet.DefaultRowHeight, sheet.RowHeights, sheet.RowSizeVersion);
+    }
+
+    private static int FindIndexAtOffset(AxisOffsets offsets, int count, double pos)
     {
         if (count <= 0) return 0;
         if (pos <= 0.0) return 0;
@@ -230,20 +241,10 @@ public sealed partial class Spreadsheet : Component
     }
 
     private double MergedWidth(SpreadsheetMergeRange merge)
-    {
-        double sum = 0.0;
-        int end = Math.Min(merge.EndColumn, _colWidths.Length - 1);
-        for (int c = merge.StartColumn; c <= end; c++) sum += _colWidths[c];
-        return sum;
-    }
+        => _colOffsets[Math.Min(merge.EndColumn + 1, _colOffsets.Count)] - _colOffsets[merge.StartColumn];
 
     private double MergedHeight(SpreadsheetMergeRange merge)
-    {
-        double sum = 0.0;
-        int end = Math.Min(merge.EndRow, _rowHeights.Length - 1);
-        for (int r = merge.StartRow; r <= end; r++) sum += _rowHeights[r];
-        return sum;
-    }
+        => _rowOffsets[Math.Min(merge.EndRow + 1, _rowOffsets.Count)] - _rowOffsets[merge.StartRow];
 
     // ---- Public imperative actions ----
 
@@ -327,7 +328,7 @@ public sealed partial class Spreadsheet : Component
         if (ReadOnly || ActiveSheet.ReadOnly) return false;
         SpreadsheetSheet sheet = ActiveSheet;
         SpreadsheetRange range = _selection.Range;
-        if (sheet.GetIntersectingMerges(range).Count > 0)
+        if (sheet.IntersectsMerge(range))
         {
             int removed = ActiveWorkbook.UnmergeCells(sheet, range);
             _selection.Clamp(sheet);
@@ -411,6 +412,19 @@ public sealed partial class Spreadsheet : Component
         _editDraft.Value = initialDraft ?? ActiveSheet.GetRawInput(_selection.ActiveCell.Row, _selection.ActiveCell.Column);
         _editingInFormulaBar.Value = inFormulaBar;
         _editing.Value = true;
+        if (!inFormulaBar)
+        {
+            RevealCell(ActiveSheet, _selection.ActiveCell);
+            Root?.RequestAfterLayout(FocusInlineEditor);
+        }
+    }
+
+    private void FocusInlineEditor()
+    {
+        if (!_editing.Peek() || _editingInFormulaBar.Peek() ||
+            _inlineEditorRef.Current is not InputElement { IsAttached: true } input) return;
+        input.Focus();
+        input.SetSelectionRange(input.Value.Length, input.Value.Length);
     }
 
     public void CommitEdit(bool moveDown = false, bool moveRight = false, bool moveLeft = false)
@@ -425,6 +439,7 @@ public sealed partial class Spreadsheet : Component
         if (moveDown) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Enter);
         else if (moveRight) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Tab);
         else if (moveLeft) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.ShiftTab);
+        if (moveDown || moveRight || moveLeft) RevealCell(ActiveSheet, _selection.ActiveCell);
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }
@@ -551,6 +566,7 @@ public sealed partial class Spreadsheet : Component
 
     private void SyncMeasuredViewportWidth()
     {
+        if (ViewportWidth > 0 && double.IsFinite(ViewportWidth)) return;
         if (_viewportRef.Current is { } el)
         {
             double w = el.BoundingRect.Width;
@@ -578,14 +594,12 @@ public sealed partial class Spreadsheet : Component
 
         // Subscribe to reactive state (STRICTLY NO state writes in Build())
         _ = _revision.Value;
-        float scrollTop = _scrollTop.Value;
-        float scrollLeft = _scrollLeft.Value;
+        var scroll = _viewportRef.Current?.ScrollController;
+        double scrollTop = scroll?.OffsetY ?? 0;
+        double scrollLeft = scroll?.OffsetX ?? 0;
         _ = _measuredViewportWidth.Value;
         bool editing = _editing.Value;
         bool editingInBar = _editingInFormulaBar.Value;
-        string editDraft = _editDraft.Value;
-        bool nameBoxFocused = _nameBoxFocused.Value;
-        string nameBoxDraft = _nameBoxDraft.Value;
         bool fgOpen = _fgPaletteOpen.Value;
         bool bgOpen = _bgPaletteOpen.Value;
         bool exportOpen = _exportMenuOpen.Value;
@@ -595,7 +609,7 @@ public sealed partial class Spreadsheet : Component
 
         SpreadsheetWorkbook wb = ActiveWorkbook;
         SpreadsheetSheet sheet = wb.ActiveSheet;
-        EnsureAxisCaches(wb, sheet);
+        EnsureAxisCaches(sheet);
 
         double vpWidth = EffectiveViewportWidth;
         double gridHeight = Math.Max(160.0, Height - (ShowToolbar ? 40.0 : 0.0) - (ShowFormulaBar ? 34.0 : 0.0) - (ShowSheetTabs ? 32.0 : 0.0) - (ShowStatusBar ? 28.0 : 0.0));
@@ -607,9 +621,13 @@ public sealed partial class Spreadsheet : Component
         }
         if (ShowFormulaBar)
         {
-            children.Add(BuildFormulaBar(sheet, editing, editingInBar, editDraft, nameBoxFocused, nameBoxDraft));
+            children.Add(new SpreadsheetEditView
+            {
+                Content = () => BuildFormulaBar(sheet, editing, editingInBar, _editDraft.Value,
+                    _nameBoxFocused.Value, _nameBoxDraft.Value),
+            });
         }
-        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar, editDraft));
+        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar));
         if (ShowSheetTabs)
         {
             children.Add(BuildSheetTabs(wb, renamingSheetId, renameDraft));
@@ -733,4 +751,13 @@ public sealed partial class Spreadsheet : Component
         if (active) btn.Attributes["aria-pressed"] = "true";
         return btn;
     }
+}
+
+// A keystroke changes the inline editor and its formula-bar mirror, not the grid.
+// Read the draft state here so both inputs stay controlled without rebuilding rows.
+internal sealed partial class SpreadsheetEditView : Component
+{
+    public required Func<Node> Content { get; set; }
+
+    protected override Node Build() => Content();
 }

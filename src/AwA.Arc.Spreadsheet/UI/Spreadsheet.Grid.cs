@@ -9,39 +9,64 @@ namespace AwA.Arc.Spreadsheet;
 
 public sealed partial class Spreadsheet
 {
+    // Descriptors are immutable after reconciliation. Keep only the current
+    // window and compare rendered values, since cells can change in place.
+    private readonly record struct CellAppearance(double Width, double Height, double? StickyLeft,
+        bool FrozenEdge, bool Lines, bool Selected, bool Active, bool FillCorner, bool Locked,
+        bool Error, bool Numeric, string Text, SpreadsheetCellStyle? Style);
+
+    private sealed record CachedCell(CellAppearance Appearance, Div Node);
+
+    private sealed record CachedRow(Div Node, double Height, bool Selected, double? Top, double Width, bool FrozenBand,
+        int FrozenColumns, double LeftSpacer, double RightSpacer);
+
+    private readonly record struct HeaderWindow(int Version, double DefaultWidth, int Columns, int Frozen,
+        int First, int Last, int SelectionStart, int SelectionEnd);
+    private HeaderWindow _headerWindow;
+    private Node? _columnHeaders;
+
+    private Dictionary<int, CachedRow> _visibleRows = new();
+    private Dictionary<int, CachedRow> _nextRows = new();
+    private SpreadsheetSheet? _cachedSheet;
+    private Dictionary<SpreadsheetAddress, CachedCell> _visibleCells = new();
+    private Dictionary<SpreadsheetAddress, CachedCell> _nextCells = new();
+
+    private void ClearCellCache()
+    {
+        _visibleCells.Clear();
+        _nextCells.Clear();
+        _visibleRows.Clear();
+        _nextRows.Clear();
+        _columnHeaders = null;
+        _cachedSheet = null;
+    }
+
     private Node BuildGridViewport(
         SpreadsheetWorkbook wb,
         SpreadsheetSheet sheet,
-        float scrollTop,
-        float scrollLeft,
+        double scrollTop,
+        double scrollLeft,
         double vpWidth,
         double gridHeight,
         bool editing,
-        bool editingInBar,
-        string editDraft)
+        bool editingInBar)
     {
+        if (!ReferenceEquals(_cachedSheet, sheet))
+        {
+            ClearCellCache();
+            _cachedSheet = sheet;
+        }
+        _nextCells.Clear();
+        _nextRows.Clear();
         int rowCount = sheet.RowCount;
         int colCount = sheet.ColumnCount;
         int frozenRows = Math.Clamp(sheet.FrozenRows, 0, Math.Max(0, rowCount - 1));
         int frozenCols = Math.Clamp(sheet.FrozenColumns, 0, Math.Max(0, colCount - 1));
 
-        // Precompute sticky left offsets for frozen columns
-        double frozenColSumW = 0.0;
+        double frozenColSumW = _colOffsets[frozenCols];
+        double frozenRowSumH = _rowOffsets[frozenRows];
         var stickyColLeft = new double[frozenCols];
-        for (int c = 0; c < frozenCols; c++)
-        {
-            stickyColLeft[c] = RowHeaderWidth + frozenColSumW;
-            frozenColSumW += _colWidths[c];
-        }
-
-        // Precompute sticky top offsets for frozen rows
-        double frozenRowSumH = 0.0;
-        var stickyRowTop = new double[frozenRows];
-        for (int r = 0; r < frozenRows; r++)
-        {
-            stickyRowTop[r] = ColumnHeaderHeight + frozenRowSumH;
-            frozenRowSumH += _rowHeights[r];
-        }
+        for (int c = 0; c < frozenCols; c++) stickyColLeft[c] = RowHeaderWidth + _colOffsets[c];
 
         // Virtualized row window (excluding frozen rows)
         double scrollAreaH = Math.Max(1.0, gridHeight - ColumnHeaderHeight - frozenRowSumH);
@@ -77,14 +102,22 @@ public sealed partial class Spreadsheet
             ? _colOffsets[colCount] - _colOffsets[lastScrollCol + 1]
             : 0.0;
 
-        double totalW = RowHeaderWidth + _totalContentWidth;
+        double totalW = RowHeaderWidth + _colOffsets[colCount];
         var selNorm = _selection.Range.Normalize();
         SpreadsheetAddress active = _selection.ActiveCell;
 
         var scrollChildren = new NodeList();
 
         // 1. Sticky Column Headers Row
-        scrollChildren.Add(BuildColumnHeaderRow(sheet, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol, leftSpacerW, rightSpacerW, totalW, selNorm));
+        var headerWindow = new HeaderWindow(sheet.ColumnSizeVersion, sheet.DefaultColumnWidth, colCount, frozenCols,
+            firstScrollCol, lastScrollCol, selNorm.MinColumn, selNorm.MaxColumn);
+        if (_columnHeaders is null || _headerWindow != headerWindow)
+        {
+            _columnHeaders = BuildColumnHeaderRow(sheet, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol,
+                leftSpacerW, rightSpacerW, totalW, selNorm);
+            _headerWindow = headerWindow;
+        }
+        scrollChildren.Add(_columnHeaders);
 
         // 2. Sticky Frozen Rows Band
         if (frozenRows > 0)
@@ -93,13 +126,14 @@ public sealed partial class Spreadsheet
             for (int r = 0; r < frozenRows; r++)
             {
                 frozenNodes.Add(BuildSheetRow(
-                    wb, sheet, r, frozenCols, frozenRows, stickyColLeft, firstScrollCol, lastScrollCol,
-                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar, editDraft,
+                    wb, sheet, r, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol,
+                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar,
                     topPx: null, isFrozenRow: true, isLastFrozenRow: r == frozenRows - 1));
             }
             var frozenBand = new Div
             {
-                Class = "sticky z-20 flex w-full flex-col bg-surface arc-ss-frozen-row-edge",
+                // Keep the row number above the scrolling row headers (z-25).
+                Class = "sticky z-30 flex w-full flex-col bg-surface arc-ss-frozen-row-edge",
                 Style = FormattableString.Invariant($"top: {ColumnHeaderHeight:0}px; min-width: {totalW:0.##}px;"),
                 Children = frozenNodes,
             };
@@ -109,10 +143,9 @@ public sealed partial class Spreadsheet
 
         // 3. Virtualized Scrollable Body
         double bodyTopOffset = frozenRows < rowCount ? _rowOffsets[frozenRows] : 0.0;
-        double bodyTotalH = Math.Max(0.0, _totalContentHeight - bodyTopOffset);
+        double bodyTotalH = Math.Max(0.0, _rowOffsets[rowCount] - bodyTopOffset);
 
-        var bodyKids = new NodeList();
-        var renderedMergeAnchors = new HashSet<SpreadsheetAddress>();
+        var bodyKids = new NodeList(Math.Max(0, lastBodyRow - firstBodyRow + 1));
 
         if (frozenRows < rowCount)
         {
@@ -120,20 +153,20 @@ public sealed partial class Spreadsheet
             {
                 double rowTop = _rowOffsets[r] - bodyTopOffset;
                 bodyKids.Add(BuildSheetRow(
-                    wb, sheet, r, frozenCols, frozenRows, stickyColLeft, firstScrollCol, lastScrollCol,
-                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar, editDraft,
-                    topPx: rowTop, isFrozenRow: false, isLastFrozenRow: false, renderedMergeAnchors));
+                    wb, sheet, r, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol,
+                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar,
+                    topPx: rowTop, isFrozenRow: false, isLastFrozenRow: false));
             }
 
-            // Render any merged-cell anchor whose row scrolled above firstBodyRow while its span still intersects the viewport
+            // Anchors inside the materialized window already have a cell. Only
+            // overlay spans that enter it from above or from the left.
             for (int m = 0; m < sheet.MergedRanges.Count; m++)
             {
                 SpreadsheetMergeRange mr = sheet.MergedRanges[m];
-                if (mr.StartRow < frozenRows || mr.StartRow >= firstBodyRow) continue;
-                if (mr.EndRow < firstBodyRow || mr.StartRow > lastBodyRow) continue;
-                if (mr.EndColumn < firstScrollCol && mr.StartColumn >= frozenCols) continue;
-                if (mr.StartColumn > lastScrollCol) continue;
-                if (renderedMergeAnchors.Contains(mr.Anchor)) continue;
+                if (mr.StartRow < frozenRows || mr.EndRow < firstBodyRow || mr.StartRow > lastBodyRow) continue;
+                if (mr.StartColumn > lastScrollCol || (mr.EndColumn < firstScrollCol && mr.StartColumn >= frozenCols)) continue;
+                bool columnRendered = mr.StartColumn < frozenCols || mr.StartColumn >= firstScrollCol;
+                if (mr.StartRow >= firstBodyRow && columnRendered) continue;
 
                 double anchorX = RowHeaderWidth + _colOffsets[mr.StartColumn];
                 double anchorY = _rowOffsets[mr.StartRow] - bodyTopOffset;
@@ -141,7 +174,7 @@ public sealed partial class Spreadsheet
                 double mergedH = MergedHeight(mr);
                 var overlayCell = BuildCellNode(
                     wb, sheet, mr.StartRow, mr.StartColumn, mergedW, mergedH, mr, selNorm, active,
-                    editing, editingInBar, editDraft, stickyLeft: null, isLastFrozenCol: false, isOverlayAnchor: true);
+                    editing, editingInBar, stickyLeft: null, isLastFrozenCol: false, isOverlayAnchor: true);
                 overlayCell.Style = (overlayCell.Style.Text ?? string.Empty) +
                     FormattableString.Invariant($" position: absolute; left: {anchorX:0.##}px; top: {anchorY:0.##}px; z-index: 5;");
                 bodyKids.Add(overlayCell);
@@ -160,6 +193,12 @@ public sealed partial class Spreadsheet
         scrollChildren.Add(bodyDiv);
 
         int pageRows = (int)Math.Max(1, Math.Floor(scrollAreaH / Math.Max(18.0, sheet.DefaultRowHeight)));
+        // Scroll the existing cells until only one spare row or column remains.
+        // Using the measured axis offsets covers variable sizes and frozen panes.
+        double minY = firstBodyRow > frozenRows ? _rowOffsets[firstBodyRow + 1] - frozenRowSumH : 0;
+        double maxY = lastBodyRow < rowCount - 1 ? _rowOffsets[lastBodyRow] - frozenRowSumH - scrollAreaH : double.PositiveInfinity;
+        double minX = firstScrollCol > frozenCols ? _colOffsets[firstScrollCol + 1] - frozenColSumW : 0;
+        double maxX = lastScrollCol < colCount - 1 ? _colOffsets[lastScrollCol] - frozenColSumW - scrollAreaW : double.PositiveInfinity;
         var viewport = new Div
         {
             Ref = _viewportRef,
@@ -171,14 +210,8 @@ public sealed partial class Spreadsheet
                 SyncMeasuredViewportWidth();
                 double nextY = Math.Max(0.0, e.Offset.Y);
                 double nextX = Math.Max(0.0, e.Offset.X);
-                if (Math.Abs(nextY - _scrollTop.Peek()) >= Math.Max(16.0, sheet.DefaultRowHeight * 0.75))
-                {
-                    _scrollTop.Value = (float)nextY;
-                }
-                if (Math.Abs(nextX - _scrollLeft.Peek()) >= 40.0)
-                {
-                    _scrollLeft.Value = (float)nextX;
-                }
+                if (nextY < minY || nextY > maxY || nextX < minX || nextX > maxX)
+                    BumpRevision();
             },
             OnPointerMove = e => HandleAxisResizeMove(e, sheet),
             OnPointerUp = e => HandleGridPointerUp(e, wb, sheet),
@@ -190,6 +223,10 @@ public sealed partial class Spreadsheet
         viewport.Attributes["aria-rowcount"] = rowCount.ToString(CultureInfo.InvariantCulture);
         viewport.Attributes["aria-colcount"] = colCount.ToString(CultureInfo.InvariantCulture);
         viewport.Attributes["data-slot"] = "arc-spreadsheet-grid";
+        (_nextCells, _visibleCells) = (_visibleCells, _nextCells);
+        _nextCells.Clear();
+        (_nextRows, _visibleRows) = (_visibleRows, _nextRows);
+        _nextRows.Clear();
         return viewport;
     }
 
@@ -243,7 +280,7 @@ public sealed partial class Spreadsheet
 
         var row = new Div
         {
-            Class = "sticky top-0 z-30 flex w-full bg-surface-muted",
+            Class = "sticky top-0 z-40 flex w-full bg-surface-muted",
             Style = FormattableString.Invariant($"height: {ColumnHeaderHeight:0}px; min-width: {totalW:0.##}px;"),
             Children = kids,
         };
@@ -254,7 +291,7 @@ public sealed partial class Spreadsheet
 
     private Node BuildColumnHeaderCell(SpreadsheetSheet sheet, int col, SpreadsheetRange selNorm, double? stickyLeft, bool isLastFrozenCol)
     {
-        double w = _colWidths[col];
+        double w = sheet.GetColumnWidth(col);
         bool selected = col >= selNorm.MinColumn && col <= selNorm.MaxColumn;
         string letters = SpreadsheetAddress.ColumnToLetters(col);
 
@@ -293,7 +330,6 @@ public sealed partial class Spreadsheet
         SpreadsheetSheet sheet,
         int row,
         int frozenCols,
-        int frozenRows,
         double[] stickyColLeft,
         int firstScrollCol,
         int lastScrollCol,
@@ -304,16 +340,102 @@ public sealed partial class Spreadsheet
         SpreadsheetAddress active,
         bool editing,
         bool editingInBar,
-        string editDraft,
         double? topPx,
         bool isFrozenRow,
-        bool isLastFrozenRow,
-        HashSet<SpreadsheetAddress>? renderedMergeAnchors = null)
+        bool isLastFrozenRow)
     {
-        double h = _rowHeights[row];
+        double h = sheet.GetRowHeight(row);
         bool rowSelected = row >= selNorm.MinRow && row <= selNorm.MaxRow;
-        var kids = new NodeList();
+        bool frozenBand = isFrozenRow && !isLastFrozenRow;
+        _visibleRows.TryGetValue(row, out var cached);
+        var kids = new NodeList(1 + frozenCols + Math.Max(0, lastScrollCol - firstScrollCol + 1)
+            + (leftSpacerW > 0 ? 1 : 0) + (rightSpacerW > 0 ? 1 : 0));
+        kids.Add(cached is not null && cached.Height == h && cached.Selected == rowSelected
+            ? cached.Node.Children[0] : BuildRowHeader(sheet, row, h, rowSelected));
 
+        void AddCol(int col, double? stickyLeft, bool lastFrozen)
+        {
+            SpreadsheetMergeRange? merge = sheet.GetMergedRangeAt(row, col);
+            double cw = sheet.GetColumnWidth(col);
+            if (merge.HasValue && !merge.Value.IsAnchor(row, col))
+            {
+                // Covered by merge: emit empty spacer slot so flex alignment stays exact
+                var emptySlot = new Div
+                {
+                    Class = stickyLeft.HasValue ? "sticky shrink-0 pointer-events-none" : "shrink-0 pointer-events-none",
+                    Style = FormattableString.Invariant($"flex: 0 0 {cw:0.##}px; width: {cw:0.##}px; height: {h:0.##}px;") +
+                            (stickyLeft.HasValue ? FormattableString.Invariant($" left: {stickyLeft.Value:0.##}px;") : string.Empty),
+                };
+                emptySlot.Attributes["aria-hidden"] = "true";
+                kids.Add(emptySlot);
+                return;
+            }
+
+            kids.Add(BuildCellNode(
+                wb, sheet, row, col, cw, h, merge, selNorm, active, editing, editingInBar,
+                stickyLeft, lastFrozen, isOverlayAnchor: false));
+        }
+
+        for (int c = 0; c < frozenCols; c++)
+        {
+            AddCol(c, stickyColLeft[c], c == frozenCols - 1);
+        }
+
+        if (leftSpacerW > 0.0)
+        {
+            kids.Add(cached is not null && cached.FrozenColumns == frozenCols && cached.LeftSpacer == leftSpacerW
+                ? cached.Node.Children[1 + frozenCols] : HorizontalSpacer(leftSpacerW));
+        }
+        for (int c = firstScrollCol; c <= lastScrollCol; c++)
+        {
+            AddCol(c, stickyLeft: null, lastFrozen: false);
+        }
+        if (rightSpacerW > 0.0)
+        {
+            kids.Add(cached is not null && cached.RightSpacer == rightSpacerW
+                ? cached.Node.Children[^1] : HorizontalSpacer(rightSpacerW));
+        }
+
+        // Compare the actual descriptors, including focus, fill handles and selection.
+        // A new editor, merged range or changed cell prevents reusing the old row.
+        if (cached is not null && cached.Top == topPx && cached.Width == totalW &&
+            cached.FrozenBand == frozenBand && cached.Node.Children.Count == kids.Count)
+        {
+            var old = cached.Node.Children;
+            int i = 0;
+            while (i < kids.Count && ReferenceEquals(old[i], kids[i])) i++;
+            if (i == kids.Count)
+            {
+                _nextRows.Add(row, cached);
+                return cached.Node;
+            }
+        }
+
+        string posCls = topPx.HasValue ? "absolute left-0 right-0 flex overflow-visible" : "relative flex w-full overflow-visible";
+        string style = topPx.HasValue
+            ? FormattableString.Invariant($"top: {topPx.Value:0.##}px; height: {h:0.##}px; min-width: {totalW:0.##}px;")
+            : FormattableString.Invariant($"height: {h:0.##}px; min-width: {totalW:0.##}px;");
+        if (frozenBand)
+        {
+            style += " background-color: var(--arc-surface);";
+        }
+
+        var rowNode = new Div
+        {
+            IntKey = row,
+            Class = posCls,
+            Style = style,
+            Children = kids,
+        };
+        rowNode.Attributes["role"] = "row";
+        rowNode.Attributes["aria-rowindex"] = (row + 1).ToString(CultureInfo.InvariantCulture);
+        _nextRows.Add(row, new CachedRow(rowNode, h, rowSelected, topPx, totalW, frozenBand,
+            frozenCols, leftSpacerW, rightSpacerW));
+        return rowNode;
+    }
+
+    private Div BuildRowHeader(SpreadsheetSheet sheet, int row, double h, bool rowSelected)
+    {
         // Sticky Row Header
         var rowResize = new Div
         {
@@ -336,73 +458,7 @@ public sealed partial class Spreadsheet
         };
         rowHeader.Attributes["role"] = "rowheader";
         rowHeader.Attributes["aria-rowindex"] = (row + 1).ToString(CultureInfo.InvariantCulture);
-        kids.Add(rowHeader);
-
-        void AddCol(int col, double? stickyLeft, bool lastFrozen)
-        {
-            SpreadsheetMergeRange? merge = sheet.GetMergedRangeAt(row, col);
-            double cw = _colWidths[col];
-            if (merge.HasValue && !merge.Value.IsAnchor(row, col))
-            {
-                // Covered by merge: emit empty spacer slot so flex alignment stays exact
-                var emptySlot = new Div
-                {
-                    Class = stickyLeft.HasValue ? "sticky shrink-0 pointer-events-none" : "shrink-0 pointer-events-none",
-                    Style = FormattableString.Invariant($"flex: 0 0 {cw:0.##}px; width: {cw:0.##}px; height: {h:0.##}px;") +
-                            (stickyLeft.HasValue ? FormattableString.Invariant($" left: {stickyLeft.Value:0.##}px;") : string.Empty),
-                };
-                emptySlot.Attributes["aria-hidden"] = "true";
-                kids.Add(emptySlot);
-                return;
-            }
-
-            if (merge.HasValue)
-            {
-                renderedMergeAnchors?.Add(merge.Value.Anchor);
-            }
-
-            kids.Add(BuildCellNode(
-                wb, sheet, row, col, cw, h, merge, selNorm, active, editing, editingInBar, editDraft,
-                stickyLeft, lastFrozen, isOverlayAnchor: false));
-        }
-
-        for (int c = 0; c < frozenCols; c++)
-        {
-            AddCol(c, stickyColLeft[c], c == frozenCols - 1);
-        }
-
-        if (leftSpacerW > 0.0)
-        {
-            kids.Add(HorizontalSpacer(leftSpacerW));
-        }
-        for (int c = firstScrollCol; c <= lastScrollCol; c++)
-        {
-            AddCol(c, stickyLeft: null, lastFrozen: false);
-        }
-        if (rightSpacerW > 0.0)
-        {
-            kids.Add(HorizontalSpacer(rightSpacerW));
-        }
-
-        string posCls = topPx.HasValue ? "absolute left-0 right-0 flex overflow-visible" : "relative flex w-full overflow-visible";
-        string style = topPx.HasValue
-            ? FormattableString.Invariant($"top: {topPx.Value:0.##}px; height: {h:0.##}px; min-width: {totalW:0.##}px;")
-            : FormattableString.Invariant($"height: {h:0.##}px; min-width: {totalW:0.##}px;");
-        if (isFrozenRow && !isLastFrozenRow)
-        {
-            style += " background-color: var(--arc-surface);";
-        }
-        _ = frozenRows;
-
-        var rowNode = new Div
-        {
-            Class = posCls,
-            Style = style,
-            Children = kids,
-        };
-        rowNode.Attributes["role"] = "row";
-        rowNode.Attributes["aria-rowindex"] = (row + 1).ToString(CultureInfo.InvariantCulture);
-        return rowNode;
+        return rowHeader;
     }
 
     private Div BuildCellNode(
@@ -417,7 +473,6 @@ public sealed partial class Spreadsheet
         SpreadsheetAddress active,
         bool editing,
         bool editingInBar,
-        string editDraft,
         double? stickyLeft,
         bool isLastFrozenCol,
         bool isOverlayAnchor)
@@ -438,10 +493,23 @@ public sealed partial class Spreadsheet
             : row == selNorm.MaxRow && col == selNorm.MaxColumn);
 
         string display = cell?.ToDisplayString(EffectiveCulture) ?? string.Empty;
+        bool numeric = cell is { Value.IsNumeric: true };
+        // Merged overlays are positioned by the caller. Never cache those
+        // mutable descriptors or keep a live editor after it loses focus.
+        bool cacheable = !merge.HasValue && !showInlineEditor;
+        var appearance = new CellAppearance(slotWidth, slotHeight, stickyLeft, isLastFrozenCol,
+            sheet.GridLinesVisible, isInSelection, isActive, isFillCorner, isLocked,
+            isError, numeric, display, st);
+        if (cacheable && _visibleCells.TryGetValue(addr, out var cached) && cached.Appearance == appearance)
+        {
+            _nextCells.Add(addr, cached);
+            return cached.Node;
+        }
+
         SpreadsheetHorizontalAlign hAlign = st?.HorizontalAlign ?? SpreadsheetHorizontalAlign.General;
         if (hAlign == SpreadsheetHorizontalAlign.General)
         {
-            hAlign = cell is { Value.IsNumeric: true } ? SpreadsheetHorizontalAlign.Right : SpreadsheetHorizontalAlign.Left;
+            hAlign = numeric ? SpreadsheetHorizontalAlign.Right : SpreadsheetHorizontalAlign.Left;
         }
         string justifyCls = hAlign switch
         {
@@ -501,38 +569,7 @@ public sealed partial class Spreadsheet
         var contentKids = new NodeList();
         if (showInlineEditor)
         {
-            var editor = new UIInput
-            {
-                Value = editDraft,
-                Class = "h-full w-full bg-surface px-1.5 font-mono text-xs text-foreground outline-none",
-                OnInput = e => _editDraft.Value = e.Value,
-                OnKeyDown = e =>
-                {
-                    if (e.Key == "Enter")
-                    {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                        CommitEdit(moveDown: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0);
-                    }
-                    else if (e.Key == "Tab")
-                    {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                        CommitEdit(moveRight: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0,
-                                   moveLeft: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) != 0);
-                    }
-                    else if (e.Key == "Escape")
-                    {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                        CancelEdit();
-                    }
-                },
-                OnBlur = _ => CommitEdit(),
-            };
-            editor.Attributes["aria-label"] = $"Edit {addr.ToA1()}";
-            editor.Attributes["data-slot"] = "arc-spreadsheet-inline-editor";
-            contentKids.Add(editor);
+            contentKids.Add(new SpreadsheetEditView { Content = () => BuildInlineEditor(addr) });
         }
         else
         {
@@ -596,7 +633,49 @@ public sealed partial class Spreadsheet
             cellDiv.Attributes["aria-rowspan"] = merge.Value.RowSpan.ToString(CultureInfo.InvariantCulture);
             cellDiv.Attributes["aria-colspan"] = merge.Value.ColSpan.ToString(CultureInfo.InvariantCulture);
         }
+        if (!isOverlayAnchor) cellDiv.IntKey = col;
+        if (cacheable) _nextCells.Add(addr, new CachedCell(appearance, cellDiv));
         return cellDiv;
+    }
+
+    private Node BuildInlineEditor(SpreadsheetAddress addr)
+    {
+        var editor = new UIInput
+        {
+            Ref = _inlineEditorRef,
+            Value = _editDraft.Value,
+            Class = "h-full w-full min-w-0 bg-surface px-1.5 font-mono text-xs text-foreground outline-none",
+            OnInput = e => _editDraft.Value = e.Value,
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Enter")
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    CommitEdit(moveDown: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0);
+                    _viewportRef.Current?.Focus();
+                }
+                else if (e.Key == "Tab")
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    CommitEdit(moveRight: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0,
+                               moveLeft: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) != 0);
+                    _viewportRef.Current?.Focus();
+                }
+                else if (e.Key == "Escape")
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    CancelEdit();
+                    _viewportRef.Current?.Focus();
+                }
+            },
+            OnBlur = _ => CommitEdit(),
+        };
+        editor.Attributes["aria-label"] = $"Edit {addr.ToA1()}";
+        editor.Attributes["data-slot"] = "arc-spreadsheet-inline-editor";
+        return editor;
     }
 
     private static Node HorizontalSpacer(double width)

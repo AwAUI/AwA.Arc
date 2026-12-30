@@ -122,6 +122,7 @@ public sealed partial class ToolCallGroup : Component
 
     // Timers
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _collapseTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1206,6 +1207,7 @@ public sealed partial class ToolCallGroup : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1219,6 +1221,12 @@ public sealed partial class ToolCallGroup : Component
             _hasClock = false;
             return;
         }
+
+        // Let row height settle so the page keeps its layout while offscreen.
+        if (DemoViewport.Enabled && !_listHeightEngine.IsAnimating(EffectiveMotionLevel) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
+
         double dt = 0.016;
         if (Root?.Clock is { } clock)
         {

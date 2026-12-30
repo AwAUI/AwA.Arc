@@ -152,6 +152,7 @@ public sealed partial class AiTranslate : Component
 
     // Single UIClock frame timer (0 timers when idle or unmounted)
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private bool _themeSubscribed;
 
     // Backing fields for properties
@@ -1014,6 +1015,7 @@ public sealed partial class AiTranslate : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
     }
@@ -1022,6 +1024,10 @@ public sealed partial class AiTranslate : Component
     {
         _frameTimer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && _run is null && PlayingSimulation is not null && EffectiveAutoPlay &&
+            (_viewport ??= new(_rootRef, EnsureLoopState)).WaitIfHidden(Root))
+            return;
 
         StepAll(0.016);
         EnsureLoopState();

@@ -281,17 +281,30 @@ public static partial class AgentTimelineDemo
         private readonly State<int> _epoch = new(0);
         private AgentTimeline? _timeline;
         private AgentTimelineLiveDriver? _driver;
+        private readonly Ref<Element> _preview = new();
+        private DemoViewport? _viewport;
 
         protected override void OnUnmount()
         {
+            _viewport?.Cancel();
             _driver?.Dispose();
             _driver = null;
             _timeline = null;
         }
 
+        private void StartWhenVisible()
+        {
+            // This replay only starts once. Do not let it finish before the reader
+            // reaches this example. A running live timeline still follows UTC.
+            if (_timeline is null || _driver is not null || !IsMounted) return;
+            if ((_viewport ??= new(_preview, StartStream)).WaitIfHidden(Root)) return;
+            StartStream();
+        }
+
         private void StartStream()
         {
             if (_timeline is null) return;
+            _viewport?.Cancel();
             _driver?.Dispose();
             _driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
             _driver.Start(_timeline);
@@ -309,6 +322,7 @@ public static partial class AgentTimelineDemo
 
             return new Div
             {
+                Ref = _preview,
                 Class = "flex w-full flex-col gap-2",
                 Children =
                 [
@@ -328,7 +342,10 @@ public static partial class AgentTimelineDemo
                         OnReady = tl =>
                         {
                             _timeline = tl;
-                            StartStream();
+                            if (DemoViewport.Enabled && Root is { } root)
+                                root.RequestAfterLayout(StartWhenVisible);
+                            else
+                                StartStream();
                         },
                     },
                 ],
