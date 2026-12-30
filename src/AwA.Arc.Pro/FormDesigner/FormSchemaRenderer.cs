@@ -206,11 +206,13 @@ public sealed partial class FormSchemaRenderer : Component
         var gridItems = new NodeList(ordered.Count);
         foreach (FormFieldSchema f in ordered)
         {
-            int span = Math.Clamp(f.ColumnSpan, 1, cols);
+            int column = Math.Clamp(f.Column, 0, cols - 1);
+            int span = Math.Clamp(f.ColumnSpan, 1, cols - column);
+            long row = Math.Max(0, f.Row) + 1L;
             var cell = new Div
             {
                 Class = "flex flex-col gap-1",
-                Style = string.Format(CultureInfo.InvariantCulture, "grid-column: span {0} / span {0};", span),
+                Style = FormattableString.Invariant($"grid-column: {column + 1} / span {span}; grid-row: {row};"),
                 Children = [BuildFieldControl(f, values)],
             };
             cell.Attributes["data-slot"] = "arc-form-renderer-field";

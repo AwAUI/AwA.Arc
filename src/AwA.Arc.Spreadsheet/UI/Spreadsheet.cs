@@ -519,6 +519,7 @@ public sealed partial class Spreadsheet : Component
             SpreadsheetSheetSnapshot ss = snap.Sheets[s];
             SpreadsheetSheet sheet = s == 0 ? first : dst.AddSheet(ss.Name, switchTo: false);
             if (s == 0) dst.RenameSheet(sheet, ss.Name, out _);
+            sheet.ResetDimensions(ss.DefaultColumnWidth, ss.DefaultRowHeight);
             sheet.ReadOnly = ss.ReadOnly;
             sheet.TabColor = ss.TabColor;
             sheet.GridLinesVisible = ss.GridLinesVisible;

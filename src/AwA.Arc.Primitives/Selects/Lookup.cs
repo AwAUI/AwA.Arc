@@ -245,6 +245,14 @@ public sealed partial class Lookup : Component
         var columns = Columns is { Count: > 0 } cols ? cols : s_defaultColumns;
         bool isMultiple = SelectionMode == LookupSelectionMode.Multiple;
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                Close();
+            }
+            return null;
+        }, Disabled);
         var surface = _activeSurface.Value;
         string query = _query.Value;
         string trimmed = query.Trim();
@@ -1251,10 +1259,6 @@ public sealed partial class Lookup : Component
             _loading.Value = false;
             _loadError.Value = null;
             _announcement.Value = result.TotalCount.ToString(CultureInfo.InvariantCulture) + " results loaded.";
-        }
-        catch (OperationCanceledException)
-        {
-            // Superseded or closed — intentionally silent.
         }
         catch (Exception ex)
         {
