@@ -143,7 +143,7 @@ public sealed partial class GhostTextFidelityTests
         host.KeyDown(input, PhysicalKey.Tab, "Tab");
         Assert.Equal(field.Text, Assert.Single(changes));
         Assert.NotEqual(initial, input.Value);
-        host.KeyDown(input, PhysicalKey.KeyZ, "z", KeyModifiers.Control);
+        host.KeyDown(input, PhysicalKey.KeyZ, "z", Shortcuts.PrimaryModifier);
         Assert.Equal(initial, input.Value);
         Assert.Equal(initial, field.Text);
         Assert.Equal(2, changes.Count);
