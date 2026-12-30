@@ -32,16 +32,25 @@ async function delayedDocument() {
         await held;
         await route.continue();
     });
-    const label = value => page.locator('[data-awaui-id][aria-label="' + value + '"]');
+    const selector = value => '[data-awaui-id][aria-label="' + value + '"]';
+    const loading = selector('Loading documentation…');
+    // Observe the first pending render in the page. Two browser round trips
+    // can straddle the 1.2 s timeout that deliberately enables the offline demo.
+    await page.addInitScript(({ loading, copy }) => {
+        const observer = new MutationObserver(() => {
+            if (!document.querySelector(loading)) return;
+            globalThis.firstPendingCodeCount = document.querySelectorAll(copy).length;
+            observer.disconnect();
+        });
+        observer.observe(document, { subtree: true, childList: true, attributeFilter: ['aria-label'] });
+    }, { loading, copy: selector('Copy code') });
     try {
         await page.goto(new URL('studio/audio-player', base).href);
-        // Keep the heading visible, without first mounting a provisional player
-        // whose position or state would change when the document arrives.
-        await label('Loading documentation…').first().waitFor({ state: 'attached' });
-        assert.equal(await label('Copy code').count(), 0);
+        await page.waitForFunction(() => globalThis.firstPendingCodeCount !== undefined);
+        assert.equal(await page.evaluate(() => globalThis.firstPendingCodeCount), 0);
         release();
-        await label('Copy page').first().waitFor({ state: 'attached' });
-        assert.equal(await label('Loading documentation…').count(), 0);
+        await page.locator(selector('Copy page')).first().waitFor({ state: 'attached' });
+        assert.equal(await page.locator(loading).count(), 0);
         assert.equal(requests.length, 1);
         assert.deepEqual(modules, ['studio']);
         // Avoid deferring idle collections into Studio's first large frame.
@@ -70,11 +79,10 @@ async function interactive() {
     // Staged sites resolve canonical short links before main.mjs arrives.
     assert.equal(indices.length, await page.locator('#arc-routes').count() ? 0 : 1);
 
-    // The transparent ARIA elements mirror layout. Send the click to the canvas.
+    // Activate the accessible action directly. In the pinned 0.3.25 bridge,
+    // a nested proxy's DOM position includes the offsets of its ancestors.
     const button = page.locator('[role=button][aria-label="Getting started"]').first();
-    const rect = await button.boundingBox();
-    assert.ok(rect);
-    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await button.dispatchEvent('click');
     await page.waitForURL('**/arc/docs/getting-started?dark=1');
     await retry.waitFor({ state: 'detached' });
     const length = await page.evaluate(() => history.length);
