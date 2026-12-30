@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
 
@@ -491,6 +493,69 @@ public sealed partial class DesignToCodeFidelityTests
         card.SetWidthForTest(400f);
         Assert.True(card.IsNarrowLayout);
         Assert.Null(card.StatusParts.Meta);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Stacked_And_Split_Preserve_The_Code_And_Preview_Viewport()
+    {
+        using var mounted = MountCard(width: 647, height: 920);
+        var (host, card) = mounted;
+        Rect Bounds(string part) => host.FindBySlot("arc-design-to-code-" + part)!.GetBoundingClientRect();
+        card.Generate();
+        RunUntil(host, card, () => card.Phase == DesignToCodePhase.Done);
+        foreach (int width in new[] { 615, 360, 655, 876, 415 })
+        {
+            host.Layout(width + 32, 920);
+            Assert.Equal(352, Bounds("output-pane").Height, 1);
+            Assert.True(Bounds("code-surface").Height >= 260);
+            Assert.True(Bounds("code-surface").Bottom <= Bounds("footer").Top + 1);
+            if (width < 640) Assert.True(Bounds("output-pane").Top >= Bounds("design-pane").Bottom);
+            else Assert.True(Bounds("output-pane").Left >= Bounds("design-pane").Right);
+        }
+
+        card.View = DesignToCodeView.Preview;
+        host.Frame();
+        Assert.True(Bounds("preview-layer").Height >= 260);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    private sealed class Screenshot(string name, byte[] data, Task<long>? size = null) : StorageFile
+    {
+        public override string Name => name;
+        public override string Path => string.Empty;
+        public override Task<Stream> OpenReadAsync() => Task.FromResult<Stream>(new MemoryStream(data));
+        public override Task<Stream> OpenWriteAsync() => throw new NotSupportedException();
+        public override Task<long> GetSizeAsync() => size ?? Task.FromResult(-1L);
+    }
+
+    [Fact]
+    public async Task Local_Screenshots_Respect_Validation_And_Ignore_Stale_Reads()
+    {
+        using var mounted = MountCard();
+        var (host, card) = mounted;
+        using var bitmap = new Bitmap(new PixelSize(20, 10));
+        byte[] png = AwAUI.Imaging.PngCodec.Encode(bitmap);
+        Assert.True(await card.LoadFileAsync(new Screenshot("mock.png", png)));
+        Assert.Equal("mock.png", card.Source!.Name);
+        Assert.Equal(png.Length, card.Source.Size);
+        Assert.NotNull(card.Source.Image);
+        host.Frame();
+        Assert.False(await card.LoadFileAsync(new Screenshot("invalid.png", [42])));
+        Assert.Equal(DesignToCodeLabels.Default.Unreadable, card.ErrorMessage);
+        Assert.False(await card.LoadFileAsync(new Screenshot("notes.txt", png)));
+        Assert.Equal("mock.png", card.Source.Name);
+        card.MaxFileSize = 10;
+        Assert.False(await card.LoadFileAsync(new Screenshot("unknown-size.png", png)));
+        Assert.Contains("over", card.ErrorMessage, StringComparison.Ordinal);
+        card.MaxFileSize = 10 * 1024 * 1024;
+        var delay = new TaskCompletionSource<long>();
+        var pending = card.LoadFileAsync(new Screenshot("late.png", png, delay.Task));
+        card.UseSample();
+        delay.SetResult(png.Length);
+        Assert.False(await pending);
+        Assert.Equal(DesignToCodeSourceKind.Sample, card.Source.Kind);
+        Assert.Null(card.ErrorMessage);
         Assert.Empty(host.Diagnostics);
     }
 

@@ -647,7 +647,7 @@ public sealed partial class ToolCall : Component
             Ref = _titleSurfaceRef,
             Measure = _measureTitle,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 text-[14px] leading-[20px] select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[13px] leading-[20px] select-none pointer-events-none",
         };
         titleSurface.Attributes["data-slot"] = "arc-tool-call-title";
 
@@ -713,7 +713,7 @@ public sealed partial class ToolCall : Component
 
         var topLine = new Div
         {
-            Class = "flex w-full items-center gap-2.5 min-h-[24px]",
+            Class = "flex w-full items-center gap-2 min-h-[24px]",
             Children = topLineChildren,
         };
 
@@ -726,7 +726,7 @@ public sealed partial class ToolCall : Component
             {
                 Ref = _noteRef,
                 Class = ArcSpecialAiParts.Cn(
-                    "pl-[26px] text-xs leading-[18px] text-secondary pointer-events-none",
+                    "pl-6 -mt-0.5 text-xs leading-4 text-secondary pointer-events-none",
                     _isCompact ? "whitespace-normal" : "truncate"),
             };
             noteEl.Attributes["data-slot"] = "arc-tool-call-note";
@@ -763,13 +763,13 @@ public sealed partial class ToolCall : Component
         var headContent = new Div
         {
             Ref = _headContentRef,
-            Class = "relative z-10 flex w-full flex-col px-3 py-2 pointer-events-none",
+            Class = "relative z-10 flex w-full flex-col px-2.5 py-2 pointer-events-none",
             Children = headRows,
         };
 
         var headWrap = new Div
         {
-            Class = "relative w-full min-h-[40px]",
+            Class = "relative w-full min-h-[42px]",
             Children = [toggleBgBtn, headContent],
         };
 
@@ -842,7 +842,7 @@ public sealed partial class ToolCall : Component
             var retryBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Retry, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -863,7 +863,7 @@ public sealed partial class ToolCall : Component
             var denyBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Deny, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -877,7 +877,7 @@ public sealed partial class ToolCall : Component
             var allowBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Allow, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-full border-0 bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-[12px] border-0 bg-accent px-3 text-[13px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();

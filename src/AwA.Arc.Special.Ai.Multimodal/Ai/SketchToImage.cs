@@ -400,6 +400,43 @@ public sealed partial class SketchToImage : Component
         ?? _progress
         ?? (Status is { } status ? SketchToImageTimeline.EndOf(status) : IsEmpty ? 0.0 : null);
 
+    // Preserve the distinction between an unset option and its resolved value.
+    // In particular, copying CanvasHeight would pin the intrinsic desktop height
+    // on the first stage change, stretching the paper in narrower layouts.
+    protected override void AdoptProps(Component other)
+    {
+        var next = (SketchToImage)other;
+        Status = next.Status;
+        _progress = next._progress;
+        Duration = next.Duration;
+        _isLooping = next._isLooping;
+        AutoPlay = next.AutoPlay;
+        IsPaused = next.IsPaused;
+        Size = next.Size;
+        Tone = next.Tone;
+        _promptExplicit = next._promptExplicit;
+        _prompt = next._prompt;
+        _sceneExplicit = next._sceneExplicit;
+        _scene = next._scene;
+        Image = next.Image;
+        _canvasWidthOverride = next._canvasWidthOverride;
+        _canvasHeightOverride = next._canvasHeightOverride;
+        ShowsReplay = next.ShowsReplay;
+        ShowsPlayToggle = next.ShowsPlayToggle;
+        InteractiveScrub = next.InteractiveScrub;
+        AllowFreehandSketch = next.AllowFreehandSketch;
+        CompareSplit = next.CompareSplit;
+        _labelsOverride = next._labelsOverride;
+        MotionLevelOverride = next.MotionLevelOverride;
+        OnStageChanged = next.OnStageChanged;
+        OnReplay = next.OnReplay;
+        OnCompleted = next.OnCompleted;
+        OnCompareSplitChanged = next.OnCompareSplitChanged;
+        OnReady = next.OnReady;
+        Class = next.Class;
+        Rest = next.Rest;
+    }
+
     protected override void OnMount()
     {
         _tokens = ArcThemeManager.PeekTokens();

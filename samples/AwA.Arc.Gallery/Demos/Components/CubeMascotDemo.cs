@@ -32,7 +32,7 @@ public static partial class CubeMascotDemo
             new SpecialDemoItem(
                 "CubeMascot",
                 "Orthographic 3D isometric cube companion with OKLab face shading, quarter-turn thinking, writing lines, done sparkle, and pointer gaze.",
-                static () => new CubeMascotInteractiveHero()));
+                static () => new MascotPreview { Kind = MascotKind.Cube }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -154,18 +154,9 @@ public static partial class CubeMascotDemo
                 new ComponentDemoSection(
                     "Interactive states & 420ms pose blending",
                     "Switch between Idle, Thinking, Writing, Done, Error, and Self-play to see continuous 420ms cubic-eased pose blends, quarter-turn thinking with arriving faces, writing ground lines, done dip + sparkle, and damped error shake. Hover to guide its gaze or click for a playful tap impulse.",
-                    _ => new CubeMascotInteractiveHero(),
+                    _ => new MascotPreview { Kind = MascotKind.Cube },
                     """
-                    using AwA.Arc.Special.Ai;
-
-                    // Leave Status unset for the self-playing showcase loop, or bind to assistant state:
-                    new CubeMascot
-                    {
-                        Status = CubeMascotStatus.Thinking,
-                        Size = 112f,
-                        AssistantName = "Atlas",
-                        Announce = true,
-                    };
+                    new CubeMascot { Size = 160, AssistantName = "Atlas" };
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -346,75 +337,4 @@ public static partial class CubeMascotDemo
 
     private static bool KnobBool(IReadOnlyDictionary<string, object> values, string name, bool fallback)
         => values.TryGetValue(name, out var v) && v is bool b ? b : fallback;
-
-    /// <summary>Interactive hero card allowing smooth 420ms status switching, self-play observation, and tap impulses.</summary>
-    private sealed partial class CubeMascotInteractiveHero : Component
-    {
-        private readonly State<CubeMascotStatus?> _requested = new((CubeMascotStatus?)null);
-        private readonly State<CubeMascotStatus> _observed = new(CubeMascotStatus.Idle);
-        private readonly State<bool> _paused = new(false);
-
-        protected override Node Build()
-        {
-            var requested = _requested.Value;
-            var shown = requested ?? _observed.Value;
-            bool paused = _paused.Value;
-
-            return new Div
-            {
-                Class = "flex flex-col items-center gap-4 py-2",
-                Children =
-                [
-                    new CubeMascot
-                    {
-                        Status = requested,
-                        Size = 116f,
-                        IsPaused = paused,
-                        AssistantName = "Atlas",
-                        Announce = true,
-                        OnStatusChanged = next => _observed.Value = next,
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center justify-center gap-1.5",
-                        Children =
-                        [
-                            StatusPill("Self-play", null, requested is null),
-                            StatusPill("Idle", CubeMascotStatus.Idle, requested == CubeMascotStatus.Idle),
-                            StatusPill("Thinking", CubeMascotStatus.Thinking, requested == CubeMascotStatus.Thinking),
-                            StatusPill("Writing", CubeMascotStatus.Writing, requested == CubeMascotStatus.Writing),
-                            StatusPill("Done", CubeMascotStatus.Done, requested == CubeMascotStatus.Done),
-                            StatusPill("Error", CubeMascotStatus.Error, requested == CubeMascotStatus.Error),
-                            new ArcButton
-                            {
-                                Size = ControlSize.Small,
-                                Variant = paused ? ButtonVariant.Primary : ButtonVariant.Ghost,
-                                OnClick = _ => _paused.Value = !_paused.Peek(),
-                                Children = [new UIText(paused ? "Resume" : "Pause")],
-                            },
-                        ],
-                    },
-                    new UIText($"Active state: {shown} · Hover to steer gaze · Click cube for impulse")
-                    {
-                        Class = "text-xs text-muted",
-                    },
-                ],
-            };
-        }
-
-        private Node StatusPill(string label, CubeMascotStatus? target, bool selected) => new ArcButton
-        {
-            Size = ControlSize.Small,
-            Variant = selected ? ButtonVariant.Primary : ButtonVariant.Secondary,
-            OnClick = _ =>
-            {
-                _requested.Value = target;
-                if (target.HasValue)
-                {
-                    _observed.Value = target.Value;
-                }
-            },
-            Children = [new UIText(label)],
-        };
-    }
 }

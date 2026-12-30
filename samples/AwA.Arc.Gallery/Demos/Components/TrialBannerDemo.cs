@@ -189,35 +189,8 @@ public static partial class TrialBannerDemo
                 new ComponentDemoSection(
                     "Interactive Playground",
                     "Switch between Banner, Card, and Pill faces, step through Active, Warning, Expired, Upgraded, and Empty states, open the calendar-aware Snooze menu, or run the 900 ms checkout flow — every ring spring, copy crossfade, and stage morph runs with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new TrialBanner
-                            {
-                                Variant = TrialBannerVariant.Banner,
-                                Plan = "Pro",
-                                Workspace = "Arc Studio",
-                                LossSummary = "SAML SSO and 14 seats",
-                                DaysLeft = 9,
-                                TrialDays = 14,
-                                WarnAt = 3,
-                            },
-                        ],
-                    },
-                    """
-                    new TrialBanner
-                    {
-                        Variant = TrialBannerVariant.Banner,
-                        Plan = "Pro",
-                        Workspace = "Arc Studio",
-                        LossSummary = "SAML SSO and 14 seats",
-                        DaysLeft = 9,
-                        TrialDays = 14,
-                        WarnAt = 3,
-                    };
-                    """,
+                    _ => new WorkspaceExample(),
+                    "TrialBanner.CreateWorkspace();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
@@ -351,6 +324,50 @@ public static partial class TrialBannerDemo
 
     private static bool KnobBool(IReadOnlyDictionary<string, object> values, string key, bool fallback)
         => values.TryGetValue(key, out var raw) && raw is bool b ? b : fallback;
+
+    private sealed partial class WorkspaceExample : Component
+    {
+        protected override Node Build()
+        {
+            var trial = TrialBanner.CreateWorkspace();
+            var controls = new TrialControls();
+            trial.OnReady = instance => controls.Instance = instance;
+            return new Div
+            {
+                Class = "flex w-full flex-col items-center gap-6",
+                Children =
+                [
+                    controls,
+                    new Div { Class = "flex w-full min-h-[420px] items-start", Children = [trial] },
+                ],
+            };
+        }
+    }
+
+    private sealed partial class TrialControls : Component
+    {
+        public TrialBanner? Instance { get; set; }
+        private readonly State<int> _variant = new(0);
+        private readonly State<int> _days = new(0);
+
+        protected override Node Build() => new Div
+        {
+            Class = "flex w-full flex-wrap items-center justify-center gap-2",
+            Children =
+            [
+                AiPreview.Tabs(["Banner", "Card", "Pill"], _variant.Value, index =>
+                {
+                    _variant.Value = index;
+                    Instance?.SetVariant((TrialBannerVariant)index);
+                }, "Variant"),
+                AiPreview.Tabs(["9 days", "2 days", "Expired"], _days.Value, index =>
+                {
+                    _days.Value = index;
+                    Instance?.SetDaysLeft(index switch { 0 => 9, 1 => 2, _ => 0 });
+                }, "Trial"),
+            ],
+        };
+    }
 
     private static TrialBannerVariant ParseVariant(string value) => value switch
     {

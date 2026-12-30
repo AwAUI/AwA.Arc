@@ -28,7 +28,7 @@ public static partial class ProviderKeysDemo
             new SpecialDemoItem(
                 "ProviderKeys",
                 "1:1 Arc BYOK API key vault: per-provider rows with tinted marks, masked keys, 5 s reveal countdown ring, one-click copy morph, spring Add/Rotate drawer with live format validation & async connection verification, remove-with-undo ring, and 0 per-frame DOM rebuilds.",
-                static () => new ProviderKeys()));
+                static () => ProviderKeys.CreateExample()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -189,19 +189,10 @@ public static partial class ProviderKeysDemo
             [
                 new ComponentDemoSection(
                     "Interactive BYOK vault with verification & countdown rings",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: reveal a key for 5 s with a hairline countdown ring, copy with 1.5 s check morph, click any status to retest with a 270° spinner, expand the spring Add/Rotate drawer for live prefix validation, or remove a key with a 5 s Undo ring.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-2xl justify-center py-2",
-                        Children = [new ProviderKeys()],
-                    },
+                    "Try the five demo providers. Add a sample key, test its connection, rotate it, or undo a removal. All checks run locally.",
+                    _ => ProviderKeys.CreateExample(),
                     """
-                    new ProviderKeys
-                    {
-                        Providers = ProviderKeysPresets.DefaultProviders,
-                        Keys = ProviderKeysPresets.DefaultKeys,
-                        Simulation = new ProviderKeysSimulation(),
-                    };
+                    ProviderKeys.CreateExample();
                     """,
                     IsHero: true,
                     Playground: playground),

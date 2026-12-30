@@ -153,18 +153,9 @@ public static partial class LiveVisitorsDemo
             [
                 new ComponentDemoSection(
                     "Realtime visitors card",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with a pre-baked Natural Earth DisplayList and 0 per-frame DOM rebuilds: pulsing live status dot, 280 ms CSS ease-out rolling odometer count, dotted world map with expanding arrival rings and 2 s conversion city pills, spring-reordering top pages bars, and live-aging conversion ticker. Hover any map dot, page bar, or conversion row to inspect.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new LiveVisitors()],
-                    },
-                    """
-                    new LiveVisitors
-                    {
-                        OnPausedChanged = paused => Console.WriteLine(paused ? "Paused" : "Resumed"),
-                    };
-                    """,
+                    "Watch page traffic and new signups in a simulated stream. Pause the feed to inspect a snapshot or resume to continue.",
+                    _ => LiveVisitors.CreateAnalytics(),
+                    "LiveVisitors.CreateAnalytics();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

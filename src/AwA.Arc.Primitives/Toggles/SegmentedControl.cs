@@ -57,6 +57,8 @@ public sealed partial class SegmentedControl : Component
     public Action<string>? ValueChanged { get; set; }
     public Action<string>? OnValueChange { get; set; }
     public ControlSize Size { get; set; } = ControlSize.Medium;
+    /// <summary>Use a single tab stop and select the next enabled segment with the arrow keys, Home or End.</summary>
+    public bool UseRovingFocus { get; set; }
     public bool FullWidth { get; set; }
     public bool Disabled { get; set; }
     public string? Class { get; set; }
@@ -85,6 +87,22 @@ public sealed partial class SegmentedControl : Component
         return itemRef;
     }
 
+    private static readonly RovingFocusOptions s_navigation = new() { Loop = true };
+
+    private void Navigate(KeyEvent e, int selected)
+    {
+        if (e.DefaultPrevented || Disabled || Options is not { Count: > 0 } options) return;
+        int index = RovingFocus.HandleKeyDown(e.Key, e.Modifiers, selected, options.Count,
+            i => options[i].IsEnabled, s_navigation);
+        if (index < 0 || !options[index].IsEnabled) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        string value = options[index].Value;
+        string key = value.Length > 0 ? value : index.ToString(CultureInfo.InvariantCulture);
+        GetItemRef(key).Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+        _value.Set(value);
+    }
+
     protected override Node Build()
     {
         string fallbackDefault = DefaultValue.Length > 0
@@ -108,11 +126,23 @@ public sealed partial class SegmentedControl : Component
             _ => "size-4 shrink-0 pointer-events-none",
         };
 
+        int selectedIndex = -1;
         string? activeKey = null;
         var optionsHash = new HashCode();
         var items = new NodeList();
         if (Options is not null)
         {
+            if (UseRovingFocus)
+            {
+                for (int i = 0; i < Options.Count; i++)
+                {
+                    if (!Options[i].IsEnabled) continue;
+                    if (selectedIndex < 0) selectedIndex = i;
+                    if (Options[i].Value != selectedValue) continue;
+                    selectedIndex = i;
+                    break;
+                }
+            }
             optionsHash.Add(Options.Count);
             for (int i = 0; i < Options.Count; i++)
             {
@@ -143,6 +173,7 @@ public sealed partial class SegmentedControl : Component
                     Key = itemKey,
                     Ref = GetItemRef(itemKey),
                     Role = Role.Radio,
+                    TabIndex = UseRovingFocus ? i == selectedIndex ? 0 : -1 : null,
                     Disabled = disabled,
                     Class = ArcParts.Cn(
                         SegmentBaseClass,
@@ -259,7 +290,12 @@ public sealed partial class SegmentedControl : Component
         }, activeKey, selectedValue, optionsSignature, Size, FullWidth);
 
         var track = ArcParts.Style(
-            new Div { Ref = _trackRef, Children = items },
+            new Div
+            {
+                Ref = _trackRef,
+                OnKeyDown = UseRovingFocus ? e => Navigate(e, selectedIndex) : null,
+                Children = items,
+            },
             "arc-segmented-control",
             ArcParts.Cn(
                 "relative isolate inline-flex items-center gap-0.5 rounded-control border border-border bg-surface-muted p-[3px]",

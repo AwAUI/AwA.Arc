@@ -101,6 +101,30 @@ public sealed partial class AgentStatusFidelityTests
         => Assert.Equal(expected, AgentStatusFormat.LiveStepDuration(TimeSpan.FromMilliseconds(ms)));
 
     [Fact]
+    public void Billing_And_Research_Both_Pause_At_Their_Decision_And_Can_Finish()
+    {
+        var clock = new AgentStatusManualScheduler(T0);
+        using var coding = new AgentRunSimulation(AgentRunScenario.CreateBilling(), clock);
+        coding.Start();
+        clock.Advance(20_000);
+        Assert.Equal(AgentStatusRunState.NeedsInput, coding.Status);
+        Assert.Equal("Needs your approval to run git push", coding.Activity?.Label);
+        coding.Approve();
+        clock.Advance(1440);
+        Assert.Equal("6 files changed", coding.Activity?.Label);
+
+        using var research = new AgentRunSimulation(AgentRunScenario.CreateResearchBrief(), clock);
+        research.Start();
+        clock.Advance(20_000);
+        Assert.Equal(AgentStatusRunState.Failed, research.Status);
+        research.Retry();
+        Assert.Equal(5, research.Activity?.ProgressValue);
+        clock.Advance(10_000);
+        Assert.Equal("9 sources cited", research.Activity?.Label);
+        Assert.Equal(0, clock.PendingCount);
+    }
+
+    [Fact]
     public void Labels_Build_Measured_Sentences()
     {
         var labels = new AgentStatusLabels();

@@ -29,7 +29,7 @@ public static partial class ContextWindowDemo
             new SpecialDemoItem(
                 "ContextWindow",
                 "1:1 Arc 200-cell OKLab context-window budget visualizer: proportional meter bar, Append/Insert/Relayout OKLab waves, 720 ms fold sweep, 400 ms rolling tabular counters, hover/click category isolation & floating cell tooltip, auto-compaction, and 0 per-frame DOM rebuilds.",
-                static () => new ContextWindow()));
+                static () => ContextWindowPresets.CreateBilling()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -189,17 +189,9 @@ public static partial class ContextWindowDemo
                 new ComponentDemoSection(
                     "Interactive 200-cell context window",
                     "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: hover any grid cell for a floating OKLCH tooltip, click any cell or legend row to isolate a category, switch models to trigger a 1.4 ms/cell relayout wave, or send turns until crossing the 80% threshold to watch automatic compaction fold older messages.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full justify-center py-2",
-                        Children = [new ContextWindow()],
-                    },
+                    _ => ContextWindowPresets.CreateBilling(),
                     """
-                    new ContextWindow
-                    {
-                        AutoCompact = true,
-                        Threshold = 0.80,
-                    };
+                    ContextWindowPresets.CreateBilling();
                     """,
                     IsHero: true,
                     Playground: playground),

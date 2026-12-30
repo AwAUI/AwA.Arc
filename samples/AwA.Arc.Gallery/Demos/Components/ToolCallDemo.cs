@@ -30,7 +30,7 @@ public static partial class ToolCallDemo
             new SpecialDemoItem(
                 "ToolCall",
                 "1:1 Arc agent tool invocation card & ToolCallGroup: shimmering running title, 450°/s spinner & 330 ms check draw-in, syntax-tinted foldable JSON/List/Table/Text outputs, morphing Copy → Check buttons, Allow/Deny/Retry actions, overlapping ToolCallMarkStack, and live ToolCallSimulation replay.",
-                static () => new ToolCall()));
+                static () => new LiveToolCallGroupDemo { Release = true }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -156,25 +156,13 @@ public static partial class ToolCallDemo
                 new ComponentDemoSection(
                     "Interactive tool invocation card",
                     "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: shimmering running title (1.8 s 4.4 em bell band), 450°/s spinner & 330 ms check draw-in, smooth spring-height Input/Output disclosure, syntax-tinted foldable JSON/List/Table/Text outputs, morphing Copy → Check buttons (1.9 s hold), and Allow / Deny / Retry inline actions.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ToolCall()],
-                    },
+                    _ => new LiveToolCallGroupDemo { Release = true },
                     """
-                    new ToolCall
+                    new ToolCallGroup
                     {
-                        Item = new ToolCallItem(
-                            "tc-1",
-                            "finance_tickets",
-                            "Post monthly close summary to #finance-ops",
-                            ToolCallStatus.Approval,
-                            [new("channel", "#finance-ops"), new("period", "2026-10")],
-                            Summary: "4 reconciled items",
-                            Message: "This tool will post a message visible to 18 workspace members.",
-                            DurationMs: 640),
-                        OnApprove = item => RunTool(item),
-                        OnDeny = item => CancelTool(item),
+                        Simulation = ToolCallSimulation.CreateRelease(),
+                        AutoCollapse = true,
+                        Class = "max-w-full",
                     };
                     """,
                     IsHero: true,
@@ -256,57 +244,99 @@ public static partial class ToolCallDemo
 
     private sealed partial class LiveToolCallGroupDemo : Component
     {
-        private readonly State<int> _runId = new(1);
-        private readonly State<string> _statusNote = new("Replay watches Search → Postgres → Export (Retry) → Slack (Allow / Deny).");
+        public bool Release { get; init; }
+        private ToolCallSimulation? _simulation;
+        private readonly State<string> _note = new("");
+        private readonly State<bool> _finished = new(false);
+
+        private ToolCallSimulation NewRun()
+        {
+            var run = Release ? ToolCallSimulation.CreateRelease() : ToolCallSimulation.CreateDefault();
+            run.Changed += OnChange;
+            return run;
+        }
+
+        protected override void OnUnmount()
+        {
+            if (_simulation is null) return;
+            _simulation.Changed -= OnChange;
+            _simulation.Dispose();
+            _simulation = null;
+        }
+
+        private void OnChange(object? sender, ToolCallSimulationEventArgs args)
+        {
+            _finished.Value = args.Phase == ToolCallSimulationPhase.Finished;
+            if (Release)
+            {
+                _note.Value = args.Phase switch
+                {
+                    ToolCallSimulationPhase.CallFailed => "PostgreSQL timed out. Retry it to continue.",
+                    ToolCallSimulationPhase.Allowed => "This preview simulates the post, so nothing was sent to Slack.",
+                    ToolCallSimulationPhase.Finished => "Checkout bug #1284 and migration 0047 are blocking 2.8. "
+                        + (_simulation!.WasDenied ? "Nothing posted." : "Simulated a post to #release."),
+                    ToolCallSimulationPhase.Started => "",
+                    _ => _note.Peek(),
+                };
+            }
+            else
+            {
+                _note.Value = args.Phase switch
+                {
+                    ToolCallSimulationPhase.Started => "Agent turn started…",
+                    ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName} · {args.Item?.TitleFor(args.Item.Status)}",
+                    ToolCallSimulationPhase.CallFailed => "Export failed. Click Retry to continue.",
+                    ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval. Click Allow or Deny.",
+                    ToolCallSimulationPhase.Finished => "Turn complete.",
+                    _ => _note.Peek(),
+                };
+            }
+        }
 
         protected override Node Build()
         {
-            int runId = _runId.Value;
-            var sim = ToolCallSimulation.CreateDefault();
-            sim.Changed += (_, args) =>
+            var sim = _simulation ??= NewRun();
+            var group = new ToolCallGroup { Simulation = sim, AutoCollapse = true, Class = "max-w-full" };
+            if (!Release)
             {
-                _statusNote.Value = args.Phase switch
+                return new Div
                 {
-                    ToolCallSimulationPhase.Started => "Agent turn started...",
-                    ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName}: {args.Item?.TitleFor(args.Item.Status)}",
-                    ToolCallSimulationPhase.CallFailed => "Export failed — click Retry to continue the run.",
-                    ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval — click Allow or Deny.",
-                    ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
-                    _ => _statusNote.Peek(),
+                    Class = "flex w-full flex-col items-center gap-3 py-2",
+                    Children =
+                    [
+                        AiPreview.Action("Replay simulation", ArcIcons.RotateCcw, sim.Start),
+                        new UIText(_note.Value) { Class = "text-xs text-muted" },
+                        group,
+                    ],
                 };
-            };
+            }
 
-            return new Div
+            var body = new Div
             {
-                Class = "flex w-full flex-col items-center gap-3 py-2",
+                Class = "flex w-full min-w-0 flex-col items-start gap-3",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex flex-wrap items-center justify-center gap-2",
-                        Children =
-                        [
-                            new UIButton
-                            {
-                                Class = "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                                OnClick = _ => _runId.Value = _runId.Peek() + 1,
-                                Children =
-                                [
-                                    new AwAUI.UI.Svg(ArcIcons.RotateCcw) { Class = "size-3.5 pointer-events-none" },
-                                    new UIText("Replay simulation"),
-                                ],
-                            },
-                            new UIText(_statusNote.Value) { Class = "text-xs text-muted" },
-                        ],
+                        Class = "mb-2 flex self-end rounded-[14px] bg-surface-muted px-3.5 py-2 text-[13px] leading-[19px]",
+                        Children = [new UIText("What’s blocking 2.8?")],
                     },
-                    new ToolCallGroup
-                    {
-                        Key = FormattableString.Invariant($"tcg-live-{runId}"),
-                        Simulation = sim,
-                        AutoCollapse = true,
-                    },
+                    new UIText("Checking issues and migrations.") { Class = "text-[13px] leading-[21px]" },
+                    group,
                 ],
             };
+            if (_finished.Value)
+            {
+                body.Children.Add(new AiPreview.Stream { Text = _note.Value });
+                body.Children.Add(AiPreview.Action("Run again", ArcIcons.RotateCcw, sim.Start));
+            }
+            else
+            {
+                var live = new Span { Class = "sr-only", AriaLabel = _note.Value };
+                live.Attributes["aria-live"] = "polite";
+                body.Children.Add(live);
+            }
+            return body;
         }
     }
 

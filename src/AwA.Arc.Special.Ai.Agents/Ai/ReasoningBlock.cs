@@ -31,6 +31,7 @@ public sealed partial class ReasoningBlock : Component
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _backdropRef = new();
     private readonly Ref<Element> _toggleBtnRef = new();
+    private readonly Ref<Element> _alertRef = new();
     private readonly Ref<Element> _markSurfaceRef = new();
     private readonly Ref<Element> _labelSurfaceRef = new();
     private readonly Ref<Element> _timeSurfaceRef = new();
@@ -142,6 +143,9 @@ public sealed partial class ReasoningBlock : Component
 
     // Single UIClock frame loop & optional auto-collapse timer
     private IDisposable? _frameTimer;
+    internal bool ShowStepStatus { get; init; }
+    private IDisposable? _tourTimer;
+    private bool _manualExpansion;
     private IDisposable? _autoCollapseTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -535,7 +539,7 @@ public sealed partial class ReasoningBlock : Component
         {
             if (ActiveSimulation is { } sim)
             {
-                return sim.HasStarted ? ReasoningBlockText.WholeSecondsFloor(sim.Elapsed) : null;
+                return sim.HasStarted ? sim.DisplayedSeconds : null;
             }
             if (EffectiveElapsed is { } elapsed)
             {
@@ -571,6 +575,8 @@ public sealed partial class ReasoningBlock : Component
             return (DisplayedStatus, DisplayedSeconds) switch
             {
                 (ReasoningStatus.Error, _) or (ReasoningStatus.Idle, _) or (_, null) => string.Empty,
+                (ReasoningStatus.Thinking, { } s) when ShowStepStatus => ReasoningBlockLabels.FormatWholeTime(s),
+                (ReasoningStatus.Stopped, _) when ShowStepStatus => string.Empty,
                 (ReasoningStatus.Thinking, < 1) => string.Empty,
                 (ReasoningStatus.Stopped, { } s) => labels.After(s),
                 (_, { } s) => labels.Duration(s),
@@ -716,6 +722,7 @@ public sealed partial class ReasoningBlock : Component
     {
         StopClock();
         CancelAutoCollapse();
+        CancelTour();
         UnhookSimulation();
         _copyEngine.Reset();
         if (_themeSubscribed)
@@ -753,6 +760,7 @@ public sealed partial class ReasoningBlock : Component
         var motion = EffectiveMotionLevel;
         if (motion != ArcMotionLevel.Full)
         {
+            CancelTour();
             _labelEngine.Snap(motion);
             _markEngine.Snap();
             _chevronEngine.Snap();
@@ -810,6 +818,8 @@ public sealed partial class ReasoningBlock : Component
         HookSimulation();
         if (!ReferenceEquals(active, _playing))
         {
+            CancelTour();
+            _manualExpansion = false;
             _playing = active;
             active?.Restart();
         }
@@ -876,7 +886,7 @@ public sealed partial class ReasoningBlock : Component
             Ref = _labelSurfaceRef,
             Measure = _measureLabel,
             ClipToBounds = false,
-            Class = "block shrink-0 text-[14px] leading-[20px] select-none pointer-events-none",
+            Class = "block shrink-0 text-[13px] leading-[20px] select-none pointer-events-none",
         };
         labelSurface.Attributes["data-slot"] = "arc-reasoning-block-label";
 
@@ -885,21 +895,32 @@ public sealed partial class ReasoningBlock : Component
             Ref = _timeSurfaceRef,
             Measure = _measureTime,
             ClipToBounds = false,
-            Class = "block shrink-0 text-[14px] leading-[20px] select-none pointer-events-none",
+            Class = "block shrink-0 text-[13px] leading-[20px] select-none pointer-events-none",
             Style = DisplayedTime.Length > 0 ? "display:block;" : "display:none;",
         };
         timeSurface.Attributes["data-slot"] = "arc-reasoning-block-time";
 
         var labelGroup = new Div
         {
-            Class = "flex min-w-0 flex-1 items-center gap-[8px] pointer-events-none",
+            Class = ShowStepStatus
+                ? "flex min-w-0 flex-1 items-center pl-px gap-[11px] pointer-events-none"
+                : "flex min-w-0 flex-1 items-center gap-[8px] pointer-events-none",
             Children =
             [
                 markSurface,
                 new Div
                 {
-                    Class = "flex min-w-0 items-center gap-[5px] pointer-events-none",
-                    Children = [labelSurface, timeSurface],
+                    Class = ShowStepStatus ? "flex min-w-0 items-center gap-1.5 pointer-events-none" : "flex min-w-0 items-center gap-[5px] pointer-events-none",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Ref = _alertRef,
+                            Style = "display:none;",
+                            Children = [ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-3.5 text-danger")],
+                        },
+                        labelSurface, timeSurface,
+                    ],
                 },
             ],
         };
@@ -908,14 +929,18 @@ public sealed partial class ReasoningBlock : Component
         var stopBtn = new UIButton
         {
             Ref = _stopBtnRef,
-            Class = "pointer-events-auto inline-flex h-[28px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-muted px-[10px] text-xs font-medium text-foreground transition-colors hover:bg-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = ShowStepStatus
+                ? "pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-2.5 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "pointer-events-auto inline-flex h-[28px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-muted px-[10px] text-xs font-medium text-foreground transition-colors hover:bg-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Style = (status == ReasoningStatus.Thinking && _allowsStop) ? "display:inline-flex;" : "display:none;",
             OnClick = e =>
             {
                 e.StopPropagation();
                 Stop();
             },
-            Children = [new UIText(labels.Stop)],
+            Children = ShowStepStatus
+                ? [new Div { Class = "size-2 shrink-0 rounded-[2px] bg-foreground/65" }, new UIText(labels.Stop)]
+                : [new UIText(labels.Stop)],
         };
         stopBtn.Attributes["type"] = "button";
         stopBtn.Attributes["data-slot"] = "arc-reasoning-block-stop";
@@ -923,7 +948,9 @@ public sealed partial class ReasoningBlock : Component
         var retryBtn = new UIButton
         {
             Ref = _retryBtnRef,
-            Class = "pointer-events-auto inline-flex h-[28px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-muted px-[10px] text-xs font-medium text-foreground transition-colors hover:bg-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = ShowStepStatus
+                ? "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-[12px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "pointer-events-auto inline-flex h-[28px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-muted px-[10px] text-xs font-medium text-foreground transition-colors hover:bg-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Style = status == ReasoningStatus.Error ? "display:inline-flex;" : "display:none;",
             OnClick = e =>
             {
@@ -968,7 +995,7 @@ public sealed partial class ReasoningBlock : Component
         chevronSurface.Attributes["aria-hidden"] = "true";
         chevronSurface.Attributes["data-slot"] = "arc-reasoning-block-chevron";
 
-        string rowPad = _variant == ReasoningBlockVariant.Plain ? "px-0" : "pl-[14px] pr-[8px]";
+        string rowPad = _variant == ReasoningBlockVariant.Plain ? "px-0" : "px-4";
 
         var headContent = new Div
         {
@@ -1006,7 +1033,7 @@ public sealed partial class ReasoningBlock : Component
         var previewClip = new Div
         {
             Ref = _previewClipRef,
-            Class = "w-full overflow-hidden",
+            Class = ShowStepStatus ? "-mt-2 mb-2 w-full overflow-hidden" : "w-full overflow-hidden",
             Style = BuildPreviewClipStyle(previewOpen),
             Children =
             [
@@ -1017,7 +1044,7 @@ public sealed partial class ReasoningBlock : Component
                     [
                         new Div
                         {
-                            Class = "pl-[26px] pb-[12px] w-full",
+                            Class = ShowStepStatus ? "pl-[30px] pb-1 w-full" : "pl-[26px] pb-[12px] w-full",
                             Children = [previewSurface],
                         },
                     ],
@@ -1036,7 +1063,7 @@ public sealed partial class ReasoningBlock : Component
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = ReasoningBlockText.PlainText(steps),
-            Class = "block w-full text-[13px] leading-[20px] select-none",
+            Class = "block w-full text-[13px] leading-[22px] select-none",
         };
         stepsSurface.Attributes["data-slot"] = "arc-reasoning-block-steps";
         stepsSurface.Attributes["data-step-count"] = steps.Count.ToString(CultureInfo.InvariantCulture);
@@ -1096,11 +1123,11 @@ public sealed partial class ReasoningBlock : Component
         copyBtn.Attributes["type"] = "button";
         copyBtn.Attributes["data-slot"] = "arc-reasoning-block-copy";
 
-        bool showsFooter = status is ReasoningStatus.Done or ReasoningStatus.Stopped;
+        bool showsFooter = ShowFooter(status);
         var footerRow = new Div
         {
             Ref = _footerRef,
-            Class = "flex h-[32px] w-full items-center justify-between mt-[4px] mb-[6px]",
+            Class = "flex h-[32px] w-full items-center justify-between mt-3 mb-[6px]",
             Style = showsFooter ? "display:flex;" : "display:none;",
             Children = [footerStatusSurface, copyBtn],
         };
@@ -1172,6 +1199,9 @@ public sealed partial class ReasoningBlock : Component
         return _steps ?? Array.Empty<ReasoningStep>();
     }
 
+    private bool ShowFooter(ReasoningStatus status)
+        => status is ReasoningStatus.Done or ReasoningStatus.Stopped || (ShowStepStatus && status == ReasoningStatus.Error);
+
     private bool ShouldShowError()
         => DisplayedStatus == ReasoningStatus.Error && !string.IsNullOrEmpty(_errorText);
 
@@ -1192,6 +1222,9 @@ public sealed partial class ReasoningBlock : Component
     {
         if (fromUser)
         {
+            if (ShowStepStatus && DisplayedSteps().Count == 0) return;
+            _manualExpansion = true;
+            CancelTour();
             CancelAutoCollapse();
         }
         if (_isExpanded == expanded)
@@ -1237,10 +1270,31 @@ public sealed partial class ReasoningBlock : Component
         if (status == ReasoningStatus.Thinking && prevStatus != ReasoningStatus.Thinking)
         {
             CancelAutoCollapse();
+            CancelTour();
         }
         else if (_autoCollapse && prevStatus == ReasoningStatus.Thinking && status == ReasoningStatus.Done && _isExpanded)
         {
             ScheduleAutoCollapse();
+        }
+
+        if (prevStatus == ReasoningStatus.Thinking && ActiveSimulation is { CycleExamples: true } simulation)
+        {
+            if (status == ReasoningStatus.Done)
+            {
+                ScheduleTour(simulation, 1050, () =>
+                {
+                    SetExpanded(true, fromUser: false);
+                    ScheduleTour(simulation, 5000, () =>
+                    {
+                        SetExpanded(false, fromUser: false);
+                        ScheduleTour(simulation, 500, simulation.NextExample);
+                    });
+                });
+            }
+            else if (status == ReasoningStatus.Stopped)
+            {
+                ScheduleTour(simulation, 2800, simulation.NextExample);
+            }
         }
 
         SyncVisualEngines(steps, animate);
@@ -1257,13 +1311,14 @@ public sealed partial class ReasoningBlock : Component
         bool thinking = status == ReasoningStatus.Thinking;
         bool isError = status == ReasoningStatus.Error;
 
-        if (_markEngine.Configure(_mark, isError, motion, animate))
+        if (_markEngine.Configure(_mark, isError && !ShowStepStatus, motion, animate))
         {
             (_markSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
 
         string label = DisplayedLabel;
-        if (_labelEngine.Configure(label, tokens.Foreground, thinking, motion, animate))
+        var headColor = ShowStepStatus && !isError ? tokens.TextSecondary : tokens.Foreground;
+        if (_labelEngine.Configure(label, headColor, thinking, motion, animate))
         {
             if (_labelSurfaceRef.Current is DrawingSurfaceElement lblEl)
             {
@@ -1289,12 +1344,13 @@ public sealed partial class ReasoningBlock : Component
         string latest = steps.Count > 0
             ? ReasoningBlockText.Tail(steps[^1].Text, ReasoningBlockTokens.PreviewCharacters)
             : string.Empty;
+        _previewEngine.AlignTop = ShowStepStatus;
         if (_previewEngine.Configure(latest, motion, animate))
         {
             (_previewSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
 
-        if (_stepsEngine.SyncSteps(steps, _isExpanded, motion, animate))
+        if (_stepsEngine.SyncSteps(steps, _isExpanded, motion, animate, ShowStepStatus ? status : null))
         {
             if (_stepsSurfaceRef.Current is DrawingSurfaceElement stepsEl)
             {
@@ -1314,8 +1370,8 @@ public sealed partial class ReasoningBlock : Component
         }
 
         bool isDone = status == ReasoningStatus.Done;
-        string footerLabel = isDone ? labels.Done : labels.StoppedStatus;
-        if (_footerStatusEngine.Configure(isDone, footerLabel))
+        string footerLabel = isDone ? labels.Done : isError ? labels.ErrorFallback : labels.StoppedStatus;
+        if (_footerStatusEngine.Configure(isDone, footerLabel, isError && ShowStepStatus))
         {
             if (_footerStatusRef.Current is DrawingSurfaceElement fEl)
             {
@@ -1338,7 +1394,7 @@ public sealed partial class ReasoningBlock : Component
         bool previewOpen = ShouldShowPreview(steps);
         bool bodyOpen = ShouldShowBody(steps);
         bool showsError = ShouldShowError();
-        bool showsFooter = status is ReasoningStatus.Done or ReasoningStatus.Stopped;
+        bool showsFooter = ShowFooter(status);
 
         if (_rootRef.Current is { } root)
         {
@@ -1351,6 +1407,14 @@ public sealed partial class ReasoningBlock : Component
             root.SetAttributeOverride("data-body-open", bodyOpen ? "true" : "false");
         }
 
+        if (ShowStepStatus)
+        {
+            var model = ActiveSimulation?.ExampleModel ?? "Claude Opus 5.5";
+            _rootRef.Current?.SetAttributeOverride("aria-label", model + " reasoning");
+            _alertRef.Current?.SetStyleOverride("display", status == ReasoningStatus.Error ? "flex" : "none");
+            _toggleBtnRef.Current?.SetStyleOverride("display", steps.Count > 0 ? "block" : "none");
+            _chevronSurfaceRef.Current?.SetStyleOverride("display", steps.Count > 0 ? "block" : "none");
+        }
         if (_toggleBtnRef.Current is { } toggle)
         {
             toggle.SetAttributeOverride("aria-expanded", _isExpanded ? "true" : "false");
@@ -1434,7 +1498,7 @@ public sealed partial class ReasoningBlock : Component
         }
 
         clip.SetStyleOverride("display", "block");
-        const float fullH = ReasoningBlockTokens.PreviewHeight + ReasoningBlockTokens.PreviewMarginBottom;
+        float fullH = ReasoningBlockTokens.PreviewHeight + (ShowStepStatus ? 4f : ReasoningBlockTokens.PreviewMarginBottom);
         if (open && !animating && p >= 0.995)
         {
             clip.SetStyleOverride("max-height", FormattableString.Invariant($"{fullH:0.##}px"));
@@ -1456,7 +1520,7 @@ public sealed partial class ReasoningBlock : Component
         {
             return "display:none;max-height:0px;opacity:0;";
         }
-        const float fullH = ReasoningBlockTokens.PreviewHeight + ReasoningBlockTokens.PreviewMarginBottom;
+        float fullH = ReasoningBlockTokens.PreviewHeight + (ShowStepStatus ? 4f : ReasoningBlockTokens.PreviewMarginBottom);
         if (open && p >= 0.995)
         {
             return FormattableString.Invariant($"display:block;max-height:{fullH:0.##}px;opacity:1;");
@@ -1524,11 +1588,30 @@ public sealed partial class ReasoningBlock : Component
         float stepsH = _stepsEngine.NaturalHeight > 0f
             ? _stepsEngine.NaturalHeight
             : Math.Max(1, _stepsEngine.StepCount) * 72f;
-        float footerH = DisplayedStatus is ReasoningStatus.Done or ReasoningStatus.Stopped
+        float footerH = ShowFooter(DisplayedStatus)
             ? ReasoningBlockTokens.FooterHeight + ReasoningBlockTokens.FooterMarginTop + ReasoningBlockTokens.FooterMarginBottom
             : 0f;
         float errH = ShouldShowError() ? 28f : 0f;
         return MathF.Max(56f, ReasoningBlockTokens.BodyPadTop + stepsH + errH + footerH + ReasoningBlockTokens.BodyPadBottom);
+    }
+
+    private void ScheduleTour(ReasoningBlockSimulation simulation, int ms, Action next)
+    {
+        CancelTour();
+        if (_manualExpansion || EffectiveMotionLevel != ArcMotionLevel.Full || Root?.Clock is not { } clock) return;
+        _tourTimer = clock.Schedule(TimeSpan.FromMilliseconds(ms), () =>
+        {
+            _tourTimer = null;
+            if (IsMounted && !_manualExpansion && EffectiveMotionLevel == ArcMotionLevel.Full
+                && ReferenceEquals(ActiveSimulation, simulation))
+                next();
+        });
+    }
+
+    private void CancelTour()
+    {
+        _tourTimer?.Dispose();
+        _tourTimer = null;
     }
 
     private void ScheduleAutoCollapse()
@@ -1677,7 +1760,7 @@ public sealed partial class ReasoningBlock : Component
     private void PaintStepsSurface(DrawingSurfacePaintContext ctx)
     {
         ApplyStepsStyle(ctx.Style);
-        _stepsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _variant, EffectiveMotionLevel);
+        _stepsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _variant, EffectiveMotionLevel, _icons);
     }
 
     private void PaintErrorSurface(DrawingSurfacePaintContext ctx)

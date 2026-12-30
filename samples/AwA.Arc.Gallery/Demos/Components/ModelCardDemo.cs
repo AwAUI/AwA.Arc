@@ -29,7 +29,7 @@ public static partial class ModelCardDemo
             new SpecialDemoItem(
                 "ModelCard",
                 "1:1 Arc LLM specification & side-by-side comparison card: crossfading mark/name/summary, 7 modality chips (solid vs dashed), context gauge & pages, Input/Output/Cached pricing, 9-stop geometric cost slider, spring benchmark bars with hover emphasis & rank readout, Compare verdict table, and 0 per-frame DOM rebuilds.",
-                static () => new ModelCard { IsSample = true }));
+                static () => new ModelCardLiveShowcase()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -197,20 +197,10 @@ public static partial class ModelCardDemo
             [
                 new ComponentDemoSection(
                     "Interactive model switcher & live cost estimator",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: switch models in place to watch every spec, price, cost, and benchmark bar roll and spring smoothly without layout shift, drag the 9-stop geometric volume slider, hover benchmark rows for rank & gap readouts, or flip to Compare mode.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-2xl justify-center py-2",
-                        Children = [new ModelCardLiveShowcase()],
-                    },
+                    "Select a model, adjust monthly volume or click a benchmark marker to compare two models. All prices and scores use sample data.",
+                    _ => new ModelCardLiveShowcase(),
                     """
-                    new ModelCard
-                    {
-                        Model = ModelCardPresets.ClaudeSonnet4,
-                        Rivals = ModelCardPresets.AllSampleModels,
-                        Benchmarks = ModelCardPresets.DefaultBenchmarks,
-                        IsSample = true,
-                    };
+                    ModelCardPresets.CreateOverview();
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -296,48 +286,30 @@ public static partial class ModelCardDemo
 
     private sealed partial class ModelCardLiveShowcase : Component
     {
+        private readonly State<int> _selected = new(0);
+        private readonly State<bool> _touch = new(false);
         private ModelCard? _card;
-        private readonly State<string> _activeId = new(ModelCardPresets.ClaudeSonnet4.Id);
 
         protected override Node Build()
         {
-            string activeId = _activeId.Value;
-            var buttons = new NodeList();
-            for (int i = 0; i < ModelCardPresets.AllSampleModels.Count; i++)
+            int selected = _selected.Value;
+            var card = ModelCardPresets.CreateOverview(selected);
+            card.OnReady = mounted => _card = mounted;
+            // A model switch keeps the active volume and comparison mode.
+            if (_card is { } current)
             {
-                var preset = ModelCardPresets.AllSampleModels[i];
-                bool active = string.Equals(preset.Id, activeId, StringComparison.Ordinal);
-                buttons.Add(new UIButton
-                {
-                    Class = active
-                        ? "inline-flex h-8 cursor-pointer items-center rounded-full bg-accent px-3 text-xs font-medium text-accent-foreground"
-                        : "inline-flex h-8 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                    OnClick = _ =>
-                    {
-                        _activeId.Value = preset.Id;
-                        if (_card is not null)
-                        {
-                            _card.Model = preset;
-                        }
-                    },
-                    Children = [new UIText(preset.Name)],
-                });
+                card.MonthlyTokens = current.MonthlyTokens;
+                card.View = current.View;
+                card.CompareWith = current.CompareWith;
             }
-
             return new Div
             {
-                Class = "flex w-full flex-col gap-3",
+                Class = "relative flex w-full min-w-0 flex-col items-center gap-4",
                 Children =
                 [
-                    new Div { Class = "flex flex-wrap items-center gap-2", Children = buttons },
-                    new ModelCard
-                    {
-                        Model = ModelCardPresets.ClaudeSonnet4,
-                        Rivals = ModelCardPresets.AllSampleModels,
-                        Benchmarks = ModelCardPresets.DefaultBenchmarks,
-                        IsSample = true,
-                        OnReady = c => _card = c,
-                    },
+                    AiPreview.WidthProbe(width => _touch.Value = width < 555f),
+                    AiPreview.Tabs(["Opus", "Sonnet", "GPT", "Gemini"], selected, i => _selected.Value = i, "Model", _touch.Value),
+                    card,
                 ],
             };
         }

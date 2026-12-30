@@ -62,19 +62,23 @@ public static partial class SketchToImageDemo
             new SpecialDemoItem(
                 "SketchToImage",
                 "Artist-paced 6-layer sketch-to-image card: live vector pencil strokes with lifted pen travel, round-brush flat color blocking, blurred soft/detail passes, luminous diffusion sweep, film grain, warm light, and zero-DOM-rebuild DrawingSurface rendering.",
-                static () => new OverviewDemo()));
+                static () => AlpineExample()));
     }
+
+    private static SketchToImage AlpineExample() => new()
+    {
+        Scene = SketchToImageSamples.Alpine,
+        Image = PreviewPhotos.Alpine,
+        Prompt = SketchToImageSamples.AlpinePrompt,
+    };
 
     public static ComponentPageSpec BuildSpec() => new(
         [
             new ComponentDemoSection(
                 "Overview",
                 "Leave Status unset to watch the full 9-second artist pass loop from blank paper: pencil strokes with a lifting pen tip (0–38%), round-brush color blocking (38–62%), soft/detail blurs with film grain, luminous scan sweep, and warm light (62–88%), and the final crossfade to the sharp image (88–100%). Drag the hairline progress bar to scrub directly.",
-                _ => new OverviewDemo(),
+                _ => AlpineExample(),
                 """
-                using AwA.Arc.Special.Ai;
-
-                // Self-playing 6-layer pass over the Alpine golden-hour scene
                 new SketchToImage
                 {
                     Scene = SketchToImageSamples.Alpine,
@@ -174,6 +178,7 @@ public static partial class SketchToImageDemo
             return new SketchToImage
             {
                 Scene = preset.Scene,
+                Image = preset.Id == "alpine" ? PreviewPhotos.Alpine : null,
                 Prompt = preset.Prompt,
                 Status = status,
                 Size = size,
@@ -289,55 +294,6 @@ public static partial class SketchToImageDemo
     };
 
     // ------------------------------------------------------------------ Interactive Demo Views
-
-    private sealed partial class OverviewDemo : Component
-    {
-        private readonly State<string> _presetId = new("alpine");
-
-        protected override Node Build()
-        {
-            var preset = ResolvePreset(_presetId.Value);
-
-            var pills = new NodeList(SketchToImageSamples.All.Count);
-            foreach (var item in SketchToImageSamples.All)
-            {
-                var captured = item;
-                bool active = string.Equals(captured.Id, preset.Id, StringComparison.Ordinal);
-                var btn = new UIButton
-                {
-                    Key = captured.Id,
-                    Class = TailwindMerge.Cn(
-                        "inline-flex h-7 items-center justify-center rounded-pill px-3 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        active
-                            ? "bg-foreground text-background shadow-resting"
-                            : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-                    OnClick = _ => _presetId.Value = captured.Id,
-                    Children = [new UIText(captured.Name)],
-                };
-                btn.Attributes["type"] = "button";
-                pills.Add(btn);
-            }
-
-            return new Div
-            {
-                Class = "flex w-full flex-col items-center gap-4 py-1",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center justify-center gap-1.5",
-                        Children = pills,
-                    },
-                    new SketchToImage
-                    {
-                        Scene = preset.Scene,
-                        Prompt = preset.Prompt,
-                        ShowsPlayToggle = true,
-                    },
-                ],
-            };
-        }
-    }
 
     private sealed partial class StagesControlDemo : Component
     {
@@ -482,6 +438,7 @@ public static partial class SketchToImageDemo
                             new SketchToImage
                             {
                                 Scene = SketchToImageSamples.Alpine,
+                                Image = PreviewPhotos.Alpine,
                                 Prompt = SketchToImageSamples.AlpinePrompt,
                                 Size = ControlSize.Small,
                                 Tone = SketchToImageTone.Neutral,
@@ -497,6 +454,7 @@ public static partial class SketchToImageDemo
                             new SketchToImage
                             {
                                 Scene = SketchToImageSamples.Alpine,
+                                Image = PreviewPhotos.Alpine,
                                 Prompt = SketchToImageSamples.AlpinePrompt,
                                 Size = ControlSize.Small,
                                 Status = stage,

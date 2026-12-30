@@ -139,7 +139,7 @@ internal sealed class ImageRevealChain : IDisposable
     }
 
     /// <summary>High-quality area/box average downsampler operating directly on premultiplied <see cref="Bitmap"/> rows.</summary>
-    private static Bitmap ResampleArea(Bitmap source, Rect srcRect, int dstW, int dstH)
+    internal static Bitmap ResampleArea(Bitmap source, Rect srcRect, int dstW, int dstH)
     {
         var dst = new Bitmap(new PixelSize(dstW, dstH), PixelFormat.Rgba8888);
         bool srcBgra = source.Format == PixelFormat.Bgra8888;
@@ -207,7 +207,7 @@ internal sealed class ImageRevealChain : IDisposable
     }
 
     /// <summary>Smooth bilinear upscaler (clamp-to-edge) used once at chain-build time.</summary>
-    private static Bitmap UpscaleBilinear(Bitmap source, int dstW, int dstH)
+    internal static Bitmap UpscaleBilinear(Bitmap source, int dstW, int dstH)
     {
         var dst = new Bitmap(new PixelSize(dstW, dstH), PixelFormat.Rgba8888);
         int srcW = source.Width;

@@ -44,7 +44,7 @@ internal static class ToolCallTokens
     public const float ActionsGap = 6f;
 
     // Typography (exact ToolCallToken / ToolCallGroupToken)
-    public const float TitleFontSize = 14f;
+    public const float TitleFontSize = 13f;
     public const float TitleLineHeight = 20f;
     public const float TitleLetterSpacing = -0.14f;
     public const float NoteFontSize = 12f;
@@ -59,9 +59,9 @@ internal static class ToolCallTokens
     public const float HoverOpacity = 0.75f;
 
     // Group geometry (exact ToolCallGroupToken.cs)
-    public const float GroupCardCornerRadius = 16f;
+    public const float GroupCardCornerRadius = 20f;
     public const float GroupHeadOuterPadding = 4f;
-    public const float GroupHeadButtonHeight = 40f;
+    public const float GroupHeadButtonHeight = 42f;
     public const float GroupHeadInlinePaddingX = 12f;
     public const float GroupHeadGap = 10f;
     public const float GroupListPadding = 4f;

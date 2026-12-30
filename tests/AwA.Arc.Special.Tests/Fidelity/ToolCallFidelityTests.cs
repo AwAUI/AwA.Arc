@@ -89,6 +89,31 @@ public sealed partial class ToolCallFidelityTests
         Assert.Equal(expected, ToolCallFormat.FormatDuration(TimeSpan.FromMilliseconds(ms)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Release_Turn_Waits_For_Retry_Then_Simulates_The_Slack_Decision(bool allow)
+    {
+        var clock = new ToolCallManualScheduler();
+        using var simulation = new ToolCallSimulation(ToolCallSimulation.CreateRelease().Script, clock);
+        simulation.Start();
+        clock.Advance(TimeSpan.Zero);
+        Assert.Equal(ToolCallSimulationState.WaitingForRetry, simulation.State);
+        Assert.Equal(3, simulation.Items.Count);
+        Assert.IsType<ToolCallListOutput>(simulation.Items[0].StructuredOutput);
+        Assert.IsType<ToolCallJsonOutput>(simulation.Items[1].StructuredOutput);
+        Assert.True(simulation.Retry(simulation.Items[2]));
+        clock.Advance(TimeSpan.FromMilliseconds(645));
+        Assert.Equal(ToolCallSimulationState.WaitingForApproval, simulation.State);
+        Assert.IsType<ToolCallTableOutput>(simulation.Items[2].StructuredOutput);
+        Assert.Equal("Slack", simulation.Items[3].ToolName);
+        Assert.True(allow ? simulation.Approve(simulation.Items[3]) : simulation.Deny(simulation.Items[3]));
+        clock.Advance(TimeSpan.FromMilliseconds(610));
+        Assert.Equal(ToolCallSimulationState.Finished, simulation.State);
+        Assert.Equal(!allow, simulation.WasDenied);
+        Assert.Equal(0, clock.PendingCount);
+    }
+
     [Fact]
     public void Meta_And_GroupHeader_Precedence_Match_Official_Rules()
     {

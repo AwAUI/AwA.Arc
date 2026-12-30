@@ -131,7 +131,7 @@ public sealed partial class ConnectorSetup : Component
             {
                 if (_searchInputRef.Current is { } inputEl)
                 {
-                    inputEl.SetAttributeOverride("value", next);
+                    ArcSpecialAiParts.SyncInput(inputEl, next);
                 }
                 ApplyFilter();
             }
@@ -262,7 +262,8 @@ public sealed partial class ConnectorSetup : Component
     {
         if (Find(id) is { Phase: ConnectorPhase.Idle or ConnectorPhase.Failed } row)
         {
-            StartConnectRow(row, failure: null, onDone: null);
+            bool needsApproval = Workspace && IsSimulated && id == "salesforce" && !_approvalRequested;
+            StartConnectRow(row, needsApproval ? "Needs admin approval" : null, onDone: null);
         }
     }
 
@@ -278,7 +279,13 @@ public sealed partial class ConnectorSetup : Component
     /// <summary>Opens or closes the access details of a connected app.</summary>
     public void SetAccessOpen(string id, bool open)
     {
-        Find(id)?.SetExpanded(open, animate: true);
+        if (Find(id) is not { } target) return;
+        if (Workspace && open && target.Phase == ConnectorPhase.Connected)
+        {
+            foreach (var row in _rows)
+                if (row != target && row.IsExpanded) row.SetExpanded(false);
+        }
+        target.SetExpanded(open, animate: true);
     }
 
     /// <summary>Whether the access details of an app are open.</summary>
@@ -473,6 +480,11 @@ public sealed partial class ConnectorSetup : Component
             },
         };
 
+        if (Workspace)
+        {
+            cardChildren = [new WorkspaceHeading { Owner = this, Title = titleText }];
+        }
+
         // Search field
         if (IsSearchable)
         {
@@ -482,7 +494,8 @@ public sealed partial class ConnectorSetup : Component
                 Value = _searchText,
                 Placeholder = placeholder,
                 AriaLabel = placeholder,
-                Class = "h-8 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted outline-none",
+                Class = Workspace ? "h-[38px] flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted outline-none"
+                    : "h-8 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted outline-none",
                 OnInput = e =>
                 {
                     StopAutoPlay();
@@ -497,7 +510,7 @@ public sealed partial class ConnectorSetup : Component
                         _searchText = string.Empty;
                         if (_searchInputRef.Current is { } el)
                         {
-                            el.SetAttributeOverride("value", string.Empty);
+                            ArcSpecialAiParts.SyncInput(el, string.Empty);
                         }
                         OnSearchTextChanged?.Invoke(string.Empty);
                         ApplyFilter();
@@ -510,7 +523,9 @@ public sealed partial class ConnectorSetup : Component
             cardChildren.Add(new Div
             {
                 Ref = _searchWrapRef,
-                Class = "mt-4 flex items-center gap-2 rounded-control border border-border bg-surface-muted/40 px-2.5 focus-within:ring-2 focus-within:ring-focus-ring",
+                Class = Workspace
+                    ? "mt-4 flex items-center gap-3 rounded-[14px] border border-border px-3 focus-within:ring-2 focus-within:ring-focus-ring"
+                    : "mt-4 flex items-center gap-2 rounded-control border border-border bg-surface-muted/40 px-2.5 focus-within:ring-2 focus-within:ring-focus-ring",
                 Children =
                 [
                     ArcSpecialAiParts.Glyph(ArcIcons.Search, "size-3.5 shrink-0 text-muted pointer-events-none"),
@@ -578,6 +593,16 @@ public sealed partial class ConnectorSetup : Component
         announcer.Attributes["aria-live"] = "polite";
         cardChildren.Add(announcer);
 
+        if (Workspace)
+        {
+            cardChildren.Add(new DrawingSurface(static _ => { })
+            {
+                Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                OnContentBoxChanged = (box, _) => LayoutWorkspace(box.Width),
+            });
+            if (IsSimulated) cardChildren.Add(new WorkspaceConsent { Owner = this });
+        }
+
         var root = new Div
         {
             Ref = _rootRef,
@@ -591,7 +616,8 @@ public sealed partial class ConnectorSetup : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-connector-setup",
-            "flex w-full max-w-[520px] flex-col rounded-[20px] border border-border bg-surface px-5 pt-5 pb-4 text-foreground shadow-resting",
+            Workspace ? "relative flex w-full max-w-[520px] flex-col rounded-[20px] border border-border bg-surface px-2 pt-5 pb-[6px] text-foreground"
+                : "flex w-full max-w-[520px] flex-col rounded-[20px] border border-border bg-surface px-5 pt-5 pb-4 text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -643,7 +669,7 @@ public sealed partial class ConnectorSetup : Component
                 }
                 if (r.DividerRef.Current is { } divEl)
                 {
-                    divEl.SetStyleOverride("display", r.IsFirstVisible ? "none" : "block");
+                    divEl.SetStyleOverride("display", Workspace || r.IsFirstVisible ? "none" : "block");
                 }
             }
             else
@@ -718,13 +744,13 @@ public sealed partial class ConnectorSetup : Component
         }
 
         row.OnSimComplete = onDone;
-        row.SimTimer = clock.Schedule(ConnectorSetupSimulatedFlow.RedirectTime, () =>
+        row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.RedirectTime, () =>
         {
             row.SimTimer = null;
             if (!IsMounted || row.Run != run) return;
             row.Report(ConnectorPhase.Authorizing, null, null);
 
-            row.SimTimer = clock.Schedule(ConnectorSetupSimulatedFlow.AuthorizeTime, () =>
+            row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(480) : ConnectorSetupSimulatedFlow.AuthorizeTime, () =>
             {
                 row.SimTimer = null;
                 if (!IsMounted || row.Run != run) return;
@@ -732,6 +758,7 @@ public sealed partial class ConnectorSetup : Component
                 {
                     var cb = row.OnSimComplete;
                     row.OnSimComplete = null;
+                    if (Workspace && row.App.Id == "salesforce") _approvalRequested = true;
                     row.SetFailed(failure, animate: true);
                     Announce(EffectiveLabels.AnnounceFailed(row.App.Name, failure), simulated: true);
                     cb?.Invoke();
@@ -740,6 +767,7 @@ public sealed partial class ConnectorSetup : Component
 
                 long total = row.App.SyncCount is { } c && c > 0 ? c : 400;
                 int tick = 0;
+                int tickCount = Workspace ? 24 : ConnectorSetupSimulatedFlow.SyncTicks;
                 row.Report(ConnectorPhase.Syncing, 0, total);
                 Action? scheduleTick = null;
                 scheduleTick = () =>
@@ -749,9 +777,9 @@ public sealed partial class ConnectorSetup : Component
                         row.SimTimer = null;
                         if (!IsMounted || row.Run != run) return;
                         tick++;
-                        if (tick < ConnectorSetupSimulatedFlow.SyncTicks)
+                        if (tick < tickCount)
                         {
-                            row.Report(ConnectorPhase.Syncing, total * tick / ConnectorSetupSimulatedFlow.SyncTicks, total);
+                            row.Report(ConnectorPhase.Syncing, total * tick / tickCount, total);
                             scheduleTick!();
                         }
                         else
@@ -853,7 +881,7 @@ public sealed partial class ConnectorSetup : Component
             return;
         }
 
-        row.SimTimer = clock.Schedule(ConnectorSetupSimulatedFlow.DisconnectTime, () =>
+        row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.DisconnectTime, () =>
         {
             row.SimTimer = null;
             if (!IsMounted || row.Run != run) return;
@@ -909,6 +937,7 @@ public sealed partial class ConnectorSetup : Component
     {
         var ids = CurrentConnectedIds();
         _connectedIds = ids;
+        if (Workspace) _connectedCount.Value = _rows.Count(r => r.Phase == ConnectorPhase.Connected);
         OnConnectedIdsChanged?.Invoke(ids);
     }
 
@@ -1035,6 +1064,7 @@ public sealed partial class ConnectorSetup : Component
         {
             var row = _rows[i];
             row.Step(dt, level);
+            SyncConsent(row);
             if (row.IsAnimating(level))
             {
                 anyAnimating = true;

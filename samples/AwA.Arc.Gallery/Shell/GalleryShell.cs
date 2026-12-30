@@ -12,6 +12,7 @@ namespace AwA.Arc.Gallery.Shell;
 public sealed partial class GalleryShell : Component
 {
     private readonly State<GalleryRoute> _route = new(GalleryRoute.Home);
+    private readonly State<bool> _navigationOpen = new(false);
     private readonly ToastStore _toasts = new();
     private bool _hasNavigated;
     private readonly Action<GalleryRoute> _onNavigate;
@@ -59,6 +60,7 @@ public sealed partial class GalleryShell : Component
         var route = _hasNavigated ? stateRoute : ResolveInitialRoute();
 
         Node body;
+        GalleryEntry? aiEntry = null;
 
         if (route.Kind == GalleryRouteKind.Home)
         {
@@ -80,6 +82,7 @@ public sealed partial class GalleryShell : Component
             var entry = GalleryCatalog.FindBySlug(route.Slug)
                         ?? (route.Kind == GalleryRouteKind.Docs ? GalleryCatalog.Docs[0] : GalleryCatalog.AllComponents[0]);
 
+            if (entry.CategoryCode == "Special.Ai") aiEntry = entry;
             body = new Div
             {
                 Class = "flex flex-1 min-h-0 w-full overflow-hidden",
@@ -89,6 +92,7 @@ public sealed partial class GalleryShell : Component
                     {
                         SelectedSlug = entry.Slug,
                         OnSelect = _onSelectEntry,
+                        CollapseOnMobile = aiEntry is not null,
                     },
                     new GalleryPageView
                     {
@@ -103,7 +107,8 @@ public sealed partial class GalleryShell : Component
 
         return new Div
         {
-            Class = "relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground",
+            Class = "relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground"
+                + (aiEntry is null ? "" : " gallery-ai-shell"),
             Children =
             [
                 new GalleryTopBar
@@ -111,9 +116,30 @@ public sealed partial class GalleryShell : Component
                     CurrentRoute = route,
                     OnNavigate = _onNavigate,
                     OnFocusSearch = _onFocusSearch,
+                    OnOpenNavigation = aiEntry is null ? null : () => _navigationOpen.Value = true,
                 },
                 body,
                 new ToastStack { Store = _toasts, Position = ToastPosition.BottomRight },
+                aiEntry is null ? new Fragment([]) : new Drawer
+                {
+                    Open = _navigationOpen.Value,
+                    OpenChanged = open => _navigationOpen.Value = open,
+                    Children =
+                    [
+                        new DrawerContent
+                        {
+                            Side = DrawerSide.Left,
+                            ShowCloseButton = false,
+                            Class = "overflow-hidden",
+                            Rest = new AttributeDictionary
+                            {
+                                ["aria-label"] = "Browse components",
+                                ["style"] = "width:282px;padding:0;gap:0",
+                            },
+                            RenderBody = () => new GallerySidebar { SelectedSlug = aiEntry.Slug, OnSelect = _onSelectEntry },
+                        },
+                    ],
+                },
             ],
         };
     }
@@ -144,6 +170,7 @@ public sealed partial class GalleryShell : Component
         {
             return;
         }
+        _navigationOpen.Value = false;
         _hasNavigated = true;
         _route.Value = next;
         GalleryBundleRouter.PushPathHandler?.Invoke(GalleryBundleRouter.PathForRoute(next));

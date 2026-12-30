@@ -30,7 +30,7 @@ public static partial class AgentTimelineDemo
             new SpecialDemoItem(
                 "AgentTimeline",
                 "1:1 Arc multi-agent Gantt timeline: synchronized per-agent lanes with model marks, Thinking/Tool/Waiting/Failed/Retry spans, 7 px elbow handoff connectors with directional arrowheads, sweeping playhead & drag-to-scrub axis, floating inspector card, live streaming mode, and 0 per-frame DOM rebuilds.",
-                static () => new AgentTimeline()));
+                static () => new AgentTimeline { Run = AgentTimelineRun.CreateCheckoutRun(), FitPlot = true, Speeds = [1, 2] }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -159,17 +159,20 @@ public static partial class AgentTimelineDemo
             [
                 new ComponentDemoSection(
                     "Multi-agent incident investigation",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: five agents coordinate three parallel checks (Status watcher, Config auditor, Log reader with a timed-out query & retry) before Scribe drafts the post-mortem. Hover any span for the floating inspector card, click or press Enter to pin its handoff path, or drag the axis knob to scrub.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-[744px] justify-center py-2",
-                        Children = [new AgentTimeline { Run = AgentTimelineRun.CreateIncidentRun(), AutoPlay = true }],
-                    },
+                    "Investigate a checkout regression with five agents. Hover a span to inspect it, click to pin a handoff path, or drag the time axis to scrub.",
+                    _ => new AgentTimeline { Run = AgentTimelineRun.CreateCheckoutRun(), FitPlot = true, Speeds = [1, 2], AutoPlay = true,
+                        Labels = new AgentTimelineLabels { Speedup = factor => FormattableString.Invariant($"{factor:0.0}× faster") } },
                     """
                     new AgentTimeline
                     {
-                        Run = AgentTimelineRun.CreateIncidentRun(),
+                        Run = AgentTimelineRun.CreateCheckoutRun(),
+                        FitPlot = true,
+                        Speeds = [1, 2],
                         AutoPlay = true,
+                        Labels = new AgentTimelineLabels
+                        {
+                            Speedup = factor => FormattableString.Invariant($"{factor:0.0}× faster"),
+                        },
                     };
                     """,
                     IsHero: true,
@@ -261,6 +264,7 @@ public static partial class AgentTimelineDemo
                 new("Spans", "IReadOnlyList<AgentTimelineSpan>?", "null", "Overrides Run.Spans (Thinking, Tool, Waiting; open spans have End = double.NaN)."),
                 new("Handoffs", "IReadOnlyList<AgentTimelineHandoff>?", "null", "Overrides Run.Handoffs (supports both TKCode.Arc agent-ID and legacy span-ID handoffs)."),
                 new("AutoPlay", "bool", "true", "Replays from zero on mount under Full motion. Reduced/Off motion opens finished."),
+                new("FitPlot", "bool", "false", "Use the compact time axis, narrower labels and touch-friendly tick spacing on small cards."),
                 new("Speed", "double", "1.0", "Playback speed multiplier (clamped to (0, 16])."),
                 new("Speeds", "IReadOnlyList<double>?", "[1, 2, 4]", "Speed presets shown in the footer segmented control (hides when <= 1 option)."),
                 new("IsLive", "bool", "false", "Follows an in-progress run with growing open spans, stepped live axis, and hidden controls."),

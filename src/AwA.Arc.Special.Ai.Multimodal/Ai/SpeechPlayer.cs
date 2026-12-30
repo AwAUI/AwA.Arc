@@ -534,6 +534,10 @@ public sealed partial class SpeechPlayer : Component
 
     // ---- Internal inspection surface for 1:1 Fidelity Tests ----
 
+    private bool FlightExample => PlaysSimulation && _simulation!.FlightExample;
+    private float ButtonSize => _isTouch ? SpeechPlayerTokens.IconButtonTouchSize
+        : FlightExample ? 32f : SpeechPlayerTokens.IconButtonSize;
+
     internal bool PlaysSimulation => (!_textExplicit || _text is null) && _simulation is not null;
     internal string EffectiveText => _textExplicit
         ? (_text ?? _simulation?.Text ?? string.Empty)
@@ -901,9 +905,9 @@ public sealed partial class SpeechPlayer : Component
         var dockContent = _isOpen ? BuildPlayerControls(labels) : BuildActionRow(labels);
         var dock = new Div
         {
-            Style = FormattableString.Invariant(
-                $"min-height: {dockH:0}px; margin-left: {SpeechPlayerTokens.DockMarginLeft:0}px; margin-top: {SpeechPlayerTokens.DockMarginTop:0}px;"),
-            Class = "relative flex w-full items-center",
+            Style = FlightExample ? FormattableString.Invariant($"min-height:{dockH:0}px; margin:12px -8px 0;")
+                : FormattableString.Invariant($"min-height: {dockH:0}px; margin-left: {SpeechPlayerTokens.DockMarginLeft:0}px; margin-top: {SpeechPlayerTokens.DockMarginTop:0}px;"),
+            Class = FlightExample ? "relative flex self-stretch items-center" : "relative flex w-full items-center",
             Children = [dockContent],
         };
         dock.Attributes["data-slot"] = "arc-speech-player-dock";
@@ -953,7 +957,7 @@ public sealed partial class SpeechPlayer : Component
 
     private Node BuildActionRow(SpeechPlayerLabels labels)
     {
-        float btnSize = _isTouch ? SpeechPlayerTokens.IconButtonTouchSize : SpeechPlayerTokens.IconButtonSize;
+        float btnSize = ButtonSize;
         bool hasWords = _document.Words.Count > 0;
 
         var readAloud = new UIButton
@@ -1064,7 +1068,7 @@ public sealed partial class SpeechPlayer : Component
 
     private Node BuildPlayerControls(SpeechPlayerLabels labels)
     {
-        float btnSize = _isTouch ? SpeechPlayerTokens.IconButtonTouchSize : SpeechPlayerTokens.IconButtonSize;
+        float btnSize = ButtonSize;
         string sizeStyle = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px;");
 
         // 1. Circular Play / Pause / Replay / Retry / Preparing button (retained DrawingSurface)
@@ -1093,7 +1097,7 @@ public sealed partial class SpeechPlayer : Component
             Key = "ctrl-play",
             Ref = _playBtnRef,
             AriaLabel = playName,
-            Style = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px; margin-left: 6px; margin-right: 4px;"),
+            Style = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px; margin-left: {(FlightExample ? 8 : 6)}px; margin-right: 4px;"),
             Class = "relative inline-flex shrink-0 items-center justify-center rounded-pill border-0 bg-transparent p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2",
             OnClick = _ =>
             {
@@ -1213,7 +1217,7 @@ public sealed partial class SpeechPlayer : Component
         {
             Key = "ctrl-speed",
             AriaLabel = speedAria,
-            Style = FormattableString.Invariant($"height: {btnSize:0}px; width: 56px; font-size: {SpeechPlayerTokens.DockFontSize:0}px;"),
+            Style = FormattableString.Invariant($"height: {btnSize:0}px; width: {(FlightExample ? 48 : 56)}px; font-size: {SpeechPlayerTokens.DockFontSize:0}px;"),
             Class = "inline-flex shrink-0 items-center justify-center rounded-control border-0 bg-transparent px-1 font-medium tabular-nums text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ =>
             {
@@ -1426,10 +1430,7 @@ public sealed partial class SpeechPlayer : Component
         {
             if (SimulationDelay <= TimeSpan.Zero)
             {
-                var audio = new SpeechAudio { Timings = SpeechSimulation.EstimateTimings(_document.Spoken, SpeechSimulation.PaceOf(voice)) };
-                var prepared = BuildPrepared(audio, voice);
-                _cache[voice.Id] = prepared;
-                ApplyPrepared(prepared);
+                CompleteSimulatedRequest(voice);
                 return;
             }
 
@@ -1520,6 +1521,19 @@ public sealed partial class SpeechPlayer : Component
         ApplyPrepared(prepared);
     }
 
+    private void CompleteSimulatedRequest(SpeechVoice voice)
+    {
+        if (PlaysSimulation && _simulation is { FailNextRequest: true } simulation)
+        {
+            simulation.FailNextRequest = false;
+            ShowSynthesisFailure(EffectiveLabels.Timeout(voice.Name));
+            return;
+        }
+        var prepared = BuildPrepared(new SpeechAudio(), voice);
+        _cache[voice.Id] = prepared;
+        ApplyPrepared(prepared);
+    }
+
     private void HandleSynthesizeError(CancellationTokenSource cts, Exception ex)
     {
         if (cts.IsCancellationRequested || !ReferenceEquals(_request, cts) || _unmounting)
@@ -1527,7 +1541,12 @@ public sealed partial class SpeechPlayer : Component
             return;
         }
         _request = null;
-        _error = ex is OperationCanceledException ? null : ex.Message;
+        ShowSynthesisFailure(ex is OperationCanceledException ? null : ex.Message);
+    }
+
+    private void ShowSynthesisFailure(string? message)
+    {
+        _error = message;
         SetState(SpeechPlayerState.Failed);
         SyncEngines(animateWords: false);
         var labels = EffectiveLabels;
@@ -1825,6 +1844,7 @@ public sealed partial class SpeechPlayer : Component
         _interacted = true;
         StopSimulationLoop();
         string spoken = _document.Spoken;
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(spoken);
         OnCopy?.Invoke(spoken);
         _copiedFeedback = true;
         _copiedRemaining = 1.6;
@@ -2134,7 +2154,7 @@ public sealed partial class SpeechPlayer : Component
 
     private void PaintPlaySurface(DrawingSurfacePaintContext ctx)
     {
-        _playBtn.Paint(ctx.DrawingContext, ctx.ContentBox, _tokens, _sTokens, _effectiveMotionLevel);
+        _playBtn.Paint(ctx.DrawingContext, ctx.ContentBox, _tokens, _sTokens, _effectiveMotionLevel, FlightExample);
     }
 
     private void InvalidateTranscriptPaint()
@@ -2260,10 +2280,7 @@ public sealed partial class SpeechPlayer : Component
                 _simPrepActive = false;
                 var voice = _simPrepVoice ?? EffectiveVoice;
                 _simPrepVoice = null;
-                var audio = new SpeechAudio { Timings = SpeechSimulation.EstimateTimings(_document.Spoken, SpeechSimulation.PaceOf(voice)) };
-                var prepared = BuildPrepared(audio, voice);
-                _cache[voice.Id] = prepared;
-                ApplyPrepared(prepared);
+                CompleteSimulatedRequest(voice);
             }
         }
 
@@ -2355,7 +2372,7 @@ public sealed partial class SpeechPlayer : Component
         }
         _lastEffectiveText = effText;
         _document = SpeechPlayerText.Parse(effText);
-        _transcript.SetDocument(_document);
+        _transcript.SetDocument(_document, FlightExample ? 26f : SpeechPlayerTokens.ReplyLineHeight);
         _scrubber.SeedWaveform(_document.Spoken);
         _transcriptLayoutVersion++;
         (_transcriptSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();

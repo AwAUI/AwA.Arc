@@ -30,7 +30,7 @@ public static partial class ReasoningBlockDemo
             new SpecialDemoItem(
                 "ReasoningBlock",
                 "1:1 Arc collapsible chain-of-thought block: shimmering Thinking label with Lift swap & live elapsed timer, 2-line gliding streaming preview, 0.26 s spring drawer with vertical hairline rail & hollow dots, Stop/Retry/Copy morph, AutoCollapse, and 0 per-frame DOM rebuilds.",
-                static () => new ReasoningBlock { ShowReplay = true }));
+                static () => new ReasoningLiveShowcase()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -211,18 +211,9 @@ public static partial class ReasoningBlockDemo
                 new ComponentDemoSection(
                     "Live streaming chain-of-thought",
                     "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: a 1.8 s bell-band shimmering label counts whole seconds while the latest reasoning glides upward in a fixed 2-line preview, then settles into \"Thought for Ns\" with a spring-animated vertical rail and Copy confirmation morph.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-2xl justify-center py-2",
-                        Children = [new ReasoningLiveShowcase()],
-                    },
+                    _ => new ReasoningLiveShowcase(),
                     """
-                    new ReasoningBlock
-                    {
-                        Simulation = ReasoningBlockSimulation.CreateDefault(),
-                        AllowsStop = true,
-                        ShowReplay = true,
-                    };
+                    ReasoningBlockSimulation.CreateWebhookExample(ReasoningStatus.Done);
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -373,66 +364,28 @@ public static partial class ReasoningBlockDemo
 
     private sealed partial class ReasoningLiveShowcase : Component
     {
-        private readonly ReasoningBlockSimulation _simulation = ReasoningBlockSimulation.CreateDefault();
-        private ReasoningBlock? _block;
-        private readonly State<bool> _autoCollapse = new(false);
+        private readonly State<int> _selected = new(1);
 
         protected override Node Build()
         {
-            bool autoCollapse = _autoCollapse.Value;
+            int selected = _selected.Value;
+            var status = selected switch
+            {
+                0 => ReasoningStatus.Thinking,
+                2 => ReasoningStatus.Error,
+                _ => ReasoningStatus.Done,
+            };
+            var block = selected == 0
+                ? ReasoningBlockSimulation.CreateLiveTour()
+                : ReasoningBlockSimulation.CreateWebhookExample(status, () => _selected.Value = 0);
+            block.Key = selected;
             return new Div
             {
-                Class = "flex w-full flex-col gap-3",
+                Class = "flex w-full min-w-0 min-h-[372px] flex-col items-center gap-5",
                 Children =
                 [
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center gap-2",
-                        Children =
-                        [
-                            new UIButton
-                            {
-                                Class = "inline-flex h-8 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                                OnClick = _ => _simulation.Restart(),
-                                Children = [new UIText("Replay stream")],
-                            },
-                            new UIButton
-                            {
-                                Class = "inline-flex h-8 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                                OnClick = _ =>
-                                {
-                                    if (_block is not null)
-                                    {
-                                        _block.IsExpanded = true;
-                                    }
-                                    _simulation.Restart();
-                                },
-                                Children = [new UIText("Stream expanded")],
-                            },
-                            new UIButton
-                            {
-                                Class = "inline-flex h-8 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-secondary hover:text-foreground hover:bg-surface-muted",
-                                OnClick = _ =>
-                                {
-                                    bool next = !_autoCollapse.Peek();
-                                    _autoCollapse.Value = next;
-                                    if (_block is not null)
-                                    {
-                                        _block.AutoCollapse = next;
-                                    }
-                                },
-                                Children = [new UIText(autoCollapse ? "Auto-collapse: On" : "Auto-collapse: Off")],
-                            },
-                        ],
-                    },
-                    new ReasoningBlock
-                    {
-                        Simulation = _simulation,
-                        AllowsStop = true,
-                        AutoCollapse = autoCollapse,
-                        ShowReplay = true,
-                        OnReady = b => _block = b,
-                    },
+                    AiPreview.Tabs(["Live", "Finished", "Interrupted"], selected, i => _selected.Value = i, "Reasoning state"),
+                    block,
                 ],
             };
         }

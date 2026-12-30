@@ -31,7 +31,7 @@ public static partial class ProviderStatusDemo
             new SpecialDemoItem(
                 "ProviderStatus",
                 "1:1 Arc upstream AI provider status dashboard: pulsing health beacon, draining countdown ring, tabular p50 latency, 30/90-day segmented uptime bars with shared hover tooltip & 240 ms OKLab recoloring, and spring-animated incident timelines.",
-                static () => new ProviderStatus()));
+                static () => ProviderStatus.CreateCloudDashboard()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -181,18 +181,10 @@ public static partial class ProviderStatusDemo
             [
                 new ComponentDemoSection(
                     "Live upstream AI provider status",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: pulsing overall health beacon, crossfading summary/error header, draining countdown ring with manual check & checking shimmer, tabular p50 latency, 30/90-day segmented uptime bars with 240 ms OKLab tick recoloring and a shared floating day tooltip, and bounce-free spring incident timelines. Click any incident row or hover/arrow across any uptime bar.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ProviderStatus { ExpandedId = "northwind" }],
-                    },
+                    "Refresh a simulated feed for six providers. Select a provider to inspect incident updates, or use the arrow keys on an uptime bar to inspect a day.",
+                    _ => ProviderStatus.CreateCloudDashboard(),
                     """
-                    new ProviderStatus
-                    {
-                        ExpandedId = "northwind",
-                        OnExpandedChanged = id => Console.WriteLine(id ?? "Collapsed"),
-                    };
+                    ProviderStatus.CreateCloudDashboard();
                     """,
                     IsHero: true,
                     Playground: playground),

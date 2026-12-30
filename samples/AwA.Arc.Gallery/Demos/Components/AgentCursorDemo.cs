@@ -31,8 +31,19 @@ public static partial class AgentCursorDemo
             new SpecialDemoItem(
                 "AgentCursor",
                 "1:1 Arc autonomous AI cursor gliding across a live editable document: quadratic Bezier arc flights, luminance-adaptive pill badges, line-by-line drag-selection sweep, 3–6 word chunk streaming with 140 ms glyph fades, wavy typo flag, blinking caret, Pause/Take-over/Replay controls, and floating Accept/Undo review bar.",
-                static () => new AgentCursor()));
+                static () => BillingLaunch()));
     }
+
+    private static AiPreview.Scenarios BillingLaunch() => new()
+    {
+        Names = ["Success", "Connection error"],
+        Below = true,
+        Example = index => new AgentCursor
+        {
+            Simulation = AgentCursorSimulation.CreateBillingLaunch(connectionError: index == 1),
+            ShowPlaybackControls = false,
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -174,17 +185,13 @@ public static partial class AgentCursorDemo
             [
                 new ComponentDemoSection(
                     "Autonomous collaborative AI cursor",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: watch the agent cursor emerge from its avatar, scan the document, drag-select a paragraph and stream a rewrite in 3–6 word chunks, grow a new Rollout heading, flag and fix a typo with a wavy underline, and present the floating review bar while a teammate reads along. Click anywhere in the document to Take over and edit live.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new AgentCursor()],
-                    },
+                    "Watch Claude rewrite the goals, add a heading and fix a typo. Stop mid-edit, review the changes or try a dropped connection.",
+                    _ => BillingLaunch(),
                     """
                     new AgentCursor
                     {
-                        OnAccepted = blocks => SaveDocument(blocks),
-                        OnUndone = () => Console.WriteLine("Reverted"),
+                        Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+                        ShowPlaybackControls = false,
                     };
                     """,
                     IsHero: true,

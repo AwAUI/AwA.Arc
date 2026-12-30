@@ -50,6 +50,7 @@ public sealed class SpeechPlayerLabels
             DefaultVoice = ArcLocalization.Text(localization, "arc.SpeechPlayer.DefaultVoice", d.DefaultVoice),
             SimulatedNote = ArcLocalization.Text(localization, "arc.SpeechPlayer.SimulatedNote", d.SimulatedNote),
             StopReading = ArcLocalization.Text(localization, "arc.SpeechPlayer.StopReading", d.StopReading),
+            Timeout = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.Timeout", "{0} timed out. Simulated, nothing was sent.", voice),
             Failed = ArcLocalization.Text(localization, "arc.SpeechPlayer.Failed", d.Failed),
             Copy = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copy", d.Copy),
             Copied = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copied", d.Copied),
@@ -130,6 +131,9 @@ public sealed class SpeechPlayerLabels
     public string StopReading { get; init; } = "Stop reading";
 
     /// <summary>The headline of a failure, shown with an alert icon and the reason.</summary>
+    public Func<string, string> Timeout { get; init; } = voice => voice + " timed out. Simulated, nothing was sent.";
+
+    /// <summary>Message shown after a failed synthesis.</summary>
     public string Failed { get; init; } = "Couldn't generate audio";
 
     /// <summary>The default action buttons: Copy, Good response, and Bad response.</summary>

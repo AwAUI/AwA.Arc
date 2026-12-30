@@ -30,8 +30,15 @@ public static partial class TrainingRunDemo
             new SpecialDemoItem(
                 "TrainingRun",
                 "1:1 Arc live fine-tuning dashboard: spinning status header, dual raw/EMA-smoothed loss & validation chart with crosshair tooltip and segmented epoch bar, rolling KPI wheels, spring-animated event log, confirm-cancel, OOM checkpoint retry, and async deploy with 0 per-frame DOM rebuilds.",
-                static () => new TrainingRun()));
+                static () => SupportTriage(0)));
     }
+
+    private static TrainingRun SupportTriage(int scenario) => new()
+    {
+        Simulation = TrainingRunSimulation.CreateSupportTriage(),
+        Scenario = scenario == 0 ? TrainingRunScenario.Healthy : TrainingRunScenario.Oom,
+        Labels = new TrainingRunLabels { RetryFromCheckpoint = "Retry" },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -155,18 +162,16 @@ public static partial class TrainingRunDemo
             [
                 new ComponentDemoSection(
                     "Live fine-tuning dashboard",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: spinning status header, dual raw/EMA-smoothed train & validation curves with fixed Y-axis and 120 ms eased head clip, hover/keyboard crosshair with floating tooltip, segmented epoch progress bar, rolling tabular KPI wheels, bounce-free 0.24 s event log, and two-step Confirm cancel.",
-                    _ => new Div
+                    "Inspect the training and validation curves as the job runs. Pause, resume or cancel, recover a failed run from its last checkpoint, or simulate deploying the completed model.",
+                    _ => new AiPreview.Scenarios
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new TrainingRun()],
+                        Names = ["Healthy run", "Out of memory"],
+                        Below = true,
+                        Class = "flex w-full min-w-0 flex-col items-center gap-5",
+                        Example = SupportTriage,
                     },
                     """
-                    new TrainingRun
-                    {
-                        Scenario = TrainingRunScenario.Healthy,
-                        OnStatusChanged = s => Console.WriteLine(s),
-                    };
+                    new TrainingRun { Simulation = TrainingRunSimulation.CreateSupportTriage() };
                     """,
                     IsHero: true,
                     Playground: playground),

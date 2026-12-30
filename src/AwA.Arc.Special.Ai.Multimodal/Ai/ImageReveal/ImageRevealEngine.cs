@@ -157,12 +157,21 @@ internal sealed class ImageRevealEngine
         }
     }
 
+    internal double DecodeSeconds { get; set; }
+    internal bool Decoding => IsAuto && DecodeSeconds > 0 && Status == ImageRevealStatus.Generating
+        && _clock >= Math.Max(0, Duration - DecodeSeconds);
+
     /// <summary>The step the pill shows out of <paramref name="steps"/>.</summary>
     public int StepOf(int steps)
     {
         if (steps <= 0)
         {
             return 0;
+        }
+        if (IsAuto && DecodeSeconds > 0 && Status == ImageRevealStatus.Generating)
+        {
+            double progress = Math.Min(1, _clock / Math.Max(0.001, Duration - DecodeSeconds));
+            return Math.Clamp((int)Math.Round(progress * steps), 0, steps);
         }
         return Math.Clamp((int)Math.Floor(PillValue * steps + 1e-6), 0, steps);
     }

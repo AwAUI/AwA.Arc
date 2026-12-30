@@ -36,8 +36,8 @@ internal sealed class ImageRevealCanvas
 
     private static readonly Paint s_sheenPaint = new(
         new LinearGradientBrush(
-            new Point(0f, 0.2f),
-            new Point(1f, 0.8f),
+            new Point(0f, 0.42f),
+            new Point(1f, 0.58f),
             [
                 new GradientStop(0f, new Color(1f, 1f, 1f, 0f)),
                 new GradientStop(0.5f, new Color(1f, 1f, 1f, 84f / 255f)),
@@ -89,11 +89,19 @@ internal sealed class ImageRevealCanvas
         // 1. Calm surface tone
         dc.FillRect(bounds, tok.SurfaceTone);
 
+        if (pose.Status == ImageRevealStatus.Error && chain is not null)
+        {
+            var preview = chain.Near;
+            dc.DrawImage(preview, new Rect(0f, 0f, preview.Width, preview.Height), bounds, ImageSampling.Linear, 0.25f);
+            dc.Restore();
+            return;
+        }
+
         // 2. Queued shimmer (Full motion only, fades out as preview rises)
         DrawShimmer(dc, bounds, tok.ShimmerLight, pose, full);
 
         float bandHeight = MathF.Max(1f, BandRatio * bounds.Height);
-        float bandTop = (float)(pose.Reveal * (bounds.Height + bandHeight) - bandHeight);
+        float bandTop = MathF.Round((float)(pose.Reveal * (bounds.Height + bandHeight) - bandHeight) * clampedScale) / clampedScale;
         bool resolved = pose.Reveal >= 1.0 && pose.Focus >= 1.0;
 
         // 3 & 4. Soft pre-baked blur chain + 24fps monochrome film grain below the band

@@ -123,6 +123,12 @@ public sealed partial class BuildingBlocks : Component
     /// <summary>Explicit brand/product tint color overriding <see cref="Tone"/>.</summary>
     public Color? Tint { get; set; }
 
+    /// <summary>Optional photo to fade into the product card as styling finishes. Owned by the caller.</summary>
+    public Bitmap? ProductImage { get; set; }
+
+    /// <summary>Up to three portraits for the header and avatar row. Owned by the caller.</summary>
+    public IReadOnlyList<Bitmap>? Portraits { get; set; }
+
     /// <summary>Customizable status and accessibility wording table; defaults to <see cref="BuildingBlocksLabels.Default"/>.</summary>
     private BuildingBlocksLabels? _labelsOverride;
     [System.Diagnostics.CodeAnalysis.AllowNull]
@@ -665,6 +671,8 @@ public sealed partial class BuildingBlocks : Component
 
     private void PaintStageSurface(DrawingSurfacePaintContext ctx)
     {
+        _stage.ProductImage = ProductImage;
+        _stage.Portraits = Portraits;
         _stage.Paint(ctx.DrawingContext, ctx.ContentBox, _tokens, Tone, Tint);
     }
 

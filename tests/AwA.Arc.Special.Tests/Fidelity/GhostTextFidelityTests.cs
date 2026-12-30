@@ -313,6 +313,28 @@ public sealed partial class GhostTextFidelityTests
         Assert.Equal(1, field.BuildCount);
     }
 
+    [Fact]
+    public void PullRequestScriptConsumesWordsAndDiscardsTheRestBeforeContinuing()
+    {
+        int words = 0, dismissals = 0;
+        using var pair = MountField(level: ArcMotionLevel.Reduced, setup: editor =>
+        {
+            editor.Simulation = GhostTextSimulation.CreatePullRequest();
+            editor.OnAcceptedDetail = e => { if (e.Mode == GhostTextAcceptMode.Word) words++; };
+            editor.OnDismissed = () => dismissals++;
+        });
+        var (host, field) = pair;
+        for (int i = 0; i < 940; i++) host.AdvanceClock(32);
+        Assert.Equal(4, words);
+        Assert.Equal(1, dismissals);
+        Assert.Contains("## Changes", field.Text);
+        Assert.Contains("`changed_at` so upgrades", field.Text);
+        Assert.DoesNotContain("invoice.ts", field.Text);
+        Assert.EndsWith("1,240 invoices in staging.", field.Text);
+        Assert.Equal(GhostTextSampleState.Finished, field.SampleState);
+        Assert.Equal(1, field.BuildCount);
+    }
+
     // ---- 4. Simulation & Extreme Performance (0 per-frame DOM rebuilds, 0 idle timers) ----
 
     [Fact]

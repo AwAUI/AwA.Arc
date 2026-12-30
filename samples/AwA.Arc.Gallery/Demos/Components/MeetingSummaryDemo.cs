@@ -30,7 +30,70 @@ public static partial class MeetingSummaryDemo
             new SpecialDemoItem(
                 "MeetingSummary",
                 "1:1 Arc AI meeting recap card: 36 px platform mark, attendee stack, shimmering summarizing pass, 3–8 word chunk streaming with 140 ms fade-in, stroke-drawn action checkboxes with 240 ms strikethrough sweep, rolling tabular completion counter, multi-target Send chips, clickable transcript quotes, and Copy → Check morph — all with 0 per-frame DOM rebuilds.",
-                static () => new MeetingSummary()));
+                static () => Preview()));
+    }
+
+    private static Node Preview() => new MeetingExample();
+
+    private sealed partial class MeetingExample : Component
+    {
+        private readonly State<int> _scenario = new(0);
+        private readonly MeetingSummarySimulation _review = MeetingSummarySimulation.CreateAnnualReview();
+        private readonly Ref<Element> _example = new();
+
+        protected override Node Build()
+        {
+            int scenario = _scenario.Value;
+            bool failed = scenario == 1;
+            bool empty = scenario == 2;
+            var meeting = _review.Meeting!;
+            if (failed) meeting = meeting with { Title = "Annual billing launch review", TranscriptWords = 6214 };
+            if (empty)
+            {
+                meeting = meeting with
+                {
+                    Title = "Weekly design critique", Platform = "Zoom", PlatformMark = AiMarks.Zoom,
+                    DateLabel = "Mon, Oct 26  ·  15:30 to 15:58", DurationLabel = "28 min",
+                    Summary = [], Decisions = [], ActionItems = [],
+                };
+            }
+
+            return new Div
+            {
+                Ref = _example,
+                Class = "relative flex w-full flex-col items-center gap-5",
+                Children =
+                [
+                    AiPreview.WidthProbe(width => _example.Current?.SetAttributeOverride("data-narrow-tabs", width < 333 ? "true" : "false")),
+                    AiPreview.Tabs(["Live", "Error", "No transcript"], scenario, i => _scenario.Value = i, "Scenario"),
+                    new MeetingSummary
+                    {
+                        Key = scenario.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        Meeting = failed || empty ? meeting : null,
+                        Simulation = _review,
+                        Status = failed ? MeetingSummaryStatus.Error : null,
+                        ErrorText = failed ? "Google Meet is still uploading the recording." : null,
+                        AutoPlay = scenario == 0,
+                        OnRegenerate = failed ? () => _scenario.Value = 0 : null,
+                        Compact = true,
+                        PreserveCheckedItems = true,
+                        ModelName = _review.ModelName!,
+                        SendTargets = [new("linear", "Linear", AiMarks.Linear), new("notion", "Notion", AiMarks.Notion)],
+                        Labels = new MeetingSummaryLabels
+                        {
+                            EmptyText = "Transcription was off for this call. Turn it on in Zoom to get notes next time.",
+                            SummarizedBy = model => model,
+                            ShowQuote = time => "Transcript quote at " + time,
+                            Copy = "Copy notes as Markdown",
+                            Regenerate = "Regenerate notes",
+                            Check = text => text,
+                            SendTo = (text, target) => $"Send to {target}: {text}",
+                        },
+                    },
+                    new UIText("Demo only. No tasks are sent.") { Class = "text-[15px] leading-[21px] text-foreground" },
+                ],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -195,17 +258,16 @@ public static partial class MeetingSummaryDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Check off action items to watch the 16 px stroke-drawn check, 240 ms strikethrough sweep, and rolling tabular counter; click timestamps to inspect transcript quotes; send items to Linear or Docs; copy or regenerate — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new MeetingSummary()],
-                    },
+                    "Open a timestamp to inspect a quote, check off a task or simulate sending it to Linear and Notion. Regenerating preserves your completed work.",
+                    _ => Preview(),
                     """
                     new MeetingSummary
                     {
-                        AutoPlay = false,
-                        StreamIn = true,
+                        Simulation = MeetingSummarySimulation.CreateAnnualReview(),
+                        AutoPlay = true,
+                        ModelName = "Claude Sonnet 5.5",
+                        Compact = true,
+                        PreserveCheckedItems = true,
                     };
                     """,
                     IsHero: true,

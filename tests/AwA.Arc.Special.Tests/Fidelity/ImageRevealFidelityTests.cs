@@ -109,6 +109,40 @@ public sealed class ImageRevealFidelityTests
     }
 
     // ==================================================================
+    [Fact]
+    public void CompactBatch_ReportsStepsThenDecodingAndAThreeSecondDuration()
+    {
+        using var photo = CreateTestBitmap(Color.White, Color.Black);
+        var (host, reveal) = MountReveal(ArcMotionLevel.Full, c =>
+        {
+            c.Size = ControlSize.Small;
+            c.ShowDuration = true;
+            c.IsLooping = false;
+            c.Duration = TimeSpan.FromSeconds(3);
+            c.QueueDuration = TimeSpan.FromMilliseconds(650);
+            c.Simulation = new ImageRevealSimulation
+            {
+                Pictures = [new() { Image = photo, AltText = "Coastline" }],
+                DecodingDuration = TimeSpan.FromMilliseconds(600),
+            };
+        });
+        using (host)
+        {
+            Assert.Equal("Queued", reveal.PillText);
+            host.AdvanceClock(1830);
+            Assert.Equal("15 / 30", reveal.CountText);
+            host.AdvanceClock(1450);
+            Assert.Equal("Decoding", reveal.PillText);
+            Assert.Null(reveal.CountText);
+            host.AdvanceClock(600);
+            Assert.Equal("3.0s", reveal.PillText);
+            host.AdvanceClock(2600);
+            Assert.Equal(ImageRevealStatus.Done, reveal.ActualStatus);
+            Assert.Equal(1, reveal.BuildCount);
+            Assert.False(reveal.IsLoopActive);
+        }
+    }
+
     // 1. Engine 1:1 Math & Timing Fidelity
     // ==================================================================
 

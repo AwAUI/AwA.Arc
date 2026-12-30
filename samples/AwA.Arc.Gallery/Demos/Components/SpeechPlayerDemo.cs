@@ -53,10 +53,40 @@ public static partial class SpeechPlayerDemo
             new SpecialDemoItem(
                 "SpeechPlayer",
                 "1:1 Arc read-aloud speech player with gliding word-by-word highlight, click-any-word-to-seek, interactive waveform/track scrubber with hover timestamp preview, 0.75×–2× speed cycle, voice picker popover, and 0 per-frame DOM rebuilds.",
-                static () => new SpeechPlayer
+                static () => new ReadAloudExample()));
+    }
+
+    private sealed partial class ReadAloudExample : Component
+    {
+        private readonly SpeechSimulation _flight = SpeechSimulation.CreateFlight();
+        private readonly State<bool> _fail = new(false);
+
+        protected override Node Build() => new Div
+        {
+            Class = "flex w-full max-w-[640px] flex-col items-center gap-5",
+            Children =
+            [
+                new SpeechPlayer
                 {
-                    Simulation = SpeechSimulation.CreateDefaultSample(),
-                }));
+                    Variant = SpeechPlayerVariant.Plain,
+                    Simulation = _flight,
+                    AuthorMark = AiMarks.Claude,
+                    ScrubberStyle = SpeechScrubberStyle.Track,
+                    ShowsSkipControls = false,
+                    DurationSeconds = 10,
+                    Class = "w-full px-4 pt-4 pb-3",
+                    OnStateChanged = state =>
+                    {
+                        if (state == SpeechPlayerState.Failed) _fail.Value = false;
+                    },
+                },
+                AiPreview.Toggle("Fail next voice request", _fail.Value, value =>
+                {
+                    _flight.FailNextRequest = value;
+                    _fail.Value = value;
+                }, legacy: true),
+            ],
+        };
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -268,22 +298,17 @@ public static partial class SpeechPlayerDemo
             [
                 new ComponentDemoSection(
                     "Read aloud with synchronized word highlight & waveform scrubber",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press Read aloud to swap the 32 px action row into a compact player, watch the rounded AccentSubtle pill glide smoothly word-by-word while upcoming words dim to 58%, click any word to seek directly, hover the waveform scrubber for a live timestamp preview, or cycle 0.75×–2× speed and switch voices.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new SpeechPlayer
-                            {
-                                Simulation = SpeechSimulation.CreateDefaultSample(),
-                            },
-                        ],
-                    },
+                    "Click a word or the track to seek, change the playback speed, or switch voices. The offline simulation highlights each word without playing audio.",
+                    _ => new ReadAloudExample(),
                     """
                     new SpeechPlayer
                     {
-                        Simulation = SpeechSimulation.CreateDefaultSample(),
+                        Simulation = SpeechSimulation.CreateFlight(),
+                        Variant = SpeechPlayerVariant.Plain,
+                        ScrubberStyle = SpeechScrubberStyle.Track,
+                        ShowsSkipControls = false,
+                        DurationSeconds = 10,
+                        Class = "w-full px-4 pt-4 pb-3",
                     };
                     """,
                     IsHero: true,

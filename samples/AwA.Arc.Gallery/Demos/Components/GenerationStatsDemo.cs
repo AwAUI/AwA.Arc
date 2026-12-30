@@ -36,7 +36,7 @@ public static partial class GenerationStatsDemo
             new SpecialDemoItem(
                 "GenerationStats",
                 "1:1 Arc live LLM generation telemetry strip: 0.8 s quarter-arc spinner & self-drawing check, 100 ms linear-gliding tabular numbers, EMA-smoothed sparkline, latency bar + token/rate/cost breakdown table, inline variant, and 0 per-frame DOM rebuilds.",
-                static () => new GenerationStats()));
+                static () => GenerationStats.CreateExample()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -184,17 +184,10 @@ public static partial class GenerationStatsDemo
             [
                 new ComponentDemoSection(
                     "Live simulated generation telemetry",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: plays four deterministic runs (cached prompt, reasoning tokens, fast mini burst, and a transient provider error that recovers on retry) with 100 ms linear-gliding tabular numbers, EMA-smoothed sparkline, and 0.8 s quarter-arc spinner. Open Details to hold the settled run and inspect latency + token costs.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto w-full max-w-2xl py-2",
-                        Children = [new GenerationStats()],
-                    },
+                    "Watch the first token, speed, output and cost change over four simulated model responses. Open Details to hold a run or retry a failed stream.",
+                    _ => GenerationStats.CreateExample(),
                     """
-                    new GenerationStats
-                    {
-                        Simulation = GenerationStatsSimulation.CreateDefault(),
-                    };
+                    GenerationStats.CreateExample();
                     """,
                     IsHero: true,
                     Playground: playground),

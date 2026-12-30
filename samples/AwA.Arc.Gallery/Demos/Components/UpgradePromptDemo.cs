@@ -32,7 +32,7 @@ public static partial class UpgradePromptDemo
             new SpecialDemoItem(
                 "UpgradePrompt",
                 "1:1 Arc quota-limit upgrade card: clipped spring usage meter, rolling price odometer, gliding Monthly ↔ Yearly toggle with savings badge, constant-height Offer/Success/Reminder panels, async spinner & error recovery, and 0 per-frame DOM rebuilds.",
-                static () => new UpgradePrompt()));
+                static () => UpgradePrompt.CreateExports()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -182,21 +182,13 @@ public static partial class UpgradePromptDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Toggle Monthly ↔ Yearly to watch the gliding pill and spring price odometer roll in place, click Upgrade to run the simulated flow and watch the quota bar settle to 2,000 credits, or click Maybe later for the constant-height reminder — all with 0 per-frame DOM rebuilds.",
+                    "Compare billing intervals after reaching the export limit. Try the simulated upgrade or choose Maybe later.",
                     _ => new Div
                     {
                         Class = "flex w-full justify-center py-2",
-                        Children = [new UpgradePrompt()],
+                        Children = [UpgradePrompt.CreateExports()],
                     },
-                    """
-                    new UpgradePrompt
-                    {
-                        Used = 480,
-                        Limit = 500,
-                        Unit = "AI credits",
-                        ResetsOn = "Nov 1",
-                    };
-                    """,
+                    "UpgradePrompt.CreateExports();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

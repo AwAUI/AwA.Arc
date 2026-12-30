@@ -166,8 +166,8 @@ public sealed partial class AiTranslate : Component
     private AiTranslateAuthor? _author;
     private string _authorName = "Kenji Sato";
     private string _authorRole = "Release Lead";
-    private string? _timestamp = "14:22";
-    private string? _modelName = "Arc Translate · Sonnet";
+    private string? _timestamp;
+    private string? _modelName;
     private bool? _autoPlay;
     private AiTranslateSimulation? _simulation;
     private bool? _isSimulated;
@@ -375,7 +375,7 @@ public sealed partial class AiTranslate : Component
     /// <summary>Timestamp shown after the author's role in the byline.</summary>
     public string? Timestamp
     {
-        get => _timestamp;
+        get => _timestamp ?? PlayingSimulation?.Timestamp ?? "14:22";
         set
         {
             if (string.Equals(_timestamp, value, StringComparison.Ordinal)) return;
@@ -387,7 +387,7 @@ public sealed partial class AiTranslate : Component
     /// <summary>Model name credited in the idle status line.</summary>
     public string? ModelName
     {
-        get => _modelName;
+        get => _modelName ?? PlayingSimulation?.ModelName ?? "Arc Translate · Sonnet";
         set
         {
             if (string.Equals(_modelName, value, StringComparison.Ordinal)) return;
@@ -571,7 +571,7 @@ public sealed partial class AiTranslate : Component
         }
     }
 
-    internal string EffectiveModelName => _modelName ?? PlayingSimulation?.ModelName ?? string.Empty;
+    internal string EffectiveModelName => ModelName ?? string.Empty;
 
     internal bool EffectiveAutoPlay => !_autoStopped && HasText && (_autoPlay ?? PlayingSimulation is not null);
 
@@ -720,6 +720,7 @@ public sealed partial class AiTranslate : Component
         if (string.IsNullOrEmpty(textToCopy)) textToCopy = _shownText;
         _copyEngine.Trigger(EffectiveMotion);
         MarkSurfaceDirty(_copySurfaceRef);
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(textToCopy);
         OnCopy?.Invoke(textToCopy);
         RefreshImperative(animate: false);
         EnsureLoopState();
@@ -741,7 +742,9 @@ public sealed partial class AiTranslate : Component
     {
         if (_initialized) return;
         _initialized = true;
+        if (MessageMenu) _autoWait = .25;
         _source = GivenSourceLanguage ?? AiTranslateText.Detect(OriginalText);
+        _paragraphEngine.CompactMessage = MessageMenu;
         _shown = _source;
         _shownText = OriginalText;
         _state = AiTranslateState.Original;
@@ -755,6 +758,7 @@ public sealed partial class AiTranslate : Component
         _lastTranslated = null;
         _hasTranslated = false;
         _source = GivenSourceLanguage ?? AiTranslateText.Detect(OriginalText);
+        _paragraphEngine.CompactMessage = MessageMenu;
         _shown = _source;
         _shownText = OriginalText;
         _state = AiTranslateState.Original;
@@ -780,7 +784,7 @@ public sealed partial class AiTranslate : Component
             ShowSettled(_source, OriginalText, crossfade);
             _state = AiTranslateState.Original;
         }
-        else if (_cache.TryGetValue(target, out var cached))
+        else if (PlayingSimulation?.FailNextRequest != true && _cache.TryGetValue(target, out var cached))
         {
             ShowSettled(target, cached, crossfade);
             _lastTranslated = target;
@@ -839,7 +843,18 @@ public sealed partial class AiTranslate : Component
                 Fail(run, EffectiveLabels.Missing(EffectiveLabels.LanguageName(target)), null);
                 return;
             }
-            run.Delay = EffectiveMotion == ArcMotionLevel.Off ? 0.0 : AiTranslateToken.SimulatedLatency;
+            run.Delay = EffectiveMotion == ArcMotionLevel.Off ? 0.0 : MessageMenu ? .48 : AiTranslateToken.SimulatedLatency;
+            if (simulation?.FailNextRequest == true)
+            {
+                simulation.FailNextRequest = false;
+                simulation.OnFailure?.Invoke();
+                run.FailedMessage = "The translation service is rate limited. Try again in a moment.";
+                run.Delay = Math.Max(.001, run.Delay);
+                run.Simulated = null;
+                RefreshImperative(animate: true);
+                EnsureLoopState();
+                return;
+            }
             run.Simulated = ready;
             if (run.Delay <= 0.0)
             {
@@ -1039,7 +1054,11 @@ public sealed partial class AiTranslate : Component
                 run.Delay -= dt;
                 if (run.Delay <= 0.0)
                 {
-                    if (run.Simulated is { } simText)
+                    if (run.FailedMessage is { } failure)
+                    {
+                        Fail(run, failure, null);
+                    }
+                    else if (run.Simulated is { } simText)
                     {
                         lock (run)
                         {
@@ -1164,7 +1183,8 @@ public sealed partial class AiTranslate : Component
 
         var next = tour[_autoIndex % tour.Count];
         _autoIndex++;
-        _autoWait = AiTranslateToken.AutoPlayDwell;
+        _autoWait = MessageMenu ? (next == _source ? 2.1 : 2.55) : AiTranslateToken.AutoPlayDwell;
+        if (MessageMenu) _cache.Remove(next);
         if (motion != ArcMotionLevel.Full)
         {
             // Reduced / Off motion: translate once and stop.
@@ -1221,7 +1241,7 @@ public sealed partial class AiTranslate : Component
         {
             root.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
             root.SetAttributeOverride("data-compact", compact ? "true" : "false");
-            root.SetStyleOverride("padding", narrow
+            root.SetStyleOverride("padding", MessageMenu ? (narrow ? "16px" : "20px") : narrow
                 ? "16px 16px 12px 16px"
                 : "18px 20px 14px 20px");
         }
@@ -1333,6 +1353,7 @@ public sealed partial class AiTranslate : Component
         _statusSlotEngine.Show(StatusText, statusGlyph, statusTone, pulse, motion, animate);
         MarkSurfaceDirty(_statusSurfaceRef);
 
+        _messageActions?.Sync();
         // Polite screen-reader announcer
         Announce(Announcement);
     }
@@ -1363,7 +1384,7 @@ public sealed partial class AiTranslate : Component
 
     private void ApplyParagraphHeightOverride()
     {
-        double h = Math.Max(AiTranslateToken.TextLineHeight, Math.Ceiling(_paragraphEngine.DisplayedHeight));
+        double h = Math.Max(MessageMenu ? 19 : AiTranslateToken.TextLineHeight, Math.Ceiling(_paragraphEngine.DisplayedHeight));
         if (!double.IsNaN(_lastAppliedParaHeight) && Math.Abs(h - _lastAppliedParaHeight) < 0.5) return;
         _lastAppliedParaHeight = h;
         if (_paragraphSurfaceRef.Current is { } paraEl)
@@ -1440,6 +1461,7 @@ public sealed partial class AiTranslate : Component
         _ = _labels is null ? AiTranslateLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
+        if (MessageMenu) return BuildMessage();
         var langs = EffectiveLanguages;
         var author = EffectiveAuthor;
         var tokens = ArcThemeManager.Tokens;
@@ -1454,7 +1476,7 @@ public sealed partial class AiTranslate : Component
         if (author is not null)
         {
             string initials = AiTranslateText.InitialsFor(author.Name);
-            string? ts = _timestamp ?? PlayingSimulation?.Timestamp;
+            string? ts = Timestamp;
             string meta = BuildMeta(author.Role, ts);
 
             bylineChildren.Add(new Div

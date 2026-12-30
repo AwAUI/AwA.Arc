@@ -28,6 +28,7 @@ internal sealed partial class ResponseFeedbackCommentHost : Component
     public Action<string>? OnUserInput { get; set; }
     public Action? OnSubmitShortcut { get; set; }
     public Action<ResponseFeedbackCommentHost>? OnHostMounted { get; set; }
+    public bool Compact { get; set; }
     public string InitialPlaceholder { get; set; } = "Add details (optional)";
     public string InitialAriaLabel { get; set; } = "Details";
     public int InitialMaxLength { get; set; } = 1000;
@@ -81,7 +82,8 @@ internal sealed partial class ResponseFeedbackCommentHost : Component
             Value = _value,
             Placeholder = _placeholder,
             ReadOnly = _readOnly,
-            Class = "min-h-[66px] w-full resize-none rounded-control border border-border bg-surface px-3 py-2 text-[13px] leading-[19.6px] text-foreground placeholder:text-muted outline-none focus:border-accent",
+            Class = Compact ? "h-[72px] min-h-[72px] w-full resize-none rounded-[12px] border border-border bg-surface px-3 py-2 text-[13px] leading-5 text-foreground placeholder:text-muted outline-none focus:border-accent"
+                : "min-h-[66px] w-full resize-none rounded-control border border-border bg-surface px-3 py-2 text-[13px] leading-[19.6px] text-foreground placeholder:text-muted outline-none focus:border-accent",
             OnInput = e =>
             {
                 string next = e.Value ?? string.Empty;
@@ -171,6 +173,7 @@ public sealed partial class FeedbackActions : Component
 
     private readonly Ref<Element> _panelWrapperRef = new();
     private readonly Ref<Element> _formViewRef = new();
+    private readonly Ref<Element> _formHeaderRef = new();
     private readonly Ref<Element> _negTitleRef = new();
     private readonly Ref<Element> _posTitleRef = new();
     private readonly Ref<Element> _negChipsRef = new();
@@ -395,6 +398,7 @@ public sealed partial class FeedbackActions : Component
         if (narrow == _isNarrow) return;
         _isNarrow = narrow;
         SyncFooterImperative();
+        if (Compact) SyncSubmitButtonImperative();
     }
 
     /// <summary>Programmatically selects or toggles a rating.</summary>
@@ -487,13 +491,19 @@ public sealed partial class FeedbackActions : Component
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
-    private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
+    public bool Compact { get; set; }
+    public Func<bool>? SimulateSendError { get; set; }
+
+    private ArcDesignTokens CurrentTokens => Compact
+        ? ArcSpecialAiParts.ExampleTokens
+        : ArcThemeManager.PeekTokens();
 
     protected override Node Build()
     {
         _buildCount++;
         _ = _labelsOverride is null ? ResponseFeedbackLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
+        _upEngine.Accented = _downEngine.Accented = Compact;
         var negReasons = NegativeReasons ?? DefaultNegativeReasons;
         var posReasons = PositiveReasons ?? DefaultPositiveReasons;
 
@@ -585,7 +595,7 @@ public sealed partial class FeedbackActions : Component
 
         var actionRow = new Div
         {
-            Class = "relative flex min-h-[36px] items-center",
+            Class = Compact ? "relative -ml-2 -mt-1 flex h-8 items-center" : "relative flex min-h-[36px] items-center",
             Children = rowChildren,
         };
         actionRow.Attributes["data-slot"] = "arc-response-feedback-actions";
@@ -600,7 +610,7 @@ public sealed partial class FeedbackActions : Component
         var negChipsRow = new Div
         {
             Ref = _negChipsRef,
-            Class = "flex flex-wrap gap-1.5",
+            Class = Compact ? "flex flex-wrap gap-2" : "flex flex-wrap gap-1.5",
             Children = negChipNodes,
         };
         negChipsRow.Attributes["role"] = "group";
@@ -615,7 +625,7 @@ public sealed partial class FeedbackActions : Component
         var posChipsRow = new Div
         {
             Ref = _posChipsRef,
-            Class = "flex flex-wrap gap-1.5",
+            Class = Compact ? "flex flex-wrap gap-2" : "flex flex-wrap gap-1.5",
             Style = "display: none;",
             Children = posChipNodes,
         };
@@ -648,6 +658,7 @@ public sealed partial class FeedbackActions : Component
 
         var formHeader = new Div
         {
+            Ref = _formHeaderRef,
             Class = "flex items-center justify-between gap-2",
             Children =
             [
@@ -664,6 +675,7 @@ public sealed partial class FeedbackActions : Component
             [
                 new ResponseFeedbackCommentHost
                 {
+                    Compact = Compact,
                     Key = "rf-comment-host",
                     InitialPlaceholder = CommentPlaceholder,
                     InitialAriaLabel = labels.Note,
@@ -753,6 +765,21 @@ public sealed partial class FeedbackActions : Component
             Children = [formHeader, negChipsRow, posChipsRow, commentWrap, formFooter],
         };
         formView.Attributes["data-slot"] = "arc-response-feedback-form";
+        if (Compact)
+        {
+            formHeader.Class = "flex h-5 items-center justify-between gap-2";
+            formHeader.Children = [negTitle, closeBtn];
+            formFooter.Class = "flex h-8 items-center justify-between gap-2";
+            formFooter.Children =
+            [
+                new Div { Class = "flex min-w-0 flex-1 items-center", Children = [posTitle, footnote, formError] },
+                new Div { Class = "flex shrink-0 items-center gap-2", Children = [secondaryBtn, submitBtn] },
+            ];
+            submitBtn.Class = "inline-flex h-8 items-center gap-1.5 rounded-[12px] bg-accent px-3 text-[13px] font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer";
+            secondaryBtn.Class = "inline-flex h-8 items-center rounded-[12px] px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted cursor-pointer";
+            formView.Class = "flex flex-col gap-3";
+            formView.Children = [formHeader, negChipsRow, commentWrap, formFooter, posChipsRow];
+        }
 
         // ---- Thank-you view (pre-built, toggled via display:flex/none) ----
         var thanksTickSurface = new DrawingSurface(ctx =>
@@ -785,7 +812,7 @@ public sealed partial class FeedbackActions : Component
         thanksChildren.Add(thanksTickSurface);
         thanksChildren.Add(new Div
         {
-            Class = "min-w-0 flex-1 flex flex-col gap-0.5",
+            Class = Compact ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "min-w-0 flex-1 flex flex-col gap-0.5",
             Children =
             [
                 new UIText(labels.Thanks) { Class = "text-[13px] font-medium text-foreground" },
@@ -826,6 +853,13 @@ public sealed partial class FeedbackActions : Component
             Children = [formView, thanksView],
         };
 
+        if (Compact)
+        {
+            thanksView.Class = "min-h-8 items-center gap-2";
+            thanksTickSurface.Class = "size-4 shrink-0 pointer-events-none";
+            panelCard.Class = "rounded-[14px] border border-border bg-surface-muted/60 p-3";
+        }
+
         var panelWrapper = new Div
         {
             Ref = _panelWrapperRef,
@@ -848,6 +882,15 @@ public sealed partial class FeedbackActions : Component
             Children = [actionRow, panelWrapper],
         };
 
+        if (Compact)
+        {
+            var measure = new DrawingSurface
+            {
+                Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                OnContentBoxChanged = (box, _) => { if (box.Width > 0) SetNarrowWidth(box.Width); },
+            };
+            actionRow.Children.Add(measure);
+        }
         return ArcSpecialAiParts.Style(
             root,
             "arc-feedback-actions",
@@ -869,7 +912,7 @@ public sealed partial class FeedbackActions : Component
             engine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
         {
             Ref = surfaceRef,
-            Class = "size-9 pointer-events-none",
+            Class = Compact ? "size-8 pointer-events-none" : "size-9 pointer-events-none",
             Role = Role.Image,
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -877,7 +920,7 @@ public sealed partial class FeedbackActions : Component
         var btn = new UIButton
         {
             Ref = btnRef,
-            Class = "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
+            Class = Compact ? "inline-flex size-8 items-center justify-center rounded-[12px] bg-transparent p-0 cursor-pointer" : "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
             OnClick = _ => onClick(),
             OnPointerDown = _ =>
             {
@@ -928,7 +971,8 @@ public sealed partial class FeedbackActions : Component
         var btn = new UIButton
         {
             Ref = slot.ButtonRef,
-            Class = "inline-flex h-7 items-center rounded-pill border border-border bg-surface px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Class = Compact ? "inline-flex h-7 items-center rounded-pill border border-border bg-surface px-3 text-xs text-secondary hover:text-foreground cursor-pointer"
+                : "inline-flex h-7 items-center rounded-pill border border-border bg-surface px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => ToggleChip(slot, isNegative),
             Children = [new UIText(reason)],
         };
@@ -1143,7 +1187,7 @@ public sealed partial class FeedbackActions : Component
             double delaySec = Math.Max(0.0, SimulatedDelay.TotalSeconds);
             if (delaySec <= 0.001)
             {
-                EnterThanksPhase(simulated: true);
+                CompleteSimulatedSend();
                 return;
             }
             _phase = PanelPhase.Sending;
@@ -1201,6 +1245,22 @@ public sealed partial class FeedbackActions : Component
         }
         _detailsSendCts = null;
         EnterThanksPhase(simulated: false);
+    }
+
+    private void CompleteSimulatedSend()
+    {
+        _simulatedSendActive = false;
+        _simulatedSendRemaining = 0;
+        if (SimulateSendError?.Invoke() == true)
+        {
+            _phase = PanelPhase.Form;
+            _detailsFailed = true;
+            _spinnerEngine.SetActive(false);
+            Announce(EffectiveLabels.SendFailed);
+            SyncFormPhaseImperative();
+            return;
+        }
+        EnterThanksPhase(simulated: true);
     }
 
     private void EnterThanksPhase(bool simulated)
@@ -1314,6 +1374,12 @@ public sealed partial class FeedbackActions : Component
             return;
         }
 
+        if (Compact)
+        {
+            _formHeaderRef.Current?.SetStyleOverride("display", isNegative ? "flex" : "none");
+            _formViewRef.Current?.SetStyleOverride("gap", isNegative ? "12px" : "6px");
+            _formViewRef.Current?.SetStyleOverride("margin-top", isNegative ? "0px" : "-6px");
+        }
         if (_negTitleRef.Current is { } ntEl) ntEl.SetStyleOverride("display", isNegative ? "inline" : "none");
         if (_posTitleRef.Current is { } ptEl) ptEl.SetStyleOverride("display", isNegative ? "none" : "inline");
         if (_negChipsRef.Current is { } ncEl) ncEl.SetStyleOverride("display", isNegative ? "flex" : "none");
@@ -1359,6 +1425,14 @@ public sealed partial class FeedbackActions : Component
         bool isNegative = _panelFor != FeedbackRating.Up;
         bool sending = _phase == PanelPhase.Sending;
         bool enabled = sending || CanSubmitNow;
+        if (Compact && !isNegative)
+        {
+            bool skip = !sending && !_detailsFailed && !HasFormContent();
+            _posTitleRef.Current?.SetStyleOverride("display", _detailsFailed ? "none" : "inline");
+            _secondaryBtnRef.Current?.SetStyleOverride("display", skip ? "inline-flex" : "none");
+            _submitBtnRef.Current?.SetStyleOverride("display", skip ? "none" : "inline-flex");
+        }
+        else if (Compact) _submitBtnRef.Current?.SetStyleOverride("display", "inline-flex");
 
         if (_submitSpinnerRef.Current is { } spEl)
         {
@@ -1389,7 +1463,13 @@ public sealed partial class FeedbackActions : Component
     {
         if (slot.ButtonRef.Current is not { } el) return;
         var tokens = CurrentTokens;
-        if (slot.Selected)
+        if (slot.Selected && Compact)
+        {
+            el.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.AccentSubtle));
+            el.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(tokens.Accent));
+            el.SetStyleOverride("color", ArcSpecialAiParts.CssColor(tokens.Accent));
+        }
+        else if (slot.Selected)
         {
             // 1:1 TKCode.Arc: selected chips invert to solid Foreground fill + Background text
             el.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.Foreground));
@@ -1419,11 +1499,12 @@ public sealed partial class FeedbackActions : Component
 
         double renderOp = expanding ? Math.Max(op, 0.01) : op;
         el.SetStyleOverride("display", visible ? "block" : "none");
-        el.SetStyleOverride("max-height", FormattableString.Invariant($"{h:0.##}px"));
+        el.SetStyleOverride("max-height", Compact && expanding && !_panelSpring.IsAnimating
+            ? "none" : FormattableString.Invariant($"{h:0.##}px"));
         el.SetStyleOverride("opacity", FormattableString.Invariant($"{renderOp:0.###}"));
         el.SetStyleOverride("margin-top", FormattableString.Invariant($"{marginTop:0.##}px"));
         el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({ty:0.##}px)"));
-        el.SetStyleOverride("overflow", expanding ? "visible" : "hidden");
+        el.SetStyleOverride("overflow", expanding && (!Compact || !_panelSpring.IsAnimating) ? "visible" : "hidden");
         el.SetStyleOverride("pointer-events", expanding ? "auto" : "none");
     }
 
@@ -1501,7 +1582,7 @@ public sealed partial class FeedbackActions : Component
             _simulatedSendRemaining -= dt;
             if (_simulatedSendRemaining <= 0.0)
             {
-                EnterThanksPhase(simulated: true);
+                CompleteSimulatedSend();
             }
         }
 

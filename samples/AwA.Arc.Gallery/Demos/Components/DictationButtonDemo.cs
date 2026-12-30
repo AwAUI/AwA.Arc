@@ -59,13 +59,25 @@ public static partial class DictationButtonDemo
             new SpecialDemoItem(
                 "DictationButton",
                 "1:1 Arc voice-to-text composer with right-anchored morphing 36→216 px recording pill, 60 ms traveling audio waveform ring buffer, live interim-to-final word fade-in, tabular elapsed timer, transcribing spinner, responsive breakpoints, and 0 per-frame DOM rebuilds.",
-                static () => new DictationButton
-                {
-                    Model = new DictationModel("Atlas 3 Pro"),
-                    Placeholder = "Message Atlas...",
-                    AutoPlay = true,
-                }));
+                static () => Composer()));
     }
+
+    private static Node Composer() => new AiPreview.Scenarios
+    {
+        Names = ["Mic allowed", "Mic blocked"],
+        Below = true,
+        Class = "flex w-full min-h-[320px] flex-col items-center justify-center gap-5 px-4",
+        Example = index => new DictationButton
+        {
+            Model = new DictationModel("Claude Sonnet 5.5", AiMarks.Claude),
+            Placeholder = "Message Claude",
+            Simulation = SimulatedDictationRecognizer.CreateComposer(deny: index == 1),
+            AutoPlay = index == 0 && ArcThemeManager.MotionLevel == ArcMotionLevel.Full,
+            MinRows = 2,
+            Class = "max-w-[567px]",
+            Labels = new DictationButtonLabels { InsertKey = "↵", InsertHint = "Insert", CancelHint = "Cancel" },
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -222,28 +234,16 @@ public static partial class DictationButtonDemo
             [
                 new ComponentDemoSection(
                     "Interactive voice composer with live word streaming",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press the 36 px mic to spring it leftward into a 216 px recording pill (240 ms critically damped spring), watch 60 ms traveling waveform bars and tabular timer tick without rebuilding the DOM, see interim guesses fade in muted and selectively refade when corrected, then press Enter to insert or Esc to cancel.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new DictationButton
-                            {
-                                Model = new DictationModel("Atlas 3 Pro"),
-                                Placeholder = "Message Atlas...",
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Watch a simulated mic transcribe, correct, and insert words. Press Enter to insert, Escape to cancel, or try blocked microphone access. No audio is recorded.",
+                    _ => Composer(),
                     """
                     new DictationButton
                     {
-                        Model = new DictationModel("Atlas 3 Pro"),
-                        Placeholder = "Message Atlas...",
+                        Model = new DictationModel("Claude Sonnet 5.5"),
+                        Placeholder = "Message Claude",
+                        Simulation = SimulatedDictationRecognizer.CreateComposer(),
+                        MinRows = 2,
                         AutoPlay = true,
-                        OnCommitted = text => Console.WriteLine($"Committed: {text}"),
-                        OnSend = message => Console.WriteLine($"Sent: {message}"),
                     };
                     """,
                     IsHero: true,

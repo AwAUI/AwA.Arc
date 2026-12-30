@@ -29,7 +29,7 @@ public static partial class AgentPlanDemo
             new SpecialDemoItem(
                 "AgentPlan",
                 "1:1 Arc interactive agent execution plan: inline editable draft with drag/keyboard reorder, Keep planning streaming suggestions, 6 live vector status glyphs, 1.8 s bell-band title shimmer, verb-icon activity lines, mid-run agent inserts with 8% Accent wash, Failure Retry/Skip, and rolling tabular counters.",
-                static () => new AgentPlan()));
+                static () => new AgentPlan { Simulation = AgentPlanSimulation.CreateRateLimit() }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -164,14 +164,11 @@ public static partial class AgentPlanDemo
                 new ComponentDemoSection(
                     "Interactive agent execution plan",
                     "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: edit step titles inline (Enter saves, Escape reverts, Alt+Up/Down reorders), drag by the grip handle, press Keep planning to stream a new suggestion in 3–5 word chunks, or Approve plan to watch the live scripted run with 450°/s spinner, 1.8 s title shimmer, verb-picked activity icons, mid-run agent insertion wash, failure Retry/Skip, and streamed Done summary.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new AgentPlan()],
-                    },
+                    _ => new AgentPlan { Simulation = AgentPlanSimulation.CreateRateLimit() },
                     """
                     new AgentPlan
                     {
+                        Simulation = AgentPlanSimulation.CreateRateLimit(),
                         OnApproved = steps => Console.WriteLine($"Approved {steps.Count} steps"),
                         OnStatusChanged = status => Console.WriteLine($"Status: {status}"),
                     };

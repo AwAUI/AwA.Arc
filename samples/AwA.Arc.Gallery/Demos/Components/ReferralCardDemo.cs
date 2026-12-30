@@ -162,20 +162,15 @@ public static partial class ReferralCardDemo
                 new ComponentDemoSection(
                     "Interactive Playground",
                     "Copy the referral link to watch the Copy → Check spring morph, press a share button for channel confirmation, type or paste multiple emails separated by commas/spaces/Enter to stage chips (invalid addresses turn danger with an alert glyph), and press Send to watch the spinner, height-spring row reveal, rolling odometers, and milestone fill — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
+                    _ => new AiPreview.Scenarios
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ReferralCard()],
+                        Names = [],
+                        Example = _ => ReferralCard.CreateNorthwind(),
+                        ReplayLabel = "Replay",
+                        Below = true,
+                        Class = "flex w-full flex-col items-center gap-3",
                     },
-                    """
-                    new ReferralCard
-                    {
-                        Reward = 20,
-                        Currency = "USD",
-                        InviteLink = "https://arc.app/r/maya-84k2",
-                        Milestone = new ReferralMilestone(5, "3 months free Pro", "Applied automatically to your next invoice"),
-                    };
-                    """,
+                    "ReferralCard.CreateNorthwind();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

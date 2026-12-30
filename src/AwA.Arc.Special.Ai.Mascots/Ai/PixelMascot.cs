@@ -232,6 +232,19 @@ public sealed partial class PixelMascot : Component
     /// <summary>Shows a retained zero-alloc status pill caption beneath the sprite. Default true for backward compatibility.</summary>
     public bool ShowStatusLabel { get; set; } = true;
 
+    /// <summary>Use a floating head with a sliding keyboard instead of the full body sprite.</summary>
+    public bool HeadOnly
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _paletteDirty = true;
+            if (_grid is not null) Publish();
+        }
+    }
+
     /// <summary>Freezes the animation on the current frame without resetting the pose.</summary>
     public bool IsPaused
     {
@@ -584,7 +597,8 @@ public sealed partial class PixelMascot : Component
     private void Publish()
     {
         EnsureGrid();
-        PixelMascotSprite.Compose(in _pose, _next!);
+        if (HeadOnly) PixelMascotSprite.ComposeHead(in _pose, _next!);
+        else PixelMascotSprite.Compose(in _pose, _next!);
         if (_next.AsSpan().SequenceEqual(_grid))
         {
             return;
@@ -874,7 +888,8 @@ public sealed partial class PixelMascot : Component
         }
         _grid = new byte[PixelMascotSprite.Size * PixelMascotSprite.Size];
         _next = new byte[PixelMascotSprite.Size * PixelMascotSprite.Size];
-        PixelMascotSprite.Compose(in _pose, _grid);
+        if (HeadOnly) PixelMascotSprite.ComposeHead(in _pose, _grid);
+        else PixelMascotSprite.Compose(in _pose, _grid);
         _bitmapDirty = true;
     }
 
@@ -903,6 +918,17 @@ public sealed partial class PixelMascot : Component
             _screenColor,
             _shadowColor,
             _dangerColor);
+        if (HeadOnly)
+        {
+            var palette = _resolvedPalette;
+            _resolvedPalette = palette with
+            {
+                Screen = _screenColor ?? (tokens.IsDark ? palette.Screen : tokens.Accent),
+                Eye = Color.White,
+                ScreenTintHalf = Oklch.MixOklab(palette.Screen, palette.Shell, 0.5),
+                ScreenTintFull = Oklch.MixOklab(palette.Shell, palette.Danger, 0.14),
+            };
+        }
         _paletteRgba ??= new byte[PixelMascotSprite.PaletteSize * 4];
         _resolvedPalette.WritePremultipliedRgba(_paletteRgba);
         _bitmapDirty = true;

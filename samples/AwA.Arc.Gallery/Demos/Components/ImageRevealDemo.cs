@@ -212,10 +212,17 @@ public static partial class ImageRevealDemo
                     """
                     new ImageReveal
                     {
-                        Simulation = ImageRevealSimulation.CreateDefault(),
-                        AspectRatio = 1.25f,
-                        ShowsProgress = true,
-                        ShowsSheen = true,
+                        Simulation = new ImageRevealSimulation
+                        {
+                            Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+                            DecodingDuration = TimeSpan.FromMilliseconds(600),
+                        },
+                        Size = ControlSize.Small,
+                        AspectRatio = 1,
+                        Duration = TimeSpan.FromSeconds(3),
+                        QueueDuration = TimeSpan.FromMilliseconds(650),
+                        ShowDuration = true,
+                        IsLooping = false,
                     };
                     """,
                     IsHero: true,
@@ -429,101 +436,87 @@ public static partial class ImageRevealDemo
 
     private sealed partial class ImageRevealInteractiveShowcase : Component
     {
-        private readonly State<string> _mode = new("auto");
-        private readonly State<int> _runKey = new(0);
-        private readonly ImageRevealSimulation _simulation = ImageRevealSimulation.CreateDefault();
+        private static readonly string[] Titles = ["Mediterranean summer", "Life by the sea", "Coastal escapes"];
+        private static readonly int[][] Orders = [[0, 1, 2, 3], [1, 3, 0, 2], [3, 2, 1, 0]];
+        private readonly State<int> _mode = new(0);
+        private readonly State<int> _run = new(0);
+        private readonly State<int> _retried = new(0);
+        private readonly ImageRevealSimulation?[] _jobs = new ImageRevealSimulation?[4];
+
+        private void Play(int mode, bool next = false)
+        {
+            Array.Clear(_jobs);
+            _mode.Value = mode;
+            _retried.Value = 0;
+            if (next) _run.Value++;
+        }
 
         protected override Node Build()
         {
-            string mode = _mode.Value;
-            int runKey = _runKey.Value;
-
-            var reveal = new ImageReveal
+            int mode = _mode.Value;
+            int run = _run.Value;
+            int batch = run % Orders.Length;
+            int retried = _retried.Value;
+            bool live = mode == 0 && ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
+            UseEffect(() =>
             {
-                AspectRatio = 1.25f,
-                MaxWidth = 440f,
-                RunKey = runKey,
-                OnRetry = () =>
+                if (!live || Root?.Clock is not { } clock) return null;
+                var timer = clock.Schedule(TimeSpan.FromMilliseconds(6920), () => Play(0, true));
+                return timer.Dispose;
+            }, live, run);
+            var again = AiPreview.Action("Generate again", ArcIcons.RotateCcw, () => Play(0, true), iconOnly: true);
+            again.Class = "inline-flex h-8 w-11 shrink-0 items-center justify-center rounded-[12px] bg-foreground text-background cursor-pointer hover:opacity-85 focus-visible:ring-2 focus-visible:ring-focus-ring";
+            var tiles = new Div { Class = "grid w-full grid-cols-2 gap-2" };
+            for (int i = 0; i < 4; i++)
+            {
+                int bit = 1 << i;
+                bool retry = (retried & bit) != 0;
+                bool animate = live || retry;
+                var picture = PreviewPhotos.Picture(Orders[batch][i]);
+                var status = mode switch
                 {
-                    _mode.Value = "auto";
-                    _runKey.Value = _runKey.Peek() + 1;
-                },
-            };
-
-            switch (mode)
-            {
-                case "auto":
-                    reveal.Simulation = _simulation;
-                    break;
-                case "queued":
-                    reveal.Status = ImageRevealStatus.Queued;
-                    reveal.QueueLabel = "Queued, 1 ahead";
-                    break;
-                case "mid":
-                    reveal.Source = ImageRevealArtwork.AlpineLake;
-                    reveal.Status = ImageRevealStatus.Generating;
-                    reveal.Progress = 0.52f;
-                    break;
-                case "done":
-                    reveal.Source = ImageRevealArtwork.CoastalLighthouse;
-                    reveal.AltText = "A lighthouse on sea cliffs at dawn";
-                    reveal.Status = ImageRevealStatus.Done;
-                    break;
-                case "error":
-                    reveal.Source = ImageRevealArtwork.DesertDunes;
-                    reveal.Status = ImageRevealStatus.Error;
-                    reveal.ErrorMessage = "The image could not be generated.";
-                    break;
-            }
-
-            (string Key, string Label)[] modes =
-            [
-                ("auto", "Simulation"),
-                ("queued", "Queued"),
-                ("mid", "Generating"),
-                ("done", "Done"),
-                ("error", "Error"),
-            ];
-
-            var buttons = new NodeList();
-            foreach (var (k, label) in modes)
-            {
-                string captured = k;
-                bool active = mode == k;
-                buttons.Add(new UIButton
+                    1 => ImageRevealStatus.Queued,
+                    3 when i % 2 == 1 => ImageRevealStatus.Error,
+                    _ => ImageRevealStatus.Done,
+                };
+                var job = animate
+                    ? _jobs[i] ??= new ImageRevealSimulation
+                    {
+                        Pictures = [picture],
+                        DecodingDuration = TimeSpan.FromMilliseconds(600),
+                    }
+                    : null;
+                tiles.Children.Add(new ImageReveal
                 {
-                    Key = "mode-" + k,
-                    Class = active
-                        ? "inline-flex h-7 items-center rounded-pill bg-accent px-3 text-xs font-medium text-accent-foreground cursor-pointer"
-                        : "inline-flex h-7 items-center rounded-pill border border-border-subtle bg-surface-muted px-3 text-xs font-medium text-secondary hover:text-foreground cursor-pointer",
-                    OnClick = _ => _mode.Value = captured,
-                    Children = [new UIText(label)],
+                    Key = $"image-{mode}-{run}-{i}-{retry}",
+                    Size = ControlSize.Small,
+                    AspectRatio = 1,
+                    Seed = i + 1,
+                    Duration = TimeSpan.FromSeconds(3),
+                    QueueDuration = TimeSpan.FromMilliseconds(650),
+                    QueueLabel = mode == 1 ? "2 ahead" : null,
+                    ShowDuration = true,
+                    IsLooping = false,
+                    Status = animate ? null : status,
+                    Source = animate ? null : picture.Image,
+                    AltText = picture.AltText,
+                    Simulation = job,
+                    ErrorMessage = "Failed",
+                    OnRetry = () => _retried.Value |= bit,
                 });
             }
-
-            buttons.Add(new UIButton
-            {
-                Key = "mode-regenerate",
-                Class = "inline-flex h-7 items-center gap-1 rounded-pill border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-                OnClick = _ =>
-                {
-                    _mode.Value = "auto";
-                    _runKey.Value = _runKey.Peek() + 1;
-                },
-                Children = [new UIText("Generate again")],
-            });
-
             return new Div
             {
-                Class = "flex w-full flex-col items-center gap-3",
+                Class = "flex w-full max-w-[600px] flex-col items-center gap-[14px]",
                 Children =
                 [
-                    reveal,
                     new Div
                     {
-                        Class = "flex flex-wrap items-center justify-center gap-1.5",
-                        Children = buttons,
+                        Class = "flex w-full items-center justify-between gap-2",
+                        Children = [new UIText(Titles[batch]) { Class = "truncate text-[15px] font-medium" }, again],
                     },
+                    tiles,
+                    AiPreview.Tabs(["Live", "Queued", "Done", "Error"], mode, index => Play(index), "Image state"),
                 ],
             };
         }

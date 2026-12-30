@@ -189,19 +189,13 @@ public static partial class TeamSwitcherDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Open the menu, filter by name/plan/role, navigate with Arrow keys or ⌘1..9, create a workspace, or join with ADATUM-4821 — every hover glide, crossfade, and shimmer runs with 0 per-frame DOM rebuilds.",
+                    "Search by workspace, plan or role. Switch with the keyboard, create a workspace, or use a sample invite to join one.",
                     _ => new Div
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new TeamSwitcher { SimulatedDelay = TimeSpan.FromMilliseconds(650) }],
+                        Class = "flex h-[540px] w-full items-start justify-center pt-6",
+                        Children = [TeamSwitcher.CreateWorkspaces()],
                     },
-                    """
-                    new TeamSwitcher
-                    {
-                        Simulation = TeamSwitcherSimulation.CreateDefault(),
-                        SimulatedDelay = TimeSpan.FromMilliseconds(650),
-                    };
-                    """,
+                    "TeamSwitcher.CreateWorkspaces();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

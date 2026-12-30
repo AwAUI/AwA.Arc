@@ -28,11 +28,17 @@ public static partial class EnrichColumnDemo
             new SpecialDemoItem(
                 "EnrichColumn",
                 "1:1 Arc AI spreadsheet column enrichment table: staggered concurrent workers (140 ms), 16 px multi-glyph status icons (dashed idle, clock queued, 800 ms spinner, 240 ms stroke-drawn check, circle-alert failed), shimmering activity labels, source citations, fold-down column editor, 2 px progress hairline, and rolling tabular counter with 0 per-frame DOM rebuilds.",
-                static () => new EnrichColumn
-                {
-                    Simulation = EnrichColumnSimulation.CreateDefault(),
-                    AutoRun = true,
-                }));
+                static () => new AccountSources()));
+    }
+
+    private sealed partial class AccountSources : Component
+    {
+        protected override Node Build() => new EnrichColumn
+        {
+            Simulation = EnrichColumnSimulation.CreateAccounts(),
+            AutoRun = false,
+            OnSourceRequested = (_, source) => AiPreview.OpenSource(Platform, source.Href),
+        };
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -164,24 +170,13 @@ public static partial class EnrichColumnDemo
             [
                 new ComponentDemoSection(
                     "AI spreadsheet column enrichment",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: concurrent workers staggered 140 ms apart fill the column top-to-bottom with 800 ms spinners, 1.6 s shimmering activity labels, 240 ms stroke-drawn checks, clickable source citations, Retry failed / Reset controls, and an inline fold-down column editor.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new EnrichColumn
-                            {
-                                Simulation = EnrichColumnSimulation.CreateDefault(),
-                                AutoRun = true,
-                            },
-                        ],
-                    },
+                    "Run the column to research five accounts. Retry a missing source or edit the prompt and run all rows again.",
+                    _ => new AccountSources(),
                     """
                     new EnrichColumn
                     {
-                        Simulation = EnrichColumnSimulation.CreateDefault(),
-                        AutoRun = true,
+                        Simulation = EnrichColumnSimulation.CreateAccounts(),
+                        AutoRun = false,
                     };
                     """,
                     IsHero: true,

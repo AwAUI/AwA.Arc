@@ -143,7 +143,7 @@ public static partial class AgentStatusDemo
                     """
                     new AgentStatus
                     {
-                        Simulation = AgentRunSimulation.CreateCoding(),
+                        Simulation = new AgentRunSimulation(AgentRunScenario.CreateBilling()),
                         OnAction = e => Console.WriteLine($"{e.Action} ({e.State})"),
                     };
                     """,
@@ -238,65 +238,53 @@ public static partial class AgentStatusDemo
 
     private sealed partial class InteractiveAgentStatusHero : Component
     {
-        private readonly State<string> _scenario = new("Coding");
-        private readonly State<string> _lastLog = new("Click the pill to expand the step trace, or switch scenarios.");
-        private AgentRunSimulation? _sim;
+        private readonly State<int> _scenario = new(0);
+        private AgentRunSimulation? _run;
+
+        protected override void OnUnmount() => _run?.Dispose();
 
         protected override Node Build()
         {
-            string sc = _scenario.Value;
-            _sim ??= AgentRunSimulation.CreateCoding();
-
+            int selected = _scenario.Value;
+            var run = _run ??= new AgentRunSimulation(selected == 0
+                ? AgentRunScenario.CreateBilling() : AgentRunScenario.CreateResearchBrief());
+            var replay = AiPreview.Action("Replay", ArcIcons.RotateCcw, run.Replay);
+            replay.Class = replay.Class.Text + " rounded-[13px] border border-border bg-surface";
             return new Div
             {
-                Class = "flex w-full flex-col items-center gap-4 py-2",
+                Class = "flex w-full min-w-0 flex-col items-center gap-5",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex flex-wrap items-center justify-center gap-2",
+                        Class = "flex min-h-[308px] w-full min-w-0 justify-center items-start pt-5",
                         Children =
                         [
-                            MakeChip("Coding run", sc == "Coding", () =>
+                            new AgentStatus
                             {
-                                _sim = AgentRunSimulation.CreateCoding();
-                                _scenario.Value = "Coding";
-                                _lastLog.Value = "Loaded 6-step Coding run with staging deploy gate.";
-                            }),
-                            MakeChip("Research run (fail + retry)", sc == "Research", () =>
-                            {
-                                _sim = AgentRunSimulation.CreateResearch();
-                                _scenario.Value = "Research";
-                                _lastLog.Value = "Loaded 5-step Research run (fails at 5/9 pages).";
-                            }),
-                            MakeChip("Replay", false, () =>
-                            {
-                                _sim?.Replay();
-                                _lastLog.Value = "Replaying scenario from Ready...";
-                            }),
+                                Key = selected,
+                                Simulation = run,
+                                SettleAfter = null,
+                            },
                         ],
                     },
-                    new AgentStatus
+                    new Div
                     {
-                        Key = "hero-agent-status-" + sc,
-                        Simulation = _sim,
-                        SettleAfter = null,
-                        OnAction = e => _lastLog.Value = $"Action: {e.Action} while {e.State}",
-                        OnExpandedChanged = open => _lastLog.Value = open ? "Expanded run details panel." : "Collapsed to status pill.",
+                        Class = "flex max-w-full flex-wrap items-center justify-center gap-2",
+                        Children =
+                        [
+                            AiPreview.Tabs(["Coding", "Research"], selected, choice =>
+                            {
+                                _run?.Dispose();
+                                _run = null;
+                                _scenario.Value = choice;
+                            }, "Agent run"),
+                            replay,
+                        ],
                     },
-                    new UIText(_lastLog.Value) { Class = "text-xs text-muted text-center" },
                 ],
             };
         }
-
-        private static UIButton MakeChip(string label, bool active, Action onClick) => new()
-        {
-            Class = active
-                ? "inline-flex h-8 cursor-pointer items-center rounded-pill border border-accent bg-accent px-3 text-xs font-medium text-accent-foreground"
-                : "inline-flex h-8 cursor-pointer items-center rounded-pill border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-            OnClick = _ => onClick(),
-            Children = [new UIText(label)],
-        };
     }
 
     private static Node BuildStatesGallery()

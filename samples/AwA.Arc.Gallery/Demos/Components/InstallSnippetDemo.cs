@@ -166,20 +166,10 @@ public static partial class InstallSnippetDemo
             [
                 new ComponentDemoSection(
                     "Interactive 3-step SDK quickstart",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: gliding framework & package-manager tabs, syntax-highlighted snippets reserving max line height, live {{key}} wipe-in + Mask/Reveal toggle, and Copy → Check spring morph.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-2xl justify-center py-2",
-                        Children = [new InstallSnippet()],
-                    },
-                    """
-                    new InstallSnippet
-                    {
-                        Title = "Get started in 30 seconds",
-                        Description = "Three steps to your first event.",
-                        Version = "v2.4.0",
-                    }
-                    """,
+                    "Pick a framework, copy the setup commands and generate a local demo key. The preview does not create a real account or contact a provider.",
+                    _ => InstallSnippet.CreateLumen(),
+                    "InstallSnippet.CreateLumen();",
+                    IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
                     "Signed-in reader with pre-supplied & masked API key",

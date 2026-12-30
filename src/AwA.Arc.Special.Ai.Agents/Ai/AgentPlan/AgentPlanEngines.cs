@@ -199,15 +199,13 @@ internal sealed class AgentPlanGlyphEngine
 {
     private const float Box = AgentPlanTokens.GlyphBoxSize;
     private const float Ring = AgentPlanTokens.GlyphRingRadius;
-    private const float Disc = AgentPlanTokens.GlyphDiscRadius;
     private const float StrokeW = AgentPlanTokens.GlyphStroke;
     private const float CutoutW = AgentPlanTokens.GlyphCutoutStroke;
     private static readonly Point Center = new(8f, 8f);
 
-    // Checkmark polyline: (5, 8.2) -> (7.1, 10.3) -> (11, 6), total arc length ≈ 8.798
-    private static readonly Point s_chk0 = new(5.0f, 8.2f);
-    private static readonly Point s_chk1 = new(7.1f, 10.3f);
-    private static readonly Point s_chk2 = new(11.0f, 6.0f);
+    private static readonly Point s_chk0 = new(2.5f, 8.2f);
+    private static readonly Point s_chk1 = new(6.4f, 12f);
+    private static readonly Point s_chk2 = new(13.5f, 4f);
     private static readonly float s_chkLen1 = MathF.Sqrt((s_chk1.X - s_chk0.X) * (s_chk1.X - s_chk0.X) + (s_chk1.Y - s_chk0.Y) * (s_chk1.Y - s_chk0.Y));
     private static readonly float s_chkLen2 = MathF.Sqrt((s_chk2.X - s_chk1.X) * (s_chk2.X - s_chk1.X) + (s_chk2.Y - s_chk1.Y) * (s_chk2.Y - s_chk1.Y));
     private static readonly float s_chkTotal = s_chkLen1 + s_chkLen2;
@@ -431,7 +429,7 @@ internal sealed class AgentPlanGlyphEngine
 
             case AgentPlanGlyphKind.Paused:
             {
-                dc.StrokePath(s_ringPath, WithA(tokens.TextMuted, alpha), s_roundStroke);
+                dc.StrokePath(s_ringPath, WithA(tokens.BorderStrong, alpha), s_roundStroke);
                 Color bar = WithA(tokens.TextSecondary, alpha);
                 dc.DrawLine(new Point(6.6f, 5.9f), new Point(6.6f, 10.1f), bar, s_roundStroke);
                 dc.DrawLine(new Point(9.4f, 5.9f), new Point(9.4f, 10.1f), bar, s_roundStroke);
@@ -440,19 +438,18 @@ internal sealed class AgentPlanGlyphEngine
 
             case AgentPlanGlyphKind.Done:
             {
-                dc.FillCircle(Center, Disc, WithA(tokens.Success, alpha));
                 double prog = EvaluateCheckProgress();
                 if (prog > 0.001)
                 {
-                    DrawCheck(dc, (float)prog, WithA(tokens.Surface, alpha));
+                    DrawCheck(dc, (float)prog, WithA(tokens.Success, alpha));
                 }
                 break;
             }
 
             case AgentPlanGlyphKind.Failed:
             {
-                dc.FillCircle(Center, Disc, WithA(tokens.Danger, alpha));
-                Color cut = WithA(tokens.Surface, alpha);
+                Color cut = WithA(tokens.Danger, alpha);
+                dc.StrokePath(s_ringPath, cut, s_roundStroke);
                 dc.DrawLine(new Point(8.0f, 4.6f), new Point(8.0f, 8.2f), cut, s_cutoutStroke);
                 dc.FillCircle(new Point(8.0f, 11.1f), 0.95f, cut);
                 break;
@@ -1622,13 +1619,13 @@ internal sealed class AgentPlanHeaderEngine
         }
         dc.Restore();
 
-        // 4. Goal line (inset 32px under heading)
+        // 4. Goal line aligned with heading
         if (!string.IsNullOrEmpty(_goal))
         {
             float goalX = padX + AgentPlanTokens.GoalInsetLeft;
             float goalY = topY + AgentPlanTokens.HeaderRowHeight + AgentPlanTokens.GoalMarginTop;
             float goalMaxW = MathF.Max(24f, size.Width - padX - goalX);
-            var gLayout = _goalLayout.Get(engine, _goal, AgentPlanTokens.BodyFontSize, AgentPlanTokens.BodyLineHeight, FontWeight.Normal, goalMaxW, singleLine: true);
+            var gLayout = _goalLayout.Get(engine, _goal, AgentPlanTokens.MetaFontSize, AgentPlanTokens.BodyLineHeight, FontWeight.Normal, goalMaxW, singleLine: true);
             gLayout.Paint(dc, new Point(goalX, goalY + (AgentPlanTokens.BodyLineHeight - gLayout.Height) * 0.5f), new Paint(tokens.TextSecondary));
         }
 

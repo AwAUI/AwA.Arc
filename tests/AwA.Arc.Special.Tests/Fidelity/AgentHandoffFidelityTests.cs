@@ -221,6 +221,37 @@ public sealed partial class AgentHandoffFidelityTests
     }
 
     [Fact]
+    public void OrderSupport_ChangesSummaryOnEarlyRequest_AndRetriesWithTheFullOrder()
+    {
+        using var sim = AgentHandoffSimulation.CreateOrderSupport();
+        sim.Start();
+        RunSim(sim, 2.2);
+        sim.RequestHuman();
+        RunSim(sim, 2.7);
+        Assert.Equal(AgentHandoffStage.Transferring, sim.Stage);
+        Assert.Equal("Not decided yet", sim.Summary!.Fields[2].Value);
+        sim.CancelTransfer();
+        RunSim(sim, 1.8);
+        Assert.Equal(AgentHandoffStage.Assistant, sim.Stage);
+        Assert.Null(sim.Summary);
+        Assert.Contains("still here", sim.Messages[^1].Text);
+        sim.Scenario = AgentHandoffScenario.Unavailable;
+        RunSim(sim, 9.8);
+        Assert.Equal(AgentHandoffStage.Unavailable, sim.Stage);
+        Assert.True(sim.IsWaiting);
+        Assert.Equal("Full refund", sim.Summary!.Fields[2].Value);
+        sim.Retry();
+        RunSim(sim, 4.4);
+        Assert.Equal(AgentHandoffStage.Connected, sim.Stage);
+        Assert.Contains("$499", sim.AgentMessages[0].Text);
+        RunSim(sim, 4);
+        Assert.Equal(AgentHandoffStage.Resolved, sim.Stage);
+        RunSim(sim, 4.4);
+        Assert.Equal(AgentHandoffStage.Assistant, sim.Stage);
+        Assert.Empty(sim.AgentMessages);
+    }
+
+    [Fact]
     public void Reduced_And_Unavailable_Simulations_And_Interactive_Actions()
     {
         // Reduced plays replies whole and stops at Resolved

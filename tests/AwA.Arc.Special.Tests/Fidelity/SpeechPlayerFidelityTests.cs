@@ -549,6 +549,33 @@ public sealed partial class SpeechPlayerFidelityTests
         }
     }
 
+    [Fact]
+    public void FlightExample_TimesWordsToTenSeconds_AndRetryRecoversOnce()
+    {
+        var flight = SpeechSimulation.CreateFlight();
+        var (host, player) = MountPlayer(setup: p =>
+        {
+            p.Simulation = flight;
+            p.DurationSeconds = 10;
+            p.ShowsSkipControls = false;
+            p.ScrubberStyle = SpeechScrubberStyle.Track;
+            p.Variant = SpeechPlayerVariant.Plain;
+        });
+        using (host)
+        {
+            player.Play();
+            Assert.Equal(TimeSpan.FromSeconds(10), player.Duration);
+            Assert.Equal(SpeechPlayerState.Playing, player.State);
+            flight.FailNextRequest = true;
+            player.SelectedVoiceId = "maya";
+            Assert.Equal(SpeechPlayerState.Failed, player.State);
+            Assert.False(flight.FailNextRequest);
+            player.Retry();
+            Assert.Equal(SpeechPlayerState.Playing, player.State);
+            Assert.Equal("maya", player.EffectiveVoice.Id);
+        }
+    }
+
     // ---- 8. Failure, Retry, Stop Reading & Custom ISpeechAudio ----
 
     [Fact]
@@ -665,7 +692,10 @@ public sealed partial class SpeechPlayerFidelityTests
             Assert.True(player.IsNarrow);
 
             // Copy & feedback buttons in action row
+            var clipboard = new AiTestClipboard();
+            host.Root.Input.Clipboard = clipboard;
             host.Click(host.FindBySlot("arc-speech-player-copy")!);
+            Assert.Equal(copied, clipboard.Text);
             Assert.Equal(player.Document.Spoken, copied);
 
             host.Click(host.FindBySlot("arc-speech-player-good")!);

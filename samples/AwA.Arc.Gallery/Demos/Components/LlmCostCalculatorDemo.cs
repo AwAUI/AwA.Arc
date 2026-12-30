@@ -37,7 +37,34 @@ public static partial class LlmCostCalculatorDemo
             new SpecialDemoItem(
                 "LlmCostCalculator",
                 "1:1 Arc interactive LLM monthly/per-request cost estimator: rolling odometer totals, workload presets + Custom detection, interactive drag/keyboard sliders (input, output, requests/day, prompt cache hit rate %), spring-gliding cheapest-first model comparison bars with cache-savings ghosts, and 0 per-frame DOM rebuilds.",
-                static () => new LlmCostCalculator()));
+                static () => new MonthlyExample()));
+    }
+
+    private sealed partial class MonthlyExample : Component
+    {
+        private readonly State<int> _scenario = new(0);
+        private LlmUsage _usage = new(16_000, 500, 5_000, true);
+        private string _selected = "sonnet";
+        protected override Node Build()
+        {
+            int scenario = _scenario.Value;
+            var calc = LlmCostCalculator.CreateMonthlyComparison();
+            calc.Key = "scenario-" + scenario;
+            calc.Usage = _usage;
+            calc.SelectedId = _selected;
+            calc.OnUsageChanged = value => _usage = value;
+            calc.OnSelectedModelChanged = (model, _) => _selected = model.Id;
+            calc.IsLoading = scenario == 1;
+            calc.ErrorText = scenario == 2 ? "Simulated timeout" : null;
+            calc.AllowsRetry = true;
+            calc.OnRetryRequested = () => _scenario.Value = 0;
+            if (scenario == 3) calc.Models = [];
+            return new Div
+            {
+                Class = "flex w-full min-w-0 flex-col items-center gap-4",
+                Children = [calc, AiPreview.Tabs(["Ready", "Loading", "Error", "Empty"], scenario, i => _scenario.Value = i, "Preview state")],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -199,19 +226,10 @@ public static partial class LlmCostCalculatorDemo
             [
                 new ComponentDemoSection(
                     "Interactive LLM Cost Estimator",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: scrub input tokens, output tokens, requests/day, or prompt cache hit rate %, switch workload presets, or click any model row to watch ranks glide on a 0.24 s critically damped spring while totals roll on 240 ms ease-out digit reels.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto w-full max-w-3xl flex justify-center py-2",
-                        Children = [new LlmCostCalculator()],
-                    },
+                    "Compare eight example prices across four workloads, adjust usage and cache hits, or try loading and retry states.",
+                    _ => new MonthlyExample(),
                     """
-                    new LlmCostCalculator
-                    {
-                        CacheHitRate = 0.60,
-                        OnUsageChanged = usage => Console.WriteLine(usage),
-                        OnSelectedModelChanged = (model, cost) => Console.WriteLine($"{model.Name}: ${cost.Total:N2}/mo"),
-                    };
+                    LlmCostCalculator.CreateMonthlyComparison();
                     """,
                     IsHero: true,
                     Playground: playground),

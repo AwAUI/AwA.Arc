@@ -108,7 +108,7 @@ public static partial class SmartFormFillDemo
                     AutoPlay = autoPlay,
                     ReviewThreshold = threshold,
                     LayoutOverride = layout,
-                    MotionLevelOverride = motion,
+                    MotionLevelOverride = motion == ArcMotionLevel.Full ? null : motion,
                 };
             },
             values =>
@@ -161,19 +161,8 @@ public static partial class SmartFormFillDemo
             [
                 new ComponentDemoSection(
                     "Paste-to-fill AI contact card",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: paste an email signature, CRM handoff note, or forwarded intro; AI reads it with a shimmering scanline, populates fields staggered 140 ms apart with 900 ms accent tint breaths, highlights each field's source range on hover/focus, and holds Save until low-confidence fields are checked or edited.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new SmartFormFill
-                            {
-                                Simulation = SmartFormFillSimulation.CreateDefault(),
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Paste contact details or try a sample. Hover over a field to see its source, then confirm or edit the highlighted values before saving.",
+                    _ => new SmartFormFill { Simulation = SmartFormFillSimulation.CreateDefault() },
                     """
                     new SmartFormFill
                     {
@@ -194,6 +183,7 @@ public static partial class SmartFormFillDemo
                             new SmartFormFill
                             {
                                 Simulation = SmartFormFillSimulation.CreateInvoice(),
+                                ShowAdditionalActions = true,
                                 AutoPlay = false,
                             },
                         ],
@@ -202,6 +192,7 @@ public static partial class SmartFormFillDemo
                     new SmartFormFill
                     {
                         Simulation = SmartFormFillSimulation.CreateInvoice(),
+                        ShowAdditionalActions = true,
                         AutoPlay = false,
                     };
                     """),

@@ -30,8 +30,19 @@ public static partial class AiWorkflowDemo
             new SpecialDemoItem(
                 "AiWorkflow",
                 "1:1 Arc AI automation workflow card: vertical hairline rail with gliding Accent dot, shimmering step activity, 450°/s status spinner, 6 inline output previews with chunked streaming, branching path tabs with gliding pill & crossfade, failure Retry recovery, and command menu.",
-                static () => new AiWorkflow()));
+                static () => SupportTriage()));
     }
+
+    private static AiPreview.Scenarios SupportTriage() => new()
+    {
+        Names = ["Passes", "Fails", "Loading", "Empty"],
+        Example = index => new AiWorkflow
+        {
+            Simulation = AiWorkflowSimulation.CreateSupportTriage(failFirstIssue: index == 1, empty: index == 3),
+            AutoPlay = index == 0,
+            IsLoading = index == 2,
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -144,17 +155,13 @@ public static partial class AiWorkflowDemo
             [
                 new ComponentDemoSection(
                     "Interactive AI workflow card",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press Test run to glide the 5 px Accent dot down the hairline rail, watch shimmering running activities and 450°/s spinners, inspect streamed inline previews across Email, Label, Route, Message, Record, and Text outputs, switch branch path tabs with a gliding pill and crossfade, or open Add step to search and insert catalog nodes.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new AiWorkflow()],
-                    },
+                    "Watch an incoming email move through classification and branching. Switch to Fails and retry the Linear step, or start a new flow with Empty. All actions are simulated.",
+                    _ => SupportTriage(),
                     """
                     new AiWorkflow
                     {
-                        OnStepsChanged = steps => Console.WriteLine($"Now {steps.Count} top-level steps"),
-                        OnRunCompletedDetail = e => Console.WriteLine($"{e.Status} in {e.Duration.TotalMilliseconds:0}ms"),
+                        Simulation = AiWorkflowSimulation.CreateSupportTriage(),
+                        AutoPlay = true,
                     };
                     """,
                     IsHero: true,

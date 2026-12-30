@@ -56,7 +56,7 @@ public static partial class AiMascotDemo
             new SpecialDemoItem(
                 "AiMascot",
                 "Expressive animated Arc AI pebble mascot with pill eyes, analytical form shade, critically damped 420 ms status blends, gaze tracking, and zero-DOM-rebuild DrawingSurface rendering.",
-                static () => new OverviewDemo()));
+                static () => new MascotPreview { Kind = MascotKind.Pebble }));
     }
 
     public static ComponentPageSpec BuildSpec() => new(
@@ -64,16 +64,9 @@ public static partial class AiMascotDemo
             new ComponentDemoSection(
                 "Overview",
                 "Leave Status unset to play through every state on a loop, or pick any status to watch the 420 ms critically damped pose blend. Move the pointer across the mascot for spring-driven gaze tracking, or click it for a tactile bounce.",
-                _ => new OverviewDemo(),
+                _ => new MascotPreview { Kind = MascotKind.Pebble },
                 """
-                using AwA.Arc.Special.Ai;
-
-                // Self-playing tour across Idle -> Listening -> Thinking -> Writing -> Done -> Error
-                new AiMascot
-                {
-                    Size = 112f,
-                    OnStatusChanged = status => UpdateCaption(status),
-                };
+                AiMascotSamples.CreateAtlas();
                 """,
                 IsHero: true,
                 Playground: BuildPlayground()),
@@ -257,72 +250,6 @@ public static partial class AiMascotDemo
     };
 
     // ------------------------------------------------------------------ Interactive Demo Views
-
-    private sealed partial class OverviewDemo : Component
-    {
-        private static readonly (string Label, AiMascotStatus? Status)[] s_modes =
-        [
-            ("Tour", null),
-            ("Idle", AiMascotStatus.Idle),
-            ("Listening", AiMascotStatus.Listening),
-            ("Thinking", AiMascotStatus.Thinking),
-            ("Writing", AiMascotStatus.Writing),
-            ("Done", AiMascotStatus.Done),
-            ("Error", AiMascotStatus.Error),
-        ];
-
-        private readonly State<AiMascotStatus?> _selected = new((AiMascotStatus?)null);
-        private readonly State<AiMascotStatus> _tourStatus = new(AiMascotStatus.Idle);
-
-        protected override Node Build()
-        {
-            var selected = _selected.Value;
-            var shown = selected ?? _tourStatus.Value;
-
-            var pills = new NodeList(s_modes.Length);
-            for (int i = 0; i < s_modes.Length; i++)
-            {
-                var (label, status) = s_modes[i];
-                bool active = selected == status;
-                var btn = new UIButton
-                {
-                    Key = label,
-                    Class = TailwindMerge.Cn(
-                        "inline-flex h-7 items-center justify-center rounded-pill px-3 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        active
-                            ? "bg-foreground text-background shadow-resting"
-                            : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-                    OnClick = _ => _selected.Value = status,
-                    Children = [new UIText(label)],
-                };
-                btn.Attributes["type"] = "button";
-                pills.Add(btn);
-            }
-
-            return new Div
-            {
-                Class = "flex flex-col items-center gap-5 py-2",
-                Children =
-                [
-                    new AiMascot
-                    {
-                        Status = selected,
-                        Size = 112f,
-                        OnStatusChanged = s => _tourStatus.Value = s,
-                    },
-                    new Span(selected is null ? $"Tour · {shown}" : shown.ToString())
-                    {
-                        Class = "inline-flex items-center rounded-pill border border-border-subtle bg-surface-muted/70 px-3 py-0.5 text-xs font-medium text-secondary",
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center justify-center gap-1.5",
-                        Children = pills,
-                    },
-                ],
-            };
-        }
-    }
 
     private sealed partial class StatesGridDemo : Component
     {

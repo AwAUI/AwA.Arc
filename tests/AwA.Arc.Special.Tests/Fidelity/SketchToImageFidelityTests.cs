@@ -462,6 +462,24 @@ public sealed partial class SketchToImageFidelityTests
     }
 
     [Fact]
+    public void NarrowCanvasKeepsProportionsWhenTheStageChanges()
+    {
+        using var host = new SpecialTestHost(width: 360, height: 640);
+        var harness = new CardHarness();
+        host.Mount(new Div { Class = "flex w-full max-w-[520px] flex-col items-center", Children = [harness] });
+        foreach (var stage in new[] { SketchToImageStatus.Blocking, SketchToImageStatus.Done, SketchToImageStatus.Sketching })
+        {
+            harness.Status.Value = stage;
+            host.Frame();
+            host.AdvanceClock(120);
+            var paper = host.FindBySlot("arc-sketch-to-image-canvas")!.GetBoundingClientRect();
+            Assert.InRange(paper.Width, 330, 336);
+            Assert.Equal(paper.Width * 2f / 3f, paper.Height, 1f);
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Control_SizesCapWidthKeep3To2AspectRatioAndCompactHidesReplayText()
     {
         using var host = new SpecialTestHost(width: 900f, height: 760f);

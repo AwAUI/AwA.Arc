@@ -187,7 +187,7 @@ public sealed partial class AgentHandoff : Component
         _stepFrameAction = StepFrame;
         _onThemeChanged = OnThemeChanged;
         _onScrolled = OnThreadScrolled;
-        _measureHeader = ctx => _headerEngine.Measure(ctx.AvailableWidth);
+        _measureHeader = ctx => OrderSupport ? new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : AgentHandoffTokens.CardMaxWidth, 64f) : _headerEngine.Measure(ctx.AvailableWidth);
         _paintHeader = PaintHeaderSurface;
         _measureCardTitle = ctx => _cardTitleEngine.Measure(ctx.AvailableWidth);
         _paintCardTitle = PaintCardTitleSurface;
@@ -701,6 +701,8 @@ public sealed partial class AgentHandoff : Component
     /// <summary>True when driven by an active <see cref="Simulation"/> (<see cref="Stage"/> is null).</summary>
     public bool IsSimulated => _stageProp is null && _simulationProp is not null;
 
+    private bool OrderSupport => IsSimulated && _simulationProp?.OrderSupport == true;
+
     /// <summary>The active stage on screen.</summary>
     public AgentHandoffStage DisplayedStage
         => _stageProp ?? (IsSimulated ? _attachedSimulation?.Stage : _uncontrolledStage) ?? AgentHandoffStage.Assistant;
@@ -746,6 +748,7 @@ public sealed partial class AgentHandoff : Component
     public string DisplayedPlaceholder => _placeholderProp ?? DisplayedStage switch
     {
         AgentHandoffStage.Transferring => EffectiveLabels.PlaceholderTransferring,
+        AgentHandoffStage.Resolved when OrderSupport => "Reply to " + AgentFirstName,
         AgentHandoffStage.Connected or AgentHandoffStage.Resolved => EffectiveLabels.PlaceholderAgent(AgentFirstName),
         AgentHandoffStage.Unavailable => EffectiveLabels.PlaceholderUnavailable,
         _ => EffectiveLabels.PlaceholderAssistant,
@@ -799,7 +802,7 @@ public sealed partial class AgentHandoff : Component
         _draft = string.Empty;
         if (_inputRef.Current is InputElement inp)
         {
-            inp.SetAttributeOverride("value", string.Empty);
+            ArcSpecialAiParts.SyncInput(inp, string.Empty);
         }
         SyncComposerImperative();
         _pinned = true;
@@ -830,7 +833,7 @@ public sealed partial class AgentHandoff : Component
         _pinned = true;
         if (IsSimulated)
         {
-            _attachedSimulation?.RequestHuman(EffectiveLabels.TalkToPerson);
+            _attachedSimulation?.RequestHuman(OrderSupport ? null : EffectiveLabels.TalkToPerson);
         }
         else if (_stageProp is null)
         {
@@ -1183,6 +1186,25 @@ public sealed partial class AgentHandoff : Component
 
         // 3. Optional Composer
         var shellChildren = new NodeList(4) { headerSurface, threadScroller };
+        if (OrderSupport)
+        {
+            rowsWrap.Class = _isCompact ? threadPadClass : "flex w-full flex-col pl-[14px] pr-5 py-5";
+            var replay = new UIButton
+            {
+                AriaLabel = "Replay the demo",
+                Class = "absolute right-4 top-5 inline-flex size-6 items-center justify-center rounded-[8px] bg-transparent hover:bg-surface-muted cursor-pointer",
+                OnClick = _ =>
+                {
+                    _pinned = true;
+                    SetSummaryExpanded(true, animate: false);
+                    _attachedSimulation?.Start();
+                    UpdateClock();
+                },
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 text-secondary")],
+            };
+            replay.Attributes["data-slot"] = "arc-agent-handoff-replay";
+            shellChildren = [new Div { Class = "relative h-16 w-full shrink-0", Children = [headerSurface, replay] }, threadScroller];
+        }
         if (DisplayedShowsComposer)
         {
             var input = new UIInput
@@ -1224,6 +1246,13 @@ public sealed partial class AgentHandoff : Component
                 Children = [input, sendBtn],
             };
             composer.Attributes["data-slot"] = "arc-agent-handoff-composer";
+            if (OrderSupport)
+            {
+                input.Class = "h-8 min-w-0 flex-1 border-0 bg-transparent px-[11px] text-[13px] text-foreground placeholder:text-muted outline-none";
+                sendBtn.Class = "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[13px] border-0 bg-foreground text-background hover:opacity-90 disabled:opacity-50";
+                sendBtn.Children = [ArcSpecialAiParts.Glyph(ArcIcons.ArrowUp, "size-4 pointer-events-none")];
+                composer.Class = "mx-3 mb-3 mt-2 flex shrink-0 items-center gap-2 rounded-[14px] border border-border p-1 focus-within:border-border-strong";
+            }
             shellChildren.Add(composer);
         }
 
@@ -1256,7 +1285,8 @@ public sealed partial class AgentHandoff : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-agent-handoff",
-            "flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            OrderSupport ? "flex w-full max-w-[560px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
+                : "flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -1281,6 +1311,9 @@ public sealed partial class AgentHandoff : Component
 
         Node content = planned.Kind switch
         {
+            AgentHandoffRowKind.AssistantStep when OrderSupport => OrderStep(_assistantName, _assistantModel, "14:02"),
+            AgentHandoffRowKind.JoinStep when OrderSupport => OrderStep(labels.Joined(AgentFullName), DisplayedAgent?.Role, DisplayedAgent?.JoinedAt),
+            AgentHandoffRowKind.ResolvedStep when OrderSupport => OrderStep("Resolved", "by " + AgentFullName, null),
             AgentHandoffRowKind.AssistantStep => BuildStepContent(_assistantName, _assistantModel),
             AgentHandoffRowKind.JoinStep => BuildStepContent(labels.Joined(AgentFullName), JoinMeta(DisplayedAgent)),
             AgentHandoffRowKind.ResolvedStep => BuildStepContent(labels.ResolvedStep, null),
@@ -1306,7 +1339,15 @@ public sealed partial class AgentHandoff : Component
                 gutter,
                 new Div
                 {
-                    Class = "ml-2.5 flex min-w-0 flex-1 flex-col pb-3",
+                    Class = OrderSupport
+                        ? "ml-[14px] flex min-w-0 flex-1 flex-col " + (planned.Kind switch
+                        {
+                            AgentHandoffRowKind.AssistantStep or AgentHandoffRowKind.JoinStep => "pb-2.5",
+                            AgentHandoffRowKind.Card => "pt-1 pb-4",
+                            AgentHandoffRowKind.ResolvedStep => "pt-1",
+                            _ => "pb-3",
+                        })
+                        : "ml-2.5 flex min-w-0 flex-1 flex-col pb-3",
                     Children = [content],
                 },
             ],
@@ -1314,6 +1355,23 @@ public sealed partial class AgentHandoff : Component
         rowDiv.Attributes["data-slot"] = "arc-agent-handoff-row";
         rowDiv.Attributes["data-row-kind"] = planned.Kind.ToString().ToLowerInvariant();
         return rowDiv;
+    }
+
+    private static Div OrderStep(string title, string? detail, string? time)
+    {
+        var step = new Div
+        {
+            Class = "flex min-h-6 items-center gap-1.5 text-xs leading-4",
+            Children =
+            [
+                new UIText(title) { Class = "shrink-0 font-medium text-foreground" },
+                new UIText(detail ?? string.Empty) { Class = "min-w-0 flex-1 truncate text-muted" },
+            ],
+        };
+        if (!string.IsNullOrEmpty(time))
+            step.Children.Add(new UIText(time) { Class = "shrink-0 text-muted" });
+        step.Attributes["data-slot"] = "arc-agent-handoff-step";
+        return step;
     }
 
     private static Div BuildStepContent(string title, string? meta)
@@ -1358,7 +1416,11 @@ public sealed partial class AgentHandoff : Component
                 ? "rounded-[16px] border border-border bg-surface px-3 py-2 text-foreground"
                 : "rounded-[16px] border border-transparent bg-surface-muted px-3 py-2 text-foreground";
 
-        string maxWPercent = _isCompact ? "92%" : "80%";
+        if (OrderSupport)
+        {
+            bubbleClass = "rounded-[14px] px-3 py-2 " + (isCustomer ? "bg-accent text-accent-foreground" : "bg-surface-muted text-foreground");
+        }
+        string maxWPercent = _isCompact ? "92%" : OrderSupport ? "85%" : "80%";
         var bubbleBox = new Div
         {
             Ref = runtime.BubbleWrapRef,
@@ -1425,6 +1487,12 @@ public sealed partial class AgentHandoff : Component
         };
         btn.Attributes["type"] = "button";
         btn.Attributes["data-slot"] = "arc-agent-handoff-transfer";
+        if (OrderSupport)
+        {
+            btn.Class = "inline-flex h-8 cursor-pointer items-center gap-2 rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted";
+            btn.Children = [ArcSpecialAiParts.Glyph(AiMarks.Headset, "size-4"), new UIText(labels.TalkToPerson)];
+            return new Div { Class = "flex w-full justify-end", Children = [btn] };
+        }
 
         return new Div
         {
@@ -1452,7 +1520,7 @@ public sealed partial class AgentHandoff : Component
         {
             titleColChildren.Add(new UIText(detail!)
             {
-                Class = "ml-[22px] mt-0.5 text-xs leading-4 text-muted",
+                Class = OrderSupport ? "text-xs leading-4 text-muted" : "ml-[22px] mt-0.5 text-xs leading-4 text-muted",
             });
         }
 
@@ -1466,7 +1534,8 @@ public sealed partial class AgentHandoff : Component
             var cancelBtn = new UIButton(labels.Cancel)
             {
                 AriaLabel = labels.Cancel,
-                Class = "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = OrderSupport ? "ml-2 inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted"
+                    : "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => CancelTransfer(),
             };
             cancelBtn.Attributes["type"] = "button";
@@ -1478,7 +1547,8 @@ public sealed partial class AgentHandoff : Component
             var retryBtn = new UIButton(labels.TryAgain)
             {
                 AriaLabel = labels.TryAgain,
-                Class = "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = OrderSupport ? "ml-2 inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted"
+                    : "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => RetryTransfer(),
             };
             retryBtn.Attributes["type"] = "button";
@@ -1493,7 +1563,7 @@ public sealed partial class AgentHandoff : Component
         });
 
         // Person row once connected or resolved
-        if (stage is AgentHandoffStage.Connected or AgentHandoffStage.Resolved)
+        if (!OrderSupport && stage is AgentHandoffStage.Connected or AgentHandoffStage.Resolved)
         {
             var agent = DisplayedAgent;
             string personName = AgentFullName;
@@ -1562,6 +1632,11 @@ public sealed partial class AgentHandoff : Component
                     chevronSurface,
                 ],
             };
+            if (OrderSupport)
+            {
+                toggleBtn.Class = "flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-[8px] bg-transparent text-[13px] font-medium text-secondary hover:text-foreground";
+                toggleBtn.Children = [new UIText(labels.SummaryShared), chevronSurface];
+            }
             toggleBtn.Attributes["type"] = "button";
             toggleBtn.Attributes["aria-expanded"] = _isSummaryExpanded ? "true" : "false";
             toggleBtn.Attributes["data-slot"] = "arc-agent-handoff-summary-toggle";
@@ -1587,7 +1662,7 @@ public sealed partial class AgentHandoff : Component
                         Class = "flex items-baseline gap-2 text-xs leading-4",
                         Children =
                         [
-                            new UIText(f.Label) { Class = "w-[84px] shrink-0 truncate text-muted" },
+                            new UIText(f.Label) { Class = OrderSupport ? "w-[68px] shrink-0 truncate text-muted" : "w-[84px] shrink-0 truncate text-muted" },
                             new UIText(f.Value) { Class = "min-w-0 flex-1 text-foreground" },
                         ],
                     });
@@ -1616,14 +1691,15 @@ public sealed partial class AgentHandoff : Component
 
             cardChildren.Add(new Div
             {
-                Class = "flex flex-col border-t border-border-subtle pt-1",
+                Class = OrderSupport ? "flex flex-col" : "flex flex-col border-t border-border-subtle pt-1",
                 Children = [toggleBtn, drawer],
             });
         }
 
         var card = new Div
         {
-            Class = "flex w-full flex-col gap-2 rounded-[14px] border border-border bg-surface-raised px-3.5 py-3",
+            Class = OrderSupport ? "flex w-full flex-col gap-3 rounded-[14px] border border-border bg-surface p-4"
+                : "flex w-full flex-col gap-2 rounded-[14px] border border-border bg-surface-raised px-3.5 py-3",
             Children = cardChildren,
         };
         card.Attributes["data-slot"] = "arc-agent-handoff-summary";
@@ -1775,6 +1851,7 @@ public sealed partial class AgentHandoff : Component
         bool fadeIn)
     {
         var g = rt.GutterEngine;
+        g.Simple = OrderSupport;
         bool wasTravelling = g.IsTravelling;
         g.LineAbove = planned.LineAbove;
         g.LineBelow = planned.LineBelow;
@@ -1815,7 +1892,7 @@ public sealed partial class AgentHandoff : Component
 
             case AgentHandoffRowKind.ResolvedStep:
                 g.IsPersonMarker = false;
-                g.MarkerGlyph = ArcIcons.CircleCheck;
+                g.MarkerGlyph = OrderSupport ? ArcIcons.Check : ArcIcons.CircleCheck;
                 g.ExplicitGlyphColor = null;
                 g.IsAccentMarker = false;
                 g.IsSuccessMarker = true;
@@ -1826,6 +1903,7 @@ public sealed partial class AgentHandoff : Component
 
         if (rt.StreamEngine is { } stream && planned.Message is { } msg)
         {
+            stream.MessageSize = OrderSupport ? 13f : AgentHandoffTokens.MessageFontSize;
             string prevShown = stream.Shown;
             stream.Show(msg.Text, fade: msg.IsStreaming, motion);
             if (!string.Equals(prevShown, stream.Shown, StringComparison.Ordinal))
@@ -1873,6 +1951,7 @@ public sealed partial class AgentHandoff : Component
         var (kind, text) = DisplayedStatus;
         bool isPerson = stage is AgentHandoffStage.Connected or AgentHandoffStage.Resolved;
         string title = _titleProp ?? labels.Title;
+        _headerEngine.Branded = OrderSupport;
         _headerEngine.Sync(
             title,
             _subtitleProp,
@@ -1917,6 +1996,12 @@ public sealed partial class AgentHandoff : Component
             AgentHandoffStage.Resolved => (AgentHandoffStatusKind.Resolved, labels.CardResolved(AgentFirstName)),
             _ => (AgentHandoffStatusKind.Unavailable, labels.CardUnavailable),
         };
+        _cardTitleEngine.Simple = OrderSupport;
+        if (OrderSupport && stage is AgentHandoffStage.Connected or AgentHandoffStage.Resolved)
+        {
+            kind = AgentHandoffStatusKind.Resolved;
+            title = labels.CardConnected(AgentFullName, _providerName);
+        }
         _cardTitleEngine.SetTitle(kind, title, EffectiveMotionLevel, animate);
     }
 
@@ -2079,9 +2164,9 @@ public sealed partial class AgentHandoff : Component
         }
         if (_composerWrapRef.Current is { } compEl)
         {
-            compEl.SetStyleOverride("padding", _isCompact ? "10px" : "12px");
+            compEl.SetStyleOverride("padding", OrderSupport ? "4px" : _isCompact ? "10px" : "12px");
         }
-        string maxW = _isCompact ? "92%" : "80%";
+        string maxW = _isCompact ? "92%" : OrderSupport ? "85%" : "80%";
         foreach (var rt in _rowMap.Values)
         {
             if (rt.BubbleWrapRef.Current is { } bw)
@@ -2234,6 +2319,9 @@ public sealed partial class AgentHandoff : Component
         }
 
         StepEngines(dt, EffectiveMotionLevel);
+        // A newly laid-out row changes the scroll extent after the original change notification.
+        if (_pinned && _scrollController.MaxOffset.Y - _scrollController.OffsetY > .5)
+            PinToEnd();
 
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {

@@ -30,7 +30,7 @@ public static partial class ConnectorSetupDemo
             new SpecialDemoItem(
                 "ConnectorSetup",
                 "1:1 Arc AI tool connector setup card & ConnectorMark: 60 px rows, retained 2 px progress hairline, inline OAuth Redirecting → Authorizing → Syncing (tabular rolling counter) → Connected flow, spring-expanding scope details, two-step inline disconnect confirmation, and zero-DOM-rebuild search.",
-                static () => new ConnectorSetup()));
+                static () => ConnectorSetup.CreateWorkspace()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -201,18 +201,10 @@ public static partial class ConnectorSetupDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Connect, cancel, inspect granted scopes, confirm disconnect, or filter apps — every phase transition and animation runs with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ConnectorSetup()],
-                    },
+                    "Search eight workspace apps, preview the access each app needs, or inspect and disconnect an existing integration. The example works offline.",
+                    _ => ConnectorSetup.CreateWorkspace(),
                     """
-                    new ConnectorSetup
-                    {
-                        Simulation = ConnectorSetupSimulation.CreateDefault(),
-                        AutoPlay = false,
-                    };
+                    ConnectorSetup.CreateWorkspace();
                     """,
                     IsHero: true,
                     Playground: playground),

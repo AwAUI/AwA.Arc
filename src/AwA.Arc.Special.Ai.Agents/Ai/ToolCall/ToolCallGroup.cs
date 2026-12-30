@@ -828,7 +828,7 @@ public sealed partial class ToolCallGroup : Component
             Ref = _labelSurfaceRef,
             Measure = _measureLabel,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 text-[14px] leading-[19.6px] select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[13px] leading-[19.6px] select-none pointer-events-none",
         };
         labelSurface.Attributes["data-slot"] = "arc-tool-call-group-label";
 
@@ -859,7 +859,7 @@ public sealed partial class ToolCallGroup : Component
         {
             Ref = _headerBtnRef,
             AriaLabel = _headerText,
-            Class = "relative flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[12px] border-0 bg-transparent px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+            Class = "relative flex h-[42px] w-full cursor-pointer items-center gap-2.5 rounded-[14px] border-0 bg-transparent px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
             OnClick = _ => Toggle(),
             OnPointerEnter = _ => SetHeaderHovered(true),
             OnPointerLeave = _ => SetHeaderHovered(false),
@@ -915,7 +915,7 @@ public sealed partial class ToolCallGroup : Component
         var listInner = new Div
         {
             Ref = _listInnerRef,
-            Class = "flex w-full flex-col border-t border-border-subtle p-1",
+            Class = "flex w-full flex-col p-1",
             Children = rowNodes,
         };
 
@@ -947,7 +947,7 @@ public sealed partial class ToolCallGroup : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-tool-call-group",
-            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground",
+            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }

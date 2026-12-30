@@ -31,7 +31,7 @@ public static partial class SourceCardsDemo
             new SpecialDemoItem(
                 "SourceCards",
                 "1:1 Arc grounded AI citation cards & inline SourceCitation pills: shimmering status line, rolling tabular counts, pulsing skeleton slots, overlapping ringed favicon stack (+N more), hover/focus preview cards, and live SourceCardsSimulation replay.",
-                static () => new SourceCards()));
+                static () => new WebhookSources()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -204,46 +204,12 @@ public static partial class SourceCardsDemo
             [
                 new ComponentDemoSection(
                     "Grounded AI answer with inline SourceCitation pills",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: hover or click inline [n] citations to highlight their card (auto-expanding the overlapping +3 more favicon stack for citations [4]–[6]), hover/focus any card for the floating excerpt preview, and toggle Show all / Show less.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "w-full max-w-[680px]",
-                                Children =
-                                [
-                                    new SourceCards
-                                    {
-                                        Sources = SampleSources,
-                                        Duration = TimeSpan.FromMilliseconds(2100),
-                                        Content = BuildCitedAnswerNode(),
-                                    },
-                                ],
-                            },
-                        ],
-                    },
+                    "Follow a simulated search, inspect the cited sources or switch to a timeout or empty result.",
+                    _ => new WebhookSources(),
                     """
                     new SourceCards
                     {
-                        Sources = sources,
-                        Duration = TimeSpan.FromMilliseconds(2100),
-                        Content = new Div
-                        {
-                            Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px]",
-                            Children =
-                            [
-                                new Text("Read the raw body before parsing "),
-                                new SourceCitation { Number = 1 },
-                                new SourceCitation { Number = 2 },
-                                new Text(" and compare HMAC digests in constant time "),
-                                new SourceCitation { Number = 3 },
-                                new SourceCitation { Number = 6 },
-                                new Text("."),
-                            ],
-                        },
+                        Simulation = SourceCardsSimulation.CreateWebhook(),
                     };
                     """,
                     IsHero: true,
@@ -345,6 +311,57 @@ public static partial class SourceCardsDemo
                 new("MotionLevelOverride", "ArcMotionLevel?", "Theme MotionLevel", "Per-instance Full / Reduced / Off motion compliance."),
             ],
             Guidance: "Place SourceCards directly beneath a grounded AI answer (or pass the answer into Content with inline SourceCitation pills) so readers can verify claims via linked highlights, hover/focus passage previews, and overlapping overflow stacks.");
+    }
+
+    private sealed partial class WebhookSources : Component
+    {
+        private readonly State<int> _scenario = new(0);
+        private readonly Ref<Element> _panel = new();
+        private bool _compact;
+        private string Padding => _compact ? "8px 0" : "24px 24px 16px";
+
+        private void Resize(float width)
+        {
+            _compact = width < 360;
+            _panel.Current?.SetStyleOverride("padding", Padding);
+        }
+
+        protected override Node Build()
+        {
+            int selected = _scenario.Value;
+            var simulation = SourceCardsSimulation.CreateWebhook((SourceCardsScenario)selected);
+            string question = selected == 2
+                ? "Where is the changelog for our internal billing-sync service?"
+                : "Why does my Stripe webhook fail signature verification in a Next.js route handler?";
+            return new Div
+            {
+                Class = "relative flex w-full min-w-0 flex-col items-center gap-4",
+                Children =
+                [
+                    AiPreview.WidthProbe(Resize),
+                    AiPreview.Tabs(["Live", "Failed", "No results"], selected, i => _scenario.Value = i, "Search scenario"),
+                    new Div
+                    {
+                        Key = selected,
+                        Ref = _panel,
+                        Style = "padding:" + Padding,
+                        Class = "flex w-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface",
+                        Children =
+                        [
+                            new UIText(question) { Class = "text-[13px] font-medium leading-[19px]" },
+                            new SourceCards
+                            {
+                                Simulation = simulation,
+                                OnOpenSource = (source, _) => AiPreview.OpenSource(Platform, source.Url),
+                                Labels = new SourceCardsLabels { ShowAll = "Show all 7", ShowLess = "Show fewer" },
+                                OnRetry = () => _scenario.Value = 0,
+                            },
+                            new UIText("Simulated search") { Class = "text-xs leading-[18px] text-secondary" },
+                        ],
+                    },
+                ],
+            };
+        }
     }
 
     private sealed partial class LiveSimulationDemo : Component

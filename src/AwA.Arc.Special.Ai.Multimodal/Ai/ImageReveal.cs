@@ -98,6 +98,8 @@ public sealed partial class ImageReveal : Component
     private Color? _ringColor;
     private bool _showsProgress = true;
     private bool _showsSheen = true;
+    private bool _showDuration;
+    private bool _decoding;
     private bool _showsControls;
     private string? _queueLabel;
     private string? _errorMessage;
@@ -151,6 +153,7 @@ public sealed partial class ImageReveal : Component
         && _ringColor == o._ringColor
         && _showsProgress == o._showsProgress
         && _showsSheen == o._showsSheen
+        && _showDuration == o._showDuration
         && _showsControls == o._showsControls
         && string.Equals(_queueLabel, o._queueLabel, StringComparison.Ordinal)
         && string.Equals(_errorMessage, o._errorMessage, StringComparison.Ordinal)
@@ -189,6 +192,7 @@ public sealed partial class ImageReveal : Component
         RingColor = o._ringColor;
         ShowsProgress = o._showsProgress;
         ShowsSheen = o._showsSheen;
+        ShowDuration = o._showDuration;
         ShowsControls = o._showsControls;
         QueueLabel = o._queueLabel;
         ErrorMessage = o._errorMessage;
@@ -287,7 +291,11 @@ public sealed partial class ImageReveal : Component
         {
             if (_duration == value) return;
             _duration = value;
-            if (_begun) Wake();
+            if (_begun)
+            {
+                if (_showDuration) RefreshStatusParts();
+                Wake();
+            }
         }
     }
 
@@ -393,6 +401,20 @@ public sealed partial class ImageReveal : Component
             if (_showsSheen == value) return;
             _showsSheen = value;
             if (_begun) Wake();
+        }
+    }
+
+    /// <summary>Use a bottom progress chip and show the configured run duration when complete.</summary>
+    public bool ShowDuration
+    {
+        get => _showDuration;
+        set
+        {
+            if (_showDuration == value) return;
+            _showDuration = value;
+            if (!_begun) return;
+            RefreshStatusParts();
+            Wake();
         }
     }
 
@@ -877,7 +899,7 @@ public sealed partial class ImageReveal : Component
         {
             Ref = _retryBtnRef,
             TabIndex = 0,
-            Class = "inline-flex h-7 items-center justify-center rounded-pill border border-border bg-surface px-3 text-xs font-medium text-foreground shadow-resting hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
+            Class = "inline-flex h-8 items-center justify-center gap-2 rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground shadow-resting hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
             Style = _allowsRetry ? "" : "display: none;",
             OnClick = _ => HandleRetry(),
             OnKeyDown = e =>
@@ -888,16 +910,18 @@ public sealed partial class ImageReveal : Component
                     HandleRetry();
                 }
             },
-            Children = [new UIText(labels.Retry)],
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5"), new UIText(labels.Retry)],
         };
         retryBtn.Attributes["data-slot"] = "arc-image-reveal-retry";
 
         var errorText = new Div
         {
-            Class = _size == ControlSize.Small
-                ? "max-w-[260px] text-center text-[11px] leading-snug text-secondary"
-                : "max-w-[260px] text-center text-xs leading-snug text-secondary",
-            Children = [new UIText(_errorMessage ?? labels.Failed)],
+            Class = "flex max-w-[260px] items-center gap-1.5 text-center text-xs leading-snug text-secondary",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-3.5 shrink-0 pointer-events-none"),
+                new UIText(_errorMessage ?? labels.Failed),
+            ],
         };
         errorText.Attributes["data-slot"] = "arc-image-reveal-error-text";
 
@@ -908,7 +932,6 @@ public sealed partial class ImageReveal : Component
             Style = isError ? "display: flex;" : "display: none;",
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-5 shrink-0 text-danger pointer-events-none"),
                 errorText,
                 retryBtn,
             ],
@@ -1095,6 +1118,7 @@ public sealed partial class ImageReveal : Component
             ? (_progress.HasValue ? (double)_progress.Value : null)
             : _jobProgress;
         _engine.Duration = Math.Max(0.0, _duration.TotalSeconds);
+        _engine.DecodeSeconds = _engine.IsAuto ? Math.Max(0, _simulation?.DecodingDuration.TotalSeconds ?? 0) : 0;
         _engine.QueueSeconds = Math.Max(0.0, _queueDuration.TotalSeconds);
         _engine.HoldSeconds = Math.Max(0.0, _holdDuration.TotalSeconds);
         _engine.StartDelay = Math.Max(0.0, _startDelay.TotalSeconds);
@@ -1382,9 +1406,12 @@ public sealed partial class ImageReveal : Component
         bool small = _size == ControlSize.Small;
         bool empty = CurrentMode == Mode.Empty;
 
+        _decoding = _engine.Decoding;
         string? text = status switch
         {
             ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating when _decoding => EffectiveLabels.Decoding,
+            ImageRevealStatus.Done when _showDuration => FormattableString.Invariant($"{Math.Max(0, _duration.TotalSeconds):0.0}s"),
             ImageRevealStatus.Generating => small ? null : EffectiveLabels.Generating,
             ImageRevealStatus.Done => small ? null : EffectiveLabels.Done,
             _ => null,
@@ -1392,7 +1419,7 @@ public sealed partial class ImageReveal : Component
         PillText = text;
         _pill.ConfigureLabel(text, _effectiveMotionLevel);
 
-        bool counting = status == ImageRevealStatus.Generating && _steps > 0;
+        bool counting = status == ImageRevealStatus.Generating && !_decoding && _steps > 0;
         if (counting)
         {
             int max = Math.Max(0, _steps);
@@ -1461,7 +1488,12 @@ public sealed partial class ImageReveal : Component
 
     private void Push()
     {
-        if (_engine.Status == ImageRevealStatus.Generating && _steps > 0)
+        if (_decoding != _engine.Decoding)
+        {
+            RefreshStatusParts();
+            if (_decoding) Announce(EffectiveLabels.Decoding);
+        }
+        if (_engine.Status == ImageRevealStatus.Generating && !_decoding && _steps > 0)
         {
             int step = _engine.StepOf(_steps);
             if (step != _shownStep)
@@ -1656,7 +1688,9 @@ public sealed partial class ImageReveal : Component
                 PillText,
                 CountText,
                 CountReserveText,
-                _effectiveMotionLevel);
+                _effectiveMotionLevel,
+                bottom: _showDuration,
+                persistent: _showDuration && ActualStatus == ImageRevealStatus.Done && CurrentMode != Mode.Auto);
         }
     }
 

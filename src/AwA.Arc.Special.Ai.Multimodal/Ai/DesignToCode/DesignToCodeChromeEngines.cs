@@ -415,6 +415,9 @@ internal sealed class DesignToCodeMainLabelEngine
             _fade = 1.0;
             _fading = false;
         }
+        // A reset has no active animation loop. Measure the new text at its
+        // final width immediately instead of leaving it at the last label width.
+        if (!animate || level != ArcMotionLevel.Full) _widthInitialized = false;
         _label = label;
         _isSecondary = isSecondary;
         _layout = null;

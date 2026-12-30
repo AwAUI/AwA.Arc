@@ -28,12 +28,7 @@ public static partial class StarterPromptsDemo
             new SpecialDemoItem(
                 "StarterPrompts",
                 "1:1 Arc empty-state AI launcher: gliding category filter pills, staggered 2-phase crossfade shuffle deck, spring hover lift & arrow reveal, connected app marks, loading skeleton breathing, and integrated composer with ArrowUp ↔ Stop morph.",
-                static () => new StarterPrompts
-                {
-                    Greeting = "What are we working on, Maya?",
-                    Description = "Pick a starter below or write your own instruction.",
-                    ModelName = "Model X",
-                }));
+                static () => StarterPrompts.CreateConversation()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -121,28 +116,14 @@ public static partial class StarterPromptsDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Filter across All, Write, Code, Analyze, and Plan with a 0.26 s gliding active pill. Shuffle rotates unseen starters with a 35 ms staggered crossfade and 2 px rise; hovering lifts cards and reveals an ArrowUpRight cue; clicking fills the composer with a 160 ms text fade-in — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
+                    "Pick a suggestion, edit it and send it. The demo simulates sending locally. Shift+Enter starts a new line.",
+                    _ => new AiPreview.Scenarios
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new StarterPrompts
-                            {
-                                Greeting = "What are we working on, Maya?",
-                                ModelName = "Model X",
-                                Placeholder = "Ask anything, or pick a starter above",
-                            },
-                        ],
+                        Names = ["Live", "Loading", "Empty", "Failed"],
+                        Below = true,
+                        Example = index => StarterPrompts.CreateConversation(index == 1, index == 2, index == 3),
                     },
-                    """
-                    new StarterPrompts
-                    {
-                        Greeting = "What are we working on, Maya?",
-                        ModelName = "Model X",
-                        Placeholder = "Ask anything, or pick a starter above",
-                    };
-                    """,
+                    "StarterPrompts.CreateConversation();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

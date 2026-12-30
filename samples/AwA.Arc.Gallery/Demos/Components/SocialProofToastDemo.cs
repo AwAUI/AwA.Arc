@@ -156,29 +156,13 @@ public static partial class SocialProofToastDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Hover over the stack to pause the dwell hairline and fan every toast out on a bounce-free MoveSpring (0.24 s). Click the × button on any toast or press Escape while focused to dismiss it — all rendered on a single retained DrawingSurface with 0 per-frame DOM rebuilds.",
+                    "Hover or focus to pause the feed and expand the stack. Press Escape to dismiss a notification.",
                     _ => new Div
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new SocialProofToast
-                            {
-                                Simulation = SocialProofToastSimulation.CreateSample(),
-                                Prefill = 3,
-                                IsSelectable = true,
-                            },
-                        ],
+                        Class = "flex h-[300px] w-full items-start justify-center px-4 pt-16",
+                        Children = [SocialProofToast.CreateActivity()],
                     },
-                    """
-                    new SocialProofToast
-                    {
-                        Simulation = SocialProofToastSimulation.CreateSample(),
-                        Prefill = 3,
-                        MaxVisible = 3,
-                        IsSelectable = true,
-                    };
-                    """,
+                    "SocialProofToast.CreateActivity();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

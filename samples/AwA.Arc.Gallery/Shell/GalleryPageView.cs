@@ -153,11 +153,11 @@ public sealed partial class GalleryPageView : Component
         string installCmd = "dotnet add package " + entry.Package.Replace("AwA.Arc", "AwAUI.Arc", StringComparison.Ordinal);
         var installBox = new Div
         {
-            Class = "inline-flex h-9 items-center gap-2 rounded-control border border-border-subtle bg-surface-muted pl-3 pr-1",
+            Class = "inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-control border border-border-subtle bg-surface-muted pl-3 pr-1",
             Children =
             [
                 new UIText("$") { Class = "font-mono text-[13px] text-muted select-none" },
-                new UIText(installCmd) { Class = "font-mono text-[13px] text-secondary" },
+                new UIText(installCmd) { Class = "min-w-0 truncate font-mono text-[13px] text-secondary" },
                 new CopyButton
                 {
                     Text = installCmd,
@@ -361,6 +361,7 @@ public sealed partial class GalleryPageView : Component
                             {
                                 Key = $"{entry.Slug}-demo-{i}",
                                 Section = ex,
+                                Entry = entry,
                                 Toasts = toasts,
                                 ShowHeading = false,
                             },
@@ -378,6 +379,7 @@ public sealed partial class GalleryPageView : Component
                         {
                             Key = $"{entry.Slug}-demo-{i}",
                             Section = ex,
+                            Entry = entry,
                             Toasts = toasts,
                             ShowHeading = true,
                         },
@@ -429,6 +431,7 @@ public sealed partial class GalleryPageView : Component
                         {
                             Key = $"{entry.Slug}-demo-{i}",
                             Section = ex,
+                            Entry = entry,
                             Toasts = toasts,
                             ShowHeading = i > 0,
                         },
@@ -460,7 +463,9 @@ public sealed partial class GalleryPageView : Component
                 new Div
                 {
                     Ref = _scrollContentRef,
-                    Class = "mx-auto flex w-full max-w-[880px] flex-col px-8 lg:px-14 pt-9 pb-24",
+                    Class = entry.CategoryCode == "Special.Ai"
+                        ? "gallery-ai-document flex min-w-0 flex-col pt-9 pb-24"
+                        : "mx-auto flex w-full max-w-[880px] flex-col px-8 lg:px-14 pt-9 pb-24",
                     Children = bodyChildren,
                 },
             ],

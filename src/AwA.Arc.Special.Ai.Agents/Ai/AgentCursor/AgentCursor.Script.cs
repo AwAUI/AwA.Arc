@@ -231,6 +231,9 @@ public sealed partial class AgentCursor
             case AgentCursorPhase.Editing:
                 Stop();
                 break;
+            case AgentCursorPhase.Accepted when LaunchBrief:
+                Replay();
+                break;
             default:
                 Ask();
                 break;
@@ -517,10 +520,13 @@ public sealed partial class AgentCursor
         }
     }
 
+    private int _finishedEdits;
+
     private void Begin()
     {
         EndScript();
         _runStart = _doc.CurrentDocument();
+        _finishedEdits = 0;
         _acceptedBy = null;
         _editStatus = null;
         _isPaused = false;
@@ -555,7 +561,7 @@ public sealed partial class AgentCursor
     private IEnumerable<AgentCursorBeat> Script()
     {
         // One beat so the document is laid out before anything is measured.
-        yield return Wait(0.25);
+        yield return Wait(LaunchBrief ? .08 : .25);
 
         var agent = _overlay.AgentFlight;
         var avatar = AvatarPoint();
@@ -569,8 +575,8 @@ public sealed partial class AgentCursor
         var reading = FirstParagraphOrBlock();
         if (reading is not null)
         {
-            yield return Wait(FlyAgent(() => PointIn(reading, 0)));
-            yield return Wait(0.35);
+            yield return Wait(FlyAgent(() => PointIn(reading, 0), LaunchBrief ? .74 : 1));
+            yield return Wait(LaunchBrief ? .08 : .35);
             yield return Wait(FlyAgent(() => PointIn(reading, reading.View.LineEnd(0, _doc.TextEngine, _doc.ContentWidth)), 0.8));
         }
 
@@ -602,7 +608,12 @@ public sealed partial class AgentCursor
         }
         else
         {
-            yield return Wait(0.3);
+            yield return Wait(LaunchBrief ? .12 : .3);
+            if (PlayingSimulation is { ConnectionError: true })
+            {
+                Fail(null);
+                yield break;
+            }
             edits = EffectiveEdits;
         }
 
@@ -626,7 +637,12 @@ public sealed partial class AgentCursor
             {
                 yield return step;
             }
-            yield return Wait(0.35);
+            yield return Wait(LaunchBrief ? edit.Kind switch
+            {
+                AgentCursorEditKind.Rewrite => .22,
+                AgentCursorEditKind.Insert => .65,
+                _ => .10,
+            } : .35);
         }
 
         _doc.ClearCaret();
@@ -643,8 +659,8 @@ public sealed partial class AgentCursor
         }
 
         // Looping sample: teammate accepts after pause (never runs out while hovered/focused/paused)
-        yield return new AgentCursorBeat(AgentCursorTokens.LoopReviewSeconds, Holds: true);
-        if (TeammateShown)
+        yield return new AgentCursorBeat(LaunchBrief ? 2.1 : AgentCursorTokens.LoopReviewSeconds, Holds: true);
+        if (!LaunchBrief && TeammateShown)
         {
             yield return Wait(FlyCursor(_overlay.TeammateFlight, () => AcceptPoint()));
             yield return Wait(0.25);
@@ -655,12 +671,12 @@ public sealed partial class AgentCursor
         }
 
         AcceptCore(AgentCursorText.FirstName(EffectiveCollaborator.Name));
-        yield return Wait(1.8);
+        yield return Wait(LaunchBrief ? 1.96 : 1.8);
         if (_runStart is { } start)
         {
             LoadDocument(start);
         }
-        yield return Wait(0.5);
+        yield return Wait(LaunchBrief ? .04 : .5);
         _loopAgain = true;
     }
 
@@ -698,7 +714,7 @@ public sealed partial class AgentCursor
         for (int line = 0; line < lines; line++)
         {
             int l = line;
-            yield return Wait(FlyAgent(() => PointIn(block, view.LineEnd(l, _doc.TextEngine, _doc.ContentWidth)), 0.7));
+            yield return Wait(FlyAgent(() => PointIn(block, view.LineEnd(l, _doc.TextEngine, _doc.ContentWidth)), LaunchBrief ? .53 : .7));
             int end = view.LineEnd(l, _doc.TextEngine, _doc.ContentWidth);
             view.SetSelection(0, Math.Max(view.SelectionRange.Length, end));
             InvalidateDocPaint();
@@ -706,7 +722,7 @@ public sealed partial class AgentCursor
         _dragBlock = null;
         view.SetSelection(0, view.Text.Length);
         InvalidateDocPaint();
-        yield return Wait(0.28);
+        yield return Wait(LaunchBrief ? .13 : .28);
 
         if (IsFullMotion)
         {
@@ -774,7 +790,9 @@ public sealed partial class AgentCursor
 
         if (after is not null)
         {
-            yield return Wait(FlyAgent(() => PointIn(after, after.Text.Length)));
+            if (LaunchBrief && _doc.Find("rollout") is { } rollout)
+                yield return Wait(FlyAgent(() => PointIn(rollout, 0), 1.3));
+            else yield return Wait(FlyAgent(() => PointIn(after, after.Text.Length)));
         }
 
         int insertIndex = after is null ? _doc.Blocks.Count : IndexOfBlock(after) + 1;
@@ -831,7 +849,7 @@ public sealed partial class AgentCursor
 
         view.SetFlag(at, word.Length, EffectiveMotionLevel);
         InvalidateDocPaint();
-        yield return Wait(0.55);
+        yield return Wait(LaunchBrief ? .23 : .55);
 
         _dragBlock = block;
         view.SetSelection(at, 0);
@@ -867,6 +885,7 @@ public sealed partial class AgentCursor
 
     private void EnterReview()
     {
+        if (LaunchBrief) ReturnAgent();
         _editStatus = null;
         SetPhase(AgentCursorPhase.Review);
         ShowReviewBar();
@@ -899,6 +918,7 @@ public sealed partial class AgentCursor
     private void AcceptCore(string? by)
     {
         _acceptedBy = by;
+        _finishedEdits = _pendingChanges;
         var motion = EffectiveMotionLevel;
         for (int i = 0; i < _doc.Blocks.Count; i++)
         {
@@ -921,6 +941,7 @@ public sealed partial class AgentCursor
 
     private void UndoCore()
     {
+        _finishedEdits = _pendingChanges;
         var motion = EffectiveMotionLevel;
         var snapshot = new List<AgentCursorLiveBlock>(_doc.Blocks);
         for (int i = 0; i < snapshot.Count; i++)
@@ -987,6 +1008,7 @@ public sealed partial class AgentCursor
         _base = AgentCursorText.Copy(blocks);
         _pendingChanges = 0;
         _inFlight = null;
+        _doc.LaunchBrief = LaunchBrief;
         _doc.Load(_base, EffectiveMeta);
         InvalidateDocLayoutAndPaint();
     }
@@ -1105,7 +1127,7 @@ public sealed partial class AgentCursor
     {
         Point docOrigin = DocumentOriginInOverlay();
         Point docLocal = _doc.PointInDocument(block, index);
-        return new Point(docOrigin.X + docLocal.X, docOrigin.Y + docLocal.Y);
+        return new Point(docOrigin.X + docLocal.X, docOrigin.Y + docLocal.Y + (LaunchBrief ? 4f : 0f));
     }
 
     private double FlyAgent(Func<Point?> target, double scale = 1.0)
@@ -1150,10 +1172,16 @@ public sealed partial class AgentCursor
         }
         if (teammate.IsShown) return;
 
-        var rest = LastParagraphOrBlock();
+        var rest = LaunchBrief ? FirstParagraphOrBlock() : LastParagraphOrBlock();
         if (rest is null) return;
 
-        Func<Point?> anchor = () => PointIn(rest, (int)(rest.View.LineEnd(0, _doc.TextEngine, _doc.ContentWidth) * 0.45));
+        Point? Anchor()
+        {
+            int end = rest.View.LineEnd(0, _doc.TextEngine, _doc.ContentWidth);
+            var target = PointIn(rest, LaunchBrief ? end : (int)(end * .45));
+            return LaunchBrief ? new Point(MathF.Min(target.X + 9f, _stageWidth - 18f), target.Y + 2f) : target;
+        }
+        Func<Point?> anchor = Anchor;
         if (anchor() is { } point)
         {
             teammate.Jump(point);
@@ -1166,7 +1194,7 @@ public sealed partial class AgentCursor
 
     private void ReadAlong(AgentCursorLiveBlock block)
     {
-        if (!TeammateShown) return;
+        if (!TeammateShown || LaunchBrief) return;
         var teammate = _overlay.TeammateFlight;
         FlyCursor(teammate, () => PointIn(block, Math.Min(block.Text.Length, Math.Max(0, block.View.LineEnd(0, _doc.TextEngine, _doc.ContentWidth) / 3))));
         if (teammate.Anchor?.Invoke() is { } rest)

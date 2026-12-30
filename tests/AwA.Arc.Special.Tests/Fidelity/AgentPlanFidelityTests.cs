@@ -113,6 +113,29 @@ public sealed partial class AgentPlanFidelityTests
     }
 
     [Fact]
+    public void Rate_Limit_Draft_Inserts_Fallback_Waits_For_Tests_Then_Resets()
+    {
+        var clock = new AgentPlanManualScheduler();
+        var sim = AgentPlanSimulation.CreateRateLimit();
+        var host = new FakeSimulationHost(clock);
+        sim.Attach(host);
+        Assert.Equal(6, host.Steps.Count);
+        sim.OnApproved();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(7, host.Steps.Count);
+        Assert.Equal("fallback", host.Steps[3].Id);
+        Assert.Equal(AgentPlanStepState.Failed, host.Steps[5].State);
+        Assert.Equal(0, clock.PendingCount);
+        sim.OnStepAction(AgentPlanStepActionKind.Retry, host.Steps[5]);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(AgentPlanStatus.Done, host.Status);
+        sim.OnStartOver();
+        Assert.Equal(6, host.Steps.Count);
+        Assert.True(sim.CanKeepPlanning);
+        Assert.Equal(0, clock.PendingCount);
+    }
+
+    [Fact]
     public void Format_Math_Total_Progress_Position_FailedIndex_And_Splitting()
     {
         var steps = new List<AgentPlanStep>
@@ -292,6 +315,78 @@ public sealed partial class AgentPlanFidelityTests
                 Assert.Empty(host.Diagnostics);
             }
         }
+    }
+
+    [Fact]
+    public void RateLimit_DraftMaintainsFocusAndCaretWhileEditingAndReordering()
+    {
+        var (host, plan) = MountPlan(width: 336, setup: p => p.Simulation = AgentPlanSimulation.CreateRateLimit());
+        using var lifetime = host;
+        var fields = host.FindAllBySlot("arc-agent-plan-title-input");
+        Assert.Equal(6, fields.Count);
+        host.Click(host.FindBySlot("arc-agent-plan-add")!);
+        var added = host.FindAllBySlot("arc-agent-plan-title-input")[6];
+        Assert.True(added.IsFocused);
+        host.KeyDown(null, "Backspace");
+        Assert.Equal(6, plan.CurrentSteps.Count);
+        Assert.True(fields[5].IsFocused);
+        InputElement field = Assert.IsAssignableFrom<InputElement>(fields[5]);
+        field.SetSelectionRange(3, 3);
+        host.KeyDown(null, "ArrowUp", KeyModifiers.Alt);
+        Assert.Equal(3, field.SelectionStart);
+        Assert.Same(field, host.FindAllBySlot("arc-agent-plan-title-input")[4]);
+        Assert.True(field.IsFocused);
+        string original = field.Value;
+        float initial = field.GetBoundingClientRect().Height;
+        field.SetSelectionRange(0, field.Value.Length);
+        host.TypeText("Verify the public API and the response headers for every route before deploying the new rate limits");
+        Assert.True(field.GetBoundingClientRect().Height > initial);
+        host.KeyDown(null, "Escape");
+        Assert.Equal(original, field.Value);
+        Assert.Equal(original, plan.CurrentSteps[4].Title);
+        Assert.Equal(initial, field.GetBoundingClientRect().Height);
+        field.SetSelectionRange(0, original.Length);
+        host.TypeText("Check the docs");
+        host.KeyDown(null, "Enter");
+        Assert.True(field.IsFocused);
+        Assert.Equal("Check the docs", plan.CurrentSteps[4].Title);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void RateLimit_RetryAndRestartRestoresVisibleEditorsAndCanRunAgain()
+    {
+        var (host, plan) = MountPlan(width: 336, height: 1300, setup: p => p.Simulation = AgentPlanSimulation.CreateRateLimit());
+        using var lifetime = host;
+        string[] titles = [.. plan.CurrentSteps.Select(step => step.Title)];
+        host.AdvanceClock(160);
+        var approve = host.FindBySlot("arc-agent-plan-approve")!;
+        host.Click(approve);
+        Assert.True(plan.CurrentStatus == AgentPlanStatus.Running, $"Plan not approved at {approve.GetBoundingClientRect()}");
+        for (int i = 0; i < 48; i++) host.AdvanceClock(600);
+        Assert.True(plan.CurrentSteps[5].State == AgentPlanStepState.Failed, string.Join(", ", plan.CurrentSteps.Select(step => $"{step.Id}: {step.State}")));
+        var retry = host.FindAllBySlot("arc-agent-plan-retry").Single(el => el.GetBoundingClientRect().Height > 0);
+        host.Click(retry);
+        for (int i = 0; i < 16; i++) host.AdvanceClock(600);
+        Assert.Equal(AgentPlanStatus.Completed, plan.CurrentStatus);
+        host.Click(host.FindBySlot("arc-agent-plan-reset")!);
+        Assert.Equal(AgentPlanStatus.Draft, plan.CurrentStatus);
+        var editors = host.FindAllBySlot("arc-agent-plan-title-input");
+        Assert.Equal(6, editors.Count);
+        for (int i = 0; i < editors.Count; i++)
+        {
+            var editor = Assert.IsAssignableFrom<InputElement>(editors[i]);
+            Assert.True(editor.GetBoundingClientRect().Width > 0);
+            Assert.Equal(titles[i], editor.Value);
+        }
+        plan.RenameStep(plan.CurrentSteps[0].Id, "Review endpoints");
+        Assert.Equal("Review endpoints", ((InputElement)editors[0]).Value);
+        host.Click(host.FindBySlot("arc-agent-plan-approve")!);
+        host.AdvanceClock(320);
+        Assert.Equal(AgentPlanStepState.Running, plan.CurrentSteps[0].State);
+        host.Click(host.FindBySlot("arc-agent-plan-pause")!);
+        Assert.Equal(AgentPlanStatus.Paused, plan.CurrentStatus);
+        Assert.Empty(host.Diagnostics);
     }
 
     [Fact]
