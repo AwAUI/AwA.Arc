@@ -45,6 +45,7 @@ public sealed partial class ConnectorSetup : Component
 
     // Scripted AutoPlay state
     private IDisposable? _scriptTimer;
+    private DemoViewport? _scriptViewport;
     private bool _scriptPlaying;
     private bool _scriptPlayed;
     private int _scriptStepIndex;
@@ -298,6 +299,8 @@ public sealed partial class ConnectorSetup : Component
     {
         _scriptPlayed = true;
         _scriptPlaying = false;
+        _scriptViewport?.Cancel();
+        _scriptViewport = null;
         _scriptTimer?.Dispose();
         _scriptTimer = null;
     }
@@ -955,8 +958,20 @@ public sealed partial class ConnectorSetup : Component
         {
             _scriptTimer = null;
             if (!_scriptPlaying || !IsMounted) return;
-            ExecuteScriptStep(step);
+            // Only defer the next scripted connection. In-flight operations,
+            // user actions and custom providers keep their existing deadlines.
+            if (DemoViewport.Enabled && IsSimulated &&
+                (_scriptViewport = new(_rootRef, RunStep)).WaitIfHidden(Root))
+                return;
+
+            RunStep();
         });
+
+        void RunStep()
+        {
+            _scriptViewport = null;
+            if (_scriptPlaying && IsMounted) ExecuteScriptStep(step);
+        }
     }
 
     private void ExecuteScriptStep(ConnectorSetupSimulationStep step)

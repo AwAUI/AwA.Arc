@@ -78,6 +78,7 @@ public sealed partial class SketchToImage : Component
     private List<Point>? _activeFreehandStroke;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -831,6 +832,7 @@ public sealed partial class SketchToImage : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -844,6 +846,10 @@ public sealed partial class SketchToImage : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && (!_player.IsControlled || !_player.IsMoving) &&
+            (_viewport ??= new(_rootRef, Drive)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;

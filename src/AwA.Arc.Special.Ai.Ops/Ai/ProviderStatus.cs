@@ -177,6 +177,7 @@ public sealed partial class ProviderStatus : Component
     private CancellationTokenSource? _checkCts;
     private IDisposable? _checkDelayTimer;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1586,6 +1587,7 @@ public sealed partial class ProviderStatus : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1599,6 +1601,10 @@ public sealed partial class ProviderStatus : Component
             _hasClock = false;
             return;
         }
+        if (DemoViewport.Enabled && _onRefresh is null && (UsesSample || !_countdownActive) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
+
         var clock = Root?.Clock;
         double dt = 0.016;
         if (clock is not null)

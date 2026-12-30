@@ -397,6 +397,9 @@ public sealed partial class SpeechPlayerFidelityTests
             Assert.Equal(2.0, player.Position.TotalSeconds, 5);
             host.KeyDown(scrubber, PhysicalKey.PageUp);
             Assert.Equal(12.0, player.Position.TotalSeconds, 5);
+            Assert.Equal("12", scrubber.GetAttribute("aria-valuenow"));
+            Assert.Contains("0:12", scrubber.GetAttribute("aria-valuetext"));
+            Assert.Equal("30", scrubber.GetAttribute("aria-valuemax"));
             host.KeyDown(scrubber, PhysicalKey.ArrowLeft);
             Assert.Equal(10.0, player.Position.TotalSeconds, 5);
             host.KeyDown(scrubber, PhysicalKey.PageDown);

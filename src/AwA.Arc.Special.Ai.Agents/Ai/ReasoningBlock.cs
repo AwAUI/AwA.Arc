@@ -142,6 +142,7 @@ public sealed partial class ReasoningBlock : Component
 
     // Single UIClock frame loop & optional auto-collapse timer
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _autoCollapseTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1746,6 +1747,7 @@ public sealed partial class ReasoningBlock : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1759,6 +1761,10 @@ public sealed partial class ReasoningBlock : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && _autoPlay && IsSimulating &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

@@ -211,6 +211,7 @@ public sealed partial class CodeSuggestion : Component
 
     // ---- Single UIClock Loop ----
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -1314,6 +1315,7 @@ public sealed partial class CodeSuggestion : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1323,6 +1325,10 @@ public sealed partial class CodeSuggestion : Component
     {
         _frameTimer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && UsesSample && !_regenPending &&
+            (_viewport ??= new(_rootRef, EnsureClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

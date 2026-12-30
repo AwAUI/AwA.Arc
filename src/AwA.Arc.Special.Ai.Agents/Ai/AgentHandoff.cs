@@ -178,6 +178,7 @@ public sealed partial class AgentHandoff : Component
 
     // Clocks & timers
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _transferTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1047,6 +1048,7 @@ public sealed partial class AgentHandoff : Component
     private void DetachSimulation()
     {
         if (_attachedSimulation is null) return;
+        _viewport?.Cancel();
         _attachedSimulation.Changed -= OnSimulationChanged;
         _attachedSimulation.StreamingChunkEmitted -= OnSimulationStreamingChunk;
         _attachedSimulation.Stop();
@@ -2202,6 +2204,7 @@ public sealed partial class AgentHandoff : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -2215,6 +2218,14 @@ public sealed partial class AgentHandoff : Component
             _hasClock = false;
             return;
         }
+
+        // The fixed Transferring example also paints a looping travel beam.
+        // An actual handoff has its own deadline, independent of this paint loop.
+        if (DemoViewport.Enabled &&
+            (_attachedSimulation is not null || _stageProp == AgentHandoffStage.Transferring) &&
+            !_summaryDrawerSpring.IsAnimating && !_threadHeightSpring.IsAnimating &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

@@ -265,6 +265,7 @@ public sealed partial class GenerationStats : Component
 
     // Runtime state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private bool _inStepFrame;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1261,6 +1262,7 @@ public sealed partial class GenerationStats : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1274,6 +1276,10 @@ public sealed partial class GenerationStats : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && IsSample && _autoPlay && !_copyIcon.IsCopied &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;

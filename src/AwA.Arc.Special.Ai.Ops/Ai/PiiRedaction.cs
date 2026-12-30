@@ -306,6 +306,7 @@ public sealed partial class PiiRedaction : Component
     private CancellationTokenSource? _asyncCts;
 
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -744,6 +745,7 @@ public sealed partial class PiiRedaction : Component
     private void TakeOver()
     {
         if (_tookOver) return;
+        _viewport?.Cancel();
         _tookOver = true;
         if (_stage is FlowStage.AutoPlayLead or FlowStage.AutoPlayBeat or FlowStage.AutoPlayRest)
         {
@@ -1248,6 +1250,7 @@ public sealed partial class PiiRedaction : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTick = false;
@@ -1260,6 +1263,10 @@ public sealed partial class PiiRedaction : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && AutoPlay && !_tookOver && IsSimulated && Detector is null &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         var clock = Root?.Clock;
         double dt = 0.016;

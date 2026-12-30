@@ -162,6 +162,7 @@ public sealed partial class MeetingSummary : Component
     private Action _stepFrameAction => Rt.StepFrameAction;
     private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
+    private DemoViewport? _viewport;
     private IDisposable? _passTimer;
     private IDisposable? _streamTimer;
     private IDisposable? _sampleTimer;
@@ -1185,6 +1186,7 @@ public sealed partial class MeetingSummary : Component
 
     private void StopAnimLoop()
     {
+        _viewport?.Cancel();
         _animLoop?.Dispose();
         _animLoop = null;
         _hasLastFrameTime = false;
@@ -1198,6 +1200,9 @@ public sealed partial class MeetingSummary : Component
             _hasLastFrameTime = false;
             return;
         }
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, EnsureAnimLoop)).WaitIfHidden(Root))
+            return;
+
         var clock = Root?.Clock;
         TimeSpan now = clock?.Now ?? TimeSpan.Zero;
         double dt = _hasLastFrameTime ? Math.Clamp((now - _lastFrameTime).TotalSeconds, 0.001, 0.05) : 0.016;

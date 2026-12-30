@@ -133,7 +133,9 @@ public sealed partial class ReferralCard : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
     // Single UIClock loop & deterministic simulation schedulers
+    private Ref<Element>? _demoRoot;
     private IDisposable? _frameHandle;
+    private DemoViewport? _viewport;
     private TimeSpan? _lastFrameTime;
     private Action? _stepFrameAction;
     private bool _inFrame;
@@ -693,7 +695,7 @@ public sealed partial class ReferralCard : Component
         };
 
         return ArcSpecialAiParts.Style(
-            new Div { Children = children },
+            new Div { Ref = DemoViewport.Enabled ? _demoRoot ??= new() : null, Children = children },
             "arc-referral-card",
             "flex w-full max-w-[560px] flex-col gap-5 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
             Class,
@@ -1315,6 +1317,7 @@ public sealed partial class ReferralCard : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameHandle?.Dispose();
         _frameHandle = null;
         _lastFrameTime = null;
@@ -1324,6 +1327,12 @@ public sealed partial class ReferralCard : Component
     {
         _frameHandle = null;
         if (!_mounted) return;
+        // Only defer the sample beats. Sending and user-initiated stage changes keep their deadlines.
+        if (DemoViewport.Enabled && _demoRoot is { } view && _simProgramRunning && OnMilestoneReached is null &&
+            !IsSending && _pendingSimSend is null && _pendingStages.Count == 0 && !_copyEngine.IsCopied &&
+            (_viewport ??= new(view, RequestLoop)).WaitIfHidden(Root))
+            return;
+
         _inFrame = true;
         try
         {

@@ -107,6 +107,9 @@ public sealed partial class GhostTextFidelityTests
         host.KeyDown(input, PhysicalKey.Tab, "Tab");
 
         Assert.Equal(initialText + expectedGhost, field.Text);
+        var native = Assert.IsAssignableFrom<InputElement>(input);
+        Assert.Equal(field.Text, native.Value);
+        Assert.Equal(native.Value.Length, native.SelectionFocus);
         Assert.Equal(expectedGhost, acceptedText);
         Assert.NotNull(detail);
         Assert.Equal(GhostTextAcceptMode.All, detail!.Mode);
@@ -130,6 +133,23 @@ public sealed partial class GhostTextFidelityTests
     }
 
     [Fact]
+    public void AcceptedTextIsOneEditAndUndoRestoresTheNativeValue()
+    {
+        var changes = new List<string>();
+        using var pair = MountField(setup: g => g.OnTextChanged = changes.Add);
+        var (host, field) = pair;
+        var input = Assert.IsAssignableFrom<InputElement>(host.FindBySlot("arc-ghost-text-input"));
+        var initial = input.Value;
+        host.KeyDown(input, PhysicalKey.Tab, "Tab");
+        Assert.Equal(field.Text, Assert.Single(changes));
+        Assert.NotEqual(initial, input.Value);
+        host.KeyDown(input, PhysicalKey.KeyZ, "z", KeyModifiers.Control);
+        Assert.Equal(initial, input.Value);
+        Assert.Equal(initial, field.Text);
+        Assert.Equal(2, changes.Count);
+    }
+
+    [Fact]
     public void Ctrl_And_Meta_Right_Accepts_Word_By_Word_Until_Complete()
     {
         var modes = new List<GhostTextAcceptMode>();
@@ -146,6 +166,7 @@ public sealed partial class GhostTextFidelityTests
 
         host.KeyDown(input, PhysicalKey.ArrowRight, "ArrowRight", KeyModifiers.Control);
         Assert.Equal("Hello brave", field.Text);
+        Assert.Equal(field.Text, Assert.IsAssignableFrom<InputElement>(input).Value);
         Assert.Equal(" new world", field.Suggestion);
         Assert.Equal(GhostTextStatus.Ready, field.Status);
         Assert.True(field.HintsEngine.IsWordStruck);

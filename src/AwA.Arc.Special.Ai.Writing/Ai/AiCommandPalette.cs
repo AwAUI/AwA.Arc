@@ -178,6 +178,7 @@ public sealed partial class AiCommandPalette : Component
 
     // Single UIClock loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1326,6 +1327,7 @@ public sealed partial class AiCommandPalette : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1335,6 +1337,10 @@ public sealed partial class AiCommandPalette : Component
     {
         _frameTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
+
+        if (DemoViewport.Enabled && IsWalkthroughActive && _session is null &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         var now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;
