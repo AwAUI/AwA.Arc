@@ -1008,8 +1008,8 @@ public sealed partial class DataGrid : Component
                 historyMenuOpen, findOpen, showGroupFooters));
         }
 
-        // Drag-and-drop Group Panel (visible when requested, grouped, or actively dragging a column header)
-        if (groupPanelOpen || groupBy.Count > 0 || _draggingHeaderColKey.Value is not null)
+        bool showGroupPanel = groupPanelOpen || groupBy.Count > 0;
+        if (showGroupPanel)
         {
             rootChildren.Add(BuildGroupPanel(store, groupBy, view.IsGrouped, showGroupFooters));
         }
@@ -1075,6 +1075,16 @@ public sealed partial class DataGrid : Component
         if (ShowStatusBar)
         {
             rootChildren.Add(BuildStatusBar(store, view, statusMsg));
+        }
+
+        // A transient drop zone must not displace the header under the pointer.
+        if (!showGroupPanel && _draggingHeaderColKey.Value is not null)
+        {
+            rootChildren.Add(new Div
+            {
+                Class = "absolute inset-x-0 bottom-0 z-40 bg-surface",
+                Children = [BuildGroupPanel(store, groupBy, view.IsGrouped, showGroupFooters)],
+            });
         }
 
         // Modal overlays

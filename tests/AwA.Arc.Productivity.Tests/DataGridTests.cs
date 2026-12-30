@@ -469,9 +469,59 @@ public sealed class DataGridTests
         var grid = new AwA.Arc.DataGrid.DataGrid
         {
             Columns = "ABCD".Select(c => new DataGridColumn(c.ToString(), c.ToString())).ToList(),
+            Rows = [new DataGridRow("row", new Dictionary<string, object?>())],
+            ShowToolbar = false,
+            Height = 400,
         };
         host.Mount(grid);
-        grid.MoveColumnBefore(source, target, grid.ActiveStore);
+        Point Header(string key) => host.FindAll(e => e.GetAttribute("role") == "columnheader"
+            && e.GetAttribute("data-col-key") == key).Single().GetBoundingClientRect().Center;
+        var start = Header(source);
+        var end = Header(target);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, start,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(16)));
+        host.Frame();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, end,
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(32)));
+        host.Frame();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, end,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(48)));
+        host.Frame();
         Assert.Equal(expected, string.Concat(grid.GetLayoutState().ColumnOrder!));
+        Assert.Empty(grid.GetLayoutState().GroupBy);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DragHeader_GroupDropZoneKeepsHeadersStableAndAcceptsDrop(bool showGroupPanel)
+    {
+        using var host = new ProductivityHost(900, 500);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Columns = [new DataGridColumn("A", "A"), new DataGridColumn("B", "B")],
+            Rows = [new DataGridRow("row", new Dictionary<string, object?> { ["A"] = "x" })],
+            ShowToolbar = false,
+            ShowGroupPanel = showGroupPanel,
+            Height = 400,
+        };
+        host.Mount(grid);
+        Point Header() => host.FindAll(e => e.GetAttribute("role") == "columnheader")[0].GetBoundingClientRect().Center;
+        var start = Header();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, start,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(16)));
+        host.Frame();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, new Point(start.X + 10, start.Y),
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(32)));
+        host.Frame();
+        Assert.Equal(start, Header());
+        var end = Assert.Single(host.FindAllBySlot("arc-datagrid-group-panel")).GetBoundingClientRect().Center;
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, end,
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(48)));
+        host.Frame();
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, end,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(64)));
+        host.Frame();
+        Assert.Equal(["A"], grid.GetLayoutState().GroupBy);
     }
 }

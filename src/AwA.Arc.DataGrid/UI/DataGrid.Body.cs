@@ -446,7 +446,6 @@ public sealed partial class DataGrid
                     "group/hdr flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-2.5 cursor-pointer outline-none",
                     AlignClass(col.EffectiveAlign)),
                 OnPointerDown = e => HandleHeaderPointerDown(e, store, view, col, colIdx),
-                OnPointerMove = e => HandleHeaderPointerMove(e, col),
                 OnPointerUp = e => HandleHeaderPointerUp(e, store, view, col, colIdx),
                 Children = titleKids,
             };
@@ -505,12 +504,10 @@ public sealed partial class DataGrid
                     isDropTarget ? "border-l-2 border-l-accent" : null,
                     string.Equals(openFilterCol, col.Key, StringComparison.Ordinal) ? "z-50 overflow-visible" : null),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                OnPointerEnter = _ =>
+                OnPointerMove = e => HandleHeaderPointerMove(e, col),
+                OnPointerLeave = _ =>
                 {
-                    if (_draggingHeaderColKey.Peek() is { } dk && !string.Equals(dk, col.Key, StringComparison.Ordinal))
-                    {
-                        _dropTargetHeaderColKey.Value = col.Key;
-                    }
+                    if (_dropTargetHeaderColKey.Peek() == col.Key) _dropTargetHeaderColKey.Value = null;
                 },
                 Children = cellKids,
             };

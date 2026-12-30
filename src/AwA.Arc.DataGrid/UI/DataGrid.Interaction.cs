@@ -168,6 +168,10 @@ public sealed partial class DataGrid
             _headerDragExceeded = true;
             _draggingHeaderColKey.Value = _pendingHeaderDragCol;
         }
+        if (_headerDragExceeded)
+        {
+            _dropTargetHeaderColKey.Value = col.Key == _pendingHeaderDragCol ? null : col.Key;
+        }
     }
 
     private void HandleHeaderPointerUp(PointerEvent e, DataGridStore store, DataGridView view, DataGridColumn col, int colIdx)

@@ -986,7 +986,7 @@ public sealed partial class DataGrid
         NotifyLayoutChanged();
     }
 
-    internal void MoveColumnBefore(string sourceKey, string targetKey, DataGridStore store)
+    private void MoveColumnBefore(string sourceKey, string targetKey, DataGridStore store)
     {
         if (string.Equals(sourceKey, targetKey, StringComparison.Ordinal)) return;
         List<string> order = GetEffectiveColumnOrder(store);
