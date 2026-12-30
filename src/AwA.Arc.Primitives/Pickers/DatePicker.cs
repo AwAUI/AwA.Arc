@@ -91,6 +91,14 @@ public sealed partial class DatePicker : Component
             });
 
         bool isOpen = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
         string displayText = selected.HasValue
             ? selected.Value.ToString(Format, CultureInfo.InvariantCulture)
             : Placeholder;
