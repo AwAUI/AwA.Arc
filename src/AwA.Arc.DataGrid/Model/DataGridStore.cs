@@ -766,8 +766,18 @@ public sealed class DataGridStore
                 selectionRange: selectionRange));
         }
 
+        var affectedRows = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < applied.Count; i++)
+        {
+            if (affectedRows.Add(applied[i].RowId))
+            {
+                RecomputeRowState(applied[i].RowId);
+            }
+        }
+
         Version++;
         CellsChanged?.Invoke(applied, reason);
+        RaiseChangeSetChanged();
         Changed?.Invoke();
         return DataGridValidationResult.Ok;
     }
