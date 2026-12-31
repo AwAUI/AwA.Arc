@@ -241,7 +241,7 @@
   "arc.ResponseFeedback.TryAgain": "Try again",
   "arc.ResponseFeedback.Undo": "Undo",
   "arc.SmartFormFill.AllChecked": "All fields checked",
-  "arc.SmartFormFill.CheckField": "Mark {0} as checked",
+  "arc.SmartFormFill.CheckField": "Mark {0} as correct",
   "arc.SmartFormFill.Checked": "Checked",
   "arc.SmartFormFill.CheckedField": "{0} checked. {1} left to review.",
   "arc.SmartFormFill.ClearField": "Clear {0}",

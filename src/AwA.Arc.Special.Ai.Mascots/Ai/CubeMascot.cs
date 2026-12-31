@@ -619,9 +619,15 @@ public sealed partial class CubeMascot : Component
             _hasClockNow = false;
             return;
         }
+        if (_rootRef is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnFrame, out _timer))
+        {
+            _hasClockNow = false;
+            return;
+        }
 
         double dt = _hasClockNow ? (clock.Now - _lastClockNow).TotalSeconds : 1.0 / 60.0;
         _lastClockNow = clock.Now;
+        _hasClockNow = true;
         if (dt <= 0.0)
         {
             dt = 1.0 / 60.0;

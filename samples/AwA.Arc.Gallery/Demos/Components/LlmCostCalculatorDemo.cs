@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Gallery.Catalog;
@@ -15,15 +16,15 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// </summary>
 public static partial class LlmCostCalculatorDemo
 {
-    private static readonly IReadOnlyList<LlmModelPrice> s_enterpriseModels =
-    [
+    private static readonly AiPreview.Example<IReadOnlyList<LlmModelPrice>> s_enterpriseModels =
+        AiPreview.Capture<IReadOnlyList<LlmModelPrice>>([
         new("atlas-mini", "Atlas Mini", "Northwind", 0.15, 0.60, 0.015) { Mark = ArcIcons.Sparkles },
         new("cirrus-flash", "Cirrus Flash", "Lumen Labs", 0.30, 2.50, 0.03) { Mark = ArcIcons.Zap },
         new("orca-open", "Orca Open 70B", "Tidewater", 0.60, 0.80),
         new("kestrel-r", "Kestrel Reasoner", "Halcyon", 0.55, 2.20, 0.14) { Mark = ArcIcons.Cpu },
         new("atlas-pro", "Atlas Pro", "Northwind", 2.50, 10.00, 0.25) { Mark = ArcIcons.Sparkles },
         new("vega-large", "Vega Large", "Meridian", 3.00, 15.00, 0.30) { Mark = ArcIcons.Brain },
-    ];
+    ]);
 
 #pragma warning disable CA2255
     [ModuleInitializer]
@@ -67,9 +68,24 @@ public static partial class LlmCostCalculatorDemo
         }
     }
 
+    private static LlmUsage Preset(string presetKey, bool cached) => presetKey switch
+    {
+        "Coding" => new LlmUsage(16_000, 1_500, 1_000, cached),
+        "Rag" => new LlmUsage(32_000, 800, 2_500, cached),
+        "Batch" => new LlmUsage(4_000, 500, 50_000, cached),
+        _ => new LlmUsage(2_000, 500, 5_000, cached),
+    };
+
+    private static double? Width(string widthKey) => widthKey switch
+    {
+        "Narrow" => 560.0,
+        "Compact" => 460.0,
+        _ => null,
+    };
+
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "LlmCostCalculator",
             [
                 new PlaygroundKnob(
@@ -143,20 +159,8 @@ public static partial class LlmCostCalculatorDemo
                 string widthKey = KnobString(values, "Width", "Wide");
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
-                var usage = presetKey switch
-                {
-                    "Coding" => new LlmUsage(16_000, 1_500, 1_000, cached),
-                    "Rag" => new LlmUsage(32_000, 800, 2_500, cached),
-                    "Batch" => new LlmUsage(4_000, 500, 50_000, cached),
-                    _ => new LlmUsage(2_000, 500, 5_000, cached),
-                };
-
-                double? widthOverride = widthKey switch
-                {
-                    "Narrow" => 560.0,
-                    "Compact" => 460.0,
-                    _ => null,
-                };
+                var usage = Preset(presetKey, cached);
+                double? widthOverride = Width(widthKey);
 
                 var calc = new LlmCostCalculator
                 {
@@ -181,39 +185,23 @@ public static partial class LlmCostCalculatorDemo
             values =>
             {
                 bool cached = KnobBool(values, "Cached", true);
-                string rate = KnobString(values, "CacheHitRate", "60");
-                string stateKey = KnobString(values, "State", "List");
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<LlmCostCalculator");
-                if (rate != "60") sb.Append($" CacheHitRate=\"0.{rate}\"");
-                if (!cached) sb.Append(" Usage=\"new LlmUsage(4000, 800, 2500, false)\"");
-                if (stateKey == "Loading") sb.Append(" IsLoading=\"true\"");
-                else if (stateKey == "Error") sb.Append(" ErrorText=\"Pricing catalog timed out.\" AllowsRetry=\"true\"");
-                else if (stateKey == "Empty") sb.Append(" Models=\"Array.Empty<LlmModelPrice>()\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                bool cached = KnobBool(values, "Cached", true);
-                string rate = KnobString(values, "CacheHitRate", "60");
+                var usage = Preset(KnobString(values, "Preset", "Support"), cached);
+                double rate = KnobDouble(values, "CacheHitRate", 60.0) / 100.0;
+                double? width = Width(KnobString(values, "Width", "Wide"));
                 string stateKey = KnobString(values, "State", "List");
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
                 sb.AppendLine("new LlmCostCalculator");
                 sb.AppendLine("{");
-                sb.AppendLine($"    Usage = new LlmUsage(16_000, 1_500, 1_000, {(cached ? "true" : "false")}),");
-                if (rate != "60") sb.AppendLine($"    CacheHitRate = 0.{rate},");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"    Usage = new LlmUsage({usage.InputTokens}, {usage.OutputTokens}, {usage.RequestsPerDay}, {(cached ? "true" : "false")}),");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"    CacheHitRate = {rate:0.##},");
+                if (!KnobBool(values, "ShowCacheSlider", true)) sb.AppendLine("    ShowCacheHitRateSlider = false,");
+                if (width.HasValue) sb.AppendLine(CultureInfo.InvariantCulture, $"    ContainerWidthOverride = {width:0},");
                 if (stateKey == "Loading") sb.AppendLine("    IsLoading = true,");
                 else if (stateKey == "Error")
                 {
-                    sb.AppendLine("    ErrorText = \"Pricing catalog timed out.\",");
+                    sb.AppendLine("    ErrorText = \"Pricing catalog timed out after 5 seconds.\",");
                     sb.AppendLine("    AllowsRetry = true,");
                 }
                 else if (stateKey == "Empty") sb.AppendLine("    Models = Array.Empty<LlmModelPrice>(),");
@@ -245,18 +233,18 @@ public static partial class LlmCostCalculatorDemo
                             {
                                 Title = "Enterprise Inference Estimate",
                                 Description = "Internal negotiated rates · 30-day month · 75% cache hit rate",
-                                Models = s_enterpriseModels,
+                                Models = s_enterpriseModels.Value,
                                 Usage = new LlmUsage(32_000, 1_000, 5_000, true),
                                 CacheHitRate = 0.75,
                                 SelectedId = "atlas-pro",
                             },
                         ],
                     },
-                    """
+                    $$"""
                     new LlmCostCalculator
                     {
                         Title = "Enterprise Inference Estimate",
-                        Models = customModels,
+                        Models = {{s_enterpriseModels.Code}},
                         Usage = new LlmUsage(32_000, 1_000, 5_000, true),
                         CacheHitRate = 0.75,
                     };

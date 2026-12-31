@@ -82,7 +82,7 @@ public sealed partial class GhostText : Component
         public readonly Ref<Element> FooterNoteRef = new();
         public readonly Ref<Element> TrailRef = new();
         public readonly Ref<Element> HintsSurfaceRef = new();
-        public readonly Ref<Element> ChipBtnRef = new();
+        public readonly AiTabStop ChipBtnRef = new();
         public readonly Ref<Element> ChipSurfaceRef = new();
         public readonly Ref<Element> AnnouncerRef = new();
 
@@ -136,7 +136,7 @@ public sealed partial class GhostText : Component
     private Ref<Element> _footerNoteRef => Rt.FooterNoteRef;
     private Ref<Element> _trailRef => Rt.TrailRef;
     private Ref<Element> _hintsSurfaceRef => Rt.HintsSurfaceRef;
-    private Ref<Element> _chipBtnRef => Rt.ChipBtnRef;
+    private AiTabStop _chipBtnRef => Rt.ChipBtnRef;
     private Ref<Element> _chipSurfaceRef => Rt.ChipSurfaceRef;
     private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
@@ -1669,6 +1669,8 @@ public sealed partial class GhostText : Component
         EnsureClock();
     }
 
+    private bool ChipActionable => !_disabled && _isHintVisible && ChipState is GhostTextChipState.Ready or GhostTextChipState.Error;
+
     private void HandleChipClick()
     {
         if (_disabled) return;
@@ -1790,6 +1792,7 @@ public sealed partial class GhostText : Component
             EffectiveMotionLevel,
             animate);
 
+        _chipBtnRef.SetTabStop(ChipActionable);
         if (_chipBtnRef.Current is { } chipBtn)
         {
             string accessibleName = state switch
@@ -1800,6 +1803,7 @@ public sealed partial class GhostText : Component
                 GhostTextChipState.Error => EffectiveLabels.RetrySuggestion,
                 _ => EffectiveLabels.ModelChip(EffectiveModelName),
             };
+            chipBtn.SetAttributeOverride("aria-disabled", ChipActionable ? "false" : "true");
             chipBtn.SetAttributeOverride("aria-label", accessibleName);
             chipBtn.SetAttributeOverride("data-chip-state", state.ToString().ToLowerInvariant());
             chipBtn.SetStyleOverride("display", _isHintVisible ? "inline-flex" : "none");
@@ -1962,6 +1966,11 @@ public sealed partial class GhostText : Component
             StopClock();
             return;
         }
+        if (_simulation is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         var now = Root.Clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.25) : 0.016;
@@ -2019,17 +2028,6 @@ public sealed partial class GhostText : Component
         if (hintsDirty)
         {
             InvalidateHintsSurface(layoutChanged: false);
-        }
-
-        // Check narrow width imperatively
-        if (_rootRef.Current is { } rootEl)
-        {
-            var r = rootEl.BoundingRect;
-            if (!r.IsFinite || r.Width <= 1f) r = rootEl.GetBoundingClientRect();
-            if (r.IsFinite && r.Width > 1f)
-            {
-                SetMeasuredWidth(r.Width);
-            }
         }
 
         if (NeedsClock() && IsMounted && Root?.Clock is { } nextClock)
@@ -2200,30 +2198,33 @@ public sealed partial class GhostText : Component
             AriaLabel = EffectiveLabels.AcceptSuggestion,
         };
 
-        var chipBtn = new UIButton
+        var chipBtn = _chipBtnRef.Render("chip", ChipActionable, enabled =>
         {
-            Ref = _chipBtnRef,
-            Class = "inline-flex items-center justify-end p-0 border-0 bg-transparent cursor-pointer outline-none shrink-0",
-            OnClick = _ => HandleChipClick(),
-            OnPointerEnter = _ =>
+            var inner = new UIButton
             {
-                if (_chipEngine.SetHovered(true, EffectiveMotionLevel))
+                Class = "inline-flex items-center justify-end p-0 border-0 bg-transparent outline-none shrink-0" + (enabled ? " cursor-pointer" : ""),
+                OnClick = _ => HandleChipClick(),
+                OnPointerEnter = _ =>
                 {
-                    InvalidateChipSurface(layoutChanged: false);
-                    EnsureClock();
-                }
-            },
-            OnPointerLeave = _ =>
-            {
-                if (_chipEngine.SetHovered(false, EffectiveMotionLevel))
+                    if (_chipEngine.SetHovered(true, EffectiveMotionLevel))
+                    {
+                        InvalidateChipSurface(layoutChanged: false);
+                        EnsureClock();
+                    }
+                },
+                OnPointerLeave = _ =>
                 {
-                    InvalidateChipSurface(layoutChanged: false);
-                    EnsureClock();
-                }
-            },
-            Children = [chipSurface],
-        };
-        chipBtn.Attributes["data-slot"] = "arc-ghost-text-chip";
+                    if (_chipEngine.SetHovered(false, EffectiveMotionLevel))
+                    {
+                        InvalidateChipSurface(layoutChanged: false);
+                        EnsureClock();
+                    }
+                },
+                Children = [chipSurface],
+            };
+            inner.Attributes["data-slot"] = "arc-ghost-text-chip";
+            return inner;
+        });
 
         // Trail row: hints + chip
         var trail = new Div
@@ -2314,7 +2315,20 @@ public sealed partial class GhostText : Component
         var root = new Div
         {
             Ref = _rootRef,
-            Children = [shell, focusRing, announcer],
+            Children =
+            [
+                shell,
+                focusRing,
+                announcer,
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute inset-x-0 top-0 h-px",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width > 0) SetMeasuredWidth(box.Width);
+                    },
+                },
+            ],
         };
 
         return ArcSpecialAiParts.Style(

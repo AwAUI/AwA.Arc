@@ -66,6 +66,25 @@ public sealed partial class AgentCursorFidelityTests
         new("p2", AgentCursorBlockKind.Paragraph, "Next week we plan to recieve feedback from five customers."),
     ];
 
+    [Theory]
+    [InlineData(336)]
+    [InlineData(631)]
+    public void BillingLaunchShowsTheWholeDocumentBeforeTheFirstCursorFlight(int width)
+    {
+        var (host, card) = MountCard(c => c.Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+            ArcMotionLevel.Full, width: width);
+        using (host)
+        {
+            Assert.Equal(AgentCursorPhase.Thinking, card.Phase);
+            Assert.NotEmpty(card.LiveBlocks);
+            Assert.All(card.LiveBlocks, block =>
+            {
+                Assert.True(block.View.NaturalHeight > 0);
+                Assert.Equal(block.View.NaturalHeight, block.View.CurrentHeight);
+            });
+        }
+    }
+
     [Fact]
     public void BillingLaunch_Rewrites_Inserts_And_Fixes_Then_Allows_Undo_Or_Accept()
     {

@@ -126,11 +126,29 @@
   .gallery-ai-document { margin-left: auto; }
 }
 
+/* Match the type inside the live examples without changing the navigation or code editor. */
+.gallery-ai-inter {
+  font-family: Inter, Geist, sans-serif;
+  letter-spacing: -0.01em;
+}
+.gallery-ai-inter .font-mono {
+  font-family: "Geist Mono", Menlo, monospace;
+  letter-spacing: 0;
+}
+.gallery-ai-inter .arc-ai-display {
+  font-family: Geist, Inter, sans-serif;
+}
 .gallery-ai-stage {
   min-height: 480px;
   padding: 24px;
 }
 .gallery-ai-stage[data-phone="true"] { padding: 16px; }
+/* This preview uses the window breakpoint even on the narrower Explorer canvas. */
+.gallery-ai-run-stage { min-height: 308px; padding-top: 20px; }
+.gallery-ai-stage[data-phone="true"] .gallery-ai-run-stage { min-height: 320px; padding-top: 16px; }
+@media (width <= 480px) {
+  .gallery-ai-run-stage { min-height: 320px; padding-top: 16px; }
+}
 @media (width >= 48rem) {
   .gallery-ai-stage { min-height: 520px; }
   .gallery-ai-stage[data-arc-preview="v2"] { padding: min(calc(3.5vw + 8px), 52px); }
@@ -179,16 +197,6 @@
   padding-left: 9px;
   padding-right: 9px;
 }
-[data-ai-compact="true"] [data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"] {
-  font-size: 11px;
-  padding-left: 4px;
-  padding-right: 4px;
-}
-[data-ai-compact="true"] [data-slot="ai-mascot-playback"] {
-  padding-left: 6px;
-  padding-right: 6px;
-}
-
 [data-arc-preview="v2"] [data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"] {
   min-height: 30px;
 }
@@ -199,3 +207,40 @@
 [data-arc-preview="v2"] [data-slot="arc-agent-timeline-speed"] [aria-pressed="true"] {
   color: var(--arc-accent);
 }
+
+/* Keep touch targets and a single radio group when the assistant states wrap. */
+[data-mascot][data-grid="true"] [data-slot="arc-segmented-control"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+[data-mascot="Pebble"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 216px; }
+[data-mascot="Ghost"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 226px; }
+[data-mascot="Pixel"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 240px; }
+[data-mascot="Pixel"][data-small="true"] [data-slot="ai-preview-tabs"] { width: 228px; }
+[data-mascot="Pixel"] [data-slot="arc-segmented-control"] { border-width: 0; }
+[data-mascot="Pebble"][data-grid="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Pixel"][data-touch="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Cube"][data-compact="true"] [data-slot="arc-segmented-item"] { height: 44px; }
+[data-mascot][data-grid="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 0;
+  padding-right: 0;
+  min-width: 0;
+}
+[data-mascot="Pebble"][data-compact="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Cube"][data-compact="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+[data-mascot="Spark"][data-compact="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+[data-mascot="Cube"][data-compact="true"] [data-slot="ai-mascot-playback"] {
+  height: 44px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+[data-mascot="Pebble"] [data-slot="ai-mascot-playback"] { width: 44px; }
+[data-mascot="Ghost"] [data-slot="ai-mascot-playback"] { width: 40px; }
+[data-mascot="Spark"] [data-slot="ai-mascot-playback"] { width: 42px; }

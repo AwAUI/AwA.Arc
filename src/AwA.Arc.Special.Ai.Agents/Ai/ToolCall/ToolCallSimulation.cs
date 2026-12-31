@@ -233,6 +233,8 @@ public sealed class ToolCallSimulation : IDisposable
     private List<ToolCallSimulationStep> _script;
     private IToolCallScheduler? _scheduler;
     private IDisposable? _timer;
+    private bool _drainingImmediate;
+    private Action? _immediate;
     private int _generation;
     private int _next;
     private string? _waitingId;
@@ -382,6 +384,8 @@ public sealed class ToolCallSimulation : IDisposable
     /// </summary>
     public static ToolCallSimulation CreateDefault() => new(CreateDefaultScript());
 
+    internal bool IsReleaseReview { get; private init; }
+
     /// <summary>Release review with a recoverable migration timeout and an entirely simulated Slack approval.</summary>
     public static ToolCallSimulation CreateRelease()
     {
@@ -452,7 +456,7 @@ public sealed class ToolCallSimulation : IDisposable
                 Delay = TimeSpan.Zero, RunFor = TimeSpan.Zero, RetryRunFor = TimeSpan.FromMilliseconds(420),
             },
             new(post, ToolCallSimulationOutcome.NeedsApproval) { RunFor = TimeSpan.FromMilliseconds(610) },
-        ]);
+        ]) { IsReleaseReview = true };
     }
 
     internal static ToolCallSimulation CreateDefault(IToolCallScheduler scheduler) => new(CreateDefaultScript(), scheduler);
@@ -693,6 +697,28 @@ public sealed class ToolCallSimulation : IDisposable
         {
             return;
         }
+        // A zero-length step describes an already known result. Publish it before
+        // the first paint. Drain iteratively so long scripts never recurse.
+        if (delay == TimeSpan.Zero && _scheduler is ToolCallUiClockScheduler)
+        {
+            _immediate = action;
+            if (_drainingImmediate) return;
+            _drainingImmediate = true;
+            try
+            {
+                while (_immediate is { } next)
+                {
+                    _immediate = null;
+                    next();
+                }
+            }
+            finally
+            {
+                _drainingImmediate = false;
+                _immediate = null;
+            }
+            return;
+        }
         int generation = _generation;
         _timer = _scheduler.Schedule(delay, () =>
         {
@@ -707,6 +733,7 @@ public sealed class ToolCallSimulation : IDisposable
     private void Cancel()
     {
         _generation++;
+        _immediate = null;
         _timer?.Dispose();
         _timer = null;
     }

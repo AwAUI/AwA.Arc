@@ -1599,7 +1599,7 @@ public sealed partial class ReasoningBlock : Component
     {
         CancelTour();
         if (_manualExpansion || EffectiveMotionLevel != ArcMotionLevel.Full || Root?.Clock is not { } clock) return;
-        _tourTimer = clock.Schedule(TimeSpan.FromMilliseconds(ms), () =>
+        _tourTimer = AiVisibleTimer.Schedule(Root, _rootRef, TimeSpan.FromMilliseconds(ms), () =>
         {
             _tourTimer = null;
             if (IsMounted && !_manualExpansion && EffectiveMotionLevel == ArcMotionLevel.Full
@@ -1838,6 +1838,11 @@ public sealed partial class ReasoningBlock : Component
     {
         _frameTimer = null;
         if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (IsSimulating && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;

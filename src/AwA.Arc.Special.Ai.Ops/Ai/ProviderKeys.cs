@@ -1846,25 +1846,22 @@ public sealed partial class ProviderKeys : Component
             ],
         };
 
-        if (_example)
+        root.Children.Add(new DrawingSurface
         {
-            root.Children.Add(new DrawingSurface
+            Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+            OnContentBoxChanged = (box, _) =>
             {
-                Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
-                OnContentBoxChanged = (box, _) =>
-                {
-                    if (box.Width <= 0) return;
-                    bool narrow = box.Width < _narrowWidth;
-                    bool touch = box.Width < 553;
-                    bool tight = box.Width < 336;
-                    if (_isNarrow == narrow && _touch == touch && _tight == tight) return;
-                    _isNarrow = narrow;
-                    _touch = touch;
-                    _tight = tight;
-                    Invalidate();
-                },
-            });
-        }
+                if (box.Width <= 0) return;
+                bool narrow = box.Width < _narrowWidth;
+                bool touch = _example && box.Width < 553;
+                bool tight = _example && box.Width < 336;
+                if (_isNarrow == narrow && _touch == touch && _tight == tight) return;
+                _isNarrow = narrow;
+                _touch = touch;
+                _tight = tight;
+                Invalidate();
+            },
+        });
         UseEffect(() =>
         {
             SyncChrome();
@@ -1875,8 +1872,8 @@ public sealed partial class ProviderKeys : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-provider-keys",
-            _example ? "relative flex w-full max-w-2xl flex-col overflow-hidden rounded-[24px] border border-border bg-surface" :
-            "flex w-full max-w-2xl flex-col overflow-hidden rounded-[20px] border border-border bg-surface shadow-resting",
+            _example ? "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[24px] border border-border bg-surface" :
+            "relative flex w-full max-w-2xl flex-col overflow-hidden rounded-[20px] border border-border bg-surface shadow-resting",
             Class,
             Rest);
     }
@@ -2071,6 +2068,18 @@ public sealed partial class ProviderKeys : Component
             actionsCol.Class = "flex shrink-0 items-center justify-end";
             headRow = BuildStackedExampleRow(row, infoSurface, statusBtn, actionsCol);
         }
+        else if (_isNarrow)
+        {
+            headRow = new Div
+            {
+                Class = "flex min-w-0 flex-col gap-1",
+                Children =
+                [
+                    new Div { Class = "flex min-w-0 flex-wrap items-center gap-1", Children = [infoSurface, statusBtn] },
+                    new Div { Class = "flex justify-end", Children = [actionsCol] },
+                ],
+            };
+        }
 
         // Inline Add / Rotate form drawer (always mounted, spring-driven imperatively)
         UIInput MakeInput()
@@ -2158,6 +2167,16 @@ public sealed partial class ProviderKeys : Component
                 ? "flex flex-col overflow-hidden pt-2 -mx-2"
                 : "flex flex-col overflow-hidden pt-2 ml-8 -mr-2";
             formDrawer.Children = [BuildExampleForm(row, keyInput, cancelBtn, saveBtn, helperSurface)];
+        }
+        else if (_isNarrow)
+        {
+            formDrawer.Class = "flex flex-col gap-1 overflow-hidden pt-3";
+            formDrawer.Children =
+            [
+                new Div { Class = "flex w-full min-w-0", Children = [keyInput] },
+                new Div { Class = "flex items-center justify-end gap-2", Children = [cancelBtn, saveBtn] },
+                helperSurface,
+            ];
         }
         formDrawer.Attributes["data-slot"] = "arc-provider-keys-form";
 

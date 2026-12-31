@@ -98,7 +98,7 @@ public static partial class MeetingSummaryDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "MeetingSummary",
             [
                 new PlaygroundKnob(
@@ -173,7 +173,7 @@ public static partial class MeetingSummaryDemo
                     return new MeetingSummary
                     {
                         Key = key,
-                        Meeting = BuildLaunchReviewMeeting(),
+                        Meeting = BuildLaunchReviewMeeting().Value,
                         ModelName = "Claude Opus 4",
                         SendTargetName = "Issues",
                         AutoPlay = autoPlay,
@@ -198,8 +198,6 @@ public static partial class MeetingSummaryDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new MeetingSummary");
                 sb.AppendLine("{");
                 if (preset == "Empty")
@@ -217,7 +215,7 @@ public static partial class MeetingSummaryDemo
                 }
                 else if (preset == "LaunchReview")
                 {
-                    sb.AppendLine("    Meeting = launchReviewMeeting,");
+                    sb.AppendLine($"    Meeting = {BuildLaunchReviewMeeting().Code},");
                     sb.AppendLine("    ModelName = \"Claude Opus 4\",");
                     sb.AppendLine($"    AutoPlay = {(autoPlay ? "true" : "false")},");
                     sb.AppendLine($"    StreamIn = {(streamIn ? "true" : "false")},");
@@ -230,28 +228,6 @@ public static partial class MeetingSummaryDemo
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.AppendLine("};");
                 return sb.ToString().TrimEnd();
-            },
-            values =>
-            {
-                string preset = KnobString(values, "Preset", "DefaultSync");
-                bool autoPlay = KnobBool(values, "AutoPlay", false);
-                bool streamIn = KnobBool(values, "StreamIn", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("new MeetingSummary");
-                sb.AppendLine("{");
-                if (preset == "Empty") sb.AppendLine("    Simulation = null,");
-                else if (preset == "Summarizing") sb.AppendLine("    Status = MeetingSummaryStatus.Summarizing,");
-                else if (preset == "Error") sb.AppendLine("    Status = MeetingSummaryStatus.Error,");
-                else
-                {
-                    sb.AppendLine($"    AutoPlay = {(autoPlay ? "true" : "false")},");
-                    sb.AppendLine($"    StreamIn = {(streamIn ? "true" : "false")},");
-                }
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
-                sb.Append("};");
-                return sb.ToString();
             });
 
         return new ComponentPageSpec(
@@ -302,9 +278,16 @@ public static partial class MeetingSummaryDemo
                         ],
                     },
                     """
-                    new MeetingSummary { Status = MeetingSummaryStatus.Summarizing };
-                    new MeetingSummary { Status = MeetingSummaryStatus.Error, ErrorText = "Transcript service timed out." };
-                    new MeetingSummary { Simulation = null };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new MeetingSummary { Status = MeetingSummaryStatus.Summarizing },
+                            new MeetingSummary { Status = MeetingSummaryStatus.Error, ErrorText = "Transcript service timed out." },
+                            new MeetingSummary { Simulation = null },
+                        ],
+                    };
                     """),
             ],
             [
@@ -352,7 +335,8 @@ public static partial class MeetingSummaryDemo
         }
     }
 
-    private static MeetingSummaryData BuildLaunchReviewMeeting() => new(
+    private static AiPreview.Example<MeetingSummaryData> BuildLaunchReviewMeeting() =>
+        AiPreview.Capture<MeetingSummaryData>(new(
         "v2.5 Launch Readiness & Telemetry Review",
         "Nov 4 · 2:00 PM",
         "45 min",
@@ -378,7 +362,7 @@ public static partial class MeetingSummaryDemo
         Platform = "Google Meet",
         DurationMinutes = 45,
         TranscriptWords = 6340,
-    };
+    });
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string key, string fallback)
         => values.TryGetValue(key, out var v) && v is string s ? s : fallback;

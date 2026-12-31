@@ -1637,6 +1637,11 @@ public sealed partial class TicketRouter : Component
         {
             return;
         }
+        if (ShowsSimulation && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
         var clock = Root?.Clock;
         if (clock is null)
         {

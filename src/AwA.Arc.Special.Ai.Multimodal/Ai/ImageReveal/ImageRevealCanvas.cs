@@ -71,7 +71,8 @@ internal sealed class ImageRevealCanvas
         Bitmap? previousImage,
         Rect previousCrop,
         double snapshotOpacity,
-        ArcMotionLevel level)
+        ArcMotionLevel level,
+        int steps = 30)
     {
         if (bounds.Width <= 0f || bounds.Height <= 0f)
         {
@@ -91,30 +92,37 @@ internal sealed class ImageRevealCanvas
 
         if (pose.Status == ImageRevealStatus.Error && chain is not null)
         {
-            var preview = chain.Near;
+            var preview = chain.ErrorPreview;
             dc.DrawImage(preview, new Rect(0f, 0f, preview.Width, preview.Height), bounds, ImageSampling.Linear, 0.25f);
             dc.Restore();
             return;
         }
 
-        // 2. Queued shimmer (Full motion only, fades out as preview rises)
-        DrawShimmer(dc, bounds, tok.ShimmerLight, pose, full);
-
-        float bandHeight = MathF.Max(1f, BandRatio * bounds.Height);
-        float bandTop = MathF.Round((float)(pose.Reveal * (bounds.Height + bandHeight) - bandHeight) * clampedScale) / clampedScale;
-        bool resolved = pose.Reveal >= 1.0 && pose.Focus >= 1.0;
-
-        // 3 & 4. Soft pre-baked blur chain + 24fps monochrome film grain below the band
-        if (chain is not null && !resolved)
+        if (pose.Sampling && chain is not null)
         {
-            DrawSoft(dc, bounds, pose, chain, full);
-            DrawGrain(dc, bounds, pose, full ? MathF.Max(0f, bandTop + bandHeight * 0.5f) : 0f, full, clampedScale);
+            ImageRevealSampler.Draw(dc, bounds, chain, pose, Seed, steps, full);
         }
-
-        // 5. Sharp layers & feathered travelling band (or smooth crossfade under Reduced/Off)
-        if (chain is not null && pose.Reveal > 0.0 && pose.Focus > 0.001)
+        else
         {
-            DrawSharp(dc, bounds, pose, chain, full, bandTop, bandHeight);
+            // 2. Queued shimmer (Full motion only, fades out as preview rises)
+            DrawShimmer(dc, bounds, tok.ShimmerLight, pose, full);
+
+            float bandHeight = MathF.Max(1f, BandRatio * bounds.Height);
+            float bandTop = MathF.Round((float)(pose.Reveal * (bounds.Height + bandHeight) - bandHeight) * clampedScale) / clampedScale;
+            bool resolved = pose.Reveal >= 1.0 && pose.Focus >= 1.0;
+
+            // 3 & 4. Soft pre-baked blur chain + 24fps monochrome film grain below the band
+            if (chain is not null && !resolved)
+            {
+                DrawSoft(dc, bounds, pose, chain, full);
+                DrawGrain(dc, bounds, pose, full ? MathF.Max(0f, bandTop + bandHeight * 0.5f) : 0f, full, clampedScale);
+            }
+
+            // 5. Sharp layers & feathered travelling band (or smooth crossfade under Reduced/Off)
+            if (chain is not null && pose.Reveal > 0.0 && pose.Focus > 0.001)
+            {
+                DrawSharp(dc, bounds, pose, chain, full, bandTop, bandHeight);
+            }
         }
 
         // 6. Photo swap crossfade snapshot

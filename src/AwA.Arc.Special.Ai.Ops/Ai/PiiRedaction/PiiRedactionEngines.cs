@@ -399,11 +399,15 @@ internal sealed class PiiRedactionMessageEngine
     private readonly PiiRedactionParagraph _original = new();
     private readonly PiiRedactionParagraph _masked = new();
 
+    // Measure both representations of the sample before the scan begins. The
+    // reserved data is never painted, exposed in accessibility text or sent.
+    internal PiiRedactionResult? ReservedPreview { get; set; }
+
     public Size MeasureInline(DrawingSurfaceMeasureContext ctx, string message)
     {
         float width = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 0 ? ctx.AvailableWidth : 537f;
-        float height = MathF.Max(60, _original.Measure(ctx.TextEngine, width, message));
-        if (_result is { } result)
+        float height = _original.Measure(ctx.TextEngine, width, message);
+        if ((_result ?? ReservedPreview) is { } result)
             height = MathF.Max(height, _masked.Measure(ctx.TextEngine, width, result.SafePrompt, chips: true, entities: result.Entities, peek: _peekEntityIndex));
         return new Size(width, MathF.Ceiling(height));
     }
@@ -1306,15 +1310,17 @@ internal sealed class PiiRedactionReplyEngine
 {
     internal bool Compact { get; set; }
     private const float BodySize = PiiRedactionToken.TextFontSize;
-    private float BodyLine => Compact ? 19.5f : PiiRedactionToken.TextLineHeight;
-    private readonly PiiRedactionParagraph _plain = new();
-    private readonly PiiRedactionParagraph _stream = new();
+    private const int ReplyLine = 19;
+    private float BodyLine => Compact ? ReplyLine : PiiRedactionToken.TextLineHeight;
+    private readonly PiiRedactionParagraph _plain = new(lineHeight: ReplyLine);
+    // The reply keeps the same 19px baseline when placeholders turn into highlighted text.
+    private readonly PiiRedactionParagraph _stream = new(lineHeight: ReplyLine);
 
     public Size MeasureInline(DrawingSurfaceMeasureContext ctx)
     {
         float width = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 0 ? ctx.AvailableWidth : 537f;
         string full = string.IsNullOrEmpty(_restoredText) ? _reserveText : _restoredText;
-        float h = MathF.Max(_rawReply.Length > 0 ? 78 : 76, _plain.Measure(ctx.TextEngine, width, full));
+        float h = MathF.Max(4 * ReplyLine, _plain.Measure(ctx.TextEngine, width, full));
         if (_rawReply.Length > 0)
             h = MathF.Max(h, _stream.Measure(ctx.TextEngine, width, _rawReply, chips: true, _chunkEnds));
         return new Size(width, MathF.Ceiling(h));

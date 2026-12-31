@@ -141,6 +141,8 @@ public sealed partial class EnrichColumn : Component
 
         protected override void OnMount() => Owner._fields = this;
         protected override void OnUnmount() => Owner._fields = null;
+        internal void FocusPrompt() => _promptRef.Current?.Focus();
+
         internal void ResetFields()
         {
             ArcSpecialAiParts.SyncInput(_nameRef.Current, Owner._nameDraft);
@@ -179,23 +181,9 @@ public sealed partial class EnrichColumn : Component
             if (!accounts) prompt.OnSubmit = _ => Owner.SaveEdit();
             prompt.Attributes["data-slot"] = "arc-enrich-column-prompt-input";
             prompt.Attributes["aria-label"] = labels.Prompt;
-            UseEffect(() =>
-            {
-                if (Owner._isEditing) _promptRef.Current?.Focus();
-                return null;
-            });
             return new Div
             {
                 Class = "flex flex-col gap-2.5",
-                OnKeyDown = e =>
-                {
-                    if (e.Key == "Escape") { e.PreventDefault(); Owner.CancelEdit(); }
-                    if (e.Key == "Enter" && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
-                    {
-                        e.PreventDefault();
-                        Owner.SaveEdit();
-                    }
-                },
                 Children =
                 [
                     new Div { Class = "flex flex-col gap-1.5", Children = [new UIText(labels.ColumnName) { Class = labelClass }, name] },
@@ -235,6 +223,9 @@ public sealed partial class EnrichColumn : Component
         ? ArcSpecialAiParts.ExampleTokens
         : ArcThemeManager.PeekTokens();
     private EnrichColumnDensity _density = EnrichColumnDensity.Regular;
+    // A forced regular row still needs room for the value and both row actions.
+    private EnrichColumnDensity SourceDensity => !Accounts && _density != EnrichColumnDensity.Regular
+        ? EnrichColumnDensity.Compact : EffectiveDensity;
     private bool _touchTargets;
     private bool _wrapPrompt;
     private bool StackedAccounts => Accounts && EffectiveDensity != EnrichColumnDensity.Regular;
@@ -559,15 +550,23 @@ public sealed partial class EnrichColumn : Component
         _fields?.ResetFields();
         AnimateEditor(expand: true);
         SyncChromeImperative();
+        _fields?.FocusPrompt();
     }
 
     /// <summary>Closes the inline column editor without saving.</summary>
     public void CancelEdit()
     {
         if (!_isEditing) return;
-        _isEditing = false;
-        AnimateEditor(expand: false);
+        CloseEditor();
         SyncChromeImperative();
+    }
+
+    private void CloseEditor()
+    {
+        if (!_isEditing) return;
+        _isEditing = false;
+        _editBtnRef.Current?.Focus();
+        AnimateEditor(expand: false);
     }
 
     /// <summary>Saves the edited column name/prompt, notifies callbacks, and re-runs every row.</summary>
@@ -582,8 +581,7 @@ public sealed partial class EnrichColumn : Component
             string.IsNullOrEmpty(rawPrompt) ? old.Prompt : rawPrompt);
 
         _editedColumn = next;
-        _isEditing = false;
-        AnimateEditor(expand: false);
+        CloseEditor();
 
         OnPromptChanged?.Invoke(next.Prompt);
         OnColumnChanged?.Invoke(next);
@@ -1406,6 +1404,15 @@ public sealed partial class EnrichColumn : Component
         var editorPanel = new Div
         {
             Ref = _editorRef,
+            OnKeyDown = e =>
+            {
+                if (!_isEditing) return;
+                if (e.PhysicalKey == PhysicalKey.Escape) CancelEdit();
+                else if (e.PhysicalKey == PhysicalKey.Enter && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) SaveEdit();
+                else return;
+                e.PreventDefault();
+                e.StopPropagation();
+            },
             Class = ArcSpecialAiParts.Cn(
                 accounts ? "flex-col justify-center gap-3 overflow-hidden pb-4"
                     : "flex-col justify-center gap-2.5 overflow-hidden border-t border-border-subtle bg-surface-muted/35 py-3.5",
@@ -1491,12 +1498,12 @@ public sealed partial class EnrichColumn : Component
 
             var sourceSurface = new DrawingSurface(ctx =>
             {
-                ctrl.SourceEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Cell.Source, EffectiveDensity, Tokens, _iconCache);
+                ctrl.SourceEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Cell.Source, SourceDensity, Tokens, _iconCache);
             })
             {
                 Ref = ctrl.SourceSurfaceRef,
                 Class = "block shrink-0 pointer-events-none",
-                Measure = ctx => ctrl.SourceEngine.Measure(ctx.TextEngine, ctrl.Cell.Source, EffectiveDensity),
+                Measure = ctx => ctrl.SourceEngine.Measure(ctx.TextEngine, ctrl.Cell.Source, SourceDensity),
             };
             sourceSurface.Attributes["aria-hidden"] = "true";
 
@@ -1672,7 +1679,7 @@ public sealed partial class EnrichColumn : Component
                     Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
                     OnContentBoxChanged = (box, _) =>
                     {
-                        if (box.Width <= 0 || DensityOverride.HasValue) return;
+                        if (box.Width <= 0 || (Accounts && DensityOverride.HasValue)) return;
                         float width = box.Width + 2f;
                         // The accounts example puts the company above its result before the
                         // two cells would begin truncating. Keep the base table density API.

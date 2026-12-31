@@ -172,6 +172,7 @@ public static partial class AgentHandoffDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AgentHandoff");
@@ -248,17 +249,24 @@ public static partial class AgentHandoffDemo
                     "Drive every stage from your support backend by setting Stage explicitly. Switch stages below or interact with Talk to a person, Cancel, Try again, summary collapse, and composer send.",
                     _ => new ControlledAgentHandoffDemo(),
                     """
-                    new AgentHandoff
+                    Node BuildExample()
                     {
-                        Stage = currentStage,
-                        Title = "Order NW-48213",
-                        Subtitle = "Northwind Home support",
-                        Agent = new AgentHandoffAgent("Jordan Reyes", "Support specialist", "14:05"),
-                        Summary = summary,
-                        OnHumanRequested = () => Escalate(),
-                        OnCancelTransfer = () => CancelEscalation(),
-                        OnRetry = () => Escalate(),
-                    };
+                        var handoff = new AgentHandoff
+                        {
+                            Stage = AgentHandoffStage.Assistant,
+                            Title = "Invoice #INV-4821",
+                            Subtitle = "Northwind Home support",
+                            Agent = new AgentHandoffAgent("Jordan Reyes", "Support specialist", "14:05"),
+                            Summary = new AgentHandoffSummary(
+                                "Duplicate $240 charge on invoice #INV-4821.",
+                                new AgentHandoffSummaryField("Workspace", "Northwind Labs (Pro)"),
+                                new AgentHandoffSummaryField("Priority", "Refund approval")),
+                        };
+                        handoff.OnHumanRequested = () => handoff.Stage = AgentHandoffStage.Transferring;
+                        handoff.OnCancelTransfer = () => handoff.Stage = AgentHandoffStage.Assistant;
+                        handoff.OnRetry = () => handoff.Stage = AgentHandoffStage.Transferring;
+                        return handoff;
+                    }
                     """),
                 new ComponentDemoSection(
                     "Compact responsive card (< 400 px)",

@@ -173,6 +173,7 @@ public sealed partial class AskYourData : Component
 
     // Single UIClock loop
     private IDisposable? _frameTimer;
+    private IDisposable? _autoRunWait;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -329,7 +330,7 @@ public sealed partial class AskYourData : Component
             if (IsMounted && GenerateSql is null && StreamSql is null && RunQuery is null)
             {
                 ResetToIdle();
-                if (EffectiveAutoRun) Ask();
+                if (EffectiveAutoRun) AskWhenVisible();
             }
         }
     }
@@ -561,7 +562,11 @@ public sealed partial class AskYourData : Component
         OnReady?.Invoke(this);
         if (_stage == AskYourDataStage.Idle && EffectiveAutoRun && !string.IsNullOrWhiteSpace(EffectiveQuestion))
         {
-            Ask();
+            int run = _runId;
+            Root?.RequestAfterLayout(() =>
+            {
+                if (run == _runId && IsMounted) AskWhenVisible();
+            });
         }
         else
         {
@@ -761,8 +766,19 @@ public sealed partial class AskYourData : Component
 
     // ------------------------------------------------------------------ Run Orchestration
 
+    private void AskWhenVisible()
+    {
+        _autoRunWait?.Dispose();
+        _autoRunWait = null;
+        if (_stage != AskYourDataStage.Idle || !EffectiveAutoRun) return;
+        if (!AiVisibleTimer.WaitIfHidden(_rootRef, AskWhenVisible, out _autoRunWait, minimum: .35f))
+            Ask();
+    }
+
     private void CancelActiveRun()
     {
+        _autoRunWait?.Dispose();
+        _autoRunWait = null;
         _runId++;
         _runCts?.Cancel();
         _runCts?.Dispose();
@@ -1769,6 +1785,8 @@ public sealed partial class AskYourData : Component
             Class = Analytics ? "h-[42px] min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted outline-none" : "h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
             OnInput = e =>
             {
+                // A draft typed before the preview enters view must wait for explicit submission.
+                if (_stage == AskYourDataStage.Idle) CancelActiveRun();
                 _questionText = e.Value ?? string.Empty;
                 _questionProp = _questionText;
                 OnQuestionChanged?.Invoke(_questionText);
@@ -2341,7 +2359,7 @@ public sealed partial class AskYourData : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-ask-your-data",
-            analytics ? "relative flex w-full flex-col rounded-[20px] border border-border bg-surface text-foreground"
+            analytics ? "relative flex w-full max-w-[720px] flex-col rounded-[20px] border border-border bg-surface text-foreground"
                 : "relative flex w-full flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 shadow-resting text-foreground",
             Class,
             Rest);

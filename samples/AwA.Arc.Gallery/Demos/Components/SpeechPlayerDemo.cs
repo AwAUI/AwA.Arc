@@ -91,7 +91,7 @@ public static partial class SpeechPlayerDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "SpeechPlayer",
             [
                 new PlaygroundKnob(
@@ -250,37 +250,25 @@ public static partial class SpeechPlayerDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<SpeechPlayer");
-                if (variantKey != "Card") sb.Append($" Variant=\"SpeechPlayerVariant.{variantKey}\"");
-                if (scrubberKey != "Waveform") sb.Append($" ScrubberStyle=\"SpeechScrubberStyle.{scrubberKey}\"");
-                if (voiceId != "ava") sb.Append($" SelectedVoiceId=\"{voiceId}\"");
-                if (speedKey != "Normal") sb.Append($" Speed=\"SpeechSpeed.{speedKey}\"");
-                if (!showSkip) sb.Append(" ShowsSkipControls=\"false\"");
-                if (showRemaining) sb.Append(" ShowRemainingTime=\"true\"");
-                if (autoPlay) sb.Append(" AutoPlay=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                if (paused) sb.Append(" IsPaused=\"true\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string variantKey = KnobString(values, "Variant", "Card");
-                string scrubberKey = KnobString(values, "Scrubber", "Waveform");
-                string voiceId = KnobString(values, "Voice", "ava");
-                string speedKey = KnobString(values, "Speed", "Normal");
-                bool showSkip = KnobBool(values, "ShowsSkipControls", true);
-                bool showRemaining = KnobBool(values, "ShowRemainingTime", false);
-                bool autoPlay = KnobBool(values, "AutoPlay", true);
-                string motion = KnobString(values, "Motion", "Full");
-                bool paused = KnobBool(values, "IsPaused", false);
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new SpeechPlayer");
                 sb.AppendLine("{");
-                sb.AppendLine("    Simulation = SpeechSimulation.CreateDefaultSample(),");
+                string sample = KnobString(values, "Sample", "lisbon");
+                var (_, _, author, text) = ResolveSample(sample);
+                if (sample == "lisbon")
+                    sb.AppendLine("    Simulation = SpeechSimulation.CreateDefaultSample(),");
+                else
+                {
+                    sb.AppendLine("    Simulation = new SpeechSimulation");
+                    sb.AppendLine("    {");
+                    sb.AppendLine($"        Text = {AiPreview.Quote(text)},");
+                    sb.AppendLine($"        AuthorName = {AiPreview.Quote(author)},");
+                    sb.AppendLine("        Voices = SpeechSimulation.DefaultVoices,");
+                    sb.AppendLine("    },");
+                }
+                if (KnobBool(values, "FailSynthesis", false))
+                    sb.AppendLine("    Synthesize = req => SpeechSimulation.SynthesizeAsync(req, new SpeechSimulationOptions { Delay = TimeSpan.FromMilliseconds(320), Fail = true }),");
+                if (KnobString(values, "Width", "Wide") == "Narrow")
+                    sb.AppendLine("    Class = \"max-w-[390px]\",");
                 if (variantKey != "Card") sb.AppendLine($"    Variant = SpeechPlayerVariant.{variantKey},");
                 if (scrubberKey != "Waveform") sb.AppendLine($"    ScrubberStyle = SpeechScrubberStyle.{scrubberKey},");
                 if (voiceId != "ava") sb.AppendLine($"    SelectedVoiceId = \"{voiceId}\",");
@@ -350,16 +338,19 @@ public static partial class SpeechPlayerDemo
                     "When a custom Synthesize provider rejects, the timeline shows the alert glyph and error message while the circular play disc morphs into Retry. Pressing Retry re-invokes the provider cleanly.",
                     _ => new SpeechPlayerRetryShowcase(),
                     """
-                    int attempts = 0;
-                    new SpeechPlayer
+                    Node BuildExample()
                     {
-                        Text = "Retry recovers seamlessly when the voice backend comes back.",
-                        Voices = SpeechSimulation.DefaultVoices,
-                        Synthesize = req => SpeechSimulation.SynthesizeAsync(req, new SpeechSimulationOptions
+                        int attempts = 0;
+                        return new SpeechPlayer
                         {
-                            Fail = ++attempts == 1,
-                        }),
-                    };
+                            Text = "Retry recovers seamlessly when the voice backend comes back.",
+                            Voices = SpeechSimulation.DefaultVoices,
+                            Synthesize = req => SpeechSimulation.SynthesizeAsync(req, new SpeechSimulationOptions
+                            {
+                                Fail = ++attempts == 1,
+                            }),
+                        };
+                    }
                     """),
                 new ComponentDemoSection(
                     "Motion compliance (Reduced & Off)",

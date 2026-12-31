@@ -638,6 +638,8 @@ public sealed partial class SourceCardsFidelityTests
     {
         var sim = SourceCardsSimulation.CreateWebhook();
         using var pair = MountCards(setup: cards => cards.Simulation = sim);
+        Assert.Equal(SourceCardsStatus.Searching, pair.Cards.EffectiveStatus);
+        Assert.False(pair.Cards.StatusEngine.IsSwitchingStatus);
         void AdvanceTo(double time)
         {
             pair.Cards.StepSimulation(time - sim.Time);

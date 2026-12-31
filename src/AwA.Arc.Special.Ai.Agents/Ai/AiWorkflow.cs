@@ -54,7 +54,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         public readonly Ref<Element> TitleRef = new();
         public readonly Ref<Element> DetailSurfaceRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
-        public readonly Ref<Element> RemoveButtonRef = new();
+        public readonly AiTabStop RemoveButtonRef = new();
         public readonly Ref<Element> OutputSurfaceRef = new();
         public readonly Ref<Element> ErrorContainerRef = new();
         public readonly Ref<Element> ErrorTextSurfaceRef = new();
@@ -97,7 +97,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private readonly Ref<Element> _pathTabsPillRef = new();
     private readonly Ref<Element> _pathSwapRef = new();
     private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _addButtonRef = new();
+    private readonly AiTabStop _addButtonRef = new();
     private readonly Ref<Element> _summarySurfaceRef = new();
     private readonly Ref<Element> _menuSearchRef = new();
     private readonly Ref<Element> _menuListRef = new();
@@ -180,9 +180,32 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private TimeSpan _lastClock;
     private bool _hasClock;
 
+    // The scripted run has its own notion of elapsed time. Time spent outside
+    // the scroll viewport must not show up as work in the completed run.
+    private sealed class PlaybackScheduler(AiWorkflow owner) : IAgentPlanScheduler
+    {
+        private readonly AgentPlanUiClockScheduler _clock = new(() => owner.Root?.Clock);
+        private TimeSpan _paused;
+
+        public TimeSpan Now => _clock.Now - _paused;
+
+        public IDisposable Schedule(TimeSpan delay, Action action)
+        {
+            if (!owner.WantsAutoPlay || !owner.FromSimulation || owner._runStep is not null)
+                return _clock.Schedule(delay, action);
+
+            var due = _clock.Now + delay;
+            return AiVisibleTimer.Schedule(owner.Root, owner._rootRef, delay, () =>
+            {
+                if (_clock.Now > due) _paused += _clock.Now - due;
+                action();
+            }) ?? _clock.Schedule(delay, action);
+        }
+    }
+
     public AiWorkflow()
     {
-        _uiScheduler = new AgentPlanUiClockScheduler(() => Root?.Clock);
+        _uiScheduler = new PlaybackScheduler(this);
         _runner = new AiWorkflowRunner(this, _uiScheduler);
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
@@ -711,7 +734,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     /// <summary>Opens the add-step command menu (when editable, not loading, and catalog has eligible entries).</summary>
     public void OpenAddMenu()
     {
-        if (!CanOpenMenu)
+        if (_runner.IsRunning || !CanOpenMenu)
         {
             return;
         }
@@ -1040,6 +1063,11 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         if (!IsMounted)
         {
             StopClock();
+            return;
+        }
+        if (_autoRun && FromSimulation && _runStep is null && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
             return;
         }
 
@@ -1452,6 +1480,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
         bool canShow = _isEditable && row.Step.Kind != AiWorkflowStepKind.Trigger;
         bool disabled = _runner.IsRunning;
+        row.RemoveButtonRef.SetTabStop(canShow && !disabled);
         bool revealed = canShow && !disabled && (_touch || row.Hovered || row.RemoveFocused);
         remEl.SetStyleOverride("visibility", canShow ? "visible" : "hidden");
         if (ActivityLog) remEl.SetStyleOverride("width", revealed ? "24px" : "0px");
@@ -1467,6 +1496,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         bool loading = _isLoading;
         bool empty = !loading && steps.Count == 0;
         bool running = _runner.IsRunning;
+
+        _addButtonRef.SetTabStop(!running && (CanOpenMenu || _menuOpen));
 
         // Simulated pill badge
         if (_simulatedRef.Current is { } simEl)
@@ -2264,34 +2295,37 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         // 24x24 hover/focus-revealed remove button
         bool revealed = canRemove && !running && (_touch || row.Hovered || row.RemoveFocused);
-        var removeBtn = new UIButton
+        var removeBtn = row.RemoveButtonRef.Render("remove", canRemove && !running, enabled =>
         {
-            Ref = row.RemoveButtonRef,
-            Disabled = running,
-            AriaLabel = labels.Remove(step.Title),
-            Class = (ActivityLog ? "" : "ml-1 ") + "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-opacity hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            Style = (ActivityLog && !revealed ? "width:0;" : "") + (canRemove ? "visibility:visible;" : "visibility:hidden;")
-                + (revealed ? "opacity:1;" : "opacity:0;")
-                + (canRemove && !running ? "pointer-events:auto;" : "pointer-events:none;"),
-            OnClick = _ =>
+            var inner = new UIButton
             {
-                StopAutoPlayOnInteraction();
-                RemoveStep(row.Id);
-            },
-            OnFocus = _ =>
-            {
-                row.RemoveFocused = true;
-                UpdateRowRemoveReveal(row);
-            },
-            OnBlur = _ =>
-            {
-                row.RemoveFocused = false;
-                UpdateRowRemoveReveal(row);
-            },
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5 pointer-events-none")],
-        };
-        removeBtn.Attributes["type"] = "button";
-        removeBtn.Attributes["data-slot"] = "arc-ai-workflow-remove";
+                Disabled = !enabled,
+                AriaLabel = labels.Remove(step.Title),
+                Class = (ActivityLog ? "" : "ml-1 ") + "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-opacity hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Style = (ActivityLog && !revealed ? "width:0;" : "") + (canRemove ? "visibility:visible;" : "visibility:hidden;")
+                    + (revealed ? "opacity:1;" : "opacity:0;")
+                    + (enabled ? "pointer-events:auto;" : "pointer-events:none;"),
+                OnClick = _ =>
+                {
+                    StopAutoPlayOnInteraction();
+                    RemoveStep(row.Id);
+                },
+                OnFocus = _ =>
+                {
+                    row.RemoveFocused = true;
+                    UpdateRowRemoveReveal(row);
+                },
+                OnBlur = _ =>
+                {
+                    row.RemoveFocused = false;
+                    UpdateRowRemoveReveal(row);
+                },
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5 pointer-events-none")],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-ai-workflow-remove";
+            return inner;
+        });
 
         var head = new Div
         {
@@ -2479,27 +2513,31 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     {
         bool showAdd = CanOpenMenu || _menuOpen;
 
-        var addBtn = new UIButton
+        var addBtn = _addButtonRef.Render("add", showAdd && !_runner.IsRunning, enabled =>
         {
-            Ref = _addButtonRef,
-            AriaLabel = AddLabel,
-            Class = (_touchFooter ? "h-11 text-[13px] " : ActivityLog ? "h-8 text-[13px] " : "h-7 text-xs ") + "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            Style = showAdd ? "display:inline-flex;" : "display:none;",
-            OnClick = _ =>
+            var inner = new UIButton
             {
-                StopAutoPlayOnInteraction();
-                if (_menuOpen) CloseAddMenu(returnFocus: true);
-                else OpenAddMenu();
-            },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-3.5 pointer-events-none"),
-                new UIText(AddLabel),
-            ],
-        };
-        addBtn.Attributes["type"] = "button";
-        addBtn.Attributes["aria-expanded"] = _menuOpen ? "true" : "false";
-        addBtn.Attributes["data-slot"] = "arc-ai-workflow-add";
+                Disabled = !enabled,
+                AriaLabel = AddLabel,
+                Class = (_touchFooter ? "h-11 text-[13px] " : ActivityLog ? "h-8 text-[13px] " : "h-7 text-xs ") + "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Style = showAdd ? "display:inline-flex;" : "display:none;",
+                OnClick = _ =>
+                {
+                    StopAutoPlayOnInteraction();
+                    if (_menuOpen) CloseAddMenu(returnFocus: true);
+                    else OpenAddMenu();
+                },
+                Children =
+                [
+                    ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-3.5 pointer-events-none"),
+                    new UIText(AddLabel),
+                ],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["aria-expanded"] = _menuOpen ? "true" : "false";
+            inner.Attributes["data-slot"] = "arc-ai-workflow-add";
+            return inner;
+        });
 
         var summarySurface = new DrawingSurface(_paintSummary)
         {

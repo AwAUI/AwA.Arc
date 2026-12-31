@@ -30,6 +30,37 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class InstallSnippetFidelityTests
 {
+    [Fact]
+    public void Lumen_ExtendsCodeUnderTheRailAtPhoneWidth()
+    {
+        using var host = new SpecialTestHost(599, 980);
+        var snippet = InstallSnippet.CreateLumen();
+        host.Mount(new Div { Class = "flex w-full flex-col items-center", Children = [snippet] });
+        host.AdvanceClock(120);
+        var card = host.FindBySlot("arc-install-snippet")!;
+        var panels = host.FindAllBySlot("arc-install-snippet-panel");
+        Assert.Equal(3, panels.Count);
+        foreach (int width in new[] { 599, 463, 462, 383, 382, 363, 362, 304, 599 })
+        {
+            host.Layout(width, 980);
+            host.AdvanceClock(120);
+            var bounds = card.GetBoundingClientRect();
+            Assert.Equal(width <= 462, snippet.IsNarrow);
+            Assert.Equal(width <= 382, snippet.IsCompact);
+            Assert.Equal(width <= 462 ? 735 : 747, bounds.Height, 1f);
+            int left = width <= 362 ? 13 : width <= 462 ? 51 : 57;
+            int right = width <= 362 ? 9 : width <= 462 ? 17 : 21;
+            foreach (var panel in panels)
+            {
+                var rect = panel.GetBoundingClientRect();
+                Assert.Equal(left, rect.Left - bounds.Left, 1f);
+                Assert.Equal(right, bounds.Right - rect.Right, 1f);
+            }
+            int top = width <= 362 ? 148 : width <= 462 ? 156 : 164;
+            Assert.Equal(top, panels[0].GetBoundingClientRect().Top - bounds.Top, 1f);
+        }
+    }
+
     [Theory]
     [InlineData(599, 747)]
     [InlineData(372, 735)]

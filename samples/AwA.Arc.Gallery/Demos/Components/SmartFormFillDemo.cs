@@ -123,6 +123,7 @@ public static partial class SmartFormFillDemo
                     : "SmartFormFillSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<SmartFormFill");
@@ -219,8 +220,15 @@ public static partial class SmartFormFillDemo
                         ],
                     },
                     """
-                    new SmartFormFill { LayoutOverride = SmartFormFillLayout.Stacked };
-                    new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new SmartFormFill { LayoutOverride = SmartFormFillLayout.Stacked },
+                            new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn },
+                        ],
+                    };
                     """),
             ],
             [

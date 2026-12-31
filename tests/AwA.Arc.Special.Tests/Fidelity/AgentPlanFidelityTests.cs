@@ -17,7 +17,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 ///   <item>Pure formatting, duration parsing, step math, rolling number splitting, and verb-to-icon mapping.</item>
 ///   <item>Event-driven <see cref="AgentPlanSimulation"/> exact measured beats, mid-run insertion, failure-once Retry/Skip, Pause/Resume remaining time, Keep planning, and Start over.</item>
 ///   <item>Draft editing (Add, Rename, Move via keyboard &amp; drag, Remove, empty trim on Approve), controlled mode, and chunked suggestion streaming.</item>
-///   <item>Measured motion parity: 450°/s spinner, Reduced-motion breath pulse, 45 ms delayed 200 ms check draw, 1.8 s bell-band shimmer, rolling counts, spring progress hairline, 640 ms + 1175 ms wash, and spring activity collapse.</item>
+///   <item>Measured motion parity: 450°/s spinner, Reduced-motion breath pulse, 45 ms delayed 220 ms check draw, 1.8 s bell-band shimmer, rolling counts, spring progress hairline, 640 ms + 1175 ms wash, and spring activity collapse.</item>
 ///   <item>Responsive &lt; 420 px narrow layout, localization, Light/Dark OKLCH rendering, Full/Reduced/Off motion, 0 per-frame DOM rebuilds across 180+ frames, and 0 idle timers.</item>
 /// </list>
 /// </summary>
@@ -466,7 +466,7 @@ public sealed partial class AgentPlanFidelityTests
     [Fact]
     public void Motion_Parity_Spinner_450Deg_CheckDraw_Delay_Shimmer_Wash_And_Reduced_Off()
     {
-        // Full motion: 450 deg/s spinner, 45ms delayed 200ms check draw, shimmer, wash hold+fade
+        // Full motion: 450 deg/s spinner, 45ms delayed 220ms check draw, shimmer, wash hold+fade
         {
             var (host, plan) = MountPlan(
                 level: ArcMotionLevel.Full,
@@ -495,7 +495,7 @@ public sealed partial class AgentPlanFidelityTests
                 double turned = (row1.GlyphEngine.Angle - startAngle + 360.0) % 360.0;
                 Assert.InRange(turned, 175.0, 185.0);
 
-                // Transition s1 to Done -> check waits 45ms then draws over 200ms; progress hairline springs monotonically
+                // Transition s1 to Done -> check waits 45ms then draws over 220ms; progress hairline springs monotonically
                 plan.Steps =
                 [
                     new("s1", "Step 1", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(3) },
@@ -509,10 +509,13 @@ public sealed partial class AgentPlanFidelityTests
                 plan.Advance(0.030);
                 Assert.True(row1.GlyphEngine.CheckProgress < 0.01, "Check should wait for 45ms delay.");
 
-                plan.Advance(0.090);
-                Assert.InRange(row1.GlyphEngine.CheckProgress, 0.2, 0.99);
-
-                plan.Advance(0.200);
+                plan.Advance(0.049); // 34 ms into the stroke
+                Assert.InRange(row1.GlyphEngine.CheckProgress, 0.53, 0.61);
+                plan.Advance(0.033); // 67 ms
+                Assert.InRange(row1.GlyphEngine.CheckProgress, 0.84, 0.90);
+                plan.Advance(0.140);
+                Assert.True(row1.GlyphEngine.CheckProgress < 1.0);
+                plan.Advance(0.068);
                 Assert.Equal(1.0, row1.GlyphEngine.CheckProgress, 3);
 
                 // Inserted row wash: holding at 500ms, mid-fade at 1000ms, gone at 2000ms

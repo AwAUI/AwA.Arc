@@ -33,7 +33,7 @@ public static partial class InstallSnippetDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "InstallSnippet",
             [
                 new PlaygroundKnob(
@@ -130,32 +130,20 @@ public static partial class InstallSnippetDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.Append("<InstallSnippet");
-                if (fw != "node") sb.Append($" SelectedFramework=\"{fw}\"");
-                if (pmStr != "Npm") sb.Append($" PackageManager=\"{pmStr}\"");
-                if (!showVersion) sb.Append(" Version=\"\"");
-                if (keyMode == "Supplied") sb.Append(" ApiKey=\"arc_live_9f8a7b6c5d4e3f2a1b0c\"");
-                if (maskKey) sb.Append(" MaskApiKey=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"{motion}\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string fw = KnobString(values, "Framework", "node");
-                string pmStr = KnobString(values, "PackageManager", "Npm");
-                string keyMode = KnobString(values, "KeyMode", "Simulated");
-                bool maskKey = KnobBool(values, "MaskApiKey", false);
-                bool showVersion = KnobBool(values, "ShowVersion", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new InstallSnippet");
                 sb.AppendLine("{");
                 if (fw != "node") sb.AppendLine($"    SelectedFramework = \"{fw}\",");
                 if (pmStr != "Npm") sb.AppendLine($"    PackageManager = InstallSnippetPackageManager.{pmStr},");
                 if (!showVersion) sb.AppendLine("    Version = null,");
                 if (keyMode == "Supplied") sb.AppendLine("    ApiKey = \"arc_live_9f8a7b6c5d4e3f2a1b0c\",");
+                if (keyMode == "Failing")
+                {
+                    sb.AppendLine("    AsyncKeyGenerator = async ct =>");
+                    sb.AppendLine("    {");
+                    sb.AppendLine("        await Task.Delay(350, ct);");
+                    sb.AppendLine("        throw new InvalidOperationException(\"Key service temporarily unavailable.\");");
+                    sb.AppendLine("    },");
+                }
                 if (maskKey) sb.AppendLine("    MaskApiKey = true,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.Append("};");
@@ -196,7 +184,7 @@ public static partial class InstallSnippetDemo
                         SelectedFramework = "python",
                         ApiKey = "arc_live_8c4e2a1f9b7d6e5c3a2b",
                         MaskApiKey = true,
-                    }
+                    };
                     """),
                 new ComponentDemoSection(
                     "Compact & Narrow responsive cards",
@@ -208,32 +196,30 @@ public static partial class InstallSnippetDemo
                         [
                             new Div
                             {
-                                Class = "w-[420px]",
+                                Class = "w-full min-w-0 max-w-[420px]",
                                 Children =
                                 [
                                     new InstallSnippet
                                     {
                                         Title = "Narrow (420 px)",
-                                        ContainerWidthOverride = 420,
                                     },
                                 ],
                             },
                             new Div
                             {
-                                Class = "w-[350px]",
+                                Class = "w-full min-w-0 max-w-[350px]",
                                 Children =
                                 [
                                     new InstallSnippet
                                     {
                                         Title = "Compact (350 px)",
-                                        ContainerWidthOverride = 350,
                                     },
                                 ],
                             },
                         ],
                     },
                     """
-                    new InstallSnippet { ContainerWidthOverride = 350 }
+                    new InstallSnippet { Class = "max-w-[350px]" };
                     """),
             ],
             [

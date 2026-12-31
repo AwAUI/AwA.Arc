@@ -136,6 +136,7 @@ public sealed partial class TrialBanner
     {
         public required TrialBanner Owner { get; init; }
         public bool Narrow { get; private set; }
+        private bool CenterActions { get; set; }
         private bool _folded;
         private bool _focusPending;
         private TrialBannerLabels Labels => Owner.EffectiveLabels;
@@ -161,13 +162,16 @@ public sealed partial class TrialBanner
             el.SetStyleOverride("opacity", Owner._stage.ActiveOpacity.ToString("0.###", CultureInfo.InvariantCulture));
         }
 
-        private void Measure(float width)
+        internal void Measure(float width)
         {
-            if (width <= 0) return;
-            double measured = Owner._compactWidthOverride ?? width;
-            bool compact = TrialBannerToken.IsCompact(measured);
-            bool narrow = measured < 440;
-            if (compact == Owner._isCompact && narrow == Narrow) return;
+            if (width > 0) Owner._measuredWidth = width;
+            double measured = Owner._compactWidthOverride ?? Owner._measuredWidth ?? 0;
+            if (measured <= 0) return;
+            bool compact = measured <= TrialBannerToken.CompactBelow;
+            bool narrow = measured <= 420;
+            bool center = measured <= 315;
+            if (compact == Owner._isCompact && narrow == Narrow && center == CenterActions) return;
+            CenterActions = center;
             Narrow = narrow;
             Owner._isCompact = compact;
             Owner.Refresh(animate: false);
@@ -287,21 +291,22 @@ public sealed partial class TrialBanner
             var banner = new Div
             {
                 Class = Frame,
-                Style = "padding:12px 8px 14px 14px;" + WarningTone(),
+                Style = (Owner._isCompact ? "padding:12px 8px 14px 14px;" : "padding:8px 8px 8px 14px;") + WarningTone(),
                 Children = [row],
             };
             if (Owner.HasTrial)
             {
                 var actions = new Div
                 {
-                    Class = Owner._isCompact
-                        ? Narrow ? "mt-3 flex flex-wrap justify-end gap-1" : "ml-7 mt-3 flex gap-1"
+                    Class = CenterActions ? "mt-3 flex flex-wrap justify-center gap-1"
+                        : Narrow ? "mt-3 flex flex-wrap justify-end gap-1"
+                        : Owner._isCompact ? "ml-7 mt-3 flex gap-1"
                         : "flex shrink-0 gap-1",
                     Children = [Button(false, false), Button(false, true)],
                 };
                 if (Owner._isCompact) banner.Children.Add(actions);
                 else row.Children.Add(actions);
-                row.Children.Add(Tools());
+                row.Children.Add(Tools(divider: !Owner._isCompact));
             }
             banner.Attributes["data-slot"] = "arc-trial-banner-banner";
             return banner;
@@ -312,7 +317,7 @@ public sealed partial class TrialBanner
             var engine = card ? Owner._cardPrimaryLabel : Owner._bannerPrimaryLabel;
             string text = primary ? engine.CurrentText : Paid ? Labels.ManageBilling : Labels.ComparePlans;
             string size = card ? "w-full h-[38px] rounded-[14px]" :
-                primary ? Paid ? "w-[59px]" : Expired ? "w-[120px]" : "w-[83px]" : "px-[13px]";
+                primary ? Paid ? "w-[59px]" : Expired ? "w-[120px]" : "w-[82px]" : "min-w-[120px] px-[13px]";
             var button = new UIButton
             {
                 Class = "inline-flex items-center justify-center shrink-0 cursor-pointer text-[13px] font-medium transition-colors " +
@@ -387,9 +392,11 @@ public sealed partial class TrialBanner
             return card;
         }
 
-        private Div Tools()
+        private Div Tools(bool divider = false)
         {
             var buttons = new Div { Class = "flex shrink-0 items-center" };
+            if (divider)
+                buttons.Children.Add(new Div { Class = "mr-1 h-5 w-px bg-border" });
             const string tool = "inline-flex size-8 items-center justify-center rounded-[13px] text-secondary hover:bg-surface-muted cursor-pointer";
             if (Owner.IsSnoozable)
             {

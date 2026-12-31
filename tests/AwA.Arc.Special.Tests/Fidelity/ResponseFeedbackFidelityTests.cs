@@ -123,6 +123,23 @@ public sealed partial class ResponseFeedbackFidelityTests
         Assert.InRange(pos, 199.0, 200.5);
     }
 
+    [Fact]
+    public void Panel_TracksTheMeasuredSpringAndOpacityIndependently()
+    {
+        var panel = new ResponseFeedbackPanelSpring();
+        panel.SetTarget(true, 222, ArcMotionLevel.Full);
+        panel.Step(.076, ArcMotionLevel.Full);
+        Assert.InRange(panel.CurrentHeight, 108, 113);
+        Assert.Equal(.475, panel.CurrentOpacity, 4);
+        panel.Step(.150, ArcMotionLevel.Full);
+        Assert.InRange(panel.CurrentHeight, 211, 215);
+        Assert.Equal(1, panel.CurrentOpacity);
+        panel.SetTarget(true, 66, ArcMotionLevel.Reduced);
+        Assert.Equal(66, panel.CurrentHeight);
+        panel.SetTarget(false, 0, ArcMotionLevel.Off);
+        Assert.False(panel.IsAnimating);
+    }
+
     // ---- 2. Backward-Compatible Slots & Zero Idle Timers on Settled Mount ----
 
     [Fact]
@@ -227,7 +244,7 @@ public sealed partial class ResponseFeedbackFidelityTests
             for (int f = 0; f < 20; f++) host.AdvanceClock(16); // passes 280ms tick draw
             Assert.True(actions.ThanksTickProgress > 0.9, $"Expected tick progress > 0.9, got {actions.ThanksTickProgress}");
 
-            for (int f = 0; f < 80; f++) host.AdvanceClock(16); // passes 600ms thanks hold + 260ms fold spring
+            for (int f = 0; f < 80; f++) host.AdvanceClock(16); // passes 600ms thanks hold + 240ms fold spring
             Assert.False(actions.IsPanelOpen);
             Assert.True(actions.PanelHeight < 1.0, $"Expected collapsed height < 1, got {actions.PanelHeight}");
 

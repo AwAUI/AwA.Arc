@@ -978,9 +978,13 @@ public sealed partial class InstallSnippet : Component
     private void ApplyBreakpoints(float width)
     {
         if (width <= 0f) return;
-        bool narrow = width < _narrowWidth;
-        bool compact = width < _compactWidth;
-        if (narrow == _narrow && compact == _compact) return;
+        // The Lumen example switches at the content width inside its two 1 px borders.
+        float innerWidth = _lumen ? width - 2 : width;
+        bool narrow = _lumen ? innerWidth <= _narrowWidth : width < _narrowWidth;
+        bool compact = _lumen ? innerWidth <= _compactWidth : width < _compactWidth;
+        bool fullWidthCode = _lumen && innerWidth <= 360;
+        if (narrow == _narrow && compact == _compact && fullWidthCode == _fullWidthCode) return;
+        _fullWidthCode = fullWidthCode;
         _narrow = narrow;
         _compact = compact;
         SyncBreakpointStyles();
@@ -992,7 +996,8 @@ public sealed partial class InstallSnippet : Component
         {
             root.SetAttributeOverride("data-narrow", _narrow ? "true" : "false");
             root.SetAttributeOverride("data-compact", _compact ? "true" : "false");
-            float pad = _narrow ? InstallSnippetToken.CardPaddingNarrow : _lumen ? 20 : InstallSnippetToken.CardPadding;
+            float pad = _fullWidthCode ? 8 : _narrow ? InstallSnippetToken.CardPaddingNarrow
+                : _lumen ? 20 : InstallSnippetToken.CardPadding;
             root.SetStyleOverride("padding", FormattableString.Invariant($"{pad:0}px"));
         }
 
@@ -1004,8 +1009,15 @@ public sealed partial class InstallSnippet : Component
 
         if (_lumen)
         {
-            _stepListRef.Current?.SetStyleOverride("margin-top", _narrow ? "16px" : "20px");
-            foreach (var step in _stepElRefs) step.Current?.SetStyleOverride("column-gap", _narrow ? "10px" : "12px");
+            _stepListRef.Current?.SetStyleOverride("margin-top", _fullWidthCode ? "8px" : _narrow ? "16px" : "20px");
+            for (int i = 0; i < _stepElRefs.Length; i++)
+            {
+                _stepElRefs[i].Current?.SetStyleOverride("column-gap", _narrow ? "10px" : "12px");
+                _stepHeaderRefs[i].Current?.SetStyleOverride("height", _fullWidthCode ? "48px" : "40px");
+                _stepCodePanelRefs[i].Current?.SetStyleOverride("margin-left", _fullWidthCode ? "-30px" : "0px");
+                _markers[i].HideConnector = _fullWidthCode;
+                InvalidateSurface(_stepMarkerSurfaceRefs[i]);
+            }
         }
         for (int i = 0; i < _fwMarkRefs.Count; i++)
         {

@@ -18,7 +18,7 @@ namespace AwA.Arc.Special.Ai;
 /// <list type="bullet">
 ///   <item>Retained <see cref="DrawingSurface"/> header (36 px tinted badge with pop-swapped glyph, 18/24 semibold title, 2-line 14/20 description crossfading in place).</item>
 ///   <item>Retained <see cref="DrawingSurface"/> usage quota meter with 8 px clipped pill bar animating on <c>FillSpring (0.5 s, bounce 0)</c> so the rounded end never stretches, settling to the new plan limit in <c>Success</c> green upon upgrade.</item>
-///   <item>Retained <see cref="DrawingSurface"/> rolling price odometer (<c>PriceRoll = Spring(0.28 s, bounce 0)</c>) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge.</item>
+///   <item>Retained <see cref="DrawingSurface"/> rolling price odometer (<c>PriceRoll = Spring(0.30 s, bounce 0)</c>) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge.</item>
 ///   <item>Constant-height overlapping grid cell for Offer / Success / Reminder body and footer panels (100 ms exit, 100 ms delay + 160 ms enter with 4 px rise) so the card never changes size across states.</item>
 ///   <item>Async <see cref="UpgradeHandler"/> with rotating <c>LoaderCircle</c> spinner, cancellation on unmount/reset, error recovery (<c>Try again</c>) in the reserved billing-note slot, deterministic <see cref="UIClock"/> simulation, Light/Dark OKLCH parity, and <c>Full</c>/<c>Reduced</c>/<c>Off</c> motion compliance.</item>
 /// </list>

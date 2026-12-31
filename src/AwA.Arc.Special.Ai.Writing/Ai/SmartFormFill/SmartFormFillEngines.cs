@@ -425,6 +425,7 @@ internal sealed class SmartFormFillSourceViewEngine
             {
                 FontFamilies = SmartFormFillTokens.UiFonts,
                 FontSize = SmartFormFillTokens.SourceFontSize,
+                LetterSpacing = -.13f,
                 FontWeight = FontWeight.Normal,
                 LineHeight = LineHeight.Pixels(SmartFormFillTokens.SourceLineHeight),
                 Color = tokens.Foreground,

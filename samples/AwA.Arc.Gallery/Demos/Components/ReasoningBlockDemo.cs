@@ -33,9 +33,22 @@ public static partial class ReasoningBlockDemo
                 static () => new ReasoningLiveShowcase()));
     }
 
+    private static string ExampleReasoning(string status) =>
+        status switch
+        {
+            "Thinking" => "**Inspecting webhook handler**\n\n" +
+                "The billing endpoint verifies the Stripe signature, then invokes fulfillOrder synchronously while rendering the receipt PDF before returning HTTP 200.\n\n" +
+                "**Evaluating idempotency path**\n\n" +
+                "Checking processed_events table constraints and retry backoff windows across worker replicas.",
+            "Stopped" => "**Reading the webhook handler**\n\nThe handler in api/billing/webhook.ts checks the signature and then calls fulfillOrder for every invoice.paid event.\n\n" +
+                "**Checking when Stripe retries**\n\nStripe sends an event again when the endpoint times out or answers with an error.",
+            "Error" => "**Reading the webhook handler**\n\nThe handler in api/billing/webhook.ts checks the signature and calls fulfillOrder synchronously.",
+            _ => ReasoningBlockText.DefaultReasoning,
+        };
+
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ReasoningBlock",
             [
                 new PlaygroundKnob(
@@ -104,11 +117,7 @@ public static partial class ReasoningBlockDemo
                 {
                     case "Thinking":
                         block.Status = ReasoningStatus.Thinking;
-                        block.Reasoning =
-                            "**Inspecting webhook handler**\n\n" +
-                            "The billing endpoint verifies the Stripe signature, then invokes fulfillOrder synchronously while rendering the receipt PDF before returning HTTP 200.\n\n" +
-                            "**Evaluating idempotency path**\n\n" +
-                            "Checking processed_events table constraints and retry backoff windows across worker replicas.";
+                        block.Reasoning = ExampleReasoning(statusKey);
                         break;
                     case "Done":
                         block.Status = ReasoningStatus.Done;
@@ -118,14 +127,11 @@ public static partial class ReasoningBlockDemo
                     case "Stopped":
                         block.Status = ReasoningStatus.Stopped;
                         block.Elapsed = TimeSpan.FromSeconds(4);
-                        block.Reasoning =
-                            "**Reading the webhook handler**\n\nThe handler in api/billing/webhook.ts checks the signature and then calls fulfillOrder for every invoice.paid event.\n\n" +
-                            "**Checking when Stripe retries**\n\nStripe sends an event again when the endpoint times out or answers with an error.";
+                        block.Reasoning = ExampleReasoning(statusKey);
                         break;
                     case "Error":
                         block.Status = ReasoningStatus.Error;
-                        block.Reasoning =
-                            "**Reading the webhook handler**\n\nThe handler in api/billing/webhook.ts checks the signature and calls fulfillOrder synchronously.";
+                        block.Reasoning = ExampleReasoning(statusKey);
                         block.ErrorText = "Upstream reasoning stream closed unexpectedly (HTTP 504 after 11.2s).";
                         break;
                     case "Empty":
@@ -153,31 +159,6 @@ public static partial class ReasoningBlockDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<ReasoningBlock");
-                if (statusKey != "Simulation" && statusKey != "Empty") sb.Append($" Status=\"ReasoningStatus.{statusKey}\"");
-                if (statusKey == "Empty") sb.Append(" AutoPlay=\"false\"");
-                if (variant != "Card") sb.Append($" Variant=\"ReasoningBlockVariant.{variant}\"");
-                if (expanded) sb.Append(" IsExpanded=\"true\"");
-                if (!allowsStop) sb.Append(" AllowsStop=\"false\"");
-                if (autoCollapse) sb.Append(" AutoCollapse=\"true\"");
-                if (showReplay) sb.Append(" ShowReplay=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string statusKey = KnobString(values, "Status", "Simulation");
-                string variant = KnobString(values, "Variant", "Card");
-                bool expanded = KnobBool(values, "IsExpanded", false);
-                bool allowsStop = KnobBool(values, "AllowsStop", true);
-                bool autoCollapse = KnobBool(values, "AutoCollapse", false);
-                bool showReplay = KnobBool(values, "ShowReplay", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new ReasoningBlock");
                 sb.AppendLine("{");
                 if (statusKey == "Simulation")
@@ -193,8 +174,9 @@ public static partial class ReasoningBlockDemo
                     sb.AppendLine($"    Status = ReasoningStatus.{statusKey},");
                     if (statusKey == "Done") sb.AppendLine("    Elapsed = TimeSpan.FromSeconds(7),");
                     if (statusKey == "Stopped") sb.AppendLine("    Elapsed = TimeSpan.FromSeconds(4),");
-                    if (statusKey == "Error") sb.AppendLine("    ErrorText = \"Upstream reasoning stream closed unexpectedly.\",");
-                    sb.AppendLine("    Reasoning = ReasoningBlockText.DefaultReasoning,");
+                    if (statusKey == "Error") sb.AppendLine("    ErrorText = \"Upstream reasoning stream closed unexpectedly (HTTP 504 after 11.2s).\",");
+                    string reasoning = statusKey == "Done" ? "ReasoningBlockText.DefaultReasoning" : AiPreview.Quote(ExampleReasoning(statusKey));
+                    sb.AppendLine($"    Reasoning = {reasoning},");
                 }
                 if (variant != "Card") sb.AppendLine($"    Variant = ReasoningBlockVariant.{variant},");
                 if (expanded) sb.AppendLine("    IsExpanded = true,");

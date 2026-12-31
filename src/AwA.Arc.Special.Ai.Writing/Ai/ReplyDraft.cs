@@ -29,11 +29,13 @@ internal sealed partial class ReplyDraftEditorHost : Component
     public bool AutoSize { get; set; }
     private int _layoutVersion;
     public string InitialValue { get; set; } = string.Empty;
+    public bool InitiallyReadOnly { get; set; }
     public string InitialAriaLabel { get; set; } = "Draft reply";
 
     protected override void OnMount()
     {
         _value = InitialValue;
+        _readOnly = InitiallyReadOnly;
         _ariaLabel = InitialAriaLabel;
         OnHostMounted?.Invoke(this);
     }
@@ -60,6 +62,7 @@ internal sealed partial class ReplyDraftEditorHost : Component
         {
             Value = _value,
             ReadOnly = _readOnly,
+            TabIndex = _readOnly ? -1 : null,
             Placeholder = _placeholder,
             Class = "min-h-[84px] w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none",
             OnInput = e =>
@@ -848,6 +851,11 @@ public sealed partial class ReplyDraft : Component
             _hasClock = false;
             return;
         }
+        if (PlayingSimulation is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         _inStepFrame = true;
         try
@@ -971,7 +979,7 @@ public sealed partial class ReplyDraft : Component
         UpdateClock();
     }
 
-    private void SyncDraftVisuals()
+    private (bool Stream, bool Editor, bool Empty, bool Alert) DraftLayers()
     {
         bool showStream = _streamEngine.Mode != ReplyDraftStreamVisualMode.Hidden;
         bool showEmpty = _status == ReplyDraftStatus.Idle && !showStream;
@@ -980,10 +988,16 @@ public sealed partial class ReplyDraft : Component
             && (_status is ReplyDraftStatus.Ready or ReplyDraftStatus.Rewriting or ReplyDraftStatus.Inserting or ReplyDraftStatus.Inserted)
             && !_streamEngine.IsRewriteCrossfading;
 
-        SetDisplay(_streamWrapRef, showStream);
-        SetDisplay(_editorWrapRef, showEditor);
-        SetDisplay(_emptyWrapRef, showEmpty);
-        SetDisplay(_alertWrapRef, showAlert);
+        return (showStream, showEditor, showEmpty, showAlert);
+    }
+
+    private void SyncDraftVisuals()
+    {
+        var (showStream, showEditor, showEmpty, showAlert) = DraftLayers();
+        _streamWrapRef.Current?.SetStyleOverride("display", showStream ? "block" : "none");
+        _editorWrapRef.Current?.SetStyleOverride("display", showEditor ? "block" : "none");
+        _emptyWrapRef.Current?.SetStyleOverride("display", showEmpty ? "flex" : "none");
+        _alertWrapRef.Current?.SetStyleOverride("display", showAlert ? "flex" : "none");
 
         if (_editorWrapRef.Current is { } editorWrap)
         {
@@ -1153,8 +1167,8 @@ public sealed partial class ReplyDraft : Component
             }
             else
             {
-                insertBtn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.Accent));
-                insertBtn.SetStyleOverride("color", ArcSpecialAiParts.CssColor(tokens.AccentForeground));
+                insertBtn.SetStyleOverride("background-color", InlineControls ? null : ArcSpecialAiParts.CssColor(tokens.Accent));
+                insertBtn.SetStyleOverride("color", InlineControls ? null : ArcSpecialAiParts.CssColor(tokens.AccentForeground));
             }
         }
 
@@ -1343,14 +1357,13 @@ public sealed partial class ReplyDraft : Component
 
         var senderRow = new Div
         {
-            Class = InlineControls ? "flex items-center gap-4" : "flex items-center gap-3",
+            Class = "flex items-center gap-3",
             Children =
             [
-                new Div
+                InlineControls ? AiAvatar.Teal.Surface("size-9") : new Div
                 {
                     Class = "flex size-8 shrink-0 items-center justify-center rounded-pill bg-accent-subtle text-[12px] font-semibold text-accent",
-                    Style = InlineControls ? AiMarks.AvatarStyle(0) : null,
-                    Children = InlineControls ? [] : [new UIText(Initials(message.FromName))],
+                    Children = [new UIText(Initials(message.FromName))],
                 },
                 new Div
                 {
@@ -1475,9 +1488,12 @@ public sealed partial class ReplyDraft : Component
         };
         streamSurface.Attributes["data-slot"] = "arc-reply-draft-stream";
 
+        // Match the retained surfaces on the first layout, before the stream emits its first word.
+        var layers = DraftLayers();
         var streamWrap = new Div
         {
             Ref = _streamWrapRef,
+            Style = layers.Stream ? "display:block" : "display:none",
             Class = "w-full min-h-[22px]",
             Children = [streamSurface],
         };
@@ -1485,6 +1501,7 @@ public sealed partial class ReplyDraft : Component
         var editorWrap = new Div
         {
             Ref = _editorWrapRef,
+            Style = layers.Editor ? "display:block" : "display:none",
             Class = "w-full",
             Children =
             [
@@ -1493,6 +1510,7 @@ public sealed partial class ReplyDraft : Component
                     Key = "reply-draft-editor-host",
                     AutoSize = InlineControls,
                     InitialValue = _draft,
+                    InitiallyReadOnly = _status is ReplyDraftStatus.Drafting or ReplyDraftStatus.Rewriting,
                     InitialAriaLabel = labels.DraftText,
                     OnUserInput = HandleUserEdit,
                     OnHostMounted = h => _editorHost = h,
@@ -1520,6 +1538,7 @@ public sealed partial class ReplyDraft : Component
         var emptyWrap = new Div
         {
             Ref = _emptyWrapRef,
+            Style = layers.Empty ? "display:flex" : "display:none",
             Class = "flex items-center justify-between gap-3",
             Children =
             [
@@ -1545,6 +1564,7 @@ public sealed partial class ReplyDraft : Component
         var alertWrap = new Div
         {
             Ref = _alertWrapRef,
+            Style = layers.Alert ? "display:flex" : "display:none",
             Class = "flex items-start gap-2",
             Children =
             [
@@ -1742,7 +1762,7 @@ public sealed partial class ReplyDraft : Component
             Children =
             [
                 new UIText(labels.EffectiveInsertShortcut) { Class = "text-[12px] text-muted" },
-                new Div { Class = "flex items-center gap-2", Children = actionButtons },
+                new Div { Class = "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2", Children = actionButtons },
             ],
         };
 

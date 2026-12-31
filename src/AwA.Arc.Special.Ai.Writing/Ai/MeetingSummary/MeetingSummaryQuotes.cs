@@ -172,8 +172,9 @@ public sealed partial class MeetingSummary
                         new Span
                         {
                             Class = "inline-flex size-[18px] shrink-0 items-center justify-center rounded-pill bg-accent-subtle text-[9px] text-accent",
-                            Style = person?.AvatarIndex is { } shade ? AiMarks.AvatarStyle(shade) : null,
-                            Children = person?.AvatarIndex is not null ? [] : [new UIText(MeetingSummaryFormat.Initials(speaker))],
+                            Children = person?.AvatarIndex is { } shade
+                                ? [AiAvatar.At(shade).Surface()]
+                                : [new UIText(MeetingSummaryFormat.Initials(speaker))],
                         },
                         new UIText(speaker) { Class = "min-w-0 flex-1 truncate text-xs font-medium text-foreground" },
                         new UIText(quote.EffectiveTimestamp) { Class = "text-xs text-muted tabular-nums" },
@@ -191,4 +192,3 @@ public sealed partial class MeetingSummary
         return card;
     }
 }
-

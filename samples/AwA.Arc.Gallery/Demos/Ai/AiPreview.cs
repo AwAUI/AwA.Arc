@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using AwA.Arc.Gallery.Catalog;
 using AwAUI;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -12,6 +14,29 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// <summary>Shared controls for the interactive examples in the AI gallery.</summary>
 internal static partial class AiPreview
 {
+    // Capture literal model initializers at compile time so that the copy button includes the
+    // same records used by the live example, without serializing data or relying on reflection.
+    internal readonly record struct Example<T>(T Value, string Code);
+
+    internal static Example<T> Capture<T>(T value, [CallerArgumentExpression(nameof(value))] string code = "") =>
+        new(value, code);
+
+    internal static string Quote(string value) =>
+        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
+
+    // Rich samples with model collections and callbacks share one initializer in both code tabs.
+    internal static ComponentPlaygroundSpec CSharpPlayground(
+        string componentTag,
+        IReadOnlyList<PlaygroundKnob> knobs,
+        Func<IReadOnlyDictionary<string, object>, ToastStore, Node> preview,
+        Func<IReadOnlyDictionary<string, object>, string> buildCode) =>
+        new(componentTag, knobs, preview,
+            values => Shell.GalleryDemoView.BuildFallbackAwaui(buildCode(values), isAi: true),
+            buildCode);
+
     internal static void OpenSource(AwAUI.Platform.PlatformServices platform, string url)
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps

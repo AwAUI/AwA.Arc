@@ -1968,6 +1968,11 @@ public sealed partial class ModelCard : Component
             _hasLastTick = false;
             return;
         }
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _clockTimer))
+        {
+            _hasLastTick = false;
+            return;
+        }
         double dt = 0.016;
         if (Root?.Clock is { } clock)
         {

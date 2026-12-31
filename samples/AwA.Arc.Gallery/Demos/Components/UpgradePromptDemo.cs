@@ -37,7 +37,7 @@ public static partial class UpgradePromptDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "UpgradePrompt",
             [
                 new PlaygroundKnob(
@@ -102,7 +102,7 @@ public static partial class UpgradePromptDemo
                         Unit = "generations",
                         ResetsOn = "Dec 1",
                         Interval = interval,
-                        Plan = BuildEuroPlan(),
+                        Plan = BuildEuroPlan().Value,
                         MotionLevelOverride = motion,
                     };
                 }
@@ -126,8 +126,6 @@ public static partial class UpgradePromptDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new UpgradePrompt");
                 sb.AppendLine("{");
                 if (scenario == "Empty")
@@ -140,7 +138,7 @@ public static partial class UpgradePromptDemo
                     sb.AppendLine("    Limit = 500,");
                     sb.AppendLine("    Unit = \"generations\",");
                     sb.AppendLine("    ResetsOn = \"Dec 1\",");
-                    sb.AppendLine("    Plan = euroPlan,");
+                    sb.AppendLine($"    Plan = {BuildEuroPlan().Code},");
                 }
                 else
                 {
@@ -148,29 +146,6 @@ public static partial class UpgradePromptDemo
                     sb.AppendLine("    Limit = 500,");
                     sb.AppendLine("    Unit = \"AI credits\",");
                     sb.AppendLine("    ResetsOn = \"Nov 1\",");
-                }
-                if (intervalStr != "Yearly") sb.AppendLine("    Interval = UpgradePromptInterval.Monthly,");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
-                sb.Append("};");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string scenario = KnobString(values, "Scenario", "NearLimit");
-                string intervalStr = KnobString(values, "Interval", "Yearly");
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("new UpgradePrompt");
-                sb.AppendLine("{");
-                if (scenario == "Empty")
-                {
-                    sb.AppendLine("    Plan = null,");
-                }
-                else
-                {
-                    sb.AppendLine(scenario == "AtLimit" ? "    Used = 500," : "    Used = 480,");
-                    sb.AppendLine("    Limit = 500,");
                 }
                 if (intervalStr != "Yearly") sb.AppendLine("    Interval = UpgradePromptInterval.Monthly,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
@@ -196,16 +171,20 @@ public static partial class UpgradePromptDemo
                     "Demonstrates a real async UpgradeHandler: toggle simulated payment failure to see the Danger CircleAlert message appear in the reserved billing-note slot without shifting card height, then retry cleanly.",
                     _ => new AsyncUpgradeErrorDemo(),
                     """
-                    new UpgradePrompt
+                    Node BuildExample()
                     {
-                        Used = 500,
-                        Limit = 500,
-                        UpgradeHandler = async (selection, ct) =>
+                        int attempts = 0;
+                        return new UpgradePrompt
                         {
-                            await Task.Delay(700, ct);
-                            if (failNext) throw new InvalidOperationException("Card was declined. Update billing details.");
-                        },
-                    };
+                            Used = 500,
+                            Limit = 500,
+                            UpgradeHandler = async (selection, ct) =>
+                            {
+                                await Task.Delay(700, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("Card was declined. Update billing details.");
+                            },
+                        };
+                    }
                     """),
             ],
             [
@@ -220,7 +199,8 @@ public static partial class UpgradePromptDemo
             ]);
     }
 
-    private static UpgradePromptPlan BuildEuroPlan() => new(
+    private static AiPreview.Example<UpgradePromptPlan> BuildEuroPlan() =>
+        AiPreview.Capture<UpgradePromptPlan>(new(
         "Studio",
         24.50m,
         19.50m,
@@ -237,7 +217,7 @@ public static partial class UpgradePromptDemo
             new("GPU queue", "Priority"),
             new("Team seats", "Up to 10"),
         ],
-        Currency: "EUR");
+        Currency: "EUR"));
 
     private sealed partial class AsyncUpgradeErrorDemo : Component
     {

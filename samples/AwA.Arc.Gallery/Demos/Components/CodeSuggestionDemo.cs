@@ -145,6 +145,7 @@ public static partial class CodeSuggestionDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<CodeSuggestion");

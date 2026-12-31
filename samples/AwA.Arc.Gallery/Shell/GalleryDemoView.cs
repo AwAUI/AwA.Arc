@@ -257,7 +257,7 @@ public sealed partial class GalleryDemoView : Component
                 }
                 else
                 {
-                    codeText = BuildFallbackAwaui(section.Code, showcase);
+                    codeText = BuildFallbackAwaui(section.Code, ai);
                 }
             }
             else
@@ -403,24 +403,33 @@ public sealed partial class GalleryDemoView : Component
     /// <summary>
     /// Synthesizes clean idiomatic .awaui declarative markup when a demo section only supplies C# code.
     /// </summary>
-    internal static string BuildFallbackAwaui(string csharpCode, bool aiShowcase)
+    internal static string BuildFallbackAwaui(string csharpCode, bool isAi)
     {
         var sb = new StringBuilder();
-        if (aiShowcase) sb.AppendLine("@using System");
+        if (isAi)
+        {
+            sb.AppendLine("@using System");
+            if (csharpCode.Contains(".First(", StringComparison.Ordinal) ||
+                csharpCode.Contains(".Select(", StringComparison.Ordinal))
+                sb.AppendLine("@using System.Linq");
+            if (csharpCode.Contains("Task.", StringComparison.Ordinal)) sb.AppendLine("@using System.Threading.Tasks");
+            if (csharpCode.Contains("Color.", StringComparison.Ordinal)) sb.AppendLine("@using AwAUI");
+        }
         sb.AppendLine("@using AwA.Arc");
-        if (aiShowcase) sb.AppendLine("@using AwA.Arc.Special.Ai");
+        if (isAi) sb.AppendLine("@using AwA.Arc.Special.Ai");
         sb.AppendLine();
-        sb.AppendLine(aiShowcase
+        sb.AppendLine(isAi
             ? "<div class=\"flex w-full items-center justify-center\">"
             : "<div class=\"flex flex-wrap items-center justify-center gap-3\">");
         sb.AppendLine("    @(BuildExample())");
         sb.AppendLine("</div>");
         sb.AppendLine();
         sb.AppendLine("@code {");
-        sb.AppendLine("    Node BuildExample() =>");
+        bool method = isAi && csharpCode.StartsWith("Node BuildExample()", StringComparison.Ordinal);
+        if (!method) sb.AppendLine("    Node BuildExample() =>");
         foreach (var rawLine in csharpCode.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            sb.Append("        ").AppendLine(rawLine);
+            sb.Append(method ? "    " : "        ").AppendLine(rawLine);
         }
         sb.Append('}');
         return sb.ToString();

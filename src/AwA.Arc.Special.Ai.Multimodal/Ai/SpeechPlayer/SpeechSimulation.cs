@@ -70,7 +70,7 @@ public sealed class SpeechSimulation
         Text = "Your flight to Lisbon leaves Thursday at 7:40 from Zurich, gate A54. Check-in closes at 7:00.\n\n" +
             "I added your flight and hotel confirmation to the calendar.",
         AuthorName = "Claude Sonnet 5.5",
-        Voices = [DefaultVoices[0], DefaultVoices[1], new("maya", "Maya", "Bright and quick"), DefaultVoices[3]],
+        Voices = [DefaultVoices[0], DefaultVoices[1], new("maya", "Maya", "Bright and quick"), new("noah", "Noah", "Steady narrator")],
     };
 
     /// <summary>Creates a fresh default Lisbon travel sample simulation.</summary>

@@ -72,8 +72,8 @@ public sealed partial class ProviderStatusSimulation
             new(Monitoring, "14:41 UTC", "Error rates are near normal. Some requests may still be slower as traffic rebalances."),
             new(Resolved, "14:58 UTC", "Error rates and latency have stayed normal for 15 minutes. The incident is resolved.")) : null;
         var slow = step <= 4 ? Incident("argon", argon, 2 + step / 2,
-            new(Investigating, "13:37 UTC", "Some Gemini 4 Argon requests in us-central1 take longer to return the first token."),
-            new(Identified, "13:55 UTC", "A configuration change increased queue times on one serving pool. We are rolling it back."),
+            new(Investigating, "13:37 UTC", "Some requests to Gemini 4 Argon in us-central1 see a longer time to first token."),
+            new(Identified, "13:55 UTC", "A configuration change increased queue times on one serving pool. A rollback is in progress."),
             new(Monitoring, "14:24 UTC", "The rollback finished and latency is improving across us-central1."),
             new(Resolved, "14:50 UTC", "Latency has returned to normal in every region. The incident is resolved.")) : null;
         var chat = step is >= 5 and <= 10 ? Incident("large", large, step switch { 5 or 7 => 1, 8 => 2, 10 => 4, _ => 3 },

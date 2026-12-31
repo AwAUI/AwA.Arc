@@ -980,7 +980,8 @@ public sealed partial class SourceCards : Component
         var answerBox = new Div
         {
             Ref = _answerWrapRef,
-            Class = "w-full text-[13px] leading-5 text-foreground",
+            // Reserve the citation buttons' horizontal hit slop when a chip starts a new line.
+            Class = "w-full px-1 text-[13px] leading-5 text-foreground",
             Style = !hasAnswer ? "margin-bottom:0px;" : IsWebhookExample ? "margin-bottom:16px;" : "margin-bottom:12px;",
             Children = answerContent is not null ? [answerContent] : [],
         };
@@ -2008,7 +2009,8 @@ public sealed partial class SourceCards : Component
     private void OnSimulationChanged(object? sender, EventArgs e)
     {
         if (!IsMounted || !ReferenceEquals(sender, ActiveSimulation)) return;
-        RefreshAfterStateChange(animate: true);
+        // Restart publishes the initial search synchronously during mount.
+        RefreshAfterStateChange(animate: _initialized);
     }
 
     private void OnSimulationCued(SourceCardsSimulationCue cue)
@@ -2240,6 +2242,11 @@ public sealed partial class SourceCards : Component
     {
         _frameTimer = null;
         if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (IsSimulating && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;

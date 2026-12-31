@@ -115,6 +115,7 @@ public static partial class LiveVisitorsDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<LiveVisitors");
@@ -163,12 +164,18 @@ public static partial class LiveVisitorsDemo
                     "Wire your own WebSocket or Server-Sent Events stream with PushVisitor and PushEvent. Pushed arrivals ripple onto the map and expire cleanly after 6 seconds; conversions with coordinates ping with a stronger ring and show a 2-second city pill.",
                     _ => new PushDemoWidget(),
                     """
-                    card.PushVisitor(35.68, 139.69);
-                    card.PushEvent(new LiveVisitorsEvent("e9", "Upgraded to Pro", "Tokyo", "JP", DateTimeOffset.UtcNow)
+                    new LiveVisitors
                     {
-                        Latitude = 35.68,
-                        Longitude = 139.69,
-                    });
+                        OnReady = card =>
+                        {
+                            card.PushVisitor(35.68, 139.69);
+                            card.PushEvent(new LiveVisitorsEvent("e9", "Upgraded to Pro", "Tokyo", "JP", DateTimeOffset.UtcNow)
+                            {
+                                Latitude = 35.68,
+                                Longitude = 139.69,
+                            });
+                        },
+                    };
                     """),
                 new ComponentDemoSection(
                     "Connection & empty states",
@@ -187,9 +194,16 @@ public static partial class LiveVisitorsDemo
                         ],
                     },
                     """
-                    new LiveVisitors { Connection = LiveVisitorsConnection.Connecting };
-                    new LiveVisitors { Connection = LiveVisitorsConnection.Reconnecting };
-                    new LiveVisitors { Simulation = null };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new LiveVisitors { Connection = LiveVisitorsConnection.Connecting },
+                            new LiveVisitors { Connection = LiveVisitorsConnection.Reconnecting },
+                            new LiveVisitors { Simulation = null },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Compact narrow layout (< 520 px)",

@@ -104,7 +104,7 @@ public sealed partial class SocialProofToast : Component
 
     private IDisposable? _frameTimer;
     private TimeSpan _lastClock;
-    private TimeSpan? _dwellUntil;
+    private AiVisibleTimer? _dwellTimer;
     private bool _hasClock;
     private bool _themeSubscribed;
     private int _buildCount;
@@ -490,8 +490,7 @@ public sealed partial class SocialProofToast : Component
     public int ShownCount => _shownCount;
 
     /// <summary>The seconds until the next toast.</summary>
-    public double Remaining => _dwellUntil is { } end && Root?.Clock is { } clock
-        ? Math.Max(0, (end - clock.Now).TotalSeconds) : _remaining;
+    public double Remaining => _dwellTimer?.Remaining.TotalSeconds ?? _remaining;
 
     /// <summary>Toasts currently fading away.</summary>
     internal int ExitingCount => _engine.ExitingCount;
@@ -553,7 +552,7 @@ public sealed partial class SocialProofToast : Component
     public void Push(SocialProofEvent socialProofEvent)
     {
         ArgumentNullException.ThrowIfNull(socialProofEvent);
-        if (_dwellUntil.HasValue) StopLoop();
+        if (_dwellTimer is not null) StopLoop();
         ShowEvent(socialProofEvent, animate: true);
         _remaining = _interval.TotalSeconds;
         _currentCycleDuration = Math.Max(0.05, _interval.TotalSeconds);
@@ -1102,7 +1101,7 @@ public sealed partial class SocialProofToast : Component
 
     private void UpdateLoop()
     {
-        if (_dwellUntil.HasValue && (!IsCycling || _engine.HasActiveAnimations || _showDwellHairline))
+        if (_dwellTimer is not null && (!IsCycling || _engine.HasActiveAnimations || _showDwellHairline))
             StopLoop();
         bool needsLoop = IsMounted && (IsCycling || _engine.HasActiveAnimations);
         if (needsLoop)
@@ -1133,8 +1132,7 @@ public sealed partial class SocialProofToast : Component
         if (!_showDwellHairline && IsCycling && !_engine.HasActiveAnimations && _remaining > .016)
         {
             var delay = TimeSpan.FromSeconds(_remaining);
-            _dwellUntil = clock.Now + delay;
-            _frameTimer = clock.Schedule(delay, _stepFrameAction);
+            _frameTimer = _dwellTimer = AiVisibleTimer.Schedule(Root, _rootRef, delay, _stepFrameAction);
         }
         else
         {
@@ -1144,10 +1142,10 @@ public sealed partial class SocialProofToast : Component
 
     private void StopLoop()
     {
-        if (_dwellUntil.HasValue)
+        if (_dwellTimer is not null)
         {
             _remaining = Remaining;
-            _dwellUntil = null;
+            _dwellTimer = null;
         }
         _frameTimer?.Dispose();
         _frameTimer = null;
@@ -1157,13 +1155,18 @@ public sealed partial class SocialProofToast : Component
     private void StepFrame()
     {
         _frameTimer = null;
-        if (_dwellUntil.HasValue)
+        if (_dwellTimer is not null)
         {
             _remaining = 0;
-            _dwellUntil = null;
+            _dwellTimer = null;
         }
         if (!IsMounted)
         {
+            return;
+        }
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
             return;
         }
         var clock = Root?.Clock;

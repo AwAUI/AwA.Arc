@@ -139,6 +139,26 @@ public sealed partial class ReplyDraftFidelityTests
     // ---- 2. Zero Per-Frame DOM Rebuilds Across 150+ Streaming, Rewrite & Glide Frames ----
 
     [Fact]
+    public void Reading_HidesTheErrorPromptAndEditorFromTheFirstFrame()
+    {
+        using var pair = MountDraft(setup: r => r.Simulation = ReplyDraftSimulation.CreateRenewal());
+        var (host, draft) = pair;
+        foreach (int delay in new[] { 0, 60, 240 })
+        {
+            host.AdvanceClock(delay);
+            Assert.Equal(ReplyDraftStatus.Drafting, draft.Status);
+            Assert.True(host.FindBySlot("arc-reply-draft-stream")!.GetBoundingClientRect().Height > 0);
+            foreach (string slot in new[] { "empty", "alert", "editor" })
+            {
+                var layer = host.FindBySlot("arc-reply-draft-" + slot)!;
+                Assert.DoesNotContain(layer, host.Root.FocusManager.GetTabOrder());
+                Assert.True(layer.GetBoundingClientRect().Width == 0 || layer.GetBoundingClientRect().Height == 0, slot);
+            }
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Streaming_OptionGlides_CopyMorph_And_150PlusFrames_ZeroDomRebuilds_And_ZeroIdleTimers()
     {
         var toneEvents = new List<ReplyDraftTone>();
@@ -174,6 +194,7 @@ public sealed partial class ReplyDraftFidelityTests
             }
         }
         Assert.True(sawStreaming);
+        Assert.NotEqual(-1, host.FindBySlot("arc-reply-draft-editor")!.TabIndex);
         Assert.Equal(ReplyDraftStatus.Ready, draft.Status);
         Assert.False(string.IsNullOrWhiteSpace(draft.Draft));
         Assert.Equal(initialBuilds, draft.BuildCount);
@@ -184,6 +205,7 @@ public sealed partial class ReplyDraftFidelityTests
         host.Click(toneBtns[2]); // Formal
         Assert.Equal(ReplyDraftTone.Formal, draft.Tone);
         Assert.Equal(ReplyDraftStatus.Rewriting, draft.Status);
+        Assert.Equal(-1, host.FindBySlot("arc-reply-draft-editor")!.TabIndex);
         Assert.Equal([ReplyDraftTone.Formal], toneEvents);
 
         // Advance 65 frames through rewrite delay + 260ms crossfade + 260ms pill glide

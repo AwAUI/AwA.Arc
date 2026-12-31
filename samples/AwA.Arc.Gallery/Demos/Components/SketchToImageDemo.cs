@@ -69,6 +69,7 @@ public static partial class SketchToImageDemo
     {
         Scene = SketchToImageSamples.Alpine,
         Image = PreviewPhotos.Alpine,
+        ShowScanSweep = false,
         Prompt = SketchToImageSamples.AlpinePrompt,
     };
 
@@ -76,12 +77,13 @@ public static partial class SketchToImageDemo
         [
             new ComponentDemoSection(
                 "Overview",
-                "Leave Status unset to watch the full 9-second artist pass loop from blank paper: pencil strokes with a lifting pen tip (0–38%), round-brush color blocking (38–62%), soft/detail blurs with film grain, luminous scan sweep, and warm light (62–88%), and the final crossfade to the sharp image (88–100%). Drag the hairline progress bar to scrub directly.",
+                "Leave Status unset to watch the full 9-second artist pass loop from blank paper: pencil strokes with a lifting pen tip (0–38%), round-brush color blocking (38–62%), two blurred passes with film grain and warm light (62–88%), and the final crossfade to the sharp image (88–100%). Drag the hairline progress bar to scrub directly.",
                 _ => AlpineExample(),
                 """
                 new SketchToImage
                 {
                     Scene = SketchToImageSamples.Alpine,
+                    ShowScanSweep = false,
                     Prompt = SketchToImageSamples.AlpinePrompt,
                 };
                 """,
@@ -96,8 +98,8 @@ public static partial class SketchToImageDemo
                 {
                     Scene = SketchToImageSamples.Lighthouse,
                     Prompt = SketchToImageSamples.LighthousePrompt,
-                    Status = currentStage,
-                    OnStageChanged = stage => LogStage(stage),
+                    Status = SketchToImageStatus.Sketching,
+                    OnStageChanged = stage => Console.WriteLine(stage),
                 };
                 """),
             new ComponentDemoSection(
@@ -105,19 +107,26 @@ public static partial class SketchToImageDemo
                 "Pass CompareSplit (0..1) to turn the canvas into a draggable wireframe-vs-render split curtain, or enable AllowFreehandSketch to draw custom vector ink strokes directly onto the paper.",
                 _ => new InteractiveCanvasDemo(),
                 """
-                // Draggable before/after sketch-to-render curtain
-                new SketchToImage
+                new Div
                 {
-                    Scene = SketchToImageSamples.Botanical,
-                    Prompt = SketchToImageSamples.BotanicalPrompt,
-                    CompareSplit = 0.48,
-                };
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        // Draggable before/after sketch-to-render curtain
+                        new SketchToImage
+                        {
+                            Scene = SketchToImageSamples.Botanical,
+                            Prompt = SketchToImageSamples.BotanicalPrompt,
+                            CompareSplit = 0.48,
+                        },
 
-                // Interactive freehand sketch overlay
-                new SketchToImage
-                {
-                    Scene = SketchToImageSamples.Pavilion,
-                    AllowFreehandSketch = true,
+                        // Interactive freehand sketch overlay
+                        new SketchToImage
+                        {
+                            Scene = SketchToImageSamples.Pavilion,
+                            AllowFreehandSketch = true,
+                        },
+                    ],
                 };
                 """),
             new ComponentDemoSection(
@@ -125,8 +134,15 @@ public static partial class SketchToImageDemo
                 "Small (340 px) and narrow cards (< 400 px) automatically drop Replay to an icon-only pill. Neutral tone draws pencil lines, stage glyph, and progress bar in Foreground ink. Under Reduced motion, stage transitions crossfade cleanly in 160 ms without stroke motion.",
                 _ => new VariantsAndMotionDemo(),
                 """
-                new SketchToImage { Size = ControlSize.Small, Tone = SketchToImageTone.Neutral };
-                new SketchToImage { Status = SketchToImageStatus.Blocking, MotionLevelOverride = ArcMotionLevel.Reduced };
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        new SketchToImage { Size = ControlSize.Small, Tone = SketchToImageTone.Neutral },
+                        new SketchToImage { Status = SketchToImageStatus.Blocking, MotionLevelOverride = ArcMotionLevel.Reduced },
+                    ],
+                };
                 """),
         ],
         [
@@ -201,7 +217,12 @@ public static partial class SketchToImageDemo
             bool freehand = GetBool(knobs, "AllowFreehandSketch", false);
 
             var parts = new List<string>();
-            if (presetId != "alpine") parts.Add($"Scene=\"@SketchToImageSamples.{PresetPropName(presetId)}\"");
+            if (presetId != "alpine")
+            {
+                string prop = PresetPropName(presetId);
+                parts.Add($"Scene=\"@SketchToImageSamples.{prop}\"");
+                parts.Add($"Prompt=\"@SketchToImageSamples.{prop}Prompt\"");
+            }
             if (status != "Auto") parts.Add($"Status=\"SketchToImageStatus.{status}\"");
             if (size != "Medium") parts.Add($"Size=\"ControlSize.{size}\"");
             if (tone != "Accent") parts.Add($"Tone=\"SketchToImageTone.{tone}\"");
@@ -209,7 +230,7 @@ public static partial class SketchToImageDemo
             if (!showsReplay) parts.Add("ShowsReplay=\"false\"");
             if (!scrub) parts.Add("InteractiveScrub=\"false\"");
             if (freehand) parts.Add("AllowFreehandSketch=\"true\"");
-            return "@using AwA.Arc.Special.Ai\n\n<SketchToImage" + (parts.Count > 0 ? " " + string.Join(" ", parts) : "") + " />";
+            return "@using AwA.Arc\n@using AwA.Arc.Special.Ai\n\n<SketchToImage" + (parts.Count > 0 ? " " + string.Join(" ", parts) : "") + " />";
         },
         knobs =>
         {

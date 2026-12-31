@@ -29,7 +29,7 @@ public sealed partial class AiTranslate
             Class = "flex w-full items-center gap-3",
             Children =
             [
-                new Div { Class = "size-9 shrink-0 rounded-full border border-border", Style = AiMarks.AvatarStyle(2) },
+                AiAvatar.Rose.Surface("size-9"),
                 new Div
                 {
                     Class = "flex min-w-0 flex-1 flex-col",

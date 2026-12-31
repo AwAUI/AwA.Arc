@@ -470,6 +470,56 @@ public sealed partial class SpeechPlayerFidelityTests
     // ---- 7. Voice Switch Cancellation, Resume Same Word, Cache & Voice Popover ----
 
     [Fact]
+    public void FlightPicker_FollowsSelection_Wraps_AndRestoresFocus()
+    {
+        var (host, player) = MountPlayer(setup: p =>
+        {
+            p.Voices = null;
+            p.Simulation = SpeechSimulation.CreateFlight();
+        });
+        using (host)
+        {
+            host.Click(host.FindBySlot("arc-speech-player-play")!);
+            var trigger = host.FindBySlot("arc-speech-player-voice-trigger")!;
+            host.Click(trigger);
+            var options = host.FindAllBySlot("arc-speech-player-voice-option");
+            Assert.Equal(4, options.Count);
+            Assert.Same(options[0], host.Focused);
+            Assert.Equal("true", options[0].GetAttribute("aria-checked"));
+            Assert.All(options, option =>
+            {
+                Assert.Equal("menuitemradio", option.GetAttribute("role"));
+                Assert.InRange(option.BoundingRect.Height, 49f, 51f);
+            });
+            Assert.InRange(host.FindBySlot("arc-speech-player-voice-menu")!.BoundingRect.Width, 239f, 241f);
+            host.KeyDown(host.Focused, PhysicalKey.ArrowUp);
+            Assert.Same(options[3], host.Focused);
+            Assert.Equal("Ava", player.EffectiveVoice.Name);
+            host.KeyDown(host.Focused, PhysicalKey.ArrowDown);
+            Assert.Same(options[0], host.Focused);
+            host.KeyDown(host.Focused, PhysicalKey.ArrowDown);
+            host.KeyDown(host.Focused, PhysicalKey.Enter);
+            Assert.False(player.VoiceMenuOpen);
+            Assert.Same(trigger, host.Focused);
+            Assert.Equal("Leo", player.EffectiveVoice.Name);
+
+            host.KeyDown(trigger, PhysicalKey.Enter);
+            var current = host.FindAllBySlot("arc-speech-player-voice-option")[1];
+            Assert.Same(current, host.Focused);
+            Assert.Equal("true", current.GetAttribute("aria-checked"));
+            host.KeyDown(current, PhysicalKey.ArrowDown);
+            host.KeyDown(host.Focused, PhysicalKey.Escape);
+            Assert.False(player.VoiceMenuOpen);
+            Assert.Same(trigger, host.Focused);
+            Assert.Equal("Leo", player.EffectiveVoice.Name);
+            host.Click(trigger);
+            host.FindBySlot("arc-speech-player-speed")!.Focus();
+            host.Frame();
+            Assert.False(player.VoiceMenuOpen);
+        }
+    }
+
+    [Fact]
     public void Switching_Voice_Aborts_InFlight_Request_Resumes_Same_Word_And_Caches()
     {
         var requests = new List<(SpeechRequest Request, TaskCompletionSource<SpeechAudio> Answer)>();
@@ -509,6 +559,9 @@ public sealed partial class SpeechPlayerFidelityTests
 
             // Click Leo in popover
             var leoOption = host.FindAllBySlot("arc-speech-player-voice-option")[1];
+            var menu = host.FindBySlot("arc-speech-player-voice-menu")!;
+            Assert.Equal("bottom", menu.GetAttribute("data-side"));
+            Assert.InRange(leoOption.GetBoundingClientRect().Center.Y, 0f, 460f);
             host.Click(leoOption);
             Assert.False(player.VoiceMenuOpen);
             Assert.Equal(["Leo"], voices);

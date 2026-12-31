@@ -1443,6 +1443,11 @@ public sealed partial class AiCommandPalette : Component
     {
         _frameTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
+        if (_walkthroughScript is not null && !_walkthroughStopped && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         var now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;

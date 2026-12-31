@@ -72,10 +72,11 @@ public static partial class EnrichColumnDemo
                 new PlaygroundKnob(
                     "Density",
                     PlaygroundKnobKind.Choice,
-                    "Regular",
+                    "Auto",
                     Group: "Layout",
                     Choices:
                     [
+                        new("Auto", "Auto"),
                         new("Regular", "Regular (≥560 px)"),
                         new("Compact", "Compact (<560 px)"),
                         new("Narrow", "Narrow (<440 px)"),
@@ -98,7 +99,7 @@ public static partial class EnrichColumnDemo
                 int concurrency = int.TryParse(KnobString(values, "Concurrency", "2"), out int c) ? c : 2;
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                var density = ParseDensity(KnobString(values, "Density", "Regular"));
+                var density = ParseDensity(KnobString(values, "Density", "Auto"));
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
                 var sim = string.Equals(preset, "Enterprise", StringComparison.OrdinalIgnoreCase)
@@ -122,13 +123,14 @@ public static partial class EnrichColumnDemo
                 string concurrency = KnobString(values, "Concurrency", "2");
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                string density = KnobString(values, "Density", "Regular");
+                string density = KnobString(values, "Density", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Enterprise"
                     ? "EnrichColumnSimulation.CreateEnterpriseLeads()"
                     : "EnrichColumnSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<EnrichColumn");
@@ -136,7 +138,7 @@ public static partial class EnrichColumnDemo
                 if (concurrency != "2") sb.AppendLine($"    Concurrency=\"{concurrency}\"");
                 if (!autoRun) sb.AppendLine("    AutoRun=\"false\"");
                 if (!editable) sb.AppendLine("    IsEditable=\"false\"");
-                if (density != "Regular") sb.AppendLine($"    DensityOverride=\"EnrichColumnDensity.{density}\"");
+                if (density != "Auto") sb.AppendLine($"    DensityOverride=\"EnrichColumnDensity.{density}\"");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
                 sb.Append("/>");
                 return sb.ToString();
@@ -147,7 +149,7 @@ public static partial class EnrichColumnDemo
                 string concurrency = KnobString(values, "Concurrency", "2");
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                string density = KnobString(values, "Density", "Regular");
+                string density = KnobString(values, "Density", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Enterprise"
                     ? "EnrichColumnSimulation.CreateEnterpriseLeads()"
@@ -160,7 +162,7 @@ public static partial class EnrichColumnDemo
                 if (concurrency != "2") sb.AppendLine($"    Concurrency = {concurrency},");
                 if (!autoRun) sb.AppendLine("    AutoRun = false,");
                 if (!editable) sb.AppendLine("    IsEditable = false,");
-                if (density != "Regular") sb.AppendLine($"    DensityOverride = EnrichColumnDensity.{density},");
+                if (density != "Auto") sb.AppendLine($"    DensityOverride = EnrichColumnDensity.{density},");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.Append("};");
                 return sb.ToString();
@@ -273,8 +275,9 @@ public static partial class EnrichColumnDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static EnrichColumnDensity ParseDensity(string value) => value switch
+    private static EnrichColumnDensity? ParseDensity(string value) => value switch
     {
+        "Auto" => null,
         "Compact" => EnrichColumnDensity.Compact,
         "Narrow" => EnrichColumnDensity.Narrow,
         _ => EnrichColumnDensity.Regular,

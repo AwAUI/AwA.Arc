@@ -139,6 +139,9 @@ public sealed partial class InstallSnippet
     }
 
 
+    private bool _fullWidthCode;
+    private readonly Ref<Element>[] _stepHeaderRefs = [new(), new(), new()];
+    private readonly Ref<Element>[] _stepCodePanelRefs = [new(), new(), new()];
     private readonly Ref<Element> _stepListRef = new();
     private readonly Ref<Element>[] _stepIconRefs = [new(), new(), new()];
 
@@ -231,6 +234,7 @@ public sealed partial class InstallSnippet
         };
         var head = new Div
         {
+            Ref = _stepHeaderRefs[i],
             Class = "flex h-10 w-full shrink-0 justify-between gap-2",
             Children =
             [
@@ -248,7 +252,8 @@ public sealed partial class InstallSnippet
         };
         var snippet = new Div
         {
-            Class = "mt-3 flex min-w-0 w-full flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted/50",
+            Ref = _stepCodePanelRefs[i],
+            Class = "mt-3 flex min-w-0 self-stretch flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted/50",
             Children =
             [
                 new Div
@@ -263,6 +268,7 @@ public sealed partial class InstallSnippet
                 },
             ],
         };
+        snippet.Attributes["data-slot"] = "arc-install-snippet-panel";
         var row = new Div
         {
             Key = "step-" + i.ToString(CultureInfo.InvariantCulture),
@@ -316,4 +322,3 @@ public sealed partial class InstallSnippet
             Class, Rest);
     }
 }
-

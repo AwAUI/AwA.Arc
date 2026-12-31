@@ -114,6 +114,7 @@ public static partial class AiTranslateDemo
                     : "AiTranslateSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AiTranslate");

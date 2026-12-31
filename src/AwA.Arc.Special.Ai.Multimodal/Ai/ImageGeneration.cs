@@ -1835,6 +1835,11 @@ public sealed partial class ImageGeneration : Component
         {
             return;
         }
+        if (UsesSimulation && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;

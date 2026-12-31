@@ -324,13 +324,14 @@ internal sealed class SourceCardsStatusLineEngine
 
     public double SpinAngle => _spinAngle;
     public double ShimmerSweep => _shimmerSweep;
+    internal bool IsSwitchingStatus => _iconFade < 0.999 || _wordFade < 0.999 || _metaFade < 0.999;
 
     public bool IsAnimating(ArcMotionLevel level)
     {
         if (level == ArcMotionLevel.Off) return false;
         if (_icon == IconKind.Spinner) return true;
         if (_wordShimmer && level == ArcMotionLevel.Full) return true;
-        if (_iconFade < 0.999 || _wordFade < 0.999 || _metaFade < 0.999) return true;
+        if (IsSwitchingStatus) return true;
         return Count.IsAnimating(level);
     }
 

@@ -740,7 +740,8 @@ public sealed partial class PiiRedaction : Component
             ? PiiRedactionPhase.Idle
             : PiiRedactionPhase.Redacted);
 
-        _replyEngine.SetPlaceholderAndReserve(EffectiveLabels.ReplyPlaceholder, sim.RestoredReply());
+        _replyEngine.SetPlaceholderAndReserve(EffectiveLabels.ReplyPlaceholder, sim.RestoredReply(out var reserved));
+        Rt.MessageEngine.ReservedPreview = InlinePreview && _message == sim.Message ? reserved : null;
 
         if (initial == PiiRedactionPhase.Redacted && !string.IsNullOrWhiteSpace(_message))
         {
@@ -1281,6 +1282,11 @@ public sealed partial class PiiRedaction : Component
         {
             return;
         }
+        if (AutoPlay && !_tookOver && AiVisibleTimer.WaitIfHidden(_rootRef, Rt.OnFrameTickAction, out _frameTimer, minimum: .25f))
+        {
+            _hasLastTick = false;
+            return;
+        }
 
         var clock = Root?.Clock;
         double dt = 0.016;
@@ -1565,7 +1571,7 @@ public sealed partial class PiiRedaction : Component
         if (rt.MessageSurfaceRef.Current is { } msgSurf)
         {
             SetStyleIfChanged(msgSurf, "display", editorShown && IsEditable ? "none" : "block", ref rt.LastMessageDisplay);
-            int minH = InlinePreview ? 60 : (int)Math.Round(Math.Max(PiiRedactionToken.MessageMinHeight, rt.MessageEngine.NaturalHeight));
+            int minH = InlinePreview ? 0 : (int)Math.Round(Math.Max(PiiRedactionToken.MessageMinHeight, rt.MessageEngine.NaturalHeight));
             if (rt.LastMessageMinHeight != minH)
             {
                 rt.LastMessageMinHeight = minH;
@@ -2254,7 +2260,7 @@ public sealed partial class PiiRedaction : Component
             messageLabelSurface.Class = "h-6 w-[112px] shrink-0";
             toggleSurface.Class = "h-6 w-[137px] shrink-0 pointer-events-none";
             messageBox.Class = "rounded-[14px] bg-surface-muted px-[14px] py-3";
-            messageSurface.Class = "block w-full min-h-[60px] cursor-pointer";
+            messageSurface.Class = "block w-full cursor-pointer";
             messageSurface.Measure = ctx => rt.MessageEngine.MeasureInline(ctx, _message);
             cellsGrid.Class = "grid grid-cols-4 gap-2 -mt-1";
             rt.ShowOriginalSwitch.Compact = rt.MessageLabel.Compact = rt.StatusEngine.Compact = true;

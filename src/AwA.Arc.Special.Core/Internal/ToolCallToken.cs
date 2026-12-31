@@ -22,7 +22,7 @@ internal static class ToolCallTokens
     public const double TightWidth = 370.0;
 
     // Row & standalone frame geometry (exact ToolCallToken.cs)
-    public const float RowCornerRadius = 12f;
+    public const float RowCornerRadius = 16f;
     public const float FrameCornerRadius = 16f;
     public const float FramePadding = 4f;
     public const float ActionHeight = 28f;
@@ -82,12 +82,12 @@ internal static class ToolCallTokens
     public const float TableRowHeight = 30f;
     public const float JsonLineHeight = 20f;
     public const float JsonTextSize = 12f;
-    public const float SectionGap = 10f;
-    public const float SectionHeadHeight = 28f;
-    public const float WellCornerRadius = 10f;
+    public const float SectionGap = 8f;
+    public const float SectionHeadHeight = 24f;
+    public const float WellCornerRadius = 14f;
 
     // Copy button (exact ToolCallCopyButton.cs)
-    public const float CopyButtonSize = 28f;
+    public const float CopyButtonSize = 24f;
     public const float CopyIconSize = 16f;
     public static readonly TimeSpan CopyHoldDuration = TimeSpan.FromMilliseconds(1900);
 

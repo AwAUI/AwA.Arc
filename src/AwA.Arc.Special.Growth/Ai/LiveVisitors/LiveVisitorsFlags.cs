@@ -73,4 +73,3 @@ internal static class LiveVisitorsFlags
         _ => null,
     };
 }
-

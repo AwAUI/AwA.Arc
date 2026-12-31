@@ -258,9 +258,16 @@ public sealed partial class AiWorkflowFidelityTests
         using var mounted = host;
         Assert.Equal("6 steps, test runs are simulated", flow.SummaryEngine.Text);
         Assert.Equal("Add to Urgent", host.FindBySlot("arc-ai-workflow-add")!.GetAttribute("aria-label"));
+        int EditingStops() => host.Root.FocusManager.GetTabOrder().Count(e =>
+            e.GetAttribute("data-slot") is "arc-ai-workflow-add" or "arc-ai-workflow-remove");
+        int editingStops = EditingStops();
+        Assert.True(editingStops > 1);
         flow.StartRun();
+        host.Frame();
+        Assert.Equal(0, EditingStops());
         clock.Advance(TimeSpan.FromSeconds(5));
         host.Frame();
+        Assert.Equal(editingStops, EditingStops());
         Assert.Equal(AiWorkflowStepStatus.Failed, flow.GetStepStatus("issue"));
         Assert.Equal(AiWorkflowStepStatus.Skipped, flow.GetStepStatus("page"));
         var email = Assert.IsType<AiWorkflowEmailOutput>(flow.GetStepOutput("trigger"));

@@ -90,6 +90,7 @@ public static partial class ToneTunerDemo
                     : "ToneTunerSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<ToneTuner");

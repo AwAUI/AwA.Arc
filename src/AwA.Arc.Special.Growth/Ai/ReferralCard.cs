@@ -28,6 +28,7 @@ public sealed partial class ReferralCard : Component
     private sealed class RuntimeState
     {
         public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> RootRef = new();
         public readonly Ref<Element> CopySurfaceRef = new();
         public readonly Ref<Element>[] ShareSurfaceRefs = [new(), new(), new()];
         public readonly Ref<Element> EmailFrameRef = new();
@@ -769,6 +770,7 @@ public sealed partial class ReferralCard : Component
         return ArcSpecialAiParts.Style(
             new Div
             {
+                Ref = Rt.RootRef,
                 Children = children,
                 Style = layout == NorthwindLayout.Medium ? "padding:18px" : null,
             },
@@ -1437,6 +1439,11 @@ public sealed partial class ReferralCard : Component
     {
         _frameHandle = null;
         if (!_mounted) return;
+        if (Simulates && AiVisibleTimer.WaitIfHidden(Rt.RootRef, _stepFrameAction ??= StepFrame, out _frameHandle))
+        {
+            _lastFrameTime = null;
+            return;
+        }
         _inFrame = true;
         try
         {

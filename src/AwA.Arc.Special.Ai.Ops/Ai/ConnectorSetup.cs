@@ -744,13 +744,13 @@ public sealed partial class ConnectorSetup : Component
         }
 
         row.OnSimComplete = onDone;
-        row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.RedirectTime, () =>
+        row.SimTimer = ScheduleSimulation(clock, Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.RedirectTime, () =>
         {
             row.SimTimer = null;
             if (!IsMounted || row.Run != run) return;
             row.Report(ConnectorPhase.Authorizing, null, null);
 
-            row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(480) : ConnectorSetupSimulatedFlow.AuthorizeTime, () =>
+            row.SimTimer = ScheduleSimulation(clock, Workspace ? TimeSpan.FromMilliseconds(480) : ConnectorSetupSimulatedFlow.AuthorizeTime, () =>
             {
                 row.SimTimer = null;
                 if (!IsMounted || row.Run != run) return;
@@ -772,7 +772,7 @@ public sealed partial class ConnectorSetup : Component
                 Action? scheduleTick = null;
                 scheduleTick = () =>
                 {
-                    row.SimTimer = clock.Schedule(ConnectorSetupSimulatedFlow.SyncTick, () =>
+                    row.SimTimer = ScheduleSimulation(clock, ConnectorSetupSimulatedFlow.SyncTick, () =>
                     {
                         row.SimTimer = null;
                         if (!IsMounted || row.Run != run) return;
@@ -881,7 +881,7 @@ public sealed partial class ConnectorSetup : Component
             return;
         }
 
-        row.SimTimer = clock.Schedule(Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.DisconnectTime, () =>
+        row.SimTimer = ScheduleSimulation(clock, Workspace ? TimeSpan.FromMilliseconds(460) : ConnectorSetupSimulatedFlow.DisconnectTime, () =>
         {
             row.SimTimer = null;
             if (!IsMounted || row.Run != run) return;
@@ -955,6 +955,11 @@ public sealed partial class ConnectorSetup : Component
         ScheduleNextScriptStep();
     }
 
+    private IDisposable ScheduleSimulation(UIClock clock, TimeSpan delay, Action callback) =>
+        _scriptPlaying
+            ? AiVisibleTimer.Schedule(Root, _rootRef, delay, callback)!
+            : clock.Schedule(delay, callback);
+
     private void ScheduleNextScriptStep()
     {
         if (!_scriptPlaying || !IsMounted) return;
@@ -980,7 +985,7 @@ public sealed partial class ConnectorSetup : Component
         }
 
         _scriptTimer?.Dispose();
-        _scriptTimer = clock.Schedule(step.Pause, () =>
+        _scriptTimer = AiVisibleTimer.Schedule(Root, _rootRef, step.Pause, () =>
         {
             _scriptTimer = null;
             if (!_scriptPlaying || !IsMounted) return;
@@ -1049,6 +1054,11 @@ public sealed partial class ConnectorSetup : Component
         if (!IsMounted || Root?.Clock is not { } clock)
         {
             StopAnimationLoop();
+            return;
+        }
+        if (_scriptPlaying && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
+        {
+            _hasLastFrameTime = false;
             return;
         }
 

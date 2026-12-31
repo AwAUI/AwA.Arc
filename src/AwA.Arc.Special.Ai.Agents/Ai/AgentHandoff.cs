@@ -82,6 +82,7 @@ public sealed partial class AgentHandoff : Component
     private readonly Ref<Element> _headerSurfaceRef = new();
     private readonly Ref<Element> _threadRef = new();
     private readonly Ref<Element> _rowsWrapRef = new();
+    private readonly Ref<Element> _replayRef = new();
     private readonly Ref<Element> _cardTitleSurfaceRef = new();
     private readonly Ref<Element> _summaryToggleRef = new();
     private readonly Ref<Element> _summaryChevronRef = new();
@@ -1157,7 +1158,7 @@ public sealed partial class AgentHandoff : Component
         {
             var planned = _plan[i];
             var runtime = EnsureRowRuntime(planned);
-            rowNodes.Add(BuildRowNode(runtime, planned, stage, labels, summary));
+            rowNodes.Add(BuildRowNode(runtime, i, stage, labels, summary));
         }
 
         string threadPadClass = _isCompact
@@ -1188,11 +1189,13 @@ public sealed partial class AgentHandoff : Component
         var shellChildren = new NodeList(4) { headerSurface, threadScroller };
         if (OrderSupport)
         {
-            rowsWrap.Class = _isCompact ? threadPadClass : "flex w-full flex-col pl-[14px] pr-5 py-5";
+            rowsWrap.Class = _isCompact ? "flex w-full flex-col pl-2.5 pr-4 py-4" : "flex w-full flex-col pl-[14px] pr-5 py-5";
             var replay = new UIButton
             {
+                Ref = _replayRef,
                 AriaLabel = "Replay the demo",
-                Class = "absolute right-4 top-5 inline-flex size-6 items-center justify-center rounded-[8px] bg-transparent hover:bg-surface-muted cursor-pointer",
+                Style = _isCompact ? "width:32px;right:8px;" : "width:40px;right:12px;",
+                Class = "absolute top-4 inline-flex h-8 items-center justify-center rounded-[12px] bg-transparent hover:bg-surface-muted cursor-pointer",
                 OnClick = _ =>
                 {
                     _pinned = true;
@@ -1251,7 +1254,7 @@ public sealed partial class AgentHandoff : Component
                 input.Class = "h-8 min-w-0 flex-1 border-0 bg-transparent px-[11px] text-[13px] text-foreground placeholder:text-muted outline-none";
                 sendBtn.Class = "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[13px] border-0 bg-foreground text-background hover:opacity-90 disabled:opacity-50";
                 sendBtn.Children = [ArcSpecialAiParts.Glyph(ArcIcons.ArrowUp, "size-4 pointer-events-none")];
-                composer.Class = "mx-3 mb-3 mt-2 flex shrink-0 items-center gap-2 rounded-[14px] border border-border p-1 focus-within:border-border-strong";
+                composer.Class = "mx-3 mb-3 mt-3 flex shrink-0 items-center gap-2 rounded-[14px] border border-border p-1 focus-within:border-border-strong";
             }
             shellChildren.Add(composer);
         }
@@ -1293,11 +1296,12 @@ public sealed partial class AgentHandoff : Component
 
     private Div BuildRowNode(
         RowRuntime runtime,
-        AgentHandoffPlannedRow planned,
+        int index,
         AgentHandoffStage stage,
         AgentHandoffLabels labels,
         AgentHandoffSummary? summary)
     {
+        var planned = _plan[index];
         // Left 24px retained timeline gutter DrawingSurface
         var gutter = new DrawingSurface(runtime.PaintGutter!)
         {
@@ -1340,13 +1344,7 @@ public sealed partial class AgentHandoff : Component
                 new Div
                 {
                     Class = OrderSupport
-                        ? "ml-[14px] flex min-w-0 flex-1 flex-col " + (planned.Kind switch
-                        {
-                            AgentHandoffRowKind.AssistantStep or AgentHandoffRowKind.JoinStep => "pb-2.5",
-                            AgentHandoffRowKind.Card => "pt-1 pb-4",
-                            AgentHandoffRowKind.ResolvedStep => "pt-1",
-                            _ => "pb-3",
-                        })
+                        ? "ml-[14px] flex min-w-0 flex-1 flex-col " + OrderRowSpacing(index)
                         : "ml-2.5 flex min-w-0 flex-1 flex-col pb-3",
                     Children = [content],
                 },
@@ -1357,11 +1355,25 @@ public sealed partial class AgentHandoff : Component
         return rowDiv;
     }
 
+    // Put the gap below the preceding row so the gutter stays continuous. A quick
+    // request can produce two consecutive customer messages before a reply arrives.
+    private string OrderRowSpacing(int index)
+    {
+        if (index + 1 == _plan.Count) return string.Empty;
+        var current = _plan[index];
+        var next = _plan[index + 1];
+        if (next.IsMarker) return "pb-4";
+        if (current.IsMarker) return "pb-2";
+        return current.Message is { } message && message.From == next.Message?.From ? "pb-1" : "pb-3";
+    }
+
+    private string BubbleWidth => OrderSupport ? (_isCompact ? "88%" : "85%") : _isCompact ? "92%" : "80%";
+
     private static Div OrderStep(string title, string? detail, string? time)
     {
         var step = new Div
         {
-            Class = "flex min-h-6 items-center gap-1.5 text-xs leading-4",
+            Class = "flex h-7 items-center gap-1.5 text-xs leading-4",
             Children =
             [
                 new UIText(title) { Class = "shrink-0 font-medium text-foreground" },
@@ -1420,7 +1432,7 @@ public sealed partial class AgentHandoff : Component
         {
             bubbleClass = "rounded-[14px] px-3 py-2 " + (isCustomer ? "bg-accent text-accent-foreground" : "bg-surface-muted text-foreground");
         }
-        string maxWPercent = _isCompact ? "92%" : OrderSupport ? "85%" : "80%";
+        string maxWPercent = BubbleWidth;
         var bubbleBox = new Div
         {
             Ref = runtime.BubbleWrapRef,
@@ -1520,7 +1532,7 @@ public sealed partial class AgentHandoff : Component
         {
             titleColChildren.Add(new UIText(detail!)
             {
-                Class = OrderSupport ? "text-xs leading-4 text-muted" : "ml-[22px] mt-0.5 text-xs leading-4 text-muted",
+                Class = OrderSupport ? "truncate text-xs leading-4 text-muted" : "ml-[22px] mt-0.5 text-xs leading-4 text-muted",
             });
         }
 
@@ -1534,7 +1546,7 @@ public sealed partial class AgentHandoff : Component
             var cancelBtn = new UIButton(labels.Cancel)
             {
                 AriaLabel = labels.Cancel,
-                Class = OrderSupport ? "ml-2 inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted"
+                Class = OrderSupport ? "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted"
                     : "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => CancelTransfer(),
             };
@@ -1547,7 +1559,7 @@ public sealed partial class AgentHandoff : Component
             var retryBtn = new UIButton(labels.TryAgain)
             {
                 AriaLabel = labels.TryAgain,
-                Class = OrderSupport ? "ml-2 inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted"
+                Class = OrderSupport ? "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-foreground bg-foreground px-3 text-[13px] font-medium text-background hover:opacity-90"
                     : "ml-2 inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => RetryTransfer(),
             };
@@ -1558,7 +1570,8 @@ public sealed partial class AgentHandoff : Component
 
         cardChildren.Add(new Div
         {
-            Class = "flex w-full items-start justify-between gap-2",
+            Class = OrderSupport ? "flex min-h-[62px] w-full items-center justify-between gap-3 py-3 pl-4 pr-3"
+                : "flex w-full items-start justify-between gap-2",
             Children = topRowChildren,
         });
 
@@ -1659,10 +1672,10 @@ public sealed partial class AgentHandoff : Component
                     fieldRows.Add(new Div
                     {
                         Key = "sf-" + i.ToString(CultureInfo.InvariantCulture),
-                        Class = "flex items-baseline gap-2 text-xs leading-4",
+                        Class = OrderSupport ? "flex items-baseline gap-3 text-xs leading-4" : "flex items-baseline gap-2 text-xs leading-4",
                         Children =
                         [
-                            new UIText(f.Label) { Class = OrderSupport ? "w-[68px] shrink-0 truncate text-muted" : "w-[84px] shrink-0 truncate text-muted" },
+                            new UIText(f.Label) { Class = OrderSupport ? "w-16 shrink-0 truncate text-muted" : "w-[84px] shrink-0 truncate text-muted" },
                             new UIText(f.Value) { Class = "min-w-0 flex-1 text-foreground" },
                         ],
                     });
@@ -1681,7 +1694,7 @@ public sealed partial class AgentHandoff : Component
                 [
                     new Div
                     {
-                        Class = "flex flex-col gap-2 py-0.5",
+                        Class = OrderSupport ? "flex shrink-0 flex-col gap-3 px-4 pb-4" : "flex flex-col gap-2 py-0.5",
                         Children = bodyItems,
                     },
                 ],
@@ -1698,7 +1711,7 @@ public sealed partial class AgentHandoff : Component
 
         var card = new Div
         {
-            Class = OrderSupport ? "flex w-full flex-col gap-3 rounded-[14px] border border-border bg-surface p-4"
+            Class = OrderSupport ? "flex w-full flex-col overflow-hidden rounded-[14px] border border-border bg-surface"
                 : "flex w-full flex-col gap-2 rounded-[14px] border border-border bg-surface-raised px-3.5 py-3",
             Children = cardChildren,
         };
@@ -2055,7 +2068,11 @@ public sealed partial class AgentHandoff : Component
         else
         {
             drawerEl.SetStyleOverride("display", "block");
-            drawerEl.SetStyleOverride("max-height", FormattableString.Invariant($"{f * 360.0:0.##}px"));
+            // Use the content's actual height so the drawer moves throughout the spring,
+            // including when narrow summary fields wrap onto an extra line.
+            double height = OrderSupport && drawerEl.Children.Count > 0 && drawerEl.Children[0].BoundingRect.Height is > 0 and var measured
+                ? measured : 360;
+            drawerEl.SetStyleOverride("max-height", FormattableString.Invariant($"{f * height:0.##}px"));
             drawerEl.SetStyleOverride("opacity", FormattableString.Invariant($"{f:0.###}"));
         }
     }
@@ -2081,7 +2098,7 @@ public sealed partial class AgentHandoff : Component
             bool empty = string.IsNullOrWhiteSpace(_draft);
             sendEl.SetAttributeOverride("aria-label", labels.Send);
             sendEl.SetAttributeOverride("disabled", empty ? "true" : null);
-            sendEl.SetStyleOverride("opacity", empty ? "0.4" : "1");
+            sendEl.SetStyleOverride("opacity", empty ? (OrderSupport ? "0.52" : "0.4") : "1");
         }
     }
 
@@ -2157,16 +2174,21 @@ public sealed partial class AgentHandoff : Component
 
         if (_rowsWrapRef.Current is { } rowsEl)
         {
-            rowsEl.SetStyleOverride("padding-left", _isCompact ? "10px" : "16px");
-            rowsEl.SetStyleOverride("padding-right", _isCompact ? "10px" : "16px");
-            rowsEl.SetStyleOverride("padding-top", _isCompact ? "12px" : "16px");
-            rowsEl.SetStyleOverride("padding-bottom", _isCompact ? "6px" : "8px");
+            rowsEl.SetStyleOverride("padding-left", _isCompact ? "10px" : OrderSupport ? "14px" : "16px");
+            rowsEl.SetStyleOverride("padding-right", OrderSupport ? (_isCompact ? "16px" : "20px") : _isCompact ? "10px" : "16px");
+            rowsEl.SetStyleOverride("padding-top", OrderSupport ? (_isCompact ? "16px" : "20px") : _isCompact ? "12px" : "16px");
+            rowsEl.SetStyleOverride("padding-bottom", OrderSupport ? (_isCompact ? "16px" : "20px") : _isCompact ? "6px" : "8px");
+        }
+        if (_replayRef.Current is { } replay)
+        {
+            replay.SetStyleOverride("right", _isCompact ? "8px" : "12px");
+            replay.SetStyleOverride("width", _isCompact ? "32px" : "40px");
         }
         if (_composerWrapRef.Current is { } compEl)
         {
             compEl.SetStyleOverride("padding", OrderSupport ? "4px" : _isCompact ? "10px" : "12px");
         }
-        string maxW = _isCompact ? "92%" : OrderSupport ? "85%" : "80%";
+        string maxW = BubbleWidth;
         foreach (var rt in _rowMap.Values)
         {
             if (rt.BubbleWrapRef.Current is { } bw)
@@ -2296,6 +2318,11 @@ public sealed partial class AgentHandoff : Component
     {
         _frameTimer = null;
         if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (IsSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;

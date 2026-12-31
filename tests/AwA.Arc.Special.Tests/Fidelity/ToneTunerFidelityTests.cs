@@ -88,6 +88,25 @@ public sealed partial class ToneTunerFidelityTests
         Assert.Equal(expected, string.Join(" ", counts));
     }
 
+    [Theory]
+    [InlineData(655, false)]
+    [InlineData(743, false)]
+    [InlineData(744, true)]
+    public void BillingFrameUsesTheSpaceOutsideTheCappedCard(int width, bool framed)
+    {
+        using var host = new SpecialTestHost(width: width, height: 940);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Off });
+        host.Mount(ToneTuner.CreateBillingExample());
+        host.AdvanceClock(80);
+        var card = host.FindBySlot("arc-tone-tuner")!;
+        Assert.Equal(framed ? "true" : "false", card.GetAttribute("data-framed"));
+        var bounds = card.GetBoundingClientRect();
+        Assert.Equal(640, bounds.Width);
+        Assert.InRange(Math.Abs(bounds.X * 2 + bounds.Width - width), 0, 1);
+        var preview = host.FindBySlot("arc-tone-tuner-preview")!.GetBoundingClientRect();
+        Assert.Equal(framed ? 638 : 640, preview.Width);
+    }
+
     [Fact]
     public void BillingTourStopsOnUserInputAndCopyUsesTheCurrentReply()
     {

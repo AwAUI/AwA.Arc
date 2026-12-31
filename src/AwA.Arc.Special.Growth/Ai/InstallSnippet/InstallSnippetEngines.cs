@@ -142,6 +142,7 @@ internal sealed class InstallSnippetTabsGlideEngine
 internal sealed class InstallSnippetStepMarkerEngine
 {
     internal bool QuickStart { get; set; }
+    internal bool HideConnector { get; set; }
     private int _number;
     private bool _isLast;
     private bool _isDone;
@@ -231,7 +232,7 @@ internal sealed class InstallSnippetStepMarkerEngine
 
         if (QuickStart)
         {
-            if (!_isLast)
+            if (!_isLast && !HideConnector)
                 dc.DrawLine(new Point(cx + .5f, 28), new Point(cx + .5f, bounds.Height + 14),
                     tokens.Border, new Stroke(1));
             float reveal = (float)InstallSnippetToken.StandardEase(_doneProgress);
@@ -894,7 +895,7 @@ internal sealed class InstallSnippetCodeEngine
             LineHeight = new LineHeight(new PixelLineHeight(InstallSnippetToken.CodeLineHeight)),
         };
 
-        var para = new ParagraphStyle { TextStyle = baseStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap };
+        var para = new ParagraphStyle { TextStyle = baseStyle, MaxLines = 1, WhiteSpace = WhiteSpace.Pre };
         if (text.Length == 0)
         {
             return engine.CreateLayout(" ", para, float.PositiveInfinity);

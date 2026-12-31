@@ -777,6 +777,11 @@ public sealed partial class BuildingBlocks : Component
             _hasClock = false;
             return;
         }
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;

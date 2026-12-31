@@ -1780,6 +1780,11 @@ public sealed partial class DictationButton : Component
             _hasClock = false;
             return;
         }
+        if (IsAutoPlaying && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnClockTick, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         // Keep responsive breakpoints synchronized if container resized
         double measuredW = ContainerWidthOverride

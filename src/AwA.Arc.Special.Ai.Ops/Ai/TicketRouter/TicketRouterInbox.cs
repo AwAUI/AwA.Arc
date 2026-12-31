@@ -36,19 +36,15 @@ public sealed partial class TicketRouter
             _ => AiMarks.Gmail,
         };
 
-        private static Div Avatar(string name) => new()
+        private static DrawingSurface Avatar(string name) => (name switch
         {
-            Class = "size-3.5 shrink-0 rounded-full border border-border-subtle",
-            Style = name switch
-            {
-                "Andre Williams" => "background:linear-gradient(40deg,#5458ae,#b8ddff,#576aff,#bf98e8)",
-                "Sofia Ramirez" => "background:linear-gradient(145deg,#8155cc,#daeaff,#3090be,#825bdd)",
-                "Olivia Bennett" => "background:linear-gradient(30deg,#5352b8,#8aabfc,#e3dcea,#a140a9)",
-                "Jordan Reyes" => "background:linear-gradient(40deg,#484da4,#ffb6c8,#bd418e,#decde3)",
-                "Daniel Kim" => AiMarks.AvatarStyle(0),
-                _ => AiMarks.AvatarStyle(2),
-            },
-        };
+            "Andre Williams" => AiAvatar.Cyan,
+            "Sofia Ramirez" => AiAvatar.Blue,
+            "Olivia Bennett" => AiAvatar.Iris,
+            "Jordan Reyes" => AiAvatar.Violet,
+            "Daniel Kim" => AiAvatar.Teal,
+            _ => AiAvatar.Rose,
+        }).Surface("size-4");
 
         protected override Node Build()
         {

@@ -34,7 +34,7 @@ public static partial class ModelCardDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ModelCard",
             [
                 new PlaygroundKnob(
@@ -125,32 +125,6 @@ public static partial class ModelCardDemo
                     Class = "flex w-full justify-center py-2",
                     Children = [card],
                 };
-            },
-            values =>
-            {
-                string modelKey = KnobString(values, "Model", "ClaudeSonnet4");
-                string viewKey = KnobString(values, "View", "Details");
-                string currency = KnobString(values, "Currency", "USD");
-                bool isSample = KnobBool(values, "IsSample", true);
-                bool canSelect = KnobBool(values, "CanSelect", true);
-                bool isSelected = KnobBool(values, "IsSelected", false);
-                bool isLoading = KnobBool(values, "IsLoading", false);
-                bool showError = KnobBool(values, "ShowError", false);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.Append("<ModelCard");
-                if (modelKey == "Empty") sb.Append(" AllowEmpty=\"true\"");
-                if (viewKey == "Compare") sb.Append(" View=\"Compare\"");
-                if (currency != "USD") sb.Append($" Currency=\"{currency}\"");
-                if (isSample) sb.Append(" IsSample=\"true\"");
-                if (!canSelect) sb.Append(" CanSelect=\"false\"");
-                if (isSelected) sb.Append(" IsSelected=\"true\"");
-                if (isLoading) sb.Append(" IsLoading=\"true\"");
-                if (showError) sb.Append(" ErrorText=\"Unable to load live pricing.\" CanRetry=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"{motion}\"");
-                sb.Append(" />");
-                return sb.ToString();
             },
             values =>
             {

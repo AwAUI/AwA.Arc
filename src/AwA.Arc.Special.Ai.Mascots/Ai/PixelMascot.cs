@@ -662,7 +662,10 @@ public sealed partial class PixelMascot : Component
         _lastClockNow = clock.Now;
         _hasClockNow = true;
         _tickDelegate ??= OnTick;
-        _timer = clock.Schedule(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, _tickDelegate);
+        var wait = delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
+        _timer = reducedBoundary
+            ? AiVisibleTimer.Schedule(Root, _rootRef, wait, _tickDelegate)
+            : clock.Schedule(wait, _tickDelegate);
     }
 
     private void StopLoop()
@@ -684,6 +687,11 @@ public sealed partial class PixelMascot : Component
         {
             return;
         }
+        if (!wasReducedBoundary && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        {
+            _hasClockNow = false;
+            return;
+        }
 
         double dt = PixelMascotMotion.TickSeconds;
         if (Root?.Clock is { } clock)
@@ -701,6 +709,10 @@ public sealed partial class PixelMascot : Component
             _hasClockNow = true;
         }
 
+        if (wasReducedBoundary)
+        {
+            dt = PixelMascotLoop.TimeToNextStep(TimeSpan.FromTicks(_loopElapsedTicks)).TotalSeconds;
+        }
         OnFrame(dt, wasReducedBoundary);
 
         // Reschedule according to current motion level & mode
@@ -721,7 +733,7 @@ public sealed partial class PixelMascot : Component
             _runningReducedBoundaryTimer = true;
             _tickDelegate ??= OnTick;
             var nextDelay = PixelMascotLoop.TimeToNextStep(TimeSpan.FromTicks(_loopElapsedTicks));
-            _timer = Root?.Clock?.Schedule(nextDelay, _tickDelegate);
+            _timer = AiVisibleTimer.Schedule(Root, _rootRef, nextDelay, _tickDelegate);
         }
     }
 

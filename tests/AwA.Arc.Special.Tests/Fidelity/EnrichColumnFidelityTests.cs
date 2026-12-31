@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Special.Tests.Fidelity;
@@ -199,6 +200,38 @@ public sealed partial class EnrichColumnFidelityTests
         Assert.True(table.IsRunning);
         Assert.Equal("Funding", table.EffectiveColumn.Name);
         Assert.Equal(1, table.BuildCount);
+    }
+
+    [Theory]
+    [InlineData(KeyModifiers.Control)]
+    [InlineData(KeyModifiers.Meta)]
+    public void Accounts_Editor_Focus_Cancel_And_Save_Shortcuts(KeyModifiers modifier)
+    {
+        using var pair = MountTable(width: 631, height: 800, setup: t =>
+        {
+            t.Simulation = EnrichColumnSimulation.CreateAccounts();
+            t.AutoRun = false;
+        });
+        var (host, table) = pair;
+        var edit = host.FindBySlot("arc-enrich-column-edit")!;
+        host.Click(edit);
+        host.AdvanceClock(350);
+        Assert.Same(host.FindBySlot("arc-enrich-column-prompt-input"), host.Focused);
+        host.KeyDown(host.FindBySlot("arc-enrich-column-save")!, PhysicalKey.Escape);
+        Assert.False(table.IsEditing);
+        Assert.False(table.IsRunning);
+        Assert.Same(edit, host.Focused);
+        host.AdvanceClock(350);
+        host.Click(edit);
+        host.AdvanceClock(350);
+        var prompt = host.FindBySlot("arc-enrich-column-prompt-input")!;
+        Assert.Same(prompt, host.Focused);
+        host.KeyDown(prompt, PhysicalKey.Enter, mods: modifier);
+        Assert.False(table.IsEditing);
+        Assert.True(table.IsRunning);
+        Assert.Same(edit, host.Focused);
+        Assert.Equal(1, table.BuildCount);
+        Assert.Empty(host.Diagnostics);
     }
 
     // ---- 2. Backward-Compatible Slots & Zero Idle Timers on Idle Mount ----

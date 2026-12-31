@@ -120,6 +120,7 @@ public static partial class AiWorkflowDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AiWorkflow");
@@ -175,7 +176,7 @@ public static partial class AiWorkflowDemo
                     {
                         Title = "Production checkout triage",
                         Description = "Live async runner with custom branch routing and Retry",
-                        Steps = steps,
+                        Steps = AiWorkflowSimulation.CreateDefaultSteps(),
                         RunStep = async (step, ctx) =>
                         {
                             await Task.Delay(350, ctx.Cancellation);
@@ -230,8 +231,15 @@ public static partial class AiWorkflowDemo
                         ],
                     },
                     """
-                    new AiWorkflow { Simulation = null, Catalog = AiWorkflowSimulation.CreateDefaultCatalog() };
-                    new AiWorkflow { IsLoading = true };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new AiWorkflow { Simulation = null, Catalog = AiWorkflowSimulation.CreateDefaultCatalog() },
+                            new AiWorkflow { IsLoading = true },
+                        ],
+                    };
                     """),
             ],
             [

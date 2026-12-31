@@ -201,9 +201,16 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f };
-                    new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f };
-                    new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f },
+                            new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f },
+                            new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -229,8 +236,15 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking };
-                    new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking },
+                            new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -250,8 +264,15 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false };
-                    new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false },
+                            new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(

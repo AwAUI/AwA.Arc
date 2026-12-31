@@ -70,7 +70,7 @@ public static partial class ReplyDraftDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ReplyDraft",
             [
                 new PlaygroundKnob(
@@ -154,7 +154,7 @@ public static partial class ReplyDraftDemo
                     return new ReplyDraft
                     {
                         Key = key,
-                        Message = BuildSupportMessage(),
+                        Message = BuildSupportMessage().Value,
                         Suggestions =
                         [
                             new("investigate", "Investigating now"),
@@ -183,8 +183,7 @@ public static partial class ReplyDraftDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
@@ -265,7 +264,8 @@ public static partial class ReplyDraftDemo
             ]);
     }
 
-    private static ReplyDraftMessage BuildSupportMessage() => new(
+    private static AiPreview.Example<ReplyDraftMessage> BuildSupportMessage() =>
+        AiPreview.Capture<ReplyDraftMessage>(new(
         "Jordan Patel",
         "Webhook retries spiking after v2.8 deploy",
         "Hi support, our EU-West billing webhooks started returning 502s around 09:40 UTC right after we rolled out v2.8.\n\nCould you check if the regional ingress edge is throttling our retry burst?",
@@ -273,7 +273,7 @@ public static partial class ReplyDraftDemo
         "09:48 UTC")
     {
         To = "Enterprise Support",
-    };
+    });
 
     private static string BuildSupportDraft(string intentId, ReplyDraftTone tone, ReplyDraftLength length)
     {
@@ -304,7 +304,7 @@ public static partial class ReplyDraftDemo
         return greeting + " " + core + extra + signoff;
     }
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "DesignReview");
         string tone = KnobString(values, "Tone", "Friendly");
@@ -315,11 +315,6 @@ public static partial class ReplyDraftDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("@using AwA.Arc.Special.Ai");
-            sb.AppendLine();
-        }
         sb.AppendLine("new ReplyDraft");
         sb.AppendLine("{");
         if (preset == "Simulation")
@@ -328,7 +323,8 @@ public static partial class ReplyDraftDemo
         }
         else if (preset == "CustomerSupport")
         {
-            sb.AppendLine("    Message = supportMessage,");
+            sb.AppendLine($"    Message = {BuildSupportMessage().Code},");
+            sb.AppendLine("    Suggestions = [new(\"investigate\", \"Investigating now\"), new(\"credit\", \"Apply credit\"), new(\"call\", \"Schedule call\")],");
             sb.AppendLine("    ModelName = \"Arc Support\",");
         }
         if (tone != "Friendly") sb.AppendLine($"    Tone = ReplyDraftTone.{tone},");

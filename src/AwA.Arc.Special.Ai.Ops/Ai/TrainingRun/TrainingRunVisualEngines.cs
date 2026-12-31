@@ -695,7 +695,7 @@ internal sealed class TrainingRunStatsEngine
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
         int rows = _isNarrow ? 2 : 1;
-        if (Triage) return new Size(w, _isNarrow ? 92f : w <= TrainingRunTokens.TriageSmallTextWidth ? 40f : 41f);
+        if (Triage) return new Size(w, _isNarrow ? 92f : 40f);
         float h = rows * TrainingRunTokens.StatRowHeight + (rows - 1) * TrainingRunTokens.StatRowGap;
         return new Size(w, h);
     }

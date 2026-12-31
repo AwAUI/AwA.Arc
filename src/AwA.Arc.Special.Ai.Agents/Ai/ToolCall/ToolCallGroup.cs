@@ -528,7 +528,8 @@ public sealed partial class ToolCallGroup : Component
     private void HandleSimulationSnapshot()
     {
         if (!IsMounted) return;
-        SyncSource(animate: true);
+        // A zero-delay script can publish its entire initial group inside Start().
+        SyncSource(animate: _readyFired);
     }
 
     private void HandleThemeChanged(ArcThemeState _)
@@ -892,6 +893,7 @@ public sealed partial class ToolCallGroup : Component
                 Key = FormattableString.Invariant($"tcg-row-{item.Id}"),
                 Item = item,
                 IsFlush = true,
+                ReleaseReview = ShownSimulation?.IsReleaseReview == true,
                 Labels = labels,
                 OutputTemplate = _outputTemplate,
                 ShowLiveDuration = _showLiveDuration,

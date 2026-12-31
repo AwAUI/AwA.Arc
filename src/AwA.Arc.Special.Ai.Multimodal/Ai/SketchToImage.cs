@@ -185,6 +185,9 @@ public sealed partial class SketchToImage : Component
     /// <summary>The finished picture (your real result), uniform-to-fill covering the canvas; overrides the scene's own.</summary>
     public Bitmap? Image { get; set; }
 
+    /// <summary>Draw an additional scan line while refining. Turn off to use only the two photo passes, grain and light.</summary>
+    public bool ShowScanSweep { get; set; } = true;
+
     /// <summary>Optional explicit canvas width override in px (defaults to responsive 3:2 within <see cref="Size"/> max width).</summary>
     public float CanvasWidth
     {
@@ -419,6 +422,7 @@ public sealed partial class SketchToImage : Component
         _sceneExplicit = next._sceneExplicit;
         _scene = next._scene;
         Image = next.Image;
+        ShowScanSweep = next.ShowScanSweep;
         _canvasWidthOverride = next._canvasWidthOverride;
         _canvasHeightOverride = next._canvasHeightOverride;
         ShowsReplay = next.ShowsReplay;
@@ -465,6 +469,7 @@ public sealed partial class SketchToImage : Component
     protected override void OnUnmount()
     {
         StopLoop();
+        _canvas.ReleasePasses();
         if (_themeSubscribed)
         {
             ArcThemeManager.Changed -= _onThemeChanged;
@@ -747,6 +752,7 @@ public sealed partial class SketchToImage : Component
             _prepared = SketchToImagePrepared.From(scene);
         }
         _canvas.SetScene(_prepared, Image);
+        _canvas.ShowScanSweep = ShowScanSweep;
     }
 
     private SketchToImageStatus ComputeCurrentStage()
@@ -877,6 +883,11 @@ public sealed partial class SketchToImage : Component
     {
         _timer = null;
         if (!ShouldRunLoop() || Root?.Clock is not { } clock)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
         {
             _hasClock = false;
             return;

@@ -35,7 +35,7 @@ public static partial class ImageRevealDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ImageReveal",
             [
                 new PlaygroundKnob(
@@ -143,40 +143,9 @@ public static partial class ImageRevealDemo
                 bool allowsRetry = KnobBool(values, "AllowsRetry", true);
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<ImageReveal");
-                if (mode is "Queued" or "Generating" or "Done" or "Error")
-                {
-                    sb.Append($" Status=\"ImageRevealStatus.{mode}\"");
-                }
-                if (mode == "Generating")
-                {
-                    sb.Append(CultureInfo.InvariantCulture, $" Progress=\"{progress:0.##}f\"");
-                }
-                if (size != "Medium") sb.Append($" Size=\"ControlSize.{size}\"");
-                if (aspect != "1.0") sb.Append($" AspectRatio=\"{aspect}f\"");
-                if (steps != 30) sb.Append(CultureInfo.InvariantCulture, $" Steps=\"{steps}\"");
-                if (!showsProgress) sb.Append(" ShowsProgress=\"false\"");
-                if (!showsSheen) sb.Append(" ShowsSheen=\"false\"");
-                if (!allowsRetry) sb.Append(" AllowsRetry=\"false\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string mode = KnobString(values, "Mode", "Simulation");
-                double progress = KnobDouble(values, "Progress", 0.55);
-                string size = KnobString(values, "Size", "Medium");
-                string aspect = KnobString(values, "Aspect", "1.25");
-                int steps = KnobInt(values, "Steps", 30);
-                bool showsProgress = KnobBool(values, "ShowsProgress", true);
-                bool showsSheen = KnobBool(values, "ShowsSheen", true);
-                bool allowsRetry = KnobBool(values, "AllowsRetry", true);
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new ImageReveal");
                 sb.AppendLine("{");
+                sb.AppendLine("    MaxWidth = 420f,");
                 if (mode == "Simulation")
                 {
                     sb.AppendLine("    Simulation = ImageRevealSimulation.CreateDefault(),");
@@ -188,9 +157,13 @@ public static partial class ImageRevealDemo
                     {
                         sb.AppendLine(CultureInfo.InvariantCulture, $"    Progress = {progress:0.##}f,");
                     }
-                    if (mode is "Generating" or "Done" or "Error")
+                    if (mode is "Generating" or "Done") sb.AppendLine("    Source = ImageRevealArtwork.AlpineLake,");
+                    if (mode == "Done") sb.AppendLine("    AltText = \"A calm alpine lake at golden hour\",");
+                    if (mode == "Queued") sb.AppendLine("    QueueLabel = \"Queued, 2 ahead\",");
+                    if (mode == "Error")
                     {
-                        sb.AppendLine("    Source = ImageRevealArtwork.AlpineLake,");
+                        sb.AppendLine("    Source = ImageRevealArtwork.DesertDunes,");
+                        sb.AppendLine("    ErrorMessage = \"The image could not be generated.\",");
                     }
                 }
                 if (size != "Medium") sb.AppendLine($"    Size = ControlSize.{size},");
@@ -324,13 +297,17 @@ public static partial class ImageRevealDemo
                         ],
                     },
                     """
-                    new ImageReveal
+                    Node BuildExample()
                     {
-                        Source = ImageRevealArtwork.DesertDunes,
-                        Status = ImageRevealStatus.Error,
-                        ErrorMessage = "Model timed out while decoding latents.",
-                        OnRetry = () => RestartJob(),
-                    };
+                        var reveal = new ImageReveal
+                        {
+                            Source = ImageRevealArtwork.DesertDunes,
+                            Status = ImageRevealStatus.Error,
+                            ErrorMessage = "Model timed out while decoding latents.",
+                        };
+                        reveal.OnRetry = () => reveal.Status = ImageRevealStatus.Generating;
+                        return reveal;
+                    }
                     """),
                 new ComponentDemoSection(
                     "Motion levels (Full, Reduced, Off)",
@@ -369,8 +346,15 @@ public static partial class ImageRevealDemo
                         ],
                     },
                     """
-                    new ImageReveal { MotionLevelOverride = ArcMotionLevel.Reduced, Simulation = ImageRevealSimulation.CreateDefault() };
-                    new ImageReveal { MotionLevelOverride = ArcMotionLevel.Off, Source = bmp, Status = ImageRevealStatus.Generating, Progress = 0.65f };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new ImageReveal { MotionLevelOverride = ArcMotionLevel.Reduced, Simulation = ImageRevealSimulation.CreateDefault() },
+                            new ImageReveal { MotionLevelOverride = ArcMotionLevel.Off, Source = ImageRevealArtwork.DesertDunes, Status = ImageRevealStatus.Generating, Progress = 0.65f },
+                        ],
+                    };
                     """),
             ],
             [
@@ -442,9 +426,18 @@ public static partial class ImageRevealDemo
         private readonly State<int> _run = new(0);
         private readonly State<int> _retried = new(0);
         private readonly ImageRevealSimulation?[] _jobs = new ImageRevealSimulation?[4];
+        private static readonly TimeSpan Queue = TimeSpan.FromMilliseconds(650);
+        private static readonly TimeSpan Generation = TimeSpan.FromSeconds(3);
+        private TimeSpan? _started;
+        private TimeSpan _elapsed = Generation;
 
         private void Play(int mode, bool next = false)
         {
+            if (mode != 0 && _started is { } start && Root?.Clock is { } clock)
+            {
+                _elapsed = TimeSpan.FromSeconds(Math.Clamp((clock.Now - start - Queue).TotalSeconds, 0, Generation.TotalSeconds));
+                _started = null;
+            }
             Array.Clear(_jobs);
             _mode.Value = mode;
             _retried.Value = 0;
@@ -461,6 +454,7 @@ public static partial class ImageRevealDemo
             UseEffect(() =>
             {
                 if (!live || Root?.Clock is not { } clock) return null;
+                _started = clock.Now;
                 var timer = clock.Schedule(TimeSpan.FromMilliseconds(6920), () => Play(0, true));
                 return timer.Dispose;
             }, live, run);
@@ -492,8 +486,8 @@ public static partial class ImageRevealDemo
                     Size = ControlSize.Small,
                     AspectRatio = 1,
                     Seed = i + 1,
-                    Duration = TimeSpan.FromSeconds(3),
-                    QueueDuration = TimeSpan.FromMilliseconds(650),
+                    Duration = animate ? Generation : _elapsed,
+                    QueueDuration = Queue,
                     QueueLabel = mode == 1 ? "2 ahead" : null,
                     ShowDuration = true,
                     IsLooping = false,

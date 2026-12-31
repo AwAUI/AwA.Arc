@@ -1118,6 +1118,9 @@ public sealed partial class DesignToCode : Component
     internal void InvokeRegion(string regionId)
     {
         StopAutoPlay();
+        // A keyboard move should take effect even when the pointer is still on the previous tag.
+        _canvasHover = null;
+        _codeHover = null;
         _focusRegion = regionId;
         UpdateHighlight();
         if (_view != DesignToCodeView.Code)
@@ -1513,6 +1516,7 @@ public sealed partial class DesignToCode : Component
         switch (_autoStage)
         {
             case AutoStage.Idle:
+                if (ProPlan && loops && (_autoClock += dt) < 0.4) break;
                 if (_phase == DesignToCodePhase.Ready && EffectiveSource is not null)
                 {
                     _autoStage = AutoStage.Running;
@@ -1808,6 +1812,7 @@ public sealed partial class DesignToCode : Component
         if (_codeLayerRef.Current is { } cl)
         {
             cl.SetAttributeOverride("aria-hidden", showPreview ? "true" : "false");
+            cl.SetAttributeOverride("inert", showPreview ? "" : null);
             cl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_codeLayerOpacity, 0.0, 1.0):0.###}"));
             cl.SetStyleOverride("pointer-events", !showPreview ? "auto" : "none");
             cl.SetStyleOverride("visibility", _codeLayerOpacity <= 0.002 ? "hidden" : "visible");
@@ -1815,6 +1820,7 @@ public sealed partial class DesignToCode : Component
         if (_previewLayerRef.Current is { } pl)
         {
             pl.SetAttributeOverride("aria-hidden", showPreview ? "false" : "true");
+            pl.SetAttributeOverride("inert", showPreview ? null : "");
             pl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_previewLayerOpacity, 0.0, 1.0):0.###}"));
             pl.SetStyleOverride("pointer-events", showPreview ? "auto" : "none");
             pl.SetStyleOverride("visibility", _previewLayerOpacity <= 0.002 ? "hidden" : "visible");
@@ -2041,17 +2047,15 @@ public sealed partial class DesignToCode : Component
         _hasClock = false;
     }
 
-    private bool OutsideViewport()
-    {
-        if (Root?.ViewportSize is not { Width: > 0, Height: > 0 } viewport || _rootRef.Current is not { } card) return false;
-        var bounds = card.GetBoundingClientRect();
-        return bounds.Bottom <= 0 || bounds.Right <= 0 || bounds.Left >= viewport.Width || bounds.Top >= viewport.Height;
-    }
-
     private void StepFrame()
     {
         _frameTimer = null;
         if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (!_autoStopped && EffectiveAutoPlay && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;
@@ -2069,8 +2073,7 @@ public sealed partial class DesignToCode : Component
             _hasClock = true;
         }
 
-        bool outside = !_autoStopped && EffectiveAutoPlay && OutsideViewport();
-        if (!UsesManualTime && !outside)
+        if (!UsesManualTime)
         {
             Step(dt);
         }
@@ -2078,7 +2081,7 @@ public sealed partial class DesignToCode : Component
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {
             // Generate and SetViewCore may have already scheduled the next frame.
-            _frameTimer ??= nextClock.Schedule(outside ? TimeSpan.FromMilliseconds(200) : s_frameInterval, _stepFrameAction);
+            _frameTimer ??= nextClock.Schedule(s_frameInterval, _stepFrameAction);
         }
         else
         {
@@ -2446,7 +2449,7 @@ public sealed partial class DesignToCode : Component
             outHeaderChildren.Add(new UIText(model.Name)
             {
                 Ref = _modelNameRef,
-                Class = "-ml-1 shrink-0 text-xs text-muted",
+                Class = ProPlan ? "min-w-0 truncate text-xs text-muted" : "-ml-1 shrink-0 text-xs text-muted",
                 Style = HasRoomForModel ? "display:block;" : "display:none;",
             });
         }
@@ -2455,7 +2458,9 @@ public sealed partial class DesignToCode : Component
 
         var outputHeader = new Div
         {
-            Class = "flex h-[44px] shrink-0 items-center gap-2 border-b border-border-subtle pl-[14px] pr-[8px]",
+            Class = ProPlan
+                ? "flex h-[44px] shrink-0 items-center gap-1 border-b border-border-subtle px-2"
+                : "flex h-[44px] shrink-0 items-center gap-2 border-b border-border-subtle pl-[14px] pr-[8px]",
             Children = outHeaderChildren,
         };
 
@@ -2516,6 +2521,7 @@ public sealed partial class DesignToCode : Component
             Style = FormattableString.Invariant($"opacity:{_codeLayerOpacity:0.###};pointer-events:{(isCode ? "auto" : "none")};visibility:{(_codeLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
             Children = [codeSurface],
         };
+        if (!isCode) codeLayer.Attributes["inert"] = "";
         codeLayer.Attributes["aria-hidden"] = isCode ? "false" : "true";
         codeLayer.Attributes["data-slot"] = "arc-design-to-code-code-layer";
 
@@ -2558,6 +2564,7 @@ public sealed partial class DesignToCode : Component
             Style = FormattableString.Invariant($"opacity:{_previewLayerOpacity:0.###};pointer-events:{(!isCode ? "auto" : "none")};visibility:{(_previewLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
             Children = [previewReadyHost, previewNoteHost],
         };
+        if (isCode) previewLayer.Attributes["inert"] = "";
         previewLayer.Attributes["aria-hidden"] = isCode ? "true" : "false";
         previewLayer.Attributes["data-slot"] = "arc-design-to-code-preview-layer";
 

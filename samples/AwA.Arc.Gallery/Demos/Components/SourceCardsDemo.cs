@@ -36,7 +36,7 @@ public static partial class SourceCardsDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "SourceCards",
             [
                 new PlaygroundKnob(
@@ -125,7 +125,7 @@ public static partial class SourceCardsDemo
                             IsStatusVisible = statusVisible,
                             AllowsRetry = allowsRetry,
                             MotionLevelOverride = motion,
-                            Content = statusStr == "Done" ? BuildCitedAnswerNode() : null,
+                            Content = statusStr == "Done" ? BuildCitedAnswerNode().Value : null,
                         },
                     ],
                 };
@@ -140,42 +140,17 @@ public static partial class SourceCardsDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.AppendLine("<SourceCards");
-                sb.AppendLine("    Sources=\"@sources\"");
-                if (statusStr == "Searching")
-                {
-                    sb.AppendLine("    Status=\"SourceCardsStatus.Searching\"");
-                    sb.AppendLine("    Total=\"6\"");
-                    sb.AppendLine("    Query=\"webhook signature verification\"");
-                }
-                else if (statusStr == "Error")
-                {
-                    sb.AppendLine("    Status=\"SourceCardsStatus.Error\"");
-                    sb.AppendLine("    ErrorText=\"The search provider timed out after 8s.\"");
-                }
-                if (maxStr != "3") sb.AppendLine($"    Max=\"{maxStr}\"");
-                if (expanded) sb.AppendLine("    IsExpanded=\"true\"");
-                if (!statusVisible) sb.AppendLine("    IsStatusVisible=\"false\"");
-                if (allowsRetry) sb.AppendLine("    AllowsRetry=\"true\"");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append("/>");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string statusStr = KnobString(values, "Status", "Done");
-                string maxStr = KnobString(values, "Max", "3");
-                bool expanded = KnobBool(values, "IsExpanded", false);
-                bool statusVisible = KnobBool(values, "IsStatusVisible", true);
-                bool allowsRetry = KnobBool(values, "AllowsRetry", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new SourceCards");
                 sb.AppendLine("{");
-                sb.AppendLine(statusStr == "Empty" ? "    Sources = []," : "    Sources = sources,");
+                string sources = statusStr switch
+                {
+                    "Empty" => "[]",
+                    "Error" => $"((SourceCardsSource[]){SampleData.Code})[..2]",
+                    "Searching" => $"((SourceCardsSource[]){SampleData.Code})[..3]",
+                    _ => SampleData.Code,
+                };
+                sb.AppendLine($"    Sources = {sources},");
+                if (statusStr == "Empty") sb.AppendLine("    Query = \"webhook signature verification\",");
                 if (statusStr == "Searching")
                 {
                     sb.AppendLine("    Status = SourceCardsStatus.Searching,");
@@ -190,6 +165,7 @@ public static partial class SourceCardsDemo
                 else if (statusStr == "Done")
                 {
                     sb.AppendLine("    Duration = TimeSpan.FromMilliseconds(2100),");
+                    sb.AppendLine($"    Content = {BuildCitedAnswerNode().Code},");
                 }
                 if (maxStr != "3") sb.AppendLine($"    Max = {maxStr},");
                 if (expanded) sb.AppendLine("    IsExpanded = true,");
@@ -288,10 +264,10 @@ public static partial class SourceCardsDemo
                             },
                         ],
                     },
-                    """
+                    $$"""
                     new SourceCards
                     {
-                        Sources = partialSources,
+                        Sources = ((SourceCardsSource[]){{SampleData.Code}})[..2],
                         Status = SourceCardsStatus.Searching,
                         Total = 6,
                         Query = "webhook signature verification",
@@ -424,27 +400,29 @@ public static partial class SourceCardsDemo
         }
     }
 
-    private static Node BuildCitedAnswerNode() => new Div
+    private static AiPreview.Example<Node> BuildCitedAnswerNode() => AiPreview.Capture<Node>(new Div
     {
         Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
         Children =
         [
-            new UIText("Read the raw request body before parsing it "),
+            new AwAUI.UI.Text("Read the raw request body before parsing it "),
             new SourceCitation { Number = 1 },
             new SourceCitation { Number = 2 },
-            new UIText(". Compare the HMAC digest in constant time "),
+            new AwAUI.UI.Text(". Compare the HMAC digest in constant time "),
             new SourceCitation { Number = 3 },
             new SourceCitation { Number = 6 },
-            new UIText(". Most mismatches come from middleware parsing JSON first "),
+            new AwAUI.UI.Text(". Most mismatches come from middleware parsing JSON first "),
             new SourceCitation { Number = 4 },
-            new UIText("; disable auto-parsing on the webhook route "),
+            new AwAUI.UI.Text("; disable auto-parsing on the webhook route "),
             new SourceCitation { Number = 5 },
-            new UIText("."),
+            new AwAUI.UI.Text("."),
         ],
-    };
+    });
 
-    private static readonly SourceCardsSource[] SampleSources =
-    [
+    private static SourceCardsSource[] SampleSources => SampleData.Value;
+
+    private static readonly AiPreview.Example<SourceCardsSource[]> SampleData =
+        AiPreview.Capture<SourceCardsSource[]>([
         new(
             "Verify webhook signatures",
             "https://docs.ledgerpay.dev/webhooks/signatures",
@@ -509,7 +487,7 @@ public static partial class SourceCardsDemo
             Id = "wikiref-hmac",
             Relevance = 0.86,
         },
-    ];
+    ]);
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string name, string fallback)
         => values.TryGetValue(name, out var v) && v is not null ? v.ToString() ?? fallback : fallback;

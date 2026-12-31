@@ -59,7 +59,7 @@ public static partial class TldrToggleDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TldrToggle",
             [
                 new PlaygroundKnob(
@@ -156,8 +156,7 @@ public static partial class TldrToggleDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
@@ -263,7 +262,7 @@ public static partial class TldrToggleDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Editorial");
         string mode = KnobString(values, "Mode", "Full");
@@ -274,12 +273,6 @@ public static partial class TldrToggleDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new TldrToggle");
         sb.AppendLine("{");
         if (preset == "Empty")

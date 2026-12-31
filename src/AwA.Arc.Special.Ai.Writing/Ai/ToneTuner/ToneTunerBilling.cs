@@ -45,13 +45,13 @@ public sealed partial class ToneTunerSimulation
                 "Thanks for spotting that second charge on your October statement.",
                 "Let me know if anything else looks wrong."),
             (0, ToneVoice.Friendly) => (
-                "Thanks a bunch for telling us about that second charge, and sorry for the mix-up!",
+                "Thanks for letting us know right away! I’m sorry about that second charge this month.",
                 "Tell me if anything else looks off. Happy to help!"),
             (0, ToneVoice.Confident) => (
                 "We’ve sorted out that duplicate charge for you.",
                 "All taken care of."),
             (0, _) => (
-                "I’m so sorry we charged you twice. I know how tough this can be when bills come due.",
+                "I’m so sorry we billed you twice. I know how hard it is when a bill is due.",
                 "If it affects your card again, I’ll investigate this personally."),
             (1, ToneVoice.Neutral) => (
                 "Thank you for flagging the duplicate charge on your October statement.",
@@ -64,7 +64,7 @@ public sealed partial class ToneTunerSimulation
                 "No additional steps are needed on your part."),
             (1, _) => (
                 "I’m sorry we charged twice. Shortfalls at month end can make life hard for small teams.",
-                "Please tell me about any issues with your card and I will resolve them personally."),
+                "Please tell me of any issues with your card. I will fix them right away."),
             (_, ToneVoice.Neutral) => (
                 "Thank you for bringing this duplicate payment on your October statement to our attention.",
                 "Please contact us if you notice any other errors."),
@@ -76,7 +76,7 @@ public sealed partial class ToneTunerSimulation
                 "No further action is required regarding this payment."),
             (_, _) => (
                 "We sincerely apologize for this duplicate payment. We recognize the disruption this can cause at month end.",
-                "If this caused any other issues, please reply so I can take care of them right away."),
+                "If you experience any further issues, please contact me directly so I can resolve them for you."),
         };
         string payment = (settings.F, settings.D) switch
         {
@@ -86,6 +86,7 @@ public sealed partial class ToneTunerSimulation
             (1, _) => "We have refunded the extra $1,240.00, and it should reach your card within 5 to 10 business days.",
             (_, 0) => "We have issued a $1,240.00 refund to your card ending in 4417 today.",
             (_, _) when settings.Voice == ToneVoice.Confident => "We have issued a $1,240.00 refund to your card ending in 4417. The credit should appear on your statement within 5 to 10 business days.",
+            (_, _) when settings.Voice == ToneVoice.Empathetic => "We have issued a $1,240.00 refund to your card ending in 4417. It should reach your account in the next 5 to 10 business days.",
             (_, _) => "We have issued a $1,240.00 refund to your card ending in 4417. It should now appear on your statement within 5 to 10 business days.",
         };
         if (settings.D == 2)

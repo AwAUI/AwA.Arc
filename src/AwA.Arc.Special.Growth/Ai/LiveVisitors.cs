@@ -1138,6 +1138,11 @@ public sealed partial class LiveVisitors : Component
             _hasClock = false;
             return;
         }
+        if (Analytics && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1146,17 +1151,6 @@ public sealed partial class LiveVisitors : Component
             dt = s_frameInterval.TotalSeconds;
         }
 
-        if (Analytics && _rootRef.Current is { } card && Root.ViewportSize is { Height: > 0 } viewport)
-        {
-            var box = card.GetBoundingClientRect();
-            if (box.IsFinite && (box.Bottom <= 0 || box.Top >= viewport.Height))
-            {
-                // Wait for the next visibility check without advancing arrivals or animating off-screen.
-                _timer = clock.Schedule(TimeSpan.FromMilliseconds(240), _stepFrameAction);
-                _hasClock = false;
-                return;
-            }
-        }
         _hasClock = true;
         StepSimulationAndAnimations(dt);
 

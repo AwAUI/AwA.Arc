@@ -21,7 +21,7 @@ public static partial class AiMascotDemo
 {
     private static readonly PlaygroundChoice[] s_statusChoices =
     [
-        new("Tour (auto)", "Tour"),
+        new("Tour", "Tour (auto)"),
         new("Idle", "Idle"),
         new("Listening", "Listening"),
         new("Thinking", "Thinking"),
@@ -75,39 +75,60 @@ public static partial class AiMascotDemo
                 "Each assistant phase has its own continuous kinematics: Idle breathing & glances, Listening voice-level pulse, Thinking dual-layer orbit, seamless Writing pen cycle, Done happy squint & sparkle, and Error decaying shake with worried brows.",
                 _ => new StatesGridDemo(),
                 """
-                new AiMascot { Status = AiMascotStatus.Idle, Size = 84f };
-                new AiMascot { Status = AiMascotStatus.Listening, Size = 84f };
-                new AiMascot { Status = AiMascotStatus.Thinking, Size = 84f };
-                new AiMascot { Status = AiMascotStatus.Writing, Size = 84f };
-                new AiMascot { Status = AiMascotStatus.Done, Size = 84f };
-                new AiMascot { Status = AiMascotStatus.Error, Size = 84f };
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        new AiMascot { Status = AiMascotStatus.Idle, Size = 84f },
+                        new AiMascot { Status = AiMascotStatus.Listening, Size = 84f },
+                        new AiMascot { Status = AiMascotStatus.Thinking, Size = 84f },
+                        new AiMascot { Status = AiMascotStatus.Writing, Size = 84f },
+                        new AiMascot { Status = AiMascotStatus.Done, Size = 84f },
+                        new AiMascot { Status = AiMascotStatus.Error, Size = 84f },
+                    ],
+                };
                 """),
             new ComponentDemoSection(
                 "Sizes & compact framing",
                 "The mascot is a fixed square of Size px that never reflows its parent. Below 56 px the compact framing takes over: tighter crop around the body, enlarged eyes/dot/sparkle, and no ground shadow.",
                 _ => new SizesDemo(),
                 """
-                new AiMascot { Status = AiMascotStatus.Idle, Size = 24f };   // inline compact
-                new AiMascot { Status = AiMascotStatus.Thinking, Size = 40f }; // compact
-                new AiMascot { Status = AiMascotStatus.Writing, Size = 56f };  // regular threshold
-                new AiMascot { Status = AiMascotStatus.Listening, Size = 96f };
-                new AiMascot { Status = AiMascotStatus.Done, Size = 144f };    // empty-state hero
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        new AiMascot { Status = AiMascotStatus.Idle, Size = 24f },   // inline compact
+                        new AiMascot { Status = AiMascotStatus.Thinking, Size = 40f }, // compact
+                        new AiMascot { Status = AiMascotStatus.Writing, Size = 56f },  // regular threshold
+                        new AiMascot { Status = AiMascotStatus.Listening, Size = 96f },
+                        new AiMascot { Status = AiMascotStatus.Done, Size = 144f },    // empty-state hero
+                    ],
+                };
                 """),
             new ComponentDemoSection(
                 "Tones & custom colors",
                 "Choose Accent, Ink, or Soft (muted surface with a 1 px hairline border), or pass BodyColor to automatically derive high-contrast OKLab dark-mixed eyes.",
                 _ => new TonesDemo(),
                 """
-                new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Accent };
-                new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Ink };
-                new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Soft };
-                new AiMascot { Status = AiMascotStatus.Done, BodyColor = Color.Parse("#7747FF") };
-                new AiMascot
+                new Div
                 {
-                    Status = AiMascotStatus.Thinking,
-                    BodyColor = Color.Parse("#14B8A6"),
-                    EyeColor = Color.White,
-                    DotColor = Color.Parse("#F59E0B"),
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Accent },
+                        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Ink },
+                        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Soft },
+                        new AiMascot { Status = AiMascotStatus.Done, BodyColor = Color.FromRgb(0x77, 0x47, 0xFF) },
+                        new AiMascot
+                        {
+                            Status = AiMascotStatus.Thinking,
+                            BodyColor = Color.FromRgb(0x14, 0xB8, 0xA6),
+                            EyeColor = Color.White,
+                            DotColor = Color.FromRgb(0xF5, 0x9E, 0x0B),
+                        },
+                    ],
                 };
                 """),
             new ComponentDemoSection(
@@ -115,8 +136,15 @@ public static partial class AiMascotDemo
                 "Eyes follow the pointer on a critically damped spring (except during Thinking and Writing, which keep their own focus). Under Reduced motion, each state snaps in place to its crisp still representative pose.",
                 _ => new GazeAndMotionDemo(),
                 """
-                new AiMascot { Status = AiMascotStatus.Idle, FollowPointer = AiMascotPointerFollow.Page };
-                new AiMascot { Status = AiMascotStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced };
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-center gap-4",
+                    Children =
+                    [
+                        new AiMascot { Status = AiMascotStatus.Idle, FollowPointer = AiMascotPointerFollow.Page },
+                        new AiMascot { Status = AiMascotStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced },
+                    ],
+                };
                 """),
         ],
         [

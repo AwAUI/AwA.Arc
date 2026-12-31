@@ -1032,11 +1032,14 @@ internal sealed class AgentCursorDocumentEngine
 
     public Size Measure(TextEngine engine, float availableWidth)
     {
+        // Load may run before a text engine exists. Start at the actual paragraph
+        // heights and reserve the springs for edits made after the first layout.
+        bool firstLayout = _lastTextEngine is null;
         _lastTextEngine = engine;
         float width = float.IsFinite(availableWidth) && availableWidth > 40f
             ? availableWidth
             : AgentCursorTokens.CardMaxWidth;
-        RecomputeLayout(engine, width, snapHeights: false);
+        RecomputeLayout(engine, width, snapHeights: firstLayout);
         return new Size(width, _lastMeasuredHeight);
     }
 

@@ -563,7 +563,7 @@ public sealed partial class MeetingSummary : Component
 
         _passTimer?.Dispose();
         var duration = EffectiveSimulation?.SummarizingDuration ?? MeetingSummaryTokens.PassDuration;
-        _passTimer = clock.Schedule(duration < TimeSpan.Zero ? TimeSpan.Zero : duration, () =>
+        _passTimer = AiVisibleTimer.Schedule(Root, _rootRef, duration < TimeSpan.Zero ? TimeSpan.Zero : duration, () =>
         {
             _passTimer = null;
             if (!IsMounted || Status is not null) return;
@@ -744,7 +744,9 @@ public sealed partial class MeetingSummary : Component
             FinishStream();
             return;
         }
-        _streamTimer = clock.Schedule(MeetingSummaryStream.Interval, StreamTick);
+        _streamTimer = AutoPlay && Summarizer is null
+            ? AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryStream.Interval, StreamTick)
+            : clock.Schedule(MeetingSummaryStream.Interval, StreamTick);
     }
 
     internal void StreamTick()
@@ -832,7 +834,7 @@ public sealed partial class MeetingSummary : Component
 
         _sampleMovesPlayed = true;
         _sampleTimer?.Dispose();
-        _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleCheckDelay, () =>
+        _sampleTimer = AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryTokens.SampleCheckDelay, () =>
         {
             _sampleTimer = null;
             if (!IsMounted || _interacted || _actionRows.Count < 2) return;
@@ -841,7 +843,7 @@ public sealed partial class MeetingSummary : Component
             {
                 ToggleActionRow(second, raiseEvent: false);
             }
-            _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleSendDelay, () =>
+            _sampleTimer = AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryTokens.SampleSendDelay, () =>
             {
                 _sampleTimer = null;
                 if (!IsMounted || _interacted || _actionRows.Count == 0 || _actionRows[0].Sends.Count == 0) return;
@@ -1312,6 +1314,11 @@ public sealed partial class MeetingSummary : Component
     {
         _animLoop = null;
         if (!IsMounted)
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        if (AutoPlay && Summarizer is null && !_interacted && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
         {
             _hasLastFrameTime = false;
             return;
@@ -1867,8 +1874,7 @@ public sealed partial class MeetingSummary : Component
             badge.Attributes["title"] = att.Role is not null ? FormattableString.Invariant($"{att.Name} · {att.Role}") : att.Name;
             if (att.AvatarIndex is { } shade)
             {
-                badge.Style = AiMarks.AvatarStyle(shade);
-                badge.Children = [];
+                badge.Children = [AiAvatar.At(shade).Surface()];
             }
             if (i > 0) badge.Style += "margin-left:-6px;";
             chips.Add(badge);
@@ -2080,8 +2086,9 @@ public sealed partial class MeetingSummary : Component
                     new Span
                     {
                         Class = "inline-flex size-[18px] items-center justify-center rounded-pill bg-accent-subtle text-[8px] font-semibold text-accent",
-                        Style = owner.AvatarIndex is { } shade ? AiMarks.AvatarStyle(shade) : null,
-                        Children = owner.AvatarIndex is not null ? [] : [new UIText(MeetingSummaryFormat.Initials(owner.Name))],
+                        Children = owner.AvatarIndex is { } shade
+                            ? [AiAvatar.At(shade).Surface()]
+                            : [new UIText(MeetingSummaryFormat.Initials(owner.Name))],
                     },
                     new UIText(owner.Name)
                     {

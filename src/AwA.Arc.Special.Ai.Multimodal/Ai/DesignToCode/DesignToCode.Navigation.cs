@@ -81,7 +81,7 @@ public sealed partial class DesignToCode
             var tokens = ArcThemeManager.PeekTokens();
             var button = new UIButton(label)
             {
-                Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
+                Class = "h-6 cursor-pointer rounded-full border-0 px-2 text-xs font-medium transition-colors",
                 Style = active
                     ? $"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};"
                     : $"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};",

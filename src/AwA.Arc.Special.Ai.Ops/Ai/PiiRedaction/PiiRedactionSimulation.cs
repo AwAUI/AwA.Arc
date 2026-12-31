@@ -93,13 +93,16 @@ public sealed class PiiRedactionSimulation
     }
 
     /// <summary>The written reply restored for the person, used to reserve reply box height.</summary>
-    internal string RestoredReply()
+    internal string RestoredReply() => RestoredReply(out _);
+
+    internal string RestoredReply(out PiiRedactionResult? redaction)
     {
+        redaction = null;
         if (Reply is not { Length: > 0 } reply || string.IsNullOrEmpty(Message))
         {
             return string.Empty;
         }
-        var redaction = PiiRedactor.Redact(Message, PiiRedactor.Detect(Message, Names ?? []));
+        redaction = PiiRedactor.Redact(Message, PiiRedactor.Detect(Message, Names ?? []));
         return PiiRedactor.Restore(reply, redaction.Entities);
     }
 

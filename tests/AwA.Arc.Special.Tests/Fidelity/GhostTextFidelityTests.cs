@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -100,6 +101,8 @@ public sealed partial class GhostTextFidelityTests
 
         Assert.Equal(GhostTextStatus.Ready, field.Status);
         Assert.True(field.HasSuggestion);
+        bool ChipTabbable() => host.Root.FocusManager.GetTabOrder().Contains(host.FindBySlot("arc-ghost-text-chip")!);
+        Assert.True(ChipTabbable());
         string expectedGhost = field.Suggestion;
         string initialText = field.Text!;
 
@@ -112,6 +115,7 @@ public sealed partial class GhostTextFidelityTests
         Assert.Equal(GhostTextAcceptMode.All, detail!.Mode);
         Assert.Equal(GhostTextStatus.Idle, field.Status);
         Assert.Equal(GhostTextChipState.Accepted, field.ChipState);
+        Assert.False(ChipTabbable());
         Assert.True(field.ChipEngine.IsTabStruck);
         Assert.Single(field.EditorEngine.Merges);
         Assert.Equal(GhostTextLabels.Default.AcceptedAnnouncement, field.LastAnnouncement);
@@ -124,6 +128,7 @@ public sealed partial class GhostTextFidelityTests
 
         // Advance past 1400 ms Accepted hold: chip returns to Idle
         for (int i = 0; i < 85; i++) host.AdvanceClock(16);
+        Assert.False(ChipTabbable());
         Assert.Equal(GhostTextChipState.Idle, field.ChipState);
         Assert.Equal(1, field.BuildCount);
         Assert.Empty(host.Diagnostics);

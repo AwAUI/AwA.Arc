@@ -33,7 +33,7 @@ public static partial class ProviderKeysDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ProviderKeys",
             [
                 new PlaygroundKnob(
@@ -135,24 +135,6 @@ public static partial class ProviderKeysDemo
                     Class = "flex w-full justify-center py-2",
                     Children = [card],
                 };
-            },
-            values =>
-            {
-                string dataset = KnobString(values, "Dataset", "Default");
-                string tester = KnobString(values, "Tester", "Simulation");
-                string revealSec = KnobString(values, "RevealSeconds", "5");
-                bool isLoading = KnobBool(values, "IsLoading", false);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.Append("<ProviderKeys");
-                if (dataset != "Default") sb.Append($" Dataset=\"{dataset}\"");
-                if (tester != "Simulation") sb.Append($" Tester=\"{tester}\"");
-                if (revealSec != "5") sb.Append($" RevealDuration=\"00:00:{revealSec.PadLeft(2, '0')}\"");
-                if (isLoading) sb.Append(" IsLoading=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"{motion}\"");
-                sb.Append(" />");
-                return sb.ToString();
             },
             values =>
             {

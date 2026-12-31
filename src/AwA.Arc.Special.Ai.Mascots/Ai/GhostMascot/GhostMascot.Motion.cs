@@ -282,6 +282,11 @@ public sealed partial class GhostMascot
         {
             return;
         }
+        if (_rootRef is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnAnimationTick, out _loopTimer))
+        {
+            _hasLastTickTime = false;
+            return;
+        }
 
         // Re-check motion level in case it changed without a rebuild yet.
         var currentLevel = ResolveEffectiveMotionLevel();

@@ -172,6 +172,7 @@ public sealed partial class FeedbackActions : Component
     private readonly Ref<Element> _announcerRef = new();
 
     private readonly Ref<Element> _panelWrapperRef = new();
+    private readonly Ref<Element> _panelCardRef = new();
     private readonly Ref<Element> _formViewRef = new();
     private readonly Ref<Element> _formHeaderRef = new();
     private readonly Ref<Element> _negTitleRef = new();
@@ -226,6 +227,9 @@ public sealed partial class FeedbackActions : Component
     private bool _isNarrow;
     private double _simulatedSendRemaining;
     private bool _simulatedSendActive;
+    private const double ThanksDelay = 0.040;
+    private const double SwapDuration = ThanksDelay + ResponseFeedbackToken.SwapFadeSeconds;
+    private double _swapTime = SwapDuration;
     private double _thanksRemaining;
     private bool _thanksCountdownActive;
     private CancellationTokenSource? _ratingSendCts;
@@ -460,6 +464,7 @@ public sealed partial class FeedbackActions : Component
             ArcThemeManager.Changed += _onThemeChanged;
             _themeSubscribed = true;
         }
+        if (Root is { } root) root.LayoutCompleted += MeasureOpenPanel;
         _rating = InitialRating;
         var level = EffectiveMotionLevel;
         _upEngine.SetEnabled(IsRatingEnabled);
@@ -474,6 +479,7 @@ public sealed partial class FeedbackActions : Component
     protected override void OnUnmount()
     {
         _unmounted = true;
+        if (Root is { } root) root.LayoutCompleted -= MeasureOpenPanel;
         StopAnimationLoop();
         CancelDetailsSend();
         _ratingSendCts?.Cancel();
@@ -504,6 +510,7 @@ public sealed partial class FeedbackActions : Component
         _ = _labelsOverride is null ? ResponseFeedbackLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         _upEngine.Accented = _downEngine.Accented = Compact;
+        _thanksTickEngine.Compact = Compact;
         var negReasons = NegativeReasons ?? DefaultNegativeReasons;
         var posReasons = PositiveReasons ?? DefaultPositiveReasons;
 
@@ -812,7 +819,7 @@ public sealed partial class FeedbackActions : Component
         thanksChildren.Add(thanksTickSurface);
         thanksChildren.Add(new Div
         {
-            Class = Compact ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "min-w-0 flex-1 flex flex-col gap-0.5",
+            Class = Compact ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-[3px]" : "min-w-0 flex-1 flex flex-col gap-0.5",
             Children =
             [
                 new UIText(labels.Thanks) { Class = "text-[13px] font-medium text-foreground" },
@@ -849,6 +856,7 @@ public sealed partial class FeedbackActions : Component
 
         var panelCard = new Div
         {
+            Ref = _panelCardRef,
             Class = "rounded-[16px] border border-border bg-surface px-3.5 py-3",
             Children = [formView, thanksView],
         };
@@ -857,7 +865,7 @@ public sealed partial class FeedbackActions : Component
         {
             thanksView.Class = "min-h-8 items-center gap-2";
             thanksTickSurface.Class = "size-4 shrink-0 pointer-events-none";
-            panelCard.Class = "rounded-[14px] border border-border bg-surface-muted/60 p-3";
+            panelCard.Class = "relative mt-2 w-full shrink-0 overflow-hidden rounded-[14px] border border-border bg-surface-muted/60 p-3";
         }
 
         var panelWrapper = new Div
@@ -1000,6 +1008,7 @@ public sealed partial class FeedbackActions : Component
             _thanksRemaining = 0.0;
         }
 
+        _swapTime = SwapDuration;
         _rating = next;
         _ratingFailed = false;
         _detailsFailed = false;
@@ -1272,8 +1281,10 @@ public sealed partial class FeedbackActions : Component
         _lastSubmissionSimulated = simulated;
 
         var level = EffectiveMotionLevel;
+        _swapTime = Compact && level == ArcMotionLevel.Full ? 0.0 : SwapDuration;
         _thanksTickEngine.Play(level);
-        _panelSpring.SetTarget(open: true, targetHeight: ResponseFeedbackToken.ThanksPanelEstimatedHeight, level);
+        if (!Compact)
+            _panelSpring.SetTarget(open: true, targetHeight: ResponseFeedbackToken.ThanksPanelEstimatedHeight, level);
 
         var labels = EffectiveLabels;
         string msg = ThanksMessage ?? (simulated ? labels.SimulatedThanks : labels.ThanksMessage);
@@ -1293,6 +1304,41 @@ public sealed partial class FeedbackActions : Component
 
         SyncAllImperative();
         EnsureAnimationLoop();
+    }
+
+    private void MeasureOpenPanel(UIRoot root)
+    {
+        if (!Compact || !IsPanelOpen || _panelCardRef.Current is not { } card) return;
+        // This child retains its natural size while the wrapper clips it. Include
+        // the top gap in the spring so wrapping the chips never changes the last frame.
+        double measured = card.GetBoundingClientRect().Height;
+        if (measured <= 0) return;
+        double target = measured + ResponseFeedbackToken.PanelMarginTop;
+        if (Math.Abs(_panelSpring.TargetHeight - target) < 0.25) return;
+        // The success message takes the new height immediately. The outgoing
+        // form is clipped inside the card for the first 100 ms of the swap.
+        _panelSpring.SetTarget(true, target, IsShowingThanks ? ArcMotionLevel.Off : EffectiveMotionLevel);
+        ApplyPanelSpringImperative();
+        EnsureAnimationLoop();
+    }
+
+    private void ApplySwap()
+    {
+        if (!IsShowingThanks || _swapTime >= SwapDuration)
+        {
+            _formViewRef.Current?.SetStyleOverride("opacity", null);
+            _thanksViewRef.Current?.SetStyleOverride("opacity", null);
+            _thanksViewRef.Current?.SetStyleOverride("transform", null);
+            return;
+        }
+        double exit = Math.Min(1, _swapTime / ResponseFeedbackToken.SwapOutSeconds);
+        double opacity = Math.Pow(1 - exit, 3);
+        _formViewRef.Current?.SetStyleOverride("opacity", FormattableString.Invariant($"{opacity:0.###}"));
+        double progress = Math.Max(0, (_swapTime - ThanksDelay) / ResponseFeedbackToken.SwapFadeSeconds);
+        double enter = 1 - Math.Pow(1 - progress, 5);
+        if (_thanksViewRef.Current is not { } thanks) return;
+        thanks.SetStyleOverride("opacity", FormattableString.Invariant($"{enter:0.###}"));
+        thanks.SetStyleOverride("transform", FormattableString.Invariant($"translateY({2 * (1 - enter):0.##}px)"));
     }
 
     private double EstimatePanelHeight()
@@ -1349,11 +1395,22 @@ public sealed partial class FeedbackActions : Component
     private void SyncFormPhaseImperative()
     {
         bool showThanks = _phase == PanelPhase.Thanks;
+        if (Compact) ApplySwap();
         bool isNegative = _panelFor != FeedbackRating.Up;
 
         if (_formViewRef.Current is { } fEl)
         {
-            fEl.SetStyleOverride("display", showThanks ? "none" : "flex");
+            bool overlay = showThanks && IsShowingThanks && _swapTime < ResponseFeedbackToken.SwapOutSeconds;
+            fEl.SetStyleOverride("display", !showThanks || overlay ? "flex" : "none");
+            if (Compact)
+            {
+                fEl.SetAttributeOverride("inert", showThanks ? "" : null);
+                fEl.SetAttributeOverride("aria-hidden", showThanks ? "true" : null);
+                fEl.SetStyleOverride("position", overlay ? "absolute" : null);
+                fEl.SetStyleOverride("top", overlay ? "12px" : null);
+                fEl.SetStyleOverride("left", overlay ? "12px" : null);
+                fEl.SetStyleOverride("right", overlay ? "12px" : null);
+            }
         }
         if (_thanksViewRef.Current is { } tEl)
         {
@@ -1492,6 +1549,16 @@ public sealed partial class FeedbackActions : Component
         double op = Math.Clamp(_panelSpring.CurrentOpacity, 0.0, 1.0);
         bool expanding = _panelSpring.IsExpandedTarget;
         bool visible = expanding || h > 0.5 || op > 0.01;
+        if (Compact)
+        {
+            el.SetStyleOverride("display", visible ? "block" : "none");
+            el.SetStyleOverride("max-height", "none");
+            el.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
+            el.SetStyleOverride("opacity", FormattableString.Invariant($"{op:0.###}"));
+            el.SetStyleOverride("overflow", expanding && !_panelSpring.IsAnimating ? "visible" : "hidden");
+            el.SetStyleOverride("pointer-events", expanding ? "auto" : "none");
+            return;
+        }
         double marginTop = visible
             ? ResponseFeedbackToken.PanelMarginTop * Math.Clamp(expanding ? Math.Max(op, 0.01) : op, 0.0, 1.0)
             : 0.0;
@@ -1499,12 +1566,11 @@ public sealed partial class FeedbackActions : Component
 
         double renderOp = expanding ? Math.Max(op, 0.01) : op;
         el.SetStyleOverride("display", visible ? "block" : "none");
-        el.SetStyleOverride("max-height", Compact && expanding && !_panelSpring.IsAnimating
-            ? "none" : FormattableString.Invariant($"{h:0.##}px"));
+        el.SetStyleOverride("max-height", FormattableString.Invariant($"{h:0.##}px"));
         el.SetStyleOverride("opacity", FormattableString.Invariant($"{renderOp:0.###}"));
         el.SetStyleOverride("margin-top", FormattableString.Invariant($"{marginTop:0.##}px"));
         el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({ty:0.##}px)"));
-        el.SetStyleOverride("overflow", expanding && (!Compact || !_panelSpring.IsAnimating) ? "visible" : "hidden");
+        el.SetStyleOverride("overflow", expanding ? "visible" : "hidden");
         el.SetStyleOverride("pointer-events", expanding ? "auto" : "none");
     }
 
@@ -1531,7 +1597,7 @@ public sealed partial class FeedbackActions : Component
     private bool NeedsAnimationLoop()
     {
         var level = EffectiveMotionLevel;
-        if (_simulatedSendActive || _thanksCountdownActive) return true;
+        if (_simulatedSendActive || _thanksCountdownActive || (IsShowingThanks && _swapTime < SwapDuration)) return true;
         if (_panelSpring.IsAnimating) return true;
         if (_upEngine.IsAnimating(level) || _downEngine.IsAnimating(level)) return true;
         if (_spinnerEngine.IsAnimating(level) || _thanksTickEngine.IsAnimating) return true;
@@ -1601,6 +1667,16 @@ public sealed partial class FeedbackActions : Component
             }
         }
 
+        if (IsShowingThanks && _swapTime < SwapDuration)
+        {
+            bool leaving = _swapTime < ResponseFeedbackToken.SwapOutSeconds;
+            _swapTime = level == ArcMotionLevel.Full ? Math.Min(SwapDuration, _swapTime + dt) : SwapDuration;
+            if (leaving && _swapTime >= ResponseFeedbackToken.SwapOutSeconds)
+                SyncFormPhaseImperative();
+            else
+                ApplySwap();
+        }
+
         // 3. Step all retained engines & spring drawer
         if (_upEngine.Step(dt, level)) InvalidateSurface(_upSurfaceRef);
         if (_downEngine.Step(dt, level)) InvalidateSurface(_downSurfaceRef);
@@ -1621,6 +1697,8 @@ public sealed partial class FeedbackActions : Component
             InvalidateSurface(_shareSurfaceRef);
         }
 
+        // Completing a send or closing the panel can already have scheduled a frame.
+        if (_animLoop is not null) return;
         if (NeedsAnimationLoop())
         {
             _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);

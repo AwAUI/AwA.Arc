@@ -33,7 +33,7 @@ public static partial class StarterPromptsDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "StarterPrompts",
             [
                 new PlaygroundKnob(
@@ -109,8 +109,7 @@ public static partial class StarterPromptsDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
@@ -149,7 +148,7 @@ public static partial class StarterPromptsDemo
                         Greeting = "Quick starters",
                         ShowsComposer = false,
                         VisibleCount = 4,
-                        OnPromptSelected = prompt => HandlePick(prompt),
+                        OnPromptSelected = prompt => Console.WriteLine(prompt),
                     };
                     """),
                 new ComponentDemoSection(
@@ -208,7 +207,7 @@ public static partial class StarterPromptsDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Full24");
         int count = ParseCount(KnobString(values, "VisibleCount", "4"));
@@ -217,12 +216,6 @@ public static partial class StarterPromptsDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new StarterPrompts");
         sb.AppendLine("{");
         sb.AppendLine("    Greeting = \"What are we working on, Maya?\",");

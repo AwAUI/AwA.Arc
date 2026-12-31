@@ -110,7 +110,7 @@ internal sealed class DesignToCodeStatusEngine
         double p = DesignToCodeToken.StandardEase(_fade);
         if (_fading && _leaving is { } leave)
         {
-            float a = (float)(1.0 - p);
+            float a = DesignToCodeToken.OutgoingAlpha(_fade);
             if (a > 0.004f)
             {
                 DrawParts(dc, contentBox.Width, contentBox.Height, engine, tokens, icons, leave, a, useCache: false);
@@ -492,7 +492,7 @@ internal sealed class DesignToCodeMainLabelEngine
 
         if (_fading && !string.IsNullOrEmpty(_leaving))
         {
-            float la = (float)(1.0 - p);
+            float la = DesignToCodeToken.OutgoingAlpha(_fade);
             if (la > 0.004f)
             {
                 var leaveLayout = CreateLayout(engine, _leaving!, color);

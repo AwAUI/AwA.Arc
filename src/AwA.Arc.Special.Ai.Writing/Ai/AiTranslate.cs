@@ -1037,6 +1037,7 @@ public sealed partial class AiTranslate : Component
     {
         _frameTimer = null;
         if (!IsMounted) return;
+        if (EffectiveAutoPlay && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer)) return;
 
         StepAll(0.016);
         EnsureLoopState();
@@ -1689,6 +1690,14 @@ public sealed partial class AiTranslate : Component
                 pillStrip,
                 footer,
                 announcer,
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute inset-x-0 top-0 h-px",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width > 0 && !_containerWidthOverride.HasValue) ApplyBreakpoints(box.Width + 2);
+                    },
+                },
             ],
         };
         root.Attributes["role"] = "region";
@@ -1697,7 +1706,7 @@ public sealed partial class AiTranslate : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-ai-translate",
-            "flex w-full max-w-[620px] flex-col gap-3.5 rounded-[16px] border border-border bg-surface px-5 pt-[18px] pb-[14px] shadow-resting text-foreground",
+            "relative flex w-full max-w-[620px] flex-col gap-3.5 rounded-[16px] border border-border bg-surface px-5 pt-[18px] pb-[14px] shadow-resting text-foreground",
             Class,
             Rest);
     }

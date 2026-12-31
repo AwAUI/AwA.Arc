@@ -642,13 +642,13 @@ public sealed partial class TldrToggle : Component
                     Class = "flex h-4 items-center gap-2 text-xs text-secondary",
                     Children = [ArcSpecialAiParts.Glyph(AiMarks.LinearMono, "size-3.5 text-foreground"), new UIText(article.SourceName ?? "")],
                 },
-                new UIText(article.Title) { Ref = _blogTitle, Class = "text-[17px] leading-[19px] font-medium tracking-[-0.02em] text-foreground" },
+                new UIText(article.Title) { Ref = _blogTitle, Class = "arc-ai-display text-[17px] leading-[19px] font-medium tracking-[-0.015em] text-foreground" },
                 new Div
                 {
                     Class = "mt-1 flex min-h-5 items-center gap-2 text-xs text-secondary",
                     Children =
                     [
-                        new Div { Class = "size-5 shrink-0 rounded-full border border-border", Style = AiMarks.AvatarStyle(2) },
+                        AiAvatar.Iris.Surface("size-5"),
                         new UIText(article.AuthorName ?? ""),
                         new UIText($"·  {article.Date} · {ReadingTimeText}") { Class = "text-muted" },
                     ],
@@ -1101,7 +1101,7 @@ public sealed partial class TldrToggle : Component
             return;
         }
 
-        StartRun(key);
+        StartRun(key, animate);
     }
 
     // ---- Summarization run lifecycle (clock-paced simulation + async TldrSummarizer) ----
@@ -1116,7 +1116,7 @@ public sealed partial class TldrToggle : Component
         }
     }
 
-    private void StartRun((TldrMode Mode, int Length) key)
+    private void StartRun((TldrMode Mode, int Length) key, bool animate = true)
     {
         CancelActiveRun();
         int id = _runId;
@@ -1130,7 +1130,7 @@ public sealed partial class TldrToggle : Component
         _bodyEngine.ShowThinking(EffectiveLabels.Reading, level);
         SyncBodyHeight();
         SyncJumpButtons();
-        UpdateFooter(animate: true);
+        UpdateFooter(animate);
         Announce(EffectiveLabels.Summarizing(DisplayedModel.Name));
         RequestCount++;
 

@@ -713,6 +713,7 @@ public sealed partial class ImageReveal : Component
         {
             ImageRevealStatus.Idle => EffectiveLabels.Idle,
             ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating when _engine.Decoding => EffectiveLabels.Decoding,
             ImageRevealStatus.Generating => EffectiveLabels.GeneratingImage,
             ImageRevealStatus.Error => _errorMessage ?? EffectiveLabels.Failed,
             _ => _altText ?? (CurrentMode == Mode.Auto ? _simulation?.Current?.AltText : null) ?? EffectiveLabels.GeneratedImage,
@@ -866,7 +867,7 @@ public sealed partial class ImageReveal : Component
 
         // Semantic accessibility proxy for the floating pill (painted on DrawingSurface -> 0 DOM rebuilds)
         bool pillVisible = _showsProgress && ActualStatus is not (ImageRevealStatus.Error or ImageRevealStatus.Idle) && !IsEmpty;
-        bool counting = ActualStatus == ImageRevealStatus.Generating && _steps > 0;
+        bool counting = ActualStatus == ImageRevealStatus.Generating && !_engine.Decoding && _steps > 0;
         var pillA11y = new Div
         {
             Ref = _pillA11yRef,
@@ -882,6 +883,7 @@ public sealed partial class ImageReveal : Component
             pillA11y.Attributes["aria-valuemax"] = _steps.ToString(CultureInfo.InvariantCulture);
             pillA11y.Attributes["aria-valuenow"] = step.ToString(CultureInfo.InvariantCulture);
             pillA11y.AriaLabel = labels.StepOf(step, _steps);
+            pillA11y.Attributes["aria-valuetext"] = pillA11y.AriaLabel;
         }
         else
         {
@@ -1356,6 +1358,7 @@ public sealed partial class ImageReveal : Component
         Announce(newStatus switch
         {
             ImageRevealStatus.Queued => _queueLabel ?? EffectiveLabels.Queued,
+            ImageRevealStatus.Generating when _engine.Decoding => EffectiveLabels.Decoding,
             ImageRevealStatus.Generating => EffectiveLabels.GeneratingImage,
             ImageRevealStatus.Error => _errorMessage ?? EffectiveLabels.Failed,
             _ => null,
@@ -1461,7 +1464,9 @@ public sealed partial class ImageReveal : Component
                 pillEl.SetAttributeOverride("aria-valuemin", "0");
                 pillEl.SetAttributeOverride("aria-valuemax", max.ToString(CultureInfo.InvariantCulture));
                 pillEl.SetAttributeOverride("aria-valuenow", step.ToString(CultureInfo.InvariantCulture));
-                pillEl.SetAttributeOverride("aria-label", EffectiveLabels.StepOf(step, max));
+                string stepLabel = EffectiveLabels.StepOf(step, max);
+                pillEl.SetAttributeOverride("aria-valuetext", stepLabel);
+                pillEl.SetAttributeOverride("aria-label", stepLabel);
             }
             else
             {
@@ -1469,6 +1474,7 @@ public sealed partial class ImageReveal : Component
                 pillEl.SetAttributeOverride("aria-valuemin", null);
                 pillEl.SetAttributeOverride("aria-valuemax", null);
                 pillEl.SetAttributeOverride("aria-valuenow", null);
+                pillEl.SetAttributeOverride("aria-valuetext", null);
                 pillEl.SetAttributeOverride("aria-label", text ?? string.Empty);
             }
         }
@@ -1504,7 +1510,9 @@ public sealed partial class ImageReveal : Component
                 if (_pillA11yRef.Current is { } pillEl)
                 {
                     pillEl.SetAttributeOverride("aria-valuenow", step.ToString(CultureInfo.InvariantCulture));
-                    pillEl.SetAttributeOverride("aria-label", EffectiveLabels.StepOf(step, _steps));
+                    string stepLabel = EffectiveLabels.StepOf(step, _steps);
+                    pillEl.SetAttributeOverride("aria-valuetext", stepLabel);
+                    pillEl.SetAttributeOverride("aria-label", stepLabel);
                 }
             }
         }
@@ -1566,6 +1574,11 @@ public sealed partial class ImageReveal : Component
     {
         _timer = null;
         if (!IsMounted) return;
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         DrainPendingJobReports();
 
@@ -1662,6 +1675,11 @@ public sealed partial class ImageReveal : Component
         EnsureChainForBox(box.Width, box.Height, ctx.Scale);
         ImageRevealToken tok = ImageRevealToken.Resolve(_tokens, _size, _ringColor);
 
+        if (_showDuration && _size == ControlSize.Small)
+        {
+            tok = tok with { CornerRadius = 14, PillMargin = 9, PillHeight = 22, PillFontSize = 12, CheckColor = tok.LabelColor };
+        }
+
         _canvas.Paint(
             ctx.DrawingContext,
             box,
@@ -1672,7 +1690,8 @@ public sealed partial class ImageReveal : Component
             _previousImage,
             _previousCrop,
             _snapshotOpacity,
-            _effectiveMotionLevel);
+            _effectiveMotionLevel,
+            _steps);
 
         bool showPill = _showsProgress
             && _engine.Status is not (ImageRevealStatus.Error or ImageRevealStatus.Idle)

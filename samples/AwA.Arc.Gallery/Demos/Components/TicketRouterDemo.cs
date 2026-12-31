@@ -134,6 +134,7 @@ public static partial class TicketRouterDemo
                     : "TicketRouterSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<TicketRouter");

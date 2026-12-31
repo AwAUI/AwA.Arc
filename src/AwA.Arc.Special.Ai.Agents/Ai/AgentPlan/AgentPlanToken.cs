@@ -94,6 +94,9 @@ internal static class AgentPlanTokens
     /// <summary>Arc enter easing (<c>cubic-bezier(0, 0, 0.2, 1)</c>).</summary>
     public static double EnterEase(double x) => EvalCubicBezier(x, 0.0, 0.0, 0.2, 1.0);
 
+    // The check travels quickly through the corner, then eases into its tip.
+    public static double CheckEase(double t) => EvalCubicBezier(t, 0.28, 0.76, 0, 1);
+
     /// <summary>Reduced-motion busy pulse opacity (0.45..1.0 sine breath over 1.8 s).</summary>
     public static double BusyPulseOpacity(double phaseSeconds)
     {
@@ -148,7 +151,7 @@ internal static class AgentPlanMotion
     public const double SpinDegreesPerSecond = 450.0;
 
     public const double CheckDelaySec = 0.045;
-    public const double CheckDrawSec = 0.200;
+    public const double CheckDrawSec = 0.220;
 
     public const double WashHoldSec = 0.640;
     public const double WashFadeSec = 1.175;

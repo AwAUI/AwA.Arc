@@ -369,6 +369,11 @@ public sealed partial class AgentCursor
         {
             return;
         }
+        if (EffectiveSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;

@@ -46,7 +46,7 @@ public static partial class TrialBannerDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TrialBanner",
             [
                 new PlaygroundKnob(
@@ -155,8 +155,6 @@ public static partial class TrialBannerDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new TrialBanner");
                 sb.AppendLine("{");
                 sb.AppendLine($"    Variant = TrialBannerVariant.{variant},");
@@ -176,12 +174,6 @@ public static partial class TrialBannerDemo
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.AppendLine("};");
                 return sb.ToString().TrimEnd();
-            },
-            values =>
-            {
-                string variant = KnobString(values, "Variant", "Banner");
-                string stage = KnobString(values, "Stage", "Active");
-                return $"new TrialBanner {{ Variant = TrialBannerVariant.{variant}, Plan = \"Pro\", DaysLeft = {(stage == "Empty" ? "null" : stage == "Warning" ? "2" : stage == "Expired" ? "0" : "9")}, TrialDays = 14, WarnAt = 3 }};";
             });
 
         return new ComponentPageSpec(
@@ -198,28 +190,39 @@ public static partial class TrialBannerDemo
                     "Active uses Accent, Warning shifts surface to WarningSubtle and names the end day, Expired swaps the ring mark to a Lock and pauses features, and Upgraded fills the ring in Success with a Check.",
                     _ => BuildStagesShowcase(),
                     """
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 2, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 0, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, IsUpgraded = true };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 2, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 0, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, IsUpgraded = true },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Async Checkout & Error Recovery",
                     "Provide AddPaymentHandler to wire real Stripe/billing checkout. Returning upgrades the banner; throwing enters the Failed phase with Try again recovery and a polite live-region announcement.",
                     _ => new AsyncCheckoutDemo(),
                     """
-                    new TrialBanner
+                    Node BuildExample()
                     {
-                        Variant = TrialBannerVariant.Card,
-                        Plan = "Pro",
-                        DaysLeft = 3,
-                        WarnAt = 3,
-                        AddPaymentHandler = async ct =>
+                        int attempts = 0;
+                        return new TrialBanner
                         {
-                            await Task.Delay(700, ct);
-                            if (simulateError) throw new InvalidOperationException("Checkout failed.");
-                        },
-                    };
+                            Variant = TrialBannerVariant.Card,
+                            Plan = "Pro",
+                            DaysLeft = 3,
+                            WarnAt = 3,
+                            AddPaymentHandler = async ct =>
+                            {
+                                await Task.Delay(700, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("Checkout failed.");
+                            },
+                        };
+                    }
                     """),
                 new ComponentDemoSection(
                     "Pill Variant & Popover Card",

@@ -52,7 +52,8 @@ public sealed partial class TrainingRunFidelityTests
     [InlineData(374, 640, 40, 218)]
     [InlineData(482, 640, 40, 218)]
     [InlineData(483, 558, 40, 218)]
-    [InlineData(599, 549, 40, 218)]
+    [InlineData(599, 548, 40, 218)]
+    [InlineData(640, 548, 40, 218)]
     public void SupportTriage_AdaptsTheTitleStepReadoutAndDatasetToTheAvailableWidth(
         int width, int height, int heading, int chartHeight)
     {

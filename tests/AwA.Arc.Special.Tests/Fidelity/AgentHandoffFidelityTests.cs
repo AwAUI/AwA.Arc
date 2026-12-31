@@ -252,6 +252,33 @@ public sealed partial class AgentHandoffFidelityTests
     }
 
     [Fact]
+    public void OrderSupport_Unavailable_Summary_Collapses_And_Retry_Transfers()
+    {
+        using var sim = AgentHandoffSimulation.CreateOrderSupport(AgentHandoffScenario.Unavailable);
+        var (host, _) = MountHandoff(setup: h => h.Simulation = sim);
+        using (host)
+        {
+            RunSim(sim, 2.2);
+            host.AdvanceClock(16);
+            host.Click(host.FindBySlot("arc-agent-handoff-transfer")!);
+            RunSim(sim, 10, () => sim.Stage == AgentHandoffStage.Unavailable);
+            host.AdvanceClock(16);
+            Assert.Equal(AgentHandoffStage.Unavailable, sim.Stage);
+            var expanded = host.FindBySlot("arc-agent-handoff-summary")!.GetBoundingClientRect();
+            var drawer = host.FindBySlot("arc-agent-handoff-summary-body")!.GetBoundingClientRect();
+            Assert.True(drawer.Height > 0);
+            host.Click(host.FindBySlot("arc-agent-handoff-summary-toggle")!);
+            host.AdvanceClock(16);
+            Assert.Equal(expanded.Height - drawer.Height, host.FindBySlot("arc-agent-handoff-summary")!.GetBoundingClientRect().Height);
+            host.Click(host.FindBySlot("arc-agent-handoff-retry")!);
+            Assert.Equal(AgentHandoffStage.Transferring, sim.Stage);
+            RunSim(sim, 4.4);
+            Assert.Equal(AgentHandoffStage.Connected, sim.Stage);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
     public void Reduced_And_Unavailable_Simulations_And_Interactive_Actions()
     {
         // Reduced plays replies whole and stops at Resolved

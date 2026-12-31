@@ -188,7 +188,7 @@ public sealed partial class ResponseFeedback : Component
         {
             var prompt = new Div
             {
-                Class = Compact ? "self-end ml-6 rounded-[14px] bg-surface-muted px-3 py-2 text-[13.5px] leading-5"
+                Class = Compact ? "self-end max-w-[85%] rounded-[14px] bg-surface-muted px-3 py-2 text-[13px] leading-5"
                     : "self-end ml-12 rounded-[18px] bg-surface-muted px-3.5 py-[9px] text-[13px] leading-[22px] text-foreground",
                 Children = [new UIText(PromptText)],
             };
@@ -215,7 +215,7 @@ public sealed partial class ResponseFeedback : Component
             Class = Compact ? "flex flex-col gap-2" : "flex flex-col gap-2.5",
             Children =
             [
-                new Div { Class = "flex items-center gap-2", Children = modelChildren },
+                new Div { Class = Compact ? "flex min-h-5 items-center gap-2" : "flex items-center gap-2", Children = modelChildren },
                 replyText,
             ],
         });

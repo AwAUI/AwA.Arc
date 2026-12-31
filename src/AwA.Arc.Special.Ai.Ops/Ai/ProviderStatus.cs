@@ -1170,7 +1170,7 @@ public sealed partial class ProviderStatus : Component
                 },
                 OnPointerEnter = _ => OnRowPointerHover(row, true),
                 OnPointerLeave = _ => OnRowPointerHover(row, false),
-                OnFocus = _ => OnRowFocusChanged(row, true),
+                OnFocus = e => OnRowFocusChanged(row, e.Origin == FocusOrigin.Keyboard),
                 OnBlur = _ => OnRowFocusChanged(row, false),
                 Children = [headSurface, barSurface],
             };
@@ -1194,7 +1194,7 @@ public sealed partial class ProviderStatus : Component
         {
             Ref = row.LinkButtonRef,
             AriaLabel = labels.StatusPage,
-            Class = CloudDashboard ? "inline-flex h-7 cursor-pointer items-center gap-2 rounded-[10px] px-2 text-[13px] font-medium text-secondary transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus-ring"
+            Class = CloudDashboard ? "inline-flex h-8 cursor-pointer items-center gap-2 rounded-[13px] px-3 text-[13px] font-medium text-secondary transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus-ring"
                 : "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-pill px-2.5 -ml-2.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = e =>
             {
@@ -1215,7 +1215,7 @@ public sealed partial class ProviderStatus : Component
         {
             Ref = row.LinkRowRef,
             Style = isExpanded && showsLink ? "display:flex;" : "display:none;",
-            Class = CloudDashboard ? "absolute right-5 top-0 items-center" : ArcSpecialAiParts.Cn("w-full items-center", linkRowPad),
+            Class = CloudDashboard ? "absolute right-4 top-0 items-center" : ArcSpecialAiParts.Cn("w-full items-center", linkRowPad),
             Children = [linkBtn],
         };
 
@@ -1623,6 +1623,11 @@ public sealed partial class ProviderStatus : Component
             _hasClock = false;
             return;
         }
+        if (UsesSample && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
         var clock = Root?.Clock;
         double dt = 0.016;
         if (clock is not null)
@@ -1750,7 +1755,14 @@ public sealed partial class ProviderStatus : Component
         _isNarrow = nextNarrow;
         if (CloudDashboard)
         {
-            _refreshButtonRef.Current?.SetStyleOverride("margin-bottom", _isNarrow ? "16px" : "0px");
+            if (_refreshButtonRef.Current is { } refresh)
+            {
+                // Keep the larger touch target centered on the title without moving the summary.
+                refresh.SetStyleOverride("width", _isNarrow ? "44px" : null);
+                refresh.SetStyleOverride("height", _isNarrow ? "44px" : null);
+                refresh.SetStyleOverride("margin-top", _isNarrow ? "-2px" : null);
+                refresh.SetStyleOverride("margin-bottom", _isNarrow ? "12px" : null);
+            }
             (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         }
         HideTip();
@@ -1787,7 +1799,7 @@ public sealed partial class ProviderStatus : Component
         link.SetStyleOverride("top", _isNarrow ? "auto" : "0px");
         link.SetStyleOverride("bottom", _isNarrow ? "18px" : "auto");
         link.SetStyleOverride("left", _isNarrow ? "40px" : "auto");
-        link.SetStyleOverride("right", _isNarrow ? "auto" : "20px");
+        link.SetStyleOverride("right", _isNarrow ? "auto" : "16px");
     }
 
     private ProviderStatusRowCells RowCells(float width)

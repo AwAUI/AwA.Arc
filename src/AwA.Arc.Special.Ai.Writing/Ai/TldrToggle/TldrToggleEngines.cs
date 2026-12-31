@@ -1181,6 +1181,7 @@ internal sealed class TldrToggleStatusEngine
     private float _cachedLeaveW;
 
     public TldrTogglePhase Phase => _phase;
+    internal bool IsSwitchingStatus => _fading;
     public string Text => _text;
     public int PaintCount { get; private set; }
 

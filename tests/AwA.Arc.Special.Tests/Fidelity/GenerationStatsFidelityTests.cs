@@ -61,6 +61,47 @@ public sealed partial class GenerationStatsFidelityTests
     }
 
     [Fact]
+    public void Tour_ReflowsMetricsAndHeaderAtTheContentBoxBoundaries()
+    {
+        using var host = new SpecialTestHost(width: 640, height: 700);
+        var stats = GenerationStats.CreateExample();
+        stats.MotionLevelOverride = ArcMotionLevel.Off;
+        host.Mount(stats);
+
+        foreach (int width in new[] { 640, 603, 602, 599, 443, 442, 353, 352, 304, 353, 443, 603 })
+        {
+            host.Layout(width, 700);
+            var card = host.FindBySlot("arc-generation-stats")!.BoundingRect;
+            var toggle = host.FindBySlot("arc-generation-stats-toggle")!.BoundingRect;
+            var first = host.FindBySlot("arc-generation-stats-cell-ttft")!.BoundingRect;
+            var output = host.FindBySlot("arc-generation-stats-cell-output")!.BoundingRect;
+            Assert.Equal(width <= 602, stats.IsNarrow);
+            Assert.Equal(width <= 442, stats.IsCompact);
+            Assert.Equal(width <= 352 ? 180f : width <= 602 ? 172f : 116f, card.Height);
+            Assert.Equal(width <= 602 ? 56f : 0f, output.Y - first.Y);
+            Assert.Equal(32f, toggle.Height);
+            Assert.Equal(width <= 442, toggle.Width == 32f);
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Tour_SamplesRecentThroughputButDisplaysTheWholeRunAverage()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 660);
+        var stats = GenerationStats.CreateExample();
+        stats.MotionLevelOverride = ArcMotionLevel.Full;
+        host.Mount(stats);
+        for (int i = 0; i < 100; i++) host.AdvanceClock(40);
+        var samples = stats.SparklineEngine.Samples;
+        Assert.InRange(samples.Count, 16, 19);
+        Assert.Contains(samples.Zip(samples.Skip(1)), pair => pair.Second < pair.First);
+        Assert.Equal("95", stats.SpeedNumber.DisplayText);
+        Assert.Equal(GenerationStatus.Done, stats.DisplayedStatus);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Example_AutoDetailsYieldToManualExpansion()
     {
         using var host = new SpecialTestHost(width: 599, height: 660);

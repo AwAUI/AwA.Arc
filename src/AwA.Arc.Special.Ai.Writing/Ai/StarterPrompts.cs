@@ -1040,7 +1040,7 @@ public sealed partial class StarterPrompts : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-starter-prompts",
-            _conversation ? "relative flex w-full max-w-[680px] flex-col p-6" : "flex w-full max-w-[680px] flex-col rounded-[28px] border border-border bg-surface p-7 shadow-resting",
+            _conversation ? "relative flex w-full max-w-[720px] flex-col p-6" : "flex w-full max-w-[680px] flex-col rounded-[28px] border border-border bg-surface p-7 shadow-resting",
             Class,
             Rest);
     }

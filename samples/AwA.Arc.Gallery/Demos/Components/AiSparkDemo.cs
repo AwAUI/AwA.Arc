@@ -112,6 +112,7 @@ public static partial class AiSparkDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<AiSpark");
@@ -187,11 +188,18 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking };
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking };
-                    new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing };
-                    new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" };
-                    new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking },
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking },
+                            new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing },
+                            new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" },
+                            new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Optical weight hinting & satellite particles",
@@ -210,8 +218,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f };
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f },
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Semantic tones & custom MarkColor",
@@ -231,8 +246,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f };
-                    new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.Parse("#7C3AED"), Size = 40f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f },
+                            new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.FromRgb(0x7C, 0x3A, 0xED), Size = 40f },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Motion levels (Full, Reduced, Off)",
@@ -248,8 +270,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced };
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced },
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off },
+                        ],
+                    };
                     """),
             ],
             [

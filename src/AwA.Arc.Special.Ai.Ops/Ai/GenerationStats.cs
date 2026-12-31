@@ -276,6 +276,7 @@ public sealed partial class GenerationStats : Component
     private bool _shown;
     private bool _narrow;
     private bool _compact;
+    private bool _stackedHead;
     private bool _interacted;
     private bool _simulatedSaid;
     private bool _renderedErrorVisible;
@@ -284,6 +285,7 @@ public sealed partial class GenerationStats : Component
     private GenerationStatus? _lastStatus;
     private long _lastOutput;
     private long _lastSampledOutput;
+    private DateTimeOffset? _lastSampledAt;
     private DateTimeOffset? _firstTokenAt;
     private double? _measuredSpeed;
     private double? _smoothed;
@@ -959,6 +961,16 @@ public sealed partial class GenerationStats : Component
         {
             return;
         }
+        // The numeric readout is the average for the run. The demo chart shows the
+        // pace of the latest batch, otherwise the average flattens every fluctuation.
+        if (IsTour && (_lastSampledAt ?? _firstTokenAt) is { } start)
+        {
+            var now = Now;
+            double elapsed = (now - start).TotalSeconds;
+            if (elapsed <= 0) return;
+            measured = (_lastOutput - _lastSampledOutput) / elapsed;
+            _lastSampledAt = now;
+        }
         _lastSampledOutput = _lastOutput;
         _smoothed = GenerationStatsFormat.Smooth(_smoothed, measured);
         if (GenerationStatsFormat.AddSample(_samples, _smoothed.Value))
@@ -980,6 +992,7 @@ public sealed partial class GenerationStats : Component
         _firstTokenAt = null;
         _lastOutput = 0;
         _lastSampledOutput = 0;
+        _lastSampledAt = null;
         _sampleInterval = GenerationStatsFormat.SampleInterval.TotalSeconds;
         _sinceSample = 0.0;
         _announcedKey = null;
@@ -1059,7 +1072,8 @@ public sealed partial class GenerationStats : Component
         bool settled = readout.Status is GenerationStatus.Done or GenerationStatus.Stopped;
         string statusText = GenerationStatsFormat.StatusLabel(labels, readout.Status, settled ? readout.Usage.Duration?.TotalMilliseconds : null);
 
-        _header.Tour = _breakdown.Tour = _sparkline.Tour = IsTour;
+        _header.Tour = _breakdown.Tour = _sparkline.Tour = _detailsBtn.Tour = IsTour;
+        _header.Stacked = _stackedHead;
         _header.Update(readout.Model, modelName, readout.Status, statusText, motion, effectiveInstant);
 
         bool detailsChanged = _detailsBtn.Update(labels.Details, _isExpanded, _compact, motion, effectiveInstant);
@@ -1307,6 +1321,11 @@ public sealed partial class GenerationStats : Component
             _hasClock = false;
             return;
         }
+        if (IsSample && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1365,19 +1384,24 @@ public sealed partial class GenerationStats : Component
         UpdateClock();
     }
 
-    private void UpdateBreakpoints(float width, bool triggerBuild = true)
+    private bool ApplyBreakpoints(float width)
     {
-        if (width <= 0f) return;
-        bool narrow = width < GenerationStatsTokens.WideWidth;
-        bool compact = width < GenerationStatsTokens.CompactWidth;
-        if (_narrow == narrow && _compact == compact)
-        {
-            return;
-        }
+        // The preview queries its inner width, excluding both 1px card borders.
+        float content = IsTour ? width - 2 : width;
+        bool narrow = IsTour ? content <= GenerationStatsTokens.WideWidth : content < GenerationStatsTokens.WideWidth;
+        bool compact = IsTour ? content <= GenerationStatsTokens.CompactWidth : content < GenerationStatsTokens.CompactWidth;
+        bool stacked = IsTour && content <= 350;
+        if (_narrow == narrow && _compact == compact && _stackedHead == stacked) return false;
         _narrow = narrow;
         _compact = compact;
+        _stackedHead = stacked;
         if (_rt is not null) _rt.CellLines.IsGrid = narrow;
-        if (IsMounted)
+        return true;
+    }
+
+    private void UpdateBreakpoints(float width, bool triggerBuild = true)
+    {
+        if (width > 0 && ApplyBreakpoints(width) && IsMounted)
         {
             Refresh(instant: true);
             if (triggerBuild)
@@ -1397,9 +1421,7 @@ public sealed partial class GenerationStats : Component
         var labels = EffectiveLabels;
         if (_containerWidthOverride is > 0)
         {
-            _narrow = _containerWidthOverride.Value < GenerationStatsTokens.WideWidth;
-            _compact = _containerWidthOverride.Value < GenerationStatsTokens.CompactWidth;
-            _cellLines.IsGrid = _narrow;
+            ApplyBreakpoints((float)_containerWidthOverride.Value);
         }
 
         bool errorVisible = DisplayedStatus == GenerationStatus.Error;
@@ -1478,7 +1500,7 @@ public sealed partial class GenerationStats : Component
 
         string rootClasses = _variant == GenerationStatsVariant.Inline
             ? "flex w-full flex-col bg-transparent"
-            : IsTour ? "flex w-full flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
+            : IsTour ? "flex w-full max-w-[640px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
             : "flex w-full flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground";
 
         var root = new Div
@@ -1531,9 +1553,11 @@ public sealed partial class GenerationStats : Component
 
         var headRow = new Div
         {
-            Style = IsTour ? "height: 48px; padding: 8px 10px 0 18px;" : FormattableString.Invariant(
+            Style = IsTour ? (_stackedHead ? "height: 56px; padding: 8px 8px 0 16px;"
+                : _compact ? "height: 48px; padding: 8px 8px 0 16px;" : "height: 48px; padding: 8px 8px 0 18px;")
+                : FormattableString.Invariant(
                 $"height: {GenerationStatsTokens.HeadHeight:0}px; padding-left: {GenerationStatsTokens.HeadPadLeft:0}px; padding-right: {GenerationStatsTokens.HeadPadRight:0}px;"),
-            Class = "flex w-full items-center gap-2",
+            Class = IsTour ? (_stackedHead ? "flex w-full items-start" : "flex w-full items-center") : "flex w-full items-center gap-2",
             Children = [headSurface, detailsButton],
         };
 
@@ -1585,7 +1609,7 @@ public sealed partial class GenerationStats : Component
                         Ref = _speedSurfaceRef,
                         Measure = _measureSpeedCell,
                         ClipToBounds = false,
-                        Class = IsTour ? "block w-[75px] min-w-0 select-none" : "block min-w-0 flex-1 select-none",
+                        Class = IsTour ? "block w-[74px] shrink-0 select-none" : "block min-w-0 flex-1 select-none",
                     },
                     sparklineSurface,
                 ],
@@ -1617,14 +1641,14 @@ public sealed partial class GenerationStats : Component
 
         var cellsGrid = new Div
         {
-            Class = IsTour ? "grid w-full grid-cols-2 gap-y-3.5" : _narrow ? "grid w-full grid-cols-2" : "grid w-full grid-cols-4",
+            Class = !_narrow ? "grid w-full grid-cols-4" : IsTour ? "grid w-full grid-cols-2 gap-y-3.5" : "grid w-full grid-cols-2",
             Children = [ttftCell, speedCell, outputCell, costCell],
         };
         cellsGrid.Attributes["data-slot"] = "arc-generation-stats-cells";
 
         var cellsWrapper = new Div
         {
-            Class = IsTour ? "relative w-full px-[18px] pt-2 pb-4" : "relative w-full",
+            Class = IsTour ? (_compact ? "relative w-full px-4 pt-2 pb-4" : "relative w-full px-[18px] pt-2 pb-4") : "relative w-full",
             Children = IsTour ? [cellsGrid] : [cellsGrid, cellLinesSurface],
         };
 
@@ -1641,8 +1665,14 @@ public sealed partial class GenerationStats : Component
         {
             Ref = cellRef,
             AriaLabel = ariaLabel,
-            Style = IsTour ? (slot is "arc-generation-stats-cell-speed" or "arc-generation-stats-cell-cost"
-                ? "border-left: 1px solid var(--arc-border-subtle); padding-left: 16px;" : "padding-right: 16px;")
+            Style = IsTour ? slot switch
+            {
+                "arc-generation-stats-cell-ttft" => "padding-right: 16px;",
+                "arc-generation-stats-cell-output" when _narrow => "padding-right: 16px;",
+                "arc-generation-stats-cell-cost" => "border-left: 1px solid var(--arc-border-subtle); padding-left: 16px;",
+                _ when _narrow => "border-left: 1px solid var(--arc-border-subtle); padding-left: 16px;",
+                _ => "border-left: 1px solid var(--arc-border-subtle); padding: 0 16px;",
+            }
                 : FormattableString.Invariant(
                 $"padding: {GenerationStatsTokens.CellPadY:0}px {GenerationStatsTokens.CellPadX:0}px;"),
             Class = "min-w-0",
@@ -1747,7 +1777,8 @@ public sealed partial class GenerationStats : Component
         {
             Ref = _detailsBtnRef,
             AriaLabel = _isExpanded ? labels.HideDetails : labels.ShowDetails,
-            Class = "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = IsTour ? "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-[13px] bg-transparent p-0 cursor-pointer select-none"
+                : "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => SetExpandedInternal(!_isExpanded, fromUser: true),
             OnPointerEnter = _ => { _detailsBtn.IsHovered = true; InvalidateDetailsPaint(); },
             OnPointerLeave = _ => { _detailsBtn.IsHovered = false; InvalidateDetailsPaint(); },
@@ -1886,7 +1917,7 @@ public sealed partial class GenerationStats : Component
 
         var panel = new Div
         {
-            Style = IsTour ? "padding: 16px 18px 10px;" : FormattableString.Invariant(
+            Style = IsTour ? (_compact ? "padding: 16px 16px 10px;" : "padding: 16px 18px 10px;") : FormattableString.Invariant(
                 $"padding: {GenerationStatsTokens.BreakdownPadTop:0}px {GenerationStatsTokens.BreakdownPadX:0}px {GenerationStatsTokens.BreakdownPadBottom:0}px {GenerationStatsTokens.BreakdownPadX:0}px;"),
             Class = panelClass,
             Children = [breakdownSurface, footerRow],

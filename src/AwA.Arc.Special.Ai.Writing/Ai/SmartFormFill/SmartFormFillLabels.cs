@@ -60,7 +60,7 @@ public sealed class SmartFormFillLabels
             Edited = ArcLocalization.Text(localization, "arc.SmartFormFill.Edited", d.Edited),
             Confidence = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.Confidence", "{0}%",
                 Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture)),
-            CheckField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.CheckField", "Mark {0} as checked", field),
+            CheckField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.CheckField", "Mark {0} as correct", field.ToLower(localization.Culture)),
             ClearField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.ClearField", "Clear {0}", field),
             ConfidenceDescription = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.ConfidenceDescription",
                 "Filled by AI, {0}% confident",
@@ -159,9 +159,9 @@ public sealed class SmartFormFillLabels
     public Func<double, string> Confidence { get; init; } =
         confidence => Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture) + "%";
 
-    /// <summary>The accessible name of a field's check button: "Mark Phone as checked".</summary>
+    /// <summary>The accessible name of a field's check button: "Mark phone as correct".</summary>
     public Func<string, string> CheckField { get; init; } =
-        field => "Mark " + field + " as checked";
+        field => "Mark " + field.ToLowerInvariant() + " as correct";
 
     /// <summary>The accessible name of a field's clear button: "Clear Phone".</summary>
     public Func<string, string> ClearField { get; init; } =

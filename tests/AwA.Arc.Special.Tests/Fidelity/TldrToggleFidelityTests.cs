@@ -31,6 +31,19 @@ public sealed partial class TldrToggleFidelityTests
         public void Dispose() => Host.Dispose();
     }
 
+    [Fact]
+    public void SummaryStartsWithThinkingWithoutFlashingFullArticle()
+    {
+        using var pair = MountToggle(setup: card =>
+        {
+            card.Mode = TldrMode.Summary;
+            card.Simulation = TldrToggleSimulation.CreateWorkspaceArticle();
+        });
+        var (_, card) = pair;
+        Assert.Equal(TldrTogglePhase.Thinking, card.StatusEngine.Phase);
+        Assert.False(card.StatusEngine.IsSwitchingStatus);
+    }
+
     private static MountedPair MountToggle(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,

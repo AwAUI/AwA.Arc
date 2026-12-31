@@ -185,6 +185,8 @@ public sealed class AgentRunScenario
     /// <summary>A short id such as "coding".</summary>
     public string Id { get; init; } = string.Empty;
 
+    internal bool IsExample { get; init; }
+
     /// <summary>The agent that runs.</summary>
     public AgentStatusModel Agent { get; init; } = new();
 
@@ -230,6 +232,7 @@ public sealed class AgentRunScenario
     public static AgentRunScenario CreateBilling() => new()
     {
         Id = "billing",
+        IsExample = true,
         Agent = new AgentStatusModel("Claude Sonnet 5.5", AiMarks.Claude),
         Outcome = "6 files changed",
         DeniedOutcome = "6 files changed, push skipped",
@@ -237,16 +240,16 @@ public sealed class AgentRunScenario
         DeniedNotice = "Denied. Nothing was pushed.",
         Steps =
         [
-            new() { Id = "scan", ActiveLabel = "Reading 12 files", DoneLabel = "Read 12 files", Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(1917) },
-            new() { Id = "lookup", ActiveLabel = "Searching for prorateInvoice", DoneLabel = "Found 3 references", Icon = ArcIcons.FileText, Duration = TimeSpan.FromMilliseconds(1499) },
-            new() { Id = "patch", ActiveLabel = "Editing src/billing/invoice.ts", DoneLabel = "Edited src/billing/invoice.ts", Icon = ArcIcons.FileCode, Duration = TimeSpan.FromMilliseconds(2533) },
-            new() { Id = "tests", ActiveLabel = "Updating 5 test files", DoneLabel = "Updated 5 test files", Icon = ArcIcons.Terminal, Duration = TimeSpan.FromMilliseconds(1917) },
+            new() { Id = "scan", ActiveLabel = "Reading 12 files", DoneLabel = "Read 12 files", Icon = AgentStatusIcons.ReadFile, Duration = TimeSpan.FromMilliseconds(1917) },
+            new() { Id = "lookup", ActiveLabel = "Searching for prorateInvoice", DoneLabel = "Found 4 call sites", Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(1499) },
+            new() { Id = "patch", ActiveLabel = "Editing src/billing/invoice.ts", DoneLabel = "Edited src/billing/invoice.ts", Icon = AgentStatusIcons.EditFile, Duration = TimeSpan.FromMilliseconds(2533) },
+            new() { Id = "tests", ActiveLabel = "Updating 5 test files", DoneLabel = "Updated 5 test files", Icon = AgentStatusIcons.Files, Duration = TimeSpan.FromMilliseconds(1917) },
             new()
             {
                 Id = "specs",
                 ActiveLabel = "Running tests",
-                DoneLabel = "12 tests passed",
-                Icon = ArcIcons.ListChecks,
+                DoneLabel = "Passed 12 of 12 tests",
+                Icon = AgentStatusIcons.Tests,
                 Duration = TimeSpan.FromMilliseconds(3316),
                 ProgressTotal = 12,
                 ProgressInterval = TimeSpan.FromMilliseconds(279),
@@ -255,11 +258,11 @@ public sealed class AgentRunScenario
             {
                 Id = "push",
                 ActiveLabel = "Running git push",
-                DoneLabel = "Pushed the changes",
-                Icon = ArcIcons.CloudUpload,
+                DoneLabel = "Pushed fix/proration-rounding",
+                Icon = AgentStatusIcons.Command,
                 Duration = TimeSpan.FromMilliseconds(1440),
                 Request = "Needs your approval to run git push",
-                WaitingLabel = "Approval needed to run git push",
+                WaitingLabel = "Waiting for approval to run git push",
                 SkippedLabel = "Skipped git push",
             },
         ],
@@ -272,6 +275,7 @@ public sealed class AgentRunScenario
     public static AgentRunScenario CreateResearchBrief() => new()
     {
         Id = "brief",
+        IsExample = true,
         Agent = new AgentStatusModel("Gemini 4 Argon", AiMarks.Gemini),
         Outcome = "9 sources cited",
         RetryNotice = "Trying the sources that did not load again.",
@@ -284,17 +288,17 @@ public sealed class AgentRunScenario
                 Id = "read",
                 ActiveLabel = "Reading sources",
                 DoneLabel = "Read 9 sources",
-                Icon = ArcIcons.FileText,
+                Icon = ArcIcons.BookOpen,
                 Duration = TimeSpan.FromMilliseconds(3273),
                 ProgressTotal = 9,
                 ProgressInterval = TimeSpan.FromMilliseconds(363),
                 FailAtProgress = 5,
-                Failure = "2 sources failed to load",
-                FailedLabel = "2 sources did not load",
+                Failure = "Fetch failed · 2 sources timed out",
+                FailedLabel = "2 sources timed out",
                 RetryDuration = TimeSpan.FromMilliseconds(1456),
             },
-            new() { Id = "compare", ActiveLabel = "Comparing 5 vendors", DoneLabel = "Compared 5 vendors", Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(2217) },
-            new() { Id = "write", ActiveLabel = "Writing the brief", DoneLabel = "Wrote the brief", Icon = ArcIcons.SquarePen, Duration = TimeSpan.FromMilliseconds(2350) },
+            new() { Id = "compare", ActiveLabel = "Comparing pricing across 5 vendors", DoneLabel = "Compared 5 vendors", Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(2217) },
+            new() { Id = "write", ActiveLabel = "Writing the brief", DoneLabel = "Wrote a 640 word brief", Icon = ArcIcons.SquarePen, Duration = TimeSpan.FromMilliseconds(2350) },
         ],
     };
 
@@ -382,6 +386,8 @@ public sealed class AgentRunScenarioStep
 {
     /// <summary>A stable id.</summary>
     public string Id { get; init; } = string.Empty;
+
+    internal bool IsExample { get; init; }
 
     /// <summary>The label while it runs, in the present tense ("Scanning 9 modules"); the count follows it.</summary>
     public string ActiveLabel { get; init; } = string.Empty;

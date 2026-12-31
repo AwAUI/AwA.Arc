@@ -1121,6 +1121,11 @@ public sealed partial class TrainingRun : Component
             _hasClock = false;
             return;
         }
+        if (IsSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;

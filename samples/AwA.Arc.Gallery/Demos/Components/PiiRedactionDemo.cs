@@ -41,7 +41,7 @@ public static partial class PiiRedactionDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "PiiRedaction",
             [
                 new PlaygroundKnob(
@@ -116,8 +116,7 @@ public static partial class PiiRedactionDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
@@ -220,7 +219,7 @@ public static partial class PiiRedactionDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Billing");
         string maskStyle = KnobString(values, "MaskStyle", "Token");
@@ -231,12 +230,6 @@ public static partial class PiiRedactionDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new PiiRedaction");
         sb.AppendLine("{");
         sb.AppendLine(preset == "Security"

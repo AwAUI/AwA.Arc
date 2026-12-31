@@ -412,7 +412,7 @@ internal sealed class MeetingSummaryLineEngine
         FontSize = MeetingSummaryTokens.LineFontSize,
         LineHeight = new LineHeight(new PixelLineHeight(MeetingSummaryTokens.LineLineHeight)),
         FontWeight = _boldAction && !Compact ? FontWeight.Medium : FontWeight.Normal,
-        LetterSpacing = Compact ? .22f : 0f,
+        LetterSpacing = Compact ? -.13f : 0f,
         Color = color,
     };
 

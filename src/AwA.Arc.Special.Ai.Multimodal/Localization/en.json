@@ -189,7 +189,7 @@
   "arc.SpeechPlayer.Reading": "Reading with {0} at {1}",
   "arc.SpeechPlayer.ReadingSimulated": "Reading with {0} at {1} (simulated, no audio plays)",
   "arc.SpeechPlayer.Retry": "Retry",
-  "arc.SpeechPlayer.SimulatedNote": "Simulated preview, no audio plays",
+  "arc.SpeechPlayer.SimulatedNote": "Simulated voices, no audio plays.",
   "arc.SpeechPlayer.SkipBack": "Skip back 5 seconds",
   "arc.SpeechPlayer.SkipForward": "Skip forward 5 seconds",
   "arc.SpeechPlayer.SpeedButton": "Playback speed, {0}",
@@ -202,5 +202,5 @@
   "arc.SpeechPlayer.StopReading": "Stop reading",
   "arc.SpeechPlayer.Stopped": "Stopped reading",
   "arc.SpeechPlayer.SwitchingTo": "Switching to {0}",
-  "arc.SpeechPlayer.VoiceButton": "Voice, {0}"
+  "arc.SpeechPlayer.VoiceButton": "Voice: {0}"
 }

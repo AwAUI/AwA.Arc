@@ -478,6 +478,7 @@ public sealed partial class SmartFormFill : Component
 
     // ---- Internal inspection for fidelity & extreme-perf tests ----
 
+    internal string DisplayedStatusText => _statusEngine.Text;
     internal int BuildCount { get; private set; }
     internal bool HasActiveAnimationLoop => _animLoop is not null;
     internal bool HasActiveTimers => _readShot is not null || _saveShot is not null || _fillShots.Count > 0 || _autoplayShot is not null;
@@ -630,11 +631,11 @@ public sealed partial class SmartFormFill : Component
         string name = string.IsNullOrEmpty(ctrl.Field.Label) ? ctrl.Field.Id : ctrl.Field.Label;
         if (_reviewCount == 0)
         {
-            SetStatus(EffectiveLabels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+            ShowAllChecked();
         }
         else
         {
-            SetStatus(EffectiveLabels.CheckedField(name, _reviewCount), ArcIcons.TriangleAlert, SmartFormFillStatusTone.Warning, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.CheckedField(name, _reviewCount), ArcIcons.CircleAlert, SmartFormFillStatusTone.Warning, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
         }
 
         if (_phase is SmartFormFillPhase.Saved or SmartFormFillPhase.Failed)
@@ -969,6 +970,11 @@ public sealed partial class SmartFormFill : Component
 
     // ---- Internal Read / Fill / Save mechanics ----
 
+    private IDisposable ScheduleFill(UIClock clock, TimeSpan delay, Action callback) =>
+        _autoplayAwaitingFill
+            ? AiVisibleTimer.Schedule(Root, _rootRef, delay, callback)!
+            : clock.Schedule(delay, callback);
+
     private Task<SmartFormFillResult> SimulateReadAsync(string text, CancellationToken token)
     {
         var fields = EffectiveFields;
@@ -982,7 +988,7 @@ public sealed partial class SmartFormFill : Component
         var tcs = new TaskCompletionSource<SmartFormFillResult>();
         _readShot?.Dispose();
         var delay = ContactExample ? SmartFormFillTokens.ContactReadTime : SmartFormFillTokens.SimulatedReadTime;
-        _readShot = clock.Schedule(delay, () =>
+        _readShot = ScheduleFill(clock, delay, () =>
         {
             _readShot = null;
             tcs.TrySetResult(SmartFormFillReader.Read(text, fields, samples));
@@ -1120,7 +1126,7 @@ public sealed partial class SmartFormFill : Component
             }
             else
             {
-                _fillShots.Add(clock.Schedule(delay, () => FillAt(idx)));
+                _fillShots.Add(ScheduleFill(clock, delay, () => FillAt(idx)));
             }
         }
         EnsureAnimLoopState();
@@ -1159,7 +1165,7 @@ public sealed partial class SmartFormFill : Component
         if (!allDone || _phase != SmartFormFillPhase.Filling) return;
         if (ContactExample && EffectiveMotionLevel == ArcMotionLevel.Full && Root?.Clock is { } clock)
         {
-            _fillShots.Add(clock.Schedule(SmartFormFillTokens.ContactArrivalHold, CompleteFill));
+            _fillShots.Add(ScheduleFill(clock, SmartFormFillTokens.ContactArrivalHold, CompleteFill));
         }
         else CompleteFill();
     }
@@ -1249,14 +1255,25 @@ public sealed partial class SmartFormFill : Component
         return EffectiveLabels.Filled(total, _reviewCount);
     }
 
+    private void ShowAllChecked()
+    {
+        string text = EffectiveLabels.AllChecked;
+        if (ContactExample && _labelsOverride is null && text == SmartFormFillLabels.Default.AllChecked)
+            text += ".";
+        SetStatus(text, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+    }
+
     private void ShowReviewNote()
     {
         if (_phase != SmartFormFillPhase.Filled || _reviewCount == 0) return;
-        string status = ReviewSummary(_totalToFill);
+        // Field hints are temporary. Leaving a field must restore the last action, not the original fill summary.
+        string status = _statusMessage ?? ReviewSummary(_totalToFill);
         if (ActiveHighlightFieldId is { } id && _byId.TryGetValue(id, out var ctrl)
             && ctrl.State == SmartFormFillFieldState.Review)
         {
             status = $"{ctrl.Field.Label}: {ctrl.NoteText}";
+            if (ContactExample && ctrl.NoteText is { Length: > 0 } note && !char.IsPunctuation(note[^1]))
+                status += ".";
         }
         // Hover updates only the visual hint. Announce extraction and review actions once.
         _statusEngine.SetStatus(status, ArcIcons.CircleAlert, SmartFormFillStatusTone.Warning,
@@ -1319,10 +1336,15 @@ public sealed partial class SmartFormFill : Component
             SyncChromeDom();
         }
 
-        if (beforeReview != _reviewCount && _reviewCount > 0) ShowReviewNote();
+        if (beforeReview != _reviewCount && _reviewCount > 0)
+        {
+            SetStatus(ReviewSummary(_totalToFill), ArcIcons.CircleAlert, SmartFormFillStatusTone.Warning,
+                SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            ShowReviewNote();
+        }
         if (beforeReview > 0 && _reviewCount == 0)
         {
-            SetStatus(EffectiveLabels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+            ShowAllChecked();
         }
 
         InvalidateAllSurfaces();
@@ -1396,7 +1418,7 @@ public sealed partial class SmartFormFill : Component
         var clock = Root?.Clock;
         if (!_mounted || !AutoplayEnabled || clock is null) return;
 
-        _autoplayShot = clock.Schedule(delay, () =>
+        _autoplayShot = AiVisibleTimer.Schedule(Root, _rootRef, delay, () =>
         {
             _autoplayShot = null;
             RunAutoplayStep(step);
@@ -1406,15 +1428,6 @@ public sealed partial class SmartFormFill : Component
     private void RunAutoplayStep(SmartFormFillAutoplayStep step)
     {
         if (!_mounted || !AutoplayEnabled) return;
-        if (Root?.ViewportSize is { Width: > 0, Height: > 0 } viewport && _rootRef.Current is { } card)
-        {
-            var box = card.GetBoundingClientRect();
-            if (box.Bottom <= 0 || box.Right <= 0 || box.Left >= viewport.Width || box.Top >= viewport.Height)
-            {
-                ScheduleAutoplay(step, TimeSpan.FromMilliseconds(400));
-                return;
-            }
-        }
         switch (step)
         {
             case SmartFormFillAutoplayStep.Paste:
@@ -1543,6 +1556,11 @@ public sealed partial class SmartFormFill : Component
         _animLoop = null;
         var clock = Root?.Clock;
         if (!_mounted || clock is null)
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        if (IsAutoplaying && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
         {
             _hasLastFrameTime = false;
             return;
@@ -1806,6 +1824,14 @@ public sealed partial class SmartFormFill : Component
             inputEl.SetAttributeOverride("aria-description", desc);
         }
 
+        if (!review && ctrl.CheckBtnRef.Current is { IsFocused: true } check)
+        {
+            // The confirmation button disappears. Preserve a keyboard user's place without leaving a pointer focus ring.
+            if ((check.States & PseudoStates.FocusVisible) != 0)
+                ctrl.InputRef.Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+            else
+                check.Blur();
+        }
         ctrl.CheckBtnRef.Current?.SetStyleOverride("display", review ? "inline-flex" : "none");
         ctrl.ClearBtnRef.Current?.SetStyleOverride("display", (AdditionalActions && !review && hasValue) ? "inline-flex" : "none");
 
@@ -2012,7 +2038,7 @@ public sealed partial class SmartFormFill : Component
         var headerChildren = new NodeList();
         if (!string.IsNullOrEmpty(Title))
         {
-            headerChildren.Add(new UIText(Title) { Class = "text-[15px] leading-[17px] font-medium text-foreground truncate" });
+            headerChildren.Add(new UIText(Title) { Class = "arc-ai-display text-[15px] leading-[17px] font-medium tracking-[-0.03em] text-foreground truncate" });
         }
         if (!string.IsNullOrEmpty(Description))
         {

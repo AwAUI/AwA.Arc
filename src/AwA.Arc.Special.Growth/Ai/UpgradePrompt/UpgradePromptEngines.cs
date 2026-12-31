@@ -694,7 +694,7 @@ internal sealed class UpgradePromptMeterEngine
 }
 
 /// <summary>
-/// Retained rolling price odometer engine (1:1 <c>RollingDigits</c> with <c>PriceRoll = Spring(0.28s, bounce 0)</c>):
+/// Retained rolling price odometer engine (1:1 <c>RollingDigits</c> with <c>PriceRoll = Spring(0.30s, bounce 0)</c>):
 /// draws plan name, 32 px display rolling digits with tabular numerals and per-digit clipped vertical reel motion,
 /// plus <c>/ month</c> period suffix. Zero per-frame DOM rebuilds and cached digit layouts.
 /// </summary>
@@ -708,7 +708,9 @@ internal sealed class UpgradePromptPriceEngine
     private string _period = "/ month";
     private int _decimals;
     private UpgradePromptSpringScalar _value;
-    private int _rollDirection = 1;
+    // Wheel zero is the least significant displayed digit. Each column has its
+    // own spring so a mid-roll reversal starts at that glyph's current velocity.
+    private UpgradePromptSpringScalar[] _reels = [];
 
     // Cached digit layouts
     private TextEngine? _cachedEngine;
@@ -719,7 +721,18 @@ internal sealed class UpgradePromptPriceEngine
 
     public double TargetValue => _value.Target;
     public double DisplayedValue => _value.Value;
-    public bool IsRolling => _value.IsAnimating;
+    public bool IsRolling
+    {
+        get
+        {
+            if (_value.IsAnimating) return true;
+            foreach (ref readonly var reel in _reels.AsSpan())
+                if (reel.IsAnimating) return true;
+            return false;
+        }
+    }
+
+    internal double ReelPosition(int place) => _reels[place].Value;
     public string DisplayText => _prefix + UpgradePromptFormat.FormatNumber(_value.Value, _decimals);
 
     public bool Update(
@@ -747,23 +760,30 @@ internal sealed class UpgradePromptPriceEngine
             _period = period;
             dirty = true;
         }
-        if (_decimals != decimals)
-        {
-            _decimals = decimals;
-            dirty = true;
-        }
-
+        bool precisionChanged = _decimals != decimals;
+        _decimals = decimals;
         double target = (double)price;
-        bool shouldRoll = animate && motion == ArcMotionLevel.Full;
-        if (Math.Abs(_value.Target - target) > 0.0005 || (!_value.IsAnimating && Math.Abs(_value.Value - target) > 0.0005))
+        bool shouldRoll = animate && !precisionChanged && motion == ArcMotionLevel.Full;
+        if (_reels.Length == 0 || precisionChanged || Math.Abs(_value.Target - target) > 0.0005)
         {
-            _rollDirection = target >= _value.Value ? 1 : -1;
-            _value.AnimateTo(target, UpgradePromptTokens.PriceRollSpring, shouldRoll, restDelta: 0.005);
+            // Every column rolls at the same time. From $16 to $20 the tens
+            // wheel moves from 1 to 2 while the units wheel moves from 16 to 20.
+            double scaled = Math.Round(Math.Abs(target) * Math.Pow(10, decimals), MidpointRounding.AwayFromZero);
+            int digits = Math.Max(decimals + 1, (int)Math.Log10(Math.Max(1, scaled)) + 1);
+            if (_reels.Length < digits) Array.Resize(ref _reels, digits);
+            if (shouldRoll) _value.AnimateTo(target, UpgradePromptTokens.PriceRollSpring, true, restDelta: 0.005);
+            else _value.Jump(target);
+            foreach (ref var reel in _reels.AsSpan())
+            {
+                if (shouldRoll) reel.AnimateTo(scaled, UpgradePromptTokens.PriceRollSpring, true, restDelta: 0.005);
+                else reel.Jump(scaled);
+                scaled = Math.Floor(scaled / 10);
+            }
             dirty = true;
         }
-        else if (!shouldRoll && _value.IsAnimating)
+        else if (!shouldRoll && IsRolling)
         {
-            _value.Jump(target);
+            Snap();
             dirty = true;
         }
         return dirty;
@@ -771,19 +791,23 @@ internal sealed class UpgradePromptPriceEngine
 
     public bool Step(double dt, ArcMotionLevel motion)
     {
-        if (!_value.IsAnimating)
-        {
-            return false;
-        }
+        if (!IsRolling) return false;
         if (motion != ArcMotionLevel.Full)
         {
-            _value.Jump(_value.Target);
+            Snap();
             return true;
         }
-        return _value.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        bool changed = _value.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        foreach (ref var reel in _reels.AsSpan())
+            changed |= reel.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        return changed;
     }
 
-    public void Snap() => _value.Jump(_value.Target);
+    public void Snap()
+    {
+        _value.Jump(_value.Target);
+        foreach (ref var reel in _reels.AsSpan()) reel.Jump(reel.Target);
+    }
 
     public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens)
     {
@@ -812,53 +836,35 @@ internal sealed class UpgradePromptPriceEngine
         string text = DisplayText;
         float cursorX = 0f;
 
-        // Compute subtle fractional reel offset while rolling
-        double frac = Math.Abs(_value.Target - _value.Value);
-        float reelOffset = _value.IsAnimating
-            ? (float)(Math.Min(1.0, frac * 0.35) * _lineHeight * 0.24 * _rollDirection)
-            : 0f;
-
+        int places = 0;
+        for (int i = _prefix.Length; i < text.Length; i++)
+            if (char.IsAsciiDigit(text[i])) places++;
         var fgPaint = new Paint(tokens.Foreground);
         for (int i = 0; i < text.Length; i++)
         {
             char ch = text[i];
-            if (ch is >= '0' and <= '9')
+            if (i >= _prefix.Length && char.IsAsciiDigit(ch))
             {
-                if (Compact && _value.IsAnimating && _decimals == 0)
+                int place = --places;
+                if (place < _reels.Length && _reels[place].IsAnimating)
                 {
-                    // The next column moves only when the lower wheels roll over.
-                    int lower = 0;
-                    for (int j = i + 1; j < text.Length; j++)
-                        if (char.IsAsciiDigit(text[j])) lower++;
-                    double unit = Math.Pow(10, lower);
-                    double amount = Math.Max(0, _value.Value);
-                    int digit = (int)(Math.Floor(amount / unit) % 10);
-                    float turn = (float)Math.Max(0, amount % unit - (unit - 1));
+                    double position = _reels[place].Value;
+                    double whole = Math.Floor(position);
+                    int digit = ((int)(whole % 10) + 10) % 10;
+                    float pitch = Compact ? 15f : UpgradePromptTokens.PriceFontSize;
+                    float offset = (float)(position - whole) * pitch;
                     dc.Save();
-                    dc.ClipRect(new Rect(cursorX, digitY, _digitWidth, _lineHeight));
+                    dc.ClipRect(new Rect(cursorX - 0.5f, digitY + (_lineHeight - pitch) / 2, _digitWidth + 1, pitch));
                     var current = _digitLayouts[digit]!;
-                    current.Paint(dc, new Point(cursorX + (_digitWidth - current.Width) / 2, digitY - turn * _lineHeight), fgPaint);
-                    if (turn > 0)
-                    {
-                        var next = _digitLayouts[(digit + 1) % 10]!;
-                        next.Paint(dc, new Point(cursorX + (_digitWidth - next.Width) / 2, digitY + (1 - turn) * _lineHeight), fgPaint);
-                    }
-                    dc.Restore();
-                    cursorX += _digitWidth;
-                    continue;
-                }
-                var layout = _digitLayouts[ch - '0']!;
-                float dx = cursorX + (_digitWidth - layout.Width) * 0.5f;
-                if (_value.IsAnimating && MathF.Abs(reelOffset) > 0.2f)
-                {
-                    dc.Save();
-                    dc.ClipRect(new Rect(cursorX - 0.5f, digitY, _digitWidth + 1f, _lineHeight));
-                    layout.Paint(dc, new Point(dx, digitY + reelOffset), fgPaint);
+                    var next = _digitLayouts[(digit + 1) % 10]!;
+                    current.Paint(dc, new Point(cursorX + (_digitWidth - current.Width) / 2, digitY - offset), fgPaint);
+                    next.Paint(dc, new Point(cursorX + (_digitWidth - next.Width) / 2, digitY + pitch - offset), fgPaint);
                     dc.Restore();
                 }
                 else
                 {
-                    layout.Paint(dc, new Point(dx, digitY), fgPaint);
+                    var layout = _digitLayouts[ch - '0']!;
+                    layout.Paint(dc, new Point(cursorX + (_digitWidth - layout.Width) / 2, digitY), fgPaint);
                 }
                 cursorX += _digitWidth;
             }

@@ -12,7 +12,7 @@ namespace AwA.Arc.Special.Ai;
 /// number can span several lines. Each line gets a separate background, and
 /// stream opacity never affects the measured width or the line breaks.
 /// </summary>
-internal sealed class PiiRedactionParagraph
+internal sealed class PiiRedactionParagraph(int? lineHeight = null)
 {
     private static readonly string[] s_fonts = ["Geist", "Inter", "SF Pro Text", "Segoe UI", "sans-serif"];
     private static readonly string[] s_mono = ["Geist Mono", "SF Mono", "Menlo", "Consolas", "monospace"];
@@ -32,14 +32,17 @@ internal sealed class PiiRedactionParagraph
     private readonly record struct Mark(int Start, int End, PiiType Type, int Chunk);
     private readonly record struct Run(int End, int Chunk, PiiType? Chip);
 
-    private static TextStyle Style(bool mono) => new()
+    private TextStyle Style(bool mono) => new()
     {
         FontFamilies = mono ? s_mono : s_fonts,
         FontSize = mono ? 12 : 13,
-        LineHeight = new LineHeight(new PixelLineHeight(19)),
+        LineHeight = new LineHeight(new PixelLineHeight(lineHeight ?? (mono ? 20 : 19))),
         FontWeight = FontWeight.Normal,
         Color = Color.Black,
     };
+
+    // A mixed monospace/sans run can otherwise add fractional leading to the reserved reply box.
+    private float MeasuredHeight(TextLayout layout) => lineHeight is { } h ? layout.LineCount * h : layout.Height;
 
     public float Measure(
         TextEngine engine, float width, string text,
@@ -47,7 +50,7 @@ internal sealed class PiiRedactionParagraph
     {
         if (_layout is not null && _engine == engine && _text == text && _chips == chips && _chunkEnds == chunks
             && _entities == entities && _peek == peek && MathF.Abs(_width - width) < .1f)
-            return _layout.Height;
+            return MeasuredHeight(_layout);
 
         _engine = engine;
         _text = text;
@@ -62,7 +65,7 @@ internal sealed class PiiRedactionParagraph
         if (!chips)
         {
             _layout = engine.CreateLayout(text, paragraph, width);
-            return _layout.Height;
+            return MeasuredHeight(_layout);
         }
 
         var builder = engine.CreateParagraphBuilder(paragraph);
@@ -118,7 +121,7 @@ internal sealed class PiiRedactionParagraph
             if (i < _breaks.Length) _breaks[i] = _runs[i].End;
             _labels[i] = i;
         }
-        return _layout.Height;
+        return MeasuredHeight(_layout);
     }
 
     public void Highlight(DrawingContext dc, int start, int end, Color fill)
@@ -164,4 +167,3 @@ internal sealed class PiiRedactionParagraph
         }
     }
 }
-

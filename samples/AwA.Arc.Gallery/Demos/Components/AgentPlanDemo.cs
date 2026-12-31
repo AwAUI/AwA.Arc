@@ -92,7 +92,7 @@ public static partial class AgentPlanDemo
                         plan.Status = AgentPlanStatus.Running;
                         plan.Goal = "Add full-text search to the help center";
                         plan.Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles);
-                        plan.Steps = BuildFailedSnapshot();
+                        plan.Steps = BuildFailedSnapshot().Value;
                         break;
                     case "Paused":
                         plan.Status = AgentPlanStatus.Paused;
@@ -105,7 +105,7 @@ public static partial class AgentPlanDemo
                         plan.Goal = "Add full-text search to the help center";
                         plan.Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles);
                         plan.Summary = "Search now covers all 31 article fields, with a disk fallback and 14 passing tests.";
-                        plan.Steps = BuildCompletedSnapshot();
+                        plan.Steps = BuildCompletedSnapshot().Value;
                         break;
                     case "Empty":
                         plan.Simulation = null;
@@ -125,6 +125,7 @@ public static partial class AgentPlanDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AgentPlan");
@@ -179,16 +180,25 @@ public static partial class AgentPlanDemo
                     "Controlled host with live telemetry",
                     "Set Status explicitly to control every transition from your own agent orchestrator. This demo wires Approve, Pause/Resume, Keep planning, Retry, Skip, and Start over with live event reporting.",
                     _ => new ControlledAgentPlanDemo(),
-                    """
-                    new AgentPlan
+                    $$"""
+                    Node BuildExample()
                     {
-                        Status = currentStatus,
-                        Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles),
-                        Goal = "Roll out canary inference gateway",
-                        Steps = steps,
-                        OnApproved = _ => StartOrchestrator(),
-                        OnStepAction = action => HandleFailure(action.Kind, action.Step),
-                    };
+                        var plan = new AgentPlan
+                        {
+                            Status = AgentPlanStatus.Running,
+                            Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles),
+                            Goal = "Add full-text search to the help center",
+                            Steps = {{BuildFailedSnapshot().Code}},
+                        };
+                        plan.OnPauseChanged = paused => plan.Status = paused ? AgentPlanStatus.Paused : AgentPlanStatus.Running;
+                        plan.OnStepAction = action =>
+                        {
+                            Console.WriteLine(action.Kind);
+                            plan.Steps = {{BuildCompletedSnapshot().Code}};
+                            plan.Status = AgentPlanStatus.Completed;
+                        };
+                        return plan;
+                    }
                     """),
                 new ComponentDemoSection(
                     "Narrow responsive card (< 420 px)",
@@ -226,14 +236,21 @@ public static partial class AgentPlanDemo
                                 Goal = "Add full-text search to the help center",
                                 Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles),
                                 Summary = "Search now covers all 31 article fields, with a disk fallback and 14 passing tests.",
-                                Steps = BuildCompletedSnapshot(),
+                                Steps = BuildCompletedSnapshot().Value,
                             },
                             new AgentPlan { Simulation = null },
                         ],
                     },
-                    """
-                    new AgentPlan { Status = AgentPlanStatus.Completed, Steps = doneSteps, Summary = summary };
-                    new AgentPlan { Simulation = null };
+                    $$"""
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new AgentPlan { Status = AgentPlanStatus.Completed, Steps = {{BuildCompletedSnapshot().Code}}, Summary = "Controlled run finished cleanly." },
+                            new AgentPlan { Simulation = null },
+                        ],
+                    };
                     """),
             ],
             [
@@ -253,7 +270,7 @@ public static partial class AgentPlanDemo
     private sealed partial class ControlledAgentPlanDemo : Component
     {
         private readonly State<AgentPlanStatus> _status = new(AgentPlanStatus.Running);
-        private readonly State<IReadOnlyList<AgentPlanStep>> _steps = new(() => BuildFailedSnapshot());
+        private readonly State<IReadOnlyList<AgentPlanStep>> _steps = new(() => BuildFailedSnapshot().Value);
         private readonly State<string> _log = new("Step 4 failed — click Retry or Skip to drive the controlled plan.");
 
         protected override Node Build()
@@ -276,7 +293,7 @@ public static partial class AgentPlanDemo
                                 OnClick = _ =>
                                 {
                                     _status.Value = AgentPlanStatus.Running;
-                                    _steps.Value = BuildFailedSnapshot();
+                                    _steps.Value = BuildFailedSnapshot().Value;
                                     _log.Value = "Reset controlled snapshot to failed step.";
                                 },
                                 Children = [new UIText("Reset failure scenario")],
@@ -332,7 +349,7 @@ public static partial class AgentPlanDemo
                         OnStartOverRequested = () =>
                         {
                             _status.Value = AgentPlanStatus.Running;
-                            _steps.Value = BuildFailedSnapshot();
+                            _steps.Value = BuildFailedSnapshot().Value;
                             _log.Value = "Restarted controlled scenario.";
                         },
                     },
@@ -357,8 +374,8 @@ public static partial class AgentPlanDemo
         new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Pending),
     ];
 
-    private static IReadOnlyList<AgentPlanStep> BuildFailedSnapshot() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<AgentPlanStep>> BuildFailedSnapshot() =>
+        AiPreview.Capture<IReadOnlyList<AgentPlanStep>>([
         new("inventory", "Inventory the article fields the help center stores", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(23) },
         new("index", "Build a search index from every published article", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(46) },
         new("rank", "Rank results by title match, then by freshness", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(26) },
@@ -368,10 +385,10 @@ public static partial class AgentPlanDemo
             Error = "3 of 14 tests failed: typo matching skips two-letter words",
         },
         new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Pending),
-    ];
+    ]);
 
-    private static IReadOnlyList<AgentPlanStep> BuildCompletedSnapshot() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<AgentPlanStep>> BuildCompletedSnapshot() =>
+        AiPreview.Capture<IReadOnlyList<AgentPlanStep>>([
         new("inventory", "Inventory the article fields the help center stores", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(23) },
         new("index", "Build a search index from every published article", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(46) },
         new("cache", "Cache the index in object storage for ten minutes", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(35) },
@@ -382,7 +399,7 @@ public static partial class AgentPlanDemo
         },
         new("tests", "Write tests for typos, stop words and empty queries", State: AgentPlanStepState.Skipped),
         new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(18) },
-    ];
+    ]);
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string name, string fallback)
         => values.TryGetValue(name, out var v) && v is not null ? v.ToString() ?? fallback : fallback;

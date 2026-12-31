@@ -188,6 +188,8 @@ public sealed partial class ConnectorSetupFidelityTests
         public CancellationToken Token;
         public Exception? Failure;
         public int Calls;
+        public volatile bool AuthorizingReported;
+        public volatile bool SyncingReported;
 
         public async Task<ConnectorConnectResult?> Run(ConnectorApp app, ConnectorConnectContext context)
         {
@@ -195,12 +197,14 @@ public sealed partial class ConnectorSetupFidelityTests
             Token = context.CancellationToken;
             await Authorize.Task.WaitAsync(Token);
             context.ReportAuthorizing();
+            AuthorizingReported = true;
             await Sync.Task.WaitAsync(Token);
             if (Failure is not null)
             {
                 throw Failure;
             }
             context.ReportSyncing(120, 1240);
+            SyncingReported = true;
             await Finish.Task.WaitAsync(Token);
             return new ConnectorConnectResult { Account = "maya@tailspin.dev", Synced = 1240 };
         }
@@ -290,7 +294,7 @@ public sealed partial class ConnectorSetupFidelityTests
             c.OnAppConnected = (app, res) =>
             {
                 connectedApp = app;
-                connectedResult = res;
+                Volatile.Write(ref connectedResult, res);
             };
             c.OnConnectedIdsChanged = ids => latestIds = ids;
         }));
@@ -311,14 +315,16 @@ public sealed partial class ConnectorSetupFidelityTests
 
         // Authorizing
         handler.Authorize.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Authorizing);
+        SpinWaitUntil(() => handler.AuthorizingReported);
+        Assert.Equal(ConnectorPhase.Authorizing, row.Phase);
         pair.Host.Frame();
         Assert.Equal("Waiting for you to approve in Chat…", row.StatusText);
         Assert.Equal(0.3, row.Hairline.Target, 3);
 
         // Syncing
         handler.Sync.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Syncing);
+        SpinWaitUntil(() => handler.SyncingReported);
+        Assert.Equal(ConnectorPhase.Syncing, row.Phase);
         pair.Host.Frame();
         Assert.Equal(120, row.Synced);
         Assert.Equal("Syncing 120 messages", row.StatusText);
@@ -326,7 +332,9 @@ public sealed partial class ConnectorSetupFidelityTests
 
         // Connected
         handler.Finish.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Connected);
+        // SetConnected writes the phase before the announcement and callbacks.
+        SpinWaitUntil(() => Volatile.Read(ref connectedResult) is not null);
+        Assert.Equal(ConnectorPhase.Connected, row.Phase);
         pair.Host.Frame();
         Assert.Equal("maya@tailspin.dev · 1,240 messages synced", row.StatusText);
         Assert.NotNull(connectedApp);
@@ -355,7 +363,8 @@ public sealed partial class ConnectorSetupFidelityTests
         card.StartConnect("crm");
         handler.Authorize.SetResult();
         handler.Sync.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Failed);
+        SpinWaitUntil(() => card.LastAnnouncement?.StartsWith("CRM failed", StringComparison.Ordinal) == true);
+        Assert.Equal(ConnectorPhase.Failed, row.Phase);
         pair.Host.Frame();
 
         Assert.Equal("Needs admin approval", row.Error);
@@ -367,7 +376,8 @@ public sealed partial class ConnectorSetupFidelityTests
         var retryBtn = pair.Host.FindBySlot("arc-connector-setup-retry");
         Assert.NotNull(retryBtn);
         pair.Host.Click(retryBtn!);
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Syncing);
+        SpinWaitUntil(() => handler.SyncingReported);
+        Assert.Equal(ConnectorPhase.Syncing, row.Phase);
         Assert.Equal(2, handler.Calls);
         Assert.Null(row.Error);
         Assert.Empty(pair.Host.Diagnostics);

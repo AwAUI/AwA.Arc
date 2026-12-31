@@ -98,21 +98,20 @@ public static partial class AgentTimelineDemo
                     _ => AgentTimelineRun.CreateIncidentRun(),
                 };
 
-                double? widthOverride = widthKey == "Narrow" ? 440.0 : null;
-
                 var timeline = new AgentTimeline
                 {
                     Key = FormattableString.Invariant($"at-pg-{scenario}-{speed:0.##}-{autoPlay}-{widthKey}-{motion}"),
                     Run = run,
                     Speed = speed,
                     AutoPlay = autoPlay,
-                    ContainerWidthOverride = widthOverride,
                     MotionLevelOverride = motion,
                 };
 
                 return new Div
                 {
-                    Class = "mx-auto flex w-full max-w-[744px] justify-center",
+                    Class = widthKey == "Narrow"
+                        ? "mx-auto flex w-full min-w-0 max-w-[440px] justify-center"
+                        : "mx-auto flex w-full min-w-0 max-w-[744px] justify-center",
                     Children = [timeline],
                 };
             },
@@ -124,10 +123,13 @@ public static partial class AgentTimelineDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<AgentTimeline");
-                if (scenario == "Refund") sb.Append(" Run=\"@AgentTimelineRun.CreateRefundRun()\"");
+                if (KnobString(values, "Width", "Wide") == "Narrow") sb.Append(" Class=\"max-w-[440px]\"");
+                if (scenario == "Incident") sb.Append(" Run=\"@AgentTimelineRun.CreateIncidentRun()\"");
+                else if (scenario == "Refund") sb.Append(" Run=\"@AgentTimelineRun.CreateRefundRun()\"");
                 else if (scenario == "Empty") sb.Append(" Run=\"@((AgentTimelineRun?)null)\"");
                 if (speed != "1") sb.Append($" Speed=\"{speed}\"");
                 if (!autoPlay) sb.Append(" AutoPlay=\"false\"");
@@ -145,6 +147,7 @@ public static partial class AgentTimelineDemo
                 var sb = new StringBuilder();
                 sb.AppendLine("new AgentTimeline");
                 sb.AppendLine("{");
+                if (KnobString(values, "Width", "Wide") == "Narrow") sb.AppendLine("    Class = \"max-w-[440px]\",");
                 if (scenario == "Incident") sb.AppendLine("    Run = AgentTimelineRun.CreateIncidentRun(),");
                 else if (scenario == "Refund") sb.AppendLine("    Run = AgentTimelineRun.CreateRefundRun(),");
                 else sb.AppendLine("    Run = null,");
@@ -187,9 +190,15 @@ public static partial class AgentTimelineDemo
                         Children = [new LiveDriverShowcase()],
                     },
                     """
-                    var timeline = new AgentTimeline();
-                    var driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
-                    driver.Start(timeline);
+                    new AgentTimeline
+                    {
+                        AutoPlay = false,
+                        OnReady = timeline =>
+                        {
+                            var driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
+                            driver.Start(timeline);
+                        },
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -222,14 +231,17 @@ public static partial class AgentTimelineDemo
                         };
                     },
                     """
-                    var run = AgentTimelineRun.CreateIncidentRun();
-                    var failed = run.Spans.First(s => s.Status == AgentTimelineSpanStatus.Failed);
-                    new AgentTimeline
+                    Node BuildExample()
                     {
-                        Run = run,
-                        AutoPlay = false,
-                        PinnedSpan = failed,
-                    };
+                        var run = AgentTimelineRun.CreateIncidentRun();
+                        var failed = run.Spans.First(s => s.Status == AgentTimelineSpanStatus.Failed);
+                        return new AgentTimeline
+                        {
+                            Run = run,
+                            AutoPlay = false,
+                            PinnedSpan = failed,
+                        };
+                    }
                     """),
 
                 new ComponentDemoSection(
@@ -237,14 +249,13 @@ public static partial class AgentTimelineDemo
                     "Below 520 px the label column collapses from 176 px to 132 px (hiding model lines while keeping them in the inspector card) and the plot preserves its 300 px minimum width with horizontal scrolling.",
                     _ => new Div
                     {
-                        Class = "mx-auto flex w-full justify-center py-2",
+                        Class = "mx-auto flex w-full min-w-0 max-w-[440px] justify-center py-2",
                         Children =
                         [
                             new AgentTimeline
                             {
                                 Run = AgentTimelineRun.CreateRefundRun(),
                                 AutoPlay = false,
-                                ContainerWidthOverride = 440.0,
                             },
                         ],
                     },
@@ -253,7 +264,7 @@ public static partial class AgentTimelineDemo
                     {
                         Run = AgentTimelineRun.CreateRefundRun(),
                         AutoPlay = false,
-                        ContainerWidthOverride = 440.0,
+                        Class = "max-w-[440px]",
                     };
                     """),
             ],

@@ -385,7 +385,7 @@ internal sealed class ProviderStatusHeaderEngine
             bool showIndicator = _isChecking ? motionLevel == ArcMotionLevel.Full : _hasInterval;
             float textW = 0f;
             TextLayout? rightLayout = null;
-            if (!string.IsNullOrEmpty(rightText) && (!Dashboard || size.Width >= 255f))
+            if (!string.IsNullOrEmpty(rightText) && (!Dashboard || size.Width >= 158f))
             {
                 rightLayout = _isChecking
                     ? _checkingLayout.Get(textEngine, rightText, Dashboard ? 12f : ProviderStatusTokens.MetaFontSize, FontWeight.Normal, 180f, tabular: false)
@@ -395,7 +395,7 @@ internal sealed class ProviderStatusHeaderEngine
 
             float clusterW = textW + (showIndicator ? ProviderStatusTokens.RingSize + 8f : 0f);
             float clusterX = MathF.Max(0f, size.Width - clusterW - (Dashboard ? 0f : 6f));
-            rightReserved = clusterW + 18f;
+            rightReserved = clusterW + (Dashboard ? 8f : 18f);
 
             if (showIndicator)
             {
@@ -1576,7 +1576,7 @@ internal sealed class ProviderStatusIncidentEngine
         float padL = Dashboard ? 48f : _isNarrow ? ProviderStatusTokens.NarrowRowPadLeft : ProviderStatusTokens.PanelPadLeft;
         float padR = _isNarrow && !Dashboard ? ProviderStatusTokens.NarrowRowPadRight : ProviderStatusTokens.PanelPadRight;
         float padT = _isNarrow && !Dashboard ? 4f : 2f;
-        float padB = Dashboard ? _isNarrow ? 62f : 16f : _isNarrow ? 8f : 12f;
+        float padB = Dashboard ? _isNarrow ? 63f : 16f : _isNarrow ? 8f : 12f;
         float contentW = MathF.Max(80f, width - padL - padR);
 
         float y = padT;

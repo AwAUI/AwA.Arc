@@ -24,10 +24,15 @@ public sealed partial class GalleryDemoView
         or "AiCommandPalette" or "AiMascot" or "UpgradePrompt" or "ReferralCard" or "TrialBanner"
         or "TeamSwitcher" or "LiveVisitors" or "SocialProofToast" or "InstallSnippet";
 
-    private static void ApplyPreviewTheme(Div stage, bool inset, bool mobile)
+    private void ApplyPreviewTheme(Div stage, bool inset, bool mobile)
     {
         stage.Attributes["data-arc-preview"] = inset ? "v2" : "v1";
 #if ARC_GALLERY_AI
+        if (GalleryAppearancePanel.ActiveFontFamily == "geist")
+        {
+            if (Root?.TextEngine is { } engine) GalleryAiFonts.EnsureRegistered(engine.Fonts);
+            stage.Class += " gallery-ai-inter";
+        }
         if (inset) stage.Style = Special.Ai.ArcSpecialAiParts.ExampleStyle;
         else if (ArcThemeManager.Tokens is { IsDark: true, IsHighContrast: false })
             stage.Style = (mobile ? "" : "background-color:#141414;")
@@ -57,13 +62,17 @@ public sealed partial class GalleryDemoView
         return button;
     }
 
-    private static Node ShowcaseViewport(Node content, bool mobile, bool inset, bool fullscreen)
+    private Node ShowcaseViewport(Node content, bool mobile, bool inset, bool fullscreen)
     {
         if (mobile) return new GalleryPhonePreview { Preview = content, Inset = inset, Fullscreen = fullscreen };
+        // The shared frame has a 760 px canvas including two 8 px gutters.
+        // Only examples with a wide canvas grow into the extra space.
+        bool wide = inset && Entry?.ClassName is "AgentStatus" or "ModelCard" or "AiWorkflow"
+            or "LlmCostCalculator" or "ConnectorSetup" or "EnrichColumn" or "UpgradePrompt" or "TeamSwitcher" or "LiveVisitors";
         return new Div
         {
             Key = "fit",
-            Class = "my-auto flex w-full min-w-0 shrink-0 items-center justify-center" + (inset ? "" : " max-w-[744px]"),
+            Class = "my-auto flex w-full min-w-0 shrink-0 items-center justify-center" + (wide ? "" : " max-w-[744px]"),
             Children = [content],
         };
     }
@@ -186,4 +195,3 @@ internal sealed partial class GalleryPhonePreview : Component
         };
     }
 }
-

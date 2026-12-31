@@ -36,7 +36,7 @@ public static partial class ProviderStatusDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ProviderStatus",
             [
                 new PlaygroundKnob(
@@ -142,36 +142,43 @@ public static partial class ProviderStatusDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.AppendLine("<ProviderStatus");
-                if (historyDays != 30) sb.AppendLine($"    HistoryDays=\"{historyDays}\"");
-                if (expanded != "none") sb.AppendLine($"    ExpandedId=\"{expanded}\"");
-                if (!autoPlay) sb.AppendLine("    AutoPlay=\"false\"");
-                if (scenario == "Loading") sb.AppendLine("    IsLoading=\"true\"");
-                if (scenario == "ErrorState") sb.AppendLine("    ErrorText=\"Couldn’t reach the status feeds.\"");
-                if (scenario == "Empty") sb.AppendLine("    Simulation=\"@null\"");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append("/>");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string scenario = KnobString(values, "Scenario", "Simulation");
-                int historyDays = ParseInt(KnobString(values, "HistoryDays", "30"), 30);
-                string expanded = KnobString(values, "ExpandedId", "none");
-                bool autoPlay = KnobBool(values, "AutoPlay", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new ProviderStatus");
                 sb.AppendLine("{");
                 if (historyDays != 30) sb.AppendLine($"    HistoryDays = {historyDays},");
                 if (expanded != "none") sb.AppendLine($"    ExpandedId = \"{expanded}\",");
                 if (!autoPlay) sb.AppendLine("    AutoPlay = false,");
-                if (scenario == "Loading") sb.AppendLine("    IsLoading = true,");
-                if (scenario == "ErrorState") sb.AppendLine("    ErrorText = \"Couldn’t reach the status feeds.\",");
-                if (scenario == "Empty") sb.AppendLine("    Simulation = null,");
+                switch (scenario)
+                {
+                    case "AllOperational":
+                    case "ErrorState":
+                        sb.AppendLine($"    Providers = [.. ProviderStatusSimulation.BuildSampleProviders(5, DateTimeOffset.UtcNow, {historyDays})");
+                        sb.AppendLine("        .Select(p => p with { Health = ProviderStatusHealth.Operational, Incident = null })],");
+                        if (scenario == "ErrorState")
+                        {
+                            sb.AppendLine("    ErrorText = \"Couldn’t reach the status feeds. Showing the last results.\",");
+                            sb.AppendLine("    RefreshHandler = _ => Task.FromException<System.Collections.Generic.IReadOnlyList<ProviderStatusItem>?>(");
+                            sb.AppendLine("        new InvalidOperationException(\"Upstream status aggregator timed out.\")),");
+                        }
+                        break;
+                    case "DegradedOutage":
+                        sb.AppendLine($"    Providers = ProviderStatusSimulation.BuildSampleProviders(0, DateTimeOffset.UtcNow, {historyDays}),");
+                        sb.AppendLine("    RefreshHandler = async ct =>");
+                        sb.AppendLine("    {");
+                        sb.AppendLine("        await Task.Delay(350, ct);");
+                        sb.AppendLine($"        return ProviderStatusSimulation.BuildSampleProviders(2, DateTimeOffset.UtcNow, {historyDays});");
+                        sb.AppendLine("    },");
+                        break;
+                    case "Loading":
+                        sb.AppendLine("    IsLoading = true,");
+                        sb.AppendLine("    Providers = [],");
+                        break;
+                    case "Empty":
+                        sb.AppendLine("    Simulation = null,");
+                        break;
+                    default:
+                        sb.AppendLine($"    Simulation = ProviderStatusSimulation.CreateDefault({historyDays}),");
+                        break;
+                }
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.Append("};");
                 return sb.ToString();
@@ -197,7 +204,11 @@ public static partial class ProviderStatusDemo
                     {
                         HistoryDays = 90,
                         RefreshInterval = TimeSpan.FromSeconds(30),
-                        RefreshHandler = ct => FetchProviderStatusAsync(ct),
+                        RefreshHandler = async ct =>
+                        {
+                            await Task.Delay(350, ct);
+                            return ProviderStatusSimulation.BuildSampleProviders(2, DateTimeOffset.UtcNow, 90);
+                        },
                     };
                     """),
                 new ComponentDemoSection(
@@ -237,8 +248,15 @@ public static partial class ProviderStatusDemo
                         ],
                     },
                     """
-                    new ProviderStatus { IsLoading = true, Providers = [] };
-                    new ProviderStatus { Simulation = null };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new ProviderStatus { IsLoading = true, Providers = [] },
+                            new ProviderStatus { Simulation = null },
+                        ],
+                    };
                     """),
             ],
             [

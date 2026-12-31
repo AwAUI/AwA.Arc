@@ -192,7 +192,7 @@ internal struct AgentPlanCachedText
 /// <summary>
 /// Retained 20×20 step status mark engine (1:1 port of <c>TKCode.Arc.AgentPlanGlyph</c>):
 /// 6 distinct shapes (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse,
-/// Paused ring+bars, Done disc + 45 ms delayed 200 ms stroked check draw-in, Failed disc + exclamation,
+/// Paused ring+bars, Done disc + 45 ms delayed 220 ms stroked check draw-in, Failed disc + exclamation,
 /// Skipped dashed ring + bar) with 60 ms / 145 ms + 3 px crossfade swap. Zero DOM rebuilds per frame.
 /// </summary>
 internal sealed class AgentPlanGlyphEngine
@@ -359,7 +359,7 @@ internal sealed class AgentPlanGlyphEngine
             return 0.0;
         }
         double t = Math.Clamp(afterDelay / AgentPlanMotion.CheckDrawSec, 0.0, 1.0);
-        return AgentPlanTokens.StandardEase(t);
+        return AgentPlanTokens.CheckEase(t);
     }
 
     public void Paint(DrawingContext dc, Size size, ArcDesignTokens tokens, ArcMotionLevel level)

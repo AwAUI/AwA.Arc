@@ -41,6 +41,7 @@ public sealed partial class TrialBanner : Component
     private readonly Ref<Element> _stageShellRef = new();
     private readonly Ref<Element> _bannerFaceRef = new();
     private readonly Ref<Element> _bannerRowRef = new();
+    private readonly Ref<Element> _bannerLeadRef = new();
     private readonly Ref<Element> _bannerRingRef = new();
     private readonly Ref<Element> _bannerCopyRef = new();
     private readonly Ref<Element> _bannerActionsRef = new();
@@ -134,6 +135,7 @@ public sealed partial class TrialBanner : Component
     private bool _popoverOpen;
     private bool _snoozeMenuOpen;
     private bool _isCompact;
+    private double? _measuredWidth;
     private double? _compactWidthOverride;
     private string? _lastAnnouncement;
 
@@ -376,6 +378,14 @@ public sealed partial class TrialBanner : Component
     public void SetCompactWidth(double? width)
     {
         _compactWidthOverride = width;
+        if (_workspaceView is { } workspace)
+            workspace.Measure(0);
+        else
+            ApplyWidth(width ?? _measuredWidth);
+    }
+
+    private void ApplyWidth(double? width)
+    {
         bool nextCompact = width.HasValue && TrialBannerToken.IsCompact(width.Value);
         if (_isCompact != nextCompact)
         {
@@ -741,11 +751,17 @@ public sealed partial class TrialBanner : Component
             Children = [bannerSnoozeBtn, bannerDismissBtn],
         };
 
+        var bannerLead = new Div
+        {
+            Ref = _bannerLeadRef,
+            Class = "flex min-w-0 items-center gap-3",
+            Children = [bannerRingSurface, bannerCopySurface],
+        };
         var bannerRow = new Div
         {
             Ref = _bannerRowRef,
             Class = "flex items-center gap-3 w-full",
-            Children = [bannerRingSurface, bannerCopySurface, bannerActions, bannerTools],
+            Children = [bannerLead, bannerActions, bannerTools],
         };
 
         var bannerFace = new Div
@@ -984,7 +1000,22 @@ public sealed partial class TrialBanner : Component
             Ref = _rootRef,
             Class = "relative flex flex-col items-start w-full",
             OnKeyDown = OnRootKeyDown,
-            Children = [stageShell, snoozeMenu, announcer],
+            Children =
+            [
+                stageShell,
+                snoozeMenu,
+                announcer,
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute inset-x-0 top-0 h-px",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width <= 0) return;
+                        _measuredWidth = box.Width;
+                        if (!_compactWidthOverride.HasValue) ApplyWidth(box.Width);
+                    },
+                },
+            ],
         };
         root.Attributes["role"] = "region";
 
@@ -1284,13 +1315,19 @@ public sealed partial class TrialBanner : Component
             rowEl.SetStyleOverride("flex-wrap", _isCompact ? "wrap" : "nowrap");
             rowEl.SetStyleOverride("row-gap", _isCompact ? "10px" : "0px");
         }
+        if (_bannerLeadRef.Current is { } lead)
+        {
+            lead.SetStyleOverride("width", _isCompact ? "100%" : "0px");
+            lead.SetStyleOverride("flex-grow", _isCompact ? "0" : "1");
+        }
         if (_bannerCopyRef.Current is { } bCopyEl)
         {
             bCopyEl.SetStyleOverride("height", _isCompact ? "56px" : "38px");
         }
         if (_bannerActionsRef.Current is { } bActEl)
         {
-            bActEl.SetStyleOverride("margin-left", _isCompact ? "44px" : "0px");
+            bActEl.SetStyleOverride("max-width", "100%");
+            bActEl.SetStyleOverride("flex-wrap", _isCompact ? "wrap" : "nowrap");
         }
 
         // Card features section visibility (hidden when empty)

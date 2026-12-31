@@ -35,7 +35,7 @@ public static partial class ReferralCardDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ReferralCard",
             [
                 new PlaygroundKnob(
@@ -119,15 +119,8 @@ public static partial class ReferralCardDemo
                         Reward = reward,
                         Currency = currency,
                         ShowMilestone = showMilestone,
-                        Referrals =
-                        [
-                            new("u-1", "elena@northstar.io", ReferralStage.Earned, "Elena Park", "2d ago"),
-                            new("u-2", "marcus@studio42.dev", ReferralStage.Earned, "Marcus Lin", "4d ago"),
-                            new("u-3", "priya@kestrel.ai", ReferralStage.Earned, "Priya Nair", "6d ago"),
-                            new("u-4", "devon@fieldwork.co", ReferralStage.Earned, "Devon Brooks", "1w ago"),
-                            new("u-5", "hana@meridian.design", ReferralStage.Earned, "Hana Sato", "2w ago"),
-                        ],
-                        Milestone = new ReferralMilestone(5, "3 months free Pro", "Applied automatically to your next invoice"),
+                        Referrals = s_earned.Value,
+                        Milestone = s_reward.Value,
                         MotionLevelOverride = motion,
                     };
                 }
@@ -154,8 +147,7 @@ public static partial class ReferralCardDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
@@ -219,13 +211,18 @@ public static partial class ReferralCardDemo
                         };
                     },
                     """
-                    new ReferralCard
+                    Node BuildExample()
                     {
-                        InviteHandler = async (emails, ct) =>
+                        int attempts = 0;
+                        return new ReferralCard
                         {
-                            await referralApi.SendInvitesAsync(emails, ct);
-                        },
-                    };
+                            InviteHandler = async (emails, ct) =>
+                            {
+                                await Task.Delay(600, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("Connection lost. Please retry.");
+                            },
+                        };
+                    }
                     """),
             ],
             [
@@ -243,7 +240,19 @@ public static partial class ReferralCardDemo
             ]);
     }
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static readonly AiPreview.Example<IReadOnlyList<ReferralEntry>> s_earned =
+        AiPreview.Capture<IReadOnlyList<ReferralEntry>>([
+            new("u-1", "elena@northstar.io", ReferralStage.Earned, "Elena Park", "2d ago"),
+            new("u-2", "marcus@studio42.dev", ReferralStage.Earned, "Marcus Lin", "4d ago"),
+            new("u-3", "priya@kestrel.ai", ReferralStage.Earned, "Priya Nair", "6d ago"),
+            new("u-4", "devon@fieldwork.co", ReferralStage.Earned, "Devon Brooks", "1w ago"),
+            new("u-5", "hana@meridian.design", ReferralStage.Earned, "Hana Sato", "2w ago"),
+        ]);
+
+    private static readonly AiPreview.Example<ReferralMilestone> s_reward = AiPreview.Capture(
+        new ReferralMilestone(5, "3 months free Pro", "Applied automatically to your next invoice"));
+
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Default");
         string reward = KnobString(values, "Reward", "20");
@@ -252,17 +261,17 @@ public static partial class ReferralCardDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("@using AwA.Arc.Special.Ai");
-            sb.AppendLine();
-        }
         sb.AppendLine("new ReferralCard");
         sb.AppendLine("{");
         if (reward != "20") sb.AppendLine($"    Reward = {reward},");
         if (currency != "USD") sb.AppendLine($"    Currency = \"{currency}\",");
         if (!showMilestone) sb.AppendLine("    ShowMilestone = false,");
         if (preset == "Empty") sb.AppendLine("    Simulation = null,");
+        else if (preset == "Unlocked")
+        {
+            sb.AppendLine($"    Referrals = {s_earned.Code},");
+            sb.AppendLine($"    Milestone = {s_reward.Code},");
+        }
         else if (preset == "LiveBeats") sb.AppendLine("    Simulation = ReferralCardSimulation.CreateDefault(includeBeats: true),");
         if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
         sb.Append("};");

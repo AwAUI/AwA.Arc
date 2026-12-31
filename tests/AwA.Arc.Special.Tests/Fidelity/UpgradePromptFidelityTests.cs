@@ -226,6 +226,37 @@ public sealed partial class UpgradePromptFidelityTests
     }
 
     [Fact]
+    public void Price_Reels_StartTogether_RetainVelocity_AndSnapWithReducedMotion()
+    {
+        var engine = new UpgradePromptPriceEngine { Compact = true };
+        void Set(decimal price) =>
+            engine.Update("Pro", "$", price, 0, "/ month", true, ArcMotionLevel.Full);
+        engine.Update("Pro", "$", 16, 0, "/ month", false, ArcMotionLevel.Full);
+        Set(20);
+        engine.Step(.125, ArcMotionLevel.Full);
+        double tens = engine.ReelPosition(1);
+        Assert.InRange(tens, 1.61, 1.67);
+        Assert.Equal((tens - 1) * 4, engine.ReelPosition(0) - 16, 5);
+        Set(16);
+        Assert.Equal(tens, engine.ReelPosition(1));
+        engine.Step(.005, ArcMotionLevel.Full);
+        Assert.True(engine.ReelPosition(1) > tens);
+        engine.Step(.35, ArcMotionLevel.Full);
+        Assert.InRange(engine.ReelPosition(1), 1, 1.04);
+        engine.Step(.016, ArcMotionLevel.Reduced);
+        Assert.False(engine.IsRolling);
+        Assert.Equal(1, engine.ReelPosition(1));
+        Assert.Equal(16, engine.ReelPosition(0));
+
+        Set(20);
+        engine.Step(.60, ArcMotionLevel.Full);
+        Assert.InRange(engine.ReelPosition(0), 19.99, 20);
+        engine.Update("Pro", "$", 9.95m, 2, "/ month", true, ArcMotionLevel.Off);
+        Assert.Equal("$9.95", engine.DisplayText);
+        Assert.False(engine.IsRolling);
+    }
+
+    [Fact]
     public void Interval_Toggle_Glides_Pill_And_Rolls_Odometer_With_Zero_DOM_Rebuilds()
     {
         UpgradePromptInterval? reported = null;

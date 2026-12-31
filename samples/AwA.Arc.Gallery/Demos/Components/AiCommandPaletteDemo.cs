@@ -48,6 +48,7 @@ public static partial class AiCommandPaletteDemo
                     new AiCommandPalette
                     {
                         Key = fail ? "errors" : "success",
+                        Class = "self-center",
                         Simulation = workspace,
                         AutoPlay = !fail,
                     },
@@ -114,6 +115,7 @@ public static partial class AiCommandPaletteDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AiCommandPalette");

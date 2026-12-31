@@ -37,7 +37,7 @@ public static partial class CubeMascotDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "CubeMascot",
             [
                 new PlaygroundKnob(
@@ -123,30 +123,25 @@ public static partial class CubeMascotDemo
                 int size = KnobInt(values, "Size", 96);
                 bool showsGround = KnobBool(values, "ShowsGround", true);
                 bool isPaused = KnobBool(values, "IsPaused", false);
-                string statusAttr = statusStr == "SelfPlay" ? "" : $" Status=\"CubeMascotStatus.{statusStr}\"";
-                return $"<CubeMascot{statusAttr} Size=\"{size}\" ShowsGround=\"{(showsGround ? "true" : "false")}\" IsPaused=\"{(isPaused ? "true" : "false")}\" />";
-            },
-            values =>
-            {
-                string statusStr = KnobString(values, "Status", "SelfPlay");
-                int size = KnobInt(values, "Size", 96);
-                bool showsGround = KnobBool(values, "ShowsGround", true);
-                bool isPaused = KnobBool(values, "IsPaused", false);
                 string palette = KnobString(values, "Palette", "Theme");
 
-                string statusLine = statusStr == "SelfPlay" ? "    // Status unset → loops through all 5 states" : $"    Status = CubeMascotStatus.{statusStr},";
-                string colorLine = palette == "Theme" ? "" : $"\n    BodyColor = Color.FromHex(\"{PaletteHex(palette)}\"),\n    FaceColor = Color.White,";
-                return $$"""
-                    using AwA.Arc.Special.Ai;
-
-                    new CubeMascot
-                    {
-                    {{statusLine}}
-                        Size = {{size}}f,
-                        ShowsGround = {{(showsGround ? "true" : "false")}},
-                        IsPaused = {{(isPaused ? "true" : "false")}},{{colorLine}}
-                    };
-                    """;
+                bool pointer = KnobBool(values, "EnablePointerInteraction", true);
+                string motion = KnobString(values, "Motion", "Full");
+                var lines = new List<string>();
+                if (statusStr != "SelfPlay") lines.Add($"    Status = CubeMascotStatus.{statusStr},");
+                lines.Add($"    Size = {size}f,");
+                lines.Add($"    ShowsGround = {(showsGround ? "true" : "false")},");
+                lines.Add($"    IsPaused = {(isPaused ? "true" : "false")},");
+                if (!pointer) lines.Add("    EnablePointerInteraction = false,");
+                if (ParsePaletteColor(palette) is { } color)
+                {
+                    string code = $"Color.FromRgb({(int)Math.Round(color.R * 255)}, {(int)Math.Round(color.G * 255)}, {(int)Math.Round(color.B * 255)})";
+                    lines.Add($"    BodyColor = {code},");
+                    lines.Add("    FaceColor = Color.White,");
+                    lines.Add($"    SparkleColor = {code},");
+                }
+                if (motion != "Full") lines.Add($"    MotionLevelOverride = ArcMotionLevel.{motion},");
+                return "new CubeMascot\n{\n" + string.Join("\n", lines) + "\n};";
             });
 
         return new ComponentPageSpec(
@@ -176,11 +171,18 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    new CubeMascot { Status = CubeMascotStatus.Idle };
-                    new CubeMascot { Status = CubeMascotStatus.Thinking };
-                    new CubeMascot { Status = CubeMascotStatus.Writing };
-                    new CubeMascot { Status = CubeMascotStatus.Done };
-                    new CubeMascot { Status = CubeMascotStatus.Error };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new CubeMascot { Status = CubeMascotStatus.Idle },
+                            new CubeMascot { Status = CubeMascotStatus.Thinking },
+                            new CubeMascot { Status = CubeMascotStatus.Writing },
+                            new CubeMascot { Status = CubeMascotStatus.Done },
+                            new CubeMascot { Status = CubeMascotStatus.Error },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Size scale & compact drawing (< 56px)",
@@ -199,11 +201,18 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    // Inline compact mascot (< 56px)
-                    new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            // Inline compact mascot (< 56px)
+                            new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking },
 
-                    // Standard 96px mascot with ground shadow and writing lines
-                    new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing };
+                            // Standard 96px mascot with ground shadow and writing lines
+                            new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "OKLab custom palettes & reduced motion",
@@ -220,19 +229,26 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    new CubeMascot
+                    new Div
                     {
-                        Status = CubeMascotStatus.Done,
-                        BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-                        FaceColor = Color.White,
-                        SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-                    };
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new CubeMascot
+                            {
+                                Status = CubeMascotStatus.Done,
+                                BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+                                FaceColor = Color.White,
+                                SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+                            },
 
-                    // Reduced motion: still pose with 3 resting writing lines, zero clock loop
-                    new CubeMascot
-                    {
-                        Status = CubeMascotStatus.Writing,
-                        MotionLevelOverride = ArcMotionLevel.Reduced,
+                            // Reduced motion: still pose with 3 resting writing lines, zero clock loop
+                            new CubeMascot
+                            {
+                                Status = CubeMascotStatus.Writing,
+                                MotionLevelOverride = ArcMotionLevel.Reduced,
+                            },
+                        ],
                     };
                     """),
             ],
@@ -311,15 +327,6 @@ public static partial class CubeMascotDemo
         "Coral" => Color.FromRgba(0xF9, 0x73, 0x16, 0xFF),
         "Violet" => Color.FromRgba(0x8B, 0x5C, 0xF6, 0xFF),
         _ => null,
-    };
-
-    private static string PaletteHex(string name) => name switch
-    {
-        "Cobalt" => "#4F6BFF",
-        "Emerald" => "#10B981",
-        "Coral" => "#F97316",
-        "Violet" => "#8B5CF6",
-        _ => "#4F6BFF",
     };
 
     private static ArcMotionLevel ParseMotion(string name) => name switch

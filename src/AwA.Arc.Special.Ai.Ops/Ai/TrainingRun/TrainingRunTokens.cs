@@ -24,7 +24,6 @@ internal static class TrainingRunTokens
     public const float TriageTightWidth = 354f;
     public const float TriageNarrowWidth = 482f;
     public const float TriageStackWidth = 320f;
-    public const float TriageSmallTextWidth = 480f;
     public const float SectionGap = 16f;
 
     // Header

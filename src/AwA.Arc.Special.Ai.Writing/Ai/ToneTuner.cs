@@ -210,6 +210,7 @@ public sealed partial class ToneTuner : Component
 
     private bool _mailPreview;
     private int _wordCount;
+    private readonly Ref<Element> _mailHeader = new();
     private readonly Ref<Element> _mailFooter = new();
     private readonly Ref<Element> _mailActions = new();
     private readonly Ref<Element> _mailStatus = new();
@@ -763,8 +764,8 @@ public sealed partial class ToneTuner : Component
         {
             avatar = new Div
             {
-                Class = "m-px size-[34px] shrink-0 rounded-full",
-                Style = "background:radial-gradient(circle at 30% 32%,#daf6ff,#81c2fd 28%,#3f61d8 54%,#263988 72%,#84e8ff 90%,#2a4dbb);border:1px solid #7faeed",
+                Class = "size-9 shrink-0",
+                Children = [AiAvatar.Blue.Surface()],
             };
         }
         avatar.Attributes["data-slot"] = "arc-tone-tuner-avatar";
@@ -785,7 +786,8 @@ public sealed partial class ToneTuner : Component
 
         var header = new Div
         {
-            Class = _mailPreview ? "flex h-[70px] items-center justify-between gap-2.5 border-b border-border" : "flex items-center justify-between gap-2.5",
+            Ref = _mailHeader,
+            Class = _mailPreview ? "flex h-[70px] items-center justify-between gap-2.5 border-b border-border-subtle px-5" : "flex items-center justify-between gap-2.5",
             Children =
             [
                 new Div
@@ -814,7 +816,7 @@ public sealed partial class ToneTuner : Component
         var presetRow = new Div
         {
             Ref = _presetsRowRef,
-            Class = _mailPreview ? "mt-4 flex items-center gap-2" : "flex flex-wrap items-center gap-2",
+            Class = _mailPreview ? "flex items-center gap-2 pt-4 px-5" : "flex flex-wrap items-center gap-2",
         };
         presetRow.Attributes["data-slot"] = "arc-tone-tuner-presets";
         presetRow.Attributes["role"] = "group";
@@ -872,7 +874,7 @@ public sealed partial class ToneTuner : Component
         var slidersRow = new Div
         {
             Ref = _slidersRowRef,
-            Class = _mailPreview ? "mt-4 mb-3 flex flex-row gap-5" : "flex flex-row gap-6",
+            Class = _mailPreview ? "mt-4 mb-3 flex flex-row gap-5 px-5" : "flex flex-row gap-6",
             Children = [formalitySlider, detailSlider],
         };
         slidersRow.Attributes["data-slot"] = "arc-tone-tuner-sliders";
@@ -881,13 +883,23 @@ public sealed partial class ToneTuner : Component
         var messageSurface = new DrawingSurface(_paintMessage)
         {
             Ref = _messageSurfaceRef,
+            Measure = ctx =>
+            {
+                // Measure using the layout pass's actual text engine and content box.
+                // A provisional width must not lock in an explicit height before paint.
+                float width = ctx.AvailableWidth;
+                if (float.IsFinite(width) && width > 1f)
+                    _messageEngine.Measure(width, ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveMotion);
+                else width = 0;
+                return new Size(width, (float)Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight));
+            },
             Role = Role.Image,
             Class = "block w-full",
         };
         var messageBox = new Div
         {
             Ref = _messageBoxRef,
-            Class = _mailPreview ? "w-full overflow-hidden pb-5" : "w-full overflow-hidden rounded-[14px] bg-surface-muted px-4 py-3.5",
+            Class = _mailPreview ? "w-full overflow-hidden px-5 pb-5" : "w-full overflow-hidden rounded-[14px] bg-surface-muted px-4 py-3.5",
             Style = _mailPreview ? "padding-top:18px" : null,
             Children = [messageSurface],
         };
@@ -974,7 +986,7 @@ public sealed partial class ToneTuner : Component
         var footer = new Div
         {
             Ref = _mailFooter,
-            Class = _mailPreview ? "flex items-center justify-between gap-3 py-3" : "flex items-center justify-between gap-3 min-h-8",
+            Class = _mailPreview ? "flex items-center justify-between gap-3 px-5 py-3" : "flex items-center justify-between gap-3 min-h-8",
             Children =
             [
                 statusGroup,
@@ -1000,27 +1012,37 @@ public sealed partial class ToneTuner : Component
             Ref = _rootRef,
             OnPointerDown = _ => StopTour(),
             Children = _mailPreview
-                ? [
-                    new DrawingSurface
-                    {
-                        Class = "pointer-events-none absolute top-0 left-0 h-px w-full",
-                        OnContentBoxChanged = (box, _) =>
-                        {
-                            if (box.Width > 1) ApplyBreakpoints(_containerWidthOverride ?? ResolveCardWidth());
-                        },
-                    },
-                    header, messageBox, presetRow, slidersRow, footer, announcer,
-                ]
+                ? [header, messageBox, presetRow, slidersRow, footer, announcer]
                 : [header, presetRow, slidersRow, messageBox, footer, announcer],
         };
 
-        return ArcSpecialAiParts.Style(
+        var card = ArcSpecialAiParts.Style(
             root,
             "arc-tone-tuner",
-            _mailPreview ? "relative flex w-full max-w-[640px] flex-col text-foreground px-5"
+            _mailPreview ? "relative flex w-full max-w-[640px] flex-col text-foreground"
                 : "flex w-full max-w-[640px] flex-col gap-4 rounded-[20px] border border-border bg-surface px-5 pt-[18px] pb-4 text-foreground shadow-resting",
             Class,
             Rest);
+        if (!_mailPreview) return card;
+
+        // The mail card stops growing at 640px. Measure its host to distinguish a
+        // full-size framed example from the flush layout in the narrower gallery.
+        return new Div
+        {
+            Class = "relative flex w-full justify-center",
+            Children =
+            [
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute top-0 left-0 h-px w-full",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width > 1) ApplyBreakpoints(_containerWidthOverride ?? box.Width);
+                    },
+                },
+                card,
+            ],
+        };
     }
 
     private UIButton BuildSliderNode(
@@ -1548,6 +1570,7 @@ public sealed partial class ToneTuner : Component
         {
             return;
         }
+        if (ShouldTour && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer)) return;
         StepAll(s_frameInterval.TotalSeconds);
     }
 
@@ -1792,7 +1815,7 @@ public sealed partial class ToneTuner : Component
         if (double.IsNaN(_lastAppliedMsgHeight) || Math.Abs(h - _lastAppliedMsgHeight) > 0.2)
         {
             _lastAppliedMsgHeight = h;
-            _messageSurfaceRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
+            (_messageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         }
     }
 
@@ -1824,7 +1847,19 @@ public sealed partial class ToneTuner : Component
         }
         if (_mailPreview)
         {
-            _rootRef.Current?.SetStyleOverride("padding", _compact ? "0 12px" : "0 20px");
+            bool framed = width >= 744;
+            string inset = _compact ? "12px" : "20px";
+            string rule = framed ? "1px solid var(--arc-border-subtle)" : "none";
+            _rootRef.Current?.SetAttributeOverride("data-framed", framed ? "true" : "false");
+            _rootRef.Current?.SetStyleOverride("border", rule);
+            _rootRef.Current?.SetStyleOverride("border-radius", framed ? "20px" : "0");
+            _mailHeader.Current?.SetStyleOverride("padding", $"0 {inset}");
+            _messageBoxRef.Current?.SetStyleOverride("padding", $"18px {inset} 20px");
+            _presetsRowRef.Current?.SetStyleOverride("padding", $"16px {inset} 0");
+            _presetsRowRef.Current?.SetStyleOverride("border-top", rule);
+            _slidersRowRef.Current?.SetStyleOverride("padding", $"0 {inset}");
+            _mailFooter.Current?.SetStyleOverride("padding", $"12px {inset}");
+            _mailFooter.Current?.SetStyleOverride("border-top", rule);
             _formalityWrapRef.Current?.SetStyleOverride("flex", _stacked ? "none" : "1 1 0%");
             _detailWrapRef.Current?.SetStyleOverride("flex", _stacked ? "none" : "1 1 0%");
             _mailFooter.Current?.SetStyleOverride("flex-direction", _stacked ? "column" : "row");
@@ -1859,13 +1894,6 @@ public sealed partial class ToneTuner : Component
         var motion = EffectiveMotion;
         var bounds = new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height);
         _messageEngine.Paint(ctx.DrawingContext, bounds, tokens, ctx.TextEngine, motion);
-
-        double h = Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight);
-        if (double.IsNaN(_lastAppliedMsgHeight) || Math.Abs(h - _lastAppliedMsgHeight) > 0.4)
-        {
-            _lastAppliedMsgHeight = h;
-            _messageSurfaceRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
-        }
     }
 
     private void PaintFormality(DrawingSurfacePaintContext ctx)

@@ -1123,7 +1123,7 @@ public sealed partial class AgentCursor : Component
         _statusText = text;
         _statusGlyph = glyph;
         _statusShimmers = working;
-        _header.SetStatus(text, glyph, tone, working, EffectiveMotionLevel, animate);
+        _header.SetStatus(text, glyph, tone, working, EffectiveMotionLevel, animate && _doc.TextEngine is not null);
         InvalidateHeaderPaint();
     }
 

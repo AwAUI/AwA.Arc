@@ -74,16 +74,6 @@ internal static class AiMarks
         "<rect x='1' y='1' width='22' height='22' rx='6' fill='#2d8cff'/>" +
         "<path fill='white' d='M4 7h8q2 0 2 2v8H6q-2 0-2-2zM15 10l5-3v10l-5-3z'/>");
 
-    internal static string AvatarStyle(int index) => (index % 6) switch
-    {
-        0 => "background:linear-gradient(140deg,#3e73ad,#a8fcf6,#006e9c,#9fd6de);",
-        1 => "background:linear-gradient(35deg,#5a76c4,#c96cd4,#ffc8ed,#9b57c4);",
-        2 => "background:linear-gradient(50deg,#7566c6,#65dcfa,#ffa2d9,#42a9e5);",
-        3 => "background:linear-gradient(40deg,#198db0,#6ae3c4,#caef9c,#008997);",
-        4 => "background:linear-gradient(120deg,#d26562,#ffa78b,#fee8be,#be6eb0);",
-        _ => "background:linear-gradient(140deg,#f6bd60,#db5e8e,#9079e6,#efbeeb);",
-    };
-
     internal static SvgDocument Claude => field ??= Mark(
         "<path fill='none' stroke='#d97757' stroke-width='2.1' stroke-linecap='round' d='M2 8 22 15M5 4 19 20M9 2 15 22M14 2 10 22M19 4 5 20M22 8 2 16M22 12 2 12'/>");
 

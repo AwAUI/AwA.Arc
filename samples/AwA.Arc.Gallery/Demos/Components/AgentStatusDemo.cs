@@ -100,6 +100,7 @@ public static partial class AgentStatusDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AgentStatus");
@@ -154,9 +155,16 @@ public static partial class AgentStatusDemo
                     "Idle (Ready), Working (shimmer + live timer), NeedsInput (accent dot + inline Approve/Deny), Paused (frozen arc + muted tone), Done (green closed ring + check), Failed (red cross + inline Retry), and Stopped (square + total duration).",
                     _ => BuildStatesGallery(),
                     """
-                    new AgentStatus { Status = AgentStatusRunState.Working, CurrentActivity = new("Checking specs", ArcIcons.ListChecks, 8, 12) };
-                    new AgentStatus { Status = AgentStatusRunState.NeedsInput, CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload) };
-                    new AgentStatus { Status = AgentStatusRunState.Done, CurrentActivity = new("5 files touched") };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new AgentStatus { Status = AgentStatusRunState.Working, CurrentActivity = new("Checking specs", ArcIcons.ListChecks, 8, 12) },
+                            new AgentStatus { Status = AgentStatusRunState.NeedsInput, CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload) },
+                            new AgentStatus { Status = AgentStatusRunState.Done, CurrentActivity = new("5 files touched") },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Expanded panel & segmented progress",
@@ -184,7 +192,13 @@ public static partial class AgentStatusDemo
                         Agent = new AgentStatusModel("Juniper Code 3", ArcIcons.Sparkles),
                         CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload),
                         DefaultExpanded = true,
-                        Steps = steps,
+                        Steps =
+                        [
+                            new("scan", "Scanned 9 modules", AgentStatusStepState.Done) { Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(1917) },
+                            new("patch", "Patched lib/dates/parse-due.ts", AgentStatusStepState.Done) { Icon = ArcIcons.FileCode, Duration = TimeSpan.FromMilliseconds(2533) },
+                            new("specs", "12 of 12 specs green", AgentStatusStepState.Done) { Icon = ArcIcons.ListChecks, Duration = TimeSpan.FromMilliseconds(3316) },
+                            new("deploy", "Approval needed to deploy to staging", AgentStatusStepState.Waiting) { Icon = ArcIcons.CloudUpload, StartedAt = DateTimeOffset.UtcNow.AddSeconds(-2) },
+                        ],
                     };
                     """),
                 new ComponentDemoSection(
@@ -197,7 +211,7 @@ public static partial class AgentStatusDemo
                         [
                             new Div
                             {
-                                Class = "w-full max-w-[340px] flex justify-center",
+                                Class = "w-full min-w-0 max-w-[340px] flex justify-center",
                                 Children =
                                 [
                                     new AgentStatus
@@ -252,12 +266,12 @@ public static partial class AgentStatusDemo
             replay.Class = replay.Class.Text + " rounded-[13px] border border-border bg-surface";
             return new Div
             {
-                Class = "flex w-full min-w-0 flex-col items-center gap-5",
+                Class = "flex w-full min-w-0 max-w-[720px] flex-col items-center gap-5",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex min-h-[308px] w-full min-w-0 justify-center items-start pt-5",
+                        Class = "gallery-ai-run-stage flex w-full min-w-0 justify-center items-start",
                         Children =
                         [
                             new AgentStatus
@@ -345,7 +359,7 @@ public static partial class AgentStatusDemo
             rows.Add(new Div
             {
                 Key = "state-row-" + item.Id,
-                Class = "flex flex-col items-start gap-1.5",
+                Class = "flex w-full min-w-0 flex-col items-start gap-1.5",
                 Children =
                 [
                     new UIText(item.Caption) { Class = "text-[11px] font-medium text-muted" },

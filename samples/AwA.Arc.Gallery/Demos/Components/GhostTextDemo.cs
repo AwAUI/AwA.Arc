@@ -177,6 +177,7 @@ public static partial class GhostTextDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<GhostText");
@@ -282,16 +283,23 @@ public static partial class GhostTextDemo
                         ],
                     },
                     """
-                    new GhostText
+                    new Div
                     {
-                        IsMultiline = false,
-                        Text = "We shipped",
-                    };
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new GhostText
+                            {
+                                IsMultiline = false,
+                                Text = "We shipped",
+                            },
 
-                    new GhostText
-                    {
-                        Variant = GhostTextVariant.Plain,
-                        Text = "Please review",
+                            new GhostText
+                            {
+                                Variant = GhostTextVariant.Plain,
+                                Text = "Please review",
+                            },
+                        ],
                     };
                     """),
             ],

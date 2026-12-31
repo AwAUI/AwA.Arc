@@ -107,6 +107,7 @@ public static partial class BuildingBlocksDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<BuildingBlocks");
@@ -169,9 +170,16 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { Size = BuildingBlocksSize.Small };
-                    new BuildingBlocks { Size = BuildingBlocksSize.Medium };
-                    new BuildingBlocks { Size = BuildingBlocksSize.Large };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { Size = BuildingBlocksSize.Small },
+                            new BuildingBlocks { Size = BuildingBlocksSize.Medium },
+                            new BuildingBlocks { Size = BuildingBlocksSize.Large },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Semantic tones & custom OKLCH brand Tint",
@@ -188,8 +196,15 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { Tone = BuildingBlocksTone.Neutral };
-                    new BuildingBlocks { Tint = Color.Parse("#16A34A") };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { Tone = BuildingBlocksTone.Neutral },
+                            new BuildingBlocks { Tint = Color.FromRgb(0x16, 0xA3, 0x4A) },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Custom wording & Replay action",
@@ -238,9 +253,16 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full };
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced };
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full },
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced },
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off },
+                        ],
+                    };
                     """),
             ],
             [

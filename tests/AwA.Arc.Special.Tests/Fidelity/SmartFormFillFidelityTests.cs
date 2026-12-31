@@ -298,6 +298,36 @@ public sealed partial class SmartFormFillFidelityTests
     }
 
     [Fact]
+    public async Task ContactCheck_RestoresTheConfirmationAfterHoverAndReleasesTheHiddenButton()
+    {
+        using var pair = MountCard(ArcMotionLevel.Off, width: 687, height: 900, setup: form =>
+        {
+            form.Simulation = SmartFormFillSimulation.CreateDefault();
+            form.AutoPlay = false;
+        });
+        var (host, card) = pair;
+        Assert.True(await card.TrySampleAsync());
+        host.Frame();
+        Element Part(string suffix) => host.FindBySlot("arc-smart-form-fill-" + suffix)!;
+        var check = Part("check-phone");
+        host.Click(check);
+        Assert.NotSame(check, host.Focused);
+        int announcements = card.AnnouncementHistory.Count;
+        host.MoveTo(Part("field-address"));
+        Assert.StartsWith("Address:", card.DisplayedStatusText, StringComparison.Ordinal);
+        host.MoveTo(Point.Zero);
+        Assert.Equal("Phone checked. 1 left to review.", card.DisplayedStatusText);
+        Assert.Equal(announcements, card.AnnouncementHistory.Count);
+        var address = Part("check-address");
+        address.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+        host.KeyDown(address, PhysicalKey.Enter);
+        Assert.Same(Part("field-address"), host.Focused);
+        Assert.Equal("All fields checked.", card.DisplayedStatusText);
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void ContactTour_FillsSixFieldsShowsTheFirstReviewAndMovesOnToTheForwardedNote()
     {
         using var pair = MountCard(width: 687, height: 900, setup: form =>
@@ -334,7 +364,9 @@ public sealed partial class SmartFormFillFidelityTests
         Assert.Null(card.ActiveHighlightFieldId);
         Advance(1800);
         Assert.Equal("phone", card.ActiveHighlightFieldId);
+        Assert.Equal("Mark phone as correct", host.FindBySlot("arc-smart-form-fill-check-phone")!.GetAttribute("aria-label"));
         Advance(800);
+        Assert.Equal("Phone checked. 1 left to review.", card.StatusText);
         Assert.Null(card.ActiveHighlightFieldId);
         Assert.Equal(SmartFormFillFieldState.Checked, card.GetFieldState("phone"));
         Assert.Equal(SmartFormFillFieldState.Review, card.GetFieldState("address"));

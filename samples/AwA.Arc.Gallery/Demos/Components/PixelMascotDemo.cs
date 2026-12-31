@@ -69,19 +69,22 @@ public static partial class PixelMascotDemo
                 "Each sprite pixel snaps to whole device pixels from Scale 1 (24px) to Scale 8 (192px). Pass a single PixelMascotLoop to keep multiple mascots synchronized on one boundary timer with zero per-frame loop overhead.",
                 _ => new PixelMascotSharedLoopScalesView(),
                 """
-                var sharedLoop = new PixelMascotLoop();
-
-                new Div
+                Node BuildExample()
                 {
-                    Class = "flex flex-wrap items-end justify-center gap-6",
-                    Children =
-                    [
-                        new PixelMascot { Loop = sharedLoop, Scale = 1, ShowStatusLabel = false },
-                        new PixelMascot { Loop = sharedLoop, Scale = 2, ShowStatusLabel = false },
-                        new PixelMascot { Loop = sharedLoop, Scale = 4 },
-                        new PixelMascot { Loop = sharedLoop, Scale = 6, ShowStatusLabel = false },
-                    ],
-                };
+                    var sharedLoop = new PixelMascotLoop();
+
+                    return new Div
+                    {
+                        Class = "flex flex-wrap items-end justify-center gap-6",
+                        Children =
+                        [
+                            new PixelMascot { Loop = sharedLoop, Scale = 1, ShowStatusLabel = false },
+                            new PixelMascot { Loop = sharedLoop, Scale = 2, ShowStatusLabel = false },
+                            new PixelMascot { Loop = sharedLoop, Scale = 4 },
+                            new PixelMascot { Loop = sharedLoop, Scale = 6, ShowStatusLabel = false },
+                        ],
+                    };
+                }
                 """),
             new ComponentDemoSection(
                 "Motion Compliance & Localization",
