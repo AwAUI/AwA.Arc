@@ -82,6 +82,7 @@ public sealed partial class PixelMascot : Component
     private bool _runningReducedBoundaryTimer;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
     private bool _readyFired;
@@ -670,6 +671,7 @@ public sealed partial class PixelMascot : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClockNow = false;
@@ -687,11 +689,19 @@ public sealed partial class PixelMascot : Component
         {
             return;
         }
-        if (!wasReducedBoundary && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        if (!DemoViewport.Enabled && !wasReducedBoundary && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
         {
             _hasClockNow = false;
             return;
         }
+
+        // A shared loop supplies status changes independently. Only its
+        // per-sprite motion needs to sleep. Keep observed built-in loops live.
+        if (DemoViewport.Enabled && !wasReducedBoundary &&
+            (_loop is not null || _status is not null ||
+             (OnShownStatusChanged is null && OnStatusChanged is null && ShownStatusChanged is null)) &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = PixelMascotMotion.TickSeconds;
         if (Root?.Clock is { } clock)

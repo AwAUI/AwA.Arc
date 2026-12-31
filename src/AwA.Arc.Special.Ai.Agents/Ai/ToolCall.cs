@@ -153,6 +153,7 @@ public sealed partial class ToolCall : Component
 
     // Clocks & timers
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _actionTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1831,6 +1832,7 @@ public sealed partial class ToolCall : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1844,6 +1846,11 @@ public sealed partial class ToolCall : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled &&
+            !_bodyHeightEngine.IsAnimating(EffectiveMotionLevel) && !_foldHeightEngine.IsAnimating(EffectiveMotionLevel) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

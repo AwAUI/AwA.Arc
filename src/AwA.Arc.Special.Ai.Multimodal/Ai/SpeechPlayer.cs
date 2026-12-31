@@ -151,6 +151,7 @@ public sealed partial class SpeechPlayer : Component
 
     // Single unified UIClock loop
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _inTick;
@@ -1216,8 +1217,8 @@ public sealed partial class SpeechPlayer : Component
         };
         scrubberSurface.Attributes["data-slot"] = "arc-speech-player-waveform";
         scrubberSurface.Attributes["aria-valuemin"] = "0";
-        scrubberSurface.Attributes["aria-valuemax"] = Math.Max(0, (int)Math.Round(_duration)).ToString(CultureInfo.InvariantCulture);
-        scrubberSurface.Attributes["aria-valuenow"] = Math.Max(0, (int)Math.Round(_time)).ToString(CultureInfo.InvariantCulture);
+        scrubberSurface.Attributes["aria-valuemax"] = WholeSeconds(_duration).ToString(CultureInfo.InvariantCulture);
+        scrubberSurface.Attributes["aria-valuenow"] = WholeSeconds(_time).ToString(CultureInfo.InvariantCulture);
         scrubberSurface.Attributes["aria-valuetext"] = labels.PositionOf(_scrubber.ElapsedText, _scrubber.TotalText);
         controlsChildren.Add(scrubberSurface);
 
@@ -2225,8 +2226,29 @@ public sealed partial class SpeechPlayer : Component
         (_transcriptSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
+    private static long WholeSeconds(double time) => Math.Max(0, (long)Math.Floor(time + 1e-6));
+
+    private string? _announcedElapsed;
+    private string? _announcedTotal;
+
+    private void SyncScrubberValue()
+    {
+        // Match the displayed time. The engine caches both strings between
+        // whole seconds, so normal animation frames need no formatting.
+        var elapsed = _scrubber.ElapsedText;
+        var total = _scrubber.TotalText;
+        if ((_announcedElapsed == elapsed && _announcedTotal == total) ||
+            _scrubberSurfaceRef.Current is not { } scrubber) return;
+        _announcedElapsed = elapsed;
+        _announcedTotal = total;
+        scrubber.SetAttributeOverride("aria-valuemax", WholeSeconds(_duration).ToString(CultureInfo.InvariantCulture));
+        scrubber.SetAttributeOverride("aria-valuenow", WholeSeconds(_time).ToString(CultureInfo.InvariantCulture));
+        scrubber.SetAttributeOverride("aria-valuetext", EffectiveLabels.PositionOf(elapsed, total));
+    }
+
     private void InvalidateScrubberPaint()
     {
+        SyncScrubberValue();
         _scrubberPaintVersion++;
         (_scrubberSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
@@ -2285,6 +2307,7 @@ public sealed partial class SpeechPlayer : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -2298,6 +2321,11 @@ public sealed partial class SpeechPlayer : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && EffectiveAutoPlay && EffectiveSimulated && _synthesize is null &&
+            _prepared?.Audio is null && !ManualClock && !_interacted && !_scrubber.IsDragging && !_copiedFeedback &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         // Responsive narrow breakpoint check
         double measuredW = ContainerWidthOverride

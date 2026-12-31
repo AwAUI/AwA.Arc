@@ -141,6 +141,7 @@ public sealed partial class LiveVisitors : Component
     private ArcMotionLevel? _motionLevelOverride;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1125,6 +1126,7 @@ public sealed partial class LiveVisitors : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1138,9 +1140,18 @@ public sealed partial class LiveVisitors : Component
             _hasClock = false;
             return;
         }
-        if (Analytics && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        if (!DemoViewport.Enabled && Analytics && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
         {
             _hasClock = false;
+            return;
+        }
+
+        // Pings expire on our elapsed clock. Ordinary event ages come from
+        // Now(), so refresh those on the first visible tick instead of polling.
+        if (DemoViewport.Enabled && _pushedVisitors.Count == 0 &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+        {
+            _sinceTimes = 1.0;
             return;
         }
 

@@ -135,6 +135,7 @@ public sealed partial class ReferralCard : Component
 
     // Single UIClock loop & deterministic simulation schedulers
     private IDisposable? _frameHandle;
+    private DemoViewport? _viewport;
     private TimeSpan? _lastFrameTime;
     private Action? _stepFrameAction;
     private bool _inFrame;
@@ -1430,6 +1431,7 @@ public sealed partial class ReferralCard : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameHandle?.Dispose();
         _frameHandle = null;
         _lastFrameTime = null;
@@ -1439,7 +1441,15 @@ public sealed partial class ReferralCard : Component
     {
         _frameHandle = null;
         if (!_mounted) return;
-        if (Simulates && AiVisibleTimer.WaitIfHidden(Rt.RootRef, _stepFrameAction ??= StepFrame, out _frameHandle))
+        // Only defer the sample beats. Sending and user-initiated stage changes keep their deadlines.
+        if (DemoViewport.Enabled && _simProgramRunning && OnMilestoneReached is null &&
+            !IsSending && _pendingSimSend is null && _pendingStages.Count == 0 && !_copyEngine.IsCopied &&
+            (_viewport ??= new(Rt.RootRef, RequestLoop)).WaitIfHidden(Root))
+        {
+            _lastFrameTime = null;
+            return;
+        }
+        if (!DemoViewport.Enabled && Simulates && AiVisibleTimer.WaitIfHidden(Rt.RootRef, _stepFrameAction ??= StepFrame, out _frameHandle))
         {
             _lastFrameTime = null;
             return;

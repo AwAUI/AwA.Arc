@@ -45,6 +45,7 @@ public sealed partial class ConnectorSetup : Component
 
     // Scripted AutoPlay state
     private IDisposable? _scriptTimer;
+    private DemoViewport? _scriptViewport;
     private bool _scriptPlaying;
     private bool _scriptPlayed;
     private int _scriptStepIndex;
@@ -305,6 +306,8 @@ public sealed partial class ConnectorSetup : Component
     {
         _scriptPlayed = true;
         _scriptPlaying = false;
+        _scriptViewport?.Cancel();
+        _scriptViewport = null;
         _scriptTimer?.Dispose();
         _scriptTimer = null;
     }
@@ -956,7 +959,7 @@ public sealed partial class ConnectorSetup : Component
     }
 
     private IDisposable ScheduleSimulation(UIClock clock, TimeSpan delay, Action callback) =>
-        _scriptPlaying
+        _scriptPlaying && !DemoViewport.Enabled
             ? AiVisibleTimer.Schedule(Root, _rootRef, delay, callback)!
             : clock.Schedule(delay, callback);
 
@@ -985,12 +988,27 @@ public sealed partial class ConnectorSetup : Component
         }
 
         _scriptTimer?.Dispose();
-        _scriptTimer = AiVisibleTimer.Schedule(Root, _rootRef, step.Pause, () =>
+        Action onStepPause = () =>
         {
             _scriptTimer = null;
             if (!_scriptPlaying || !IsMounted) return;
-            ExecuteScriptStep(step);
-        });
+            // Only defer the next scripted connection. In-flight operations,
+            // user actions and custom providers keep their existing deadlines.
+            if (DemoViewport.Enabled && IsSimulated &&
+                (_scriptViewport = new(_rootRef, RunStep)).WaitIfHidden(Root))
+                return;
+
+            RunStep();
+        };
+        _scriptTimer = DemoViewport.Enabled
+            ? clock.Schedule(step.Pause, onStepPause)
+            : AiVisibleTimer.Schedule(Root, _rootRef, step.Pause, onStepPause);
+
+        void RunStep()
+        {
+            _scriptViewport = null;
+            if (_scriptPlaying && IsMounted) ExecuteScriptStep(step);
+        }
     }
 
     private void ExecuteScriptStep(ConnectorSetupSimulationStep step)
@@ -1056,7 +1074,7 @@ public sealed partial class ConnectorSetup : Component
             StopAnimationLoop();
             return;
         }
-        if (_scriptPlaying && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
+        if (!DemoViewport.Enabled && _scriptPlaying && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
         {
             _hasLastFrameTime = false;
             return;

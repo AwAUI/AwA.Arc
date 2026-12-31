@@ -212,6 +212,7 @@ public sealed partial class TldrToggle : Component
 
     private UIRoot? _layoutRoot;
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -1778,6 +1779,7 @@ public sealed partial class TldrToggle : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTick = false;
@@ -1789,6 +1791,11 @@ public sealed partial class TldrToggle : Component
         if (!IsMounted) return;
         var clock = Root?.Clock;
         if (clock is null) return;
+
+        if (DemoViewport.Enabled && EffectiveAutoPlay && Summarizer is null && !_draggingLength &&
+            PlayingSimulation is not null &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         var now = clock.Now;
         double dt = _hasLastTick ? (now - _lastTick).TotalSeconds : s_frameInterval.TotalSeconds;

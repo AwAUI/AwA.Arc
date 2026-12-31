@@ -64,6 +64,7 @@ public sealed partial class BuildingBlocks : Component
     private bool _initialized;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -764,6 +765,7 @@ public sealed partial class BuildingBlocks : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -777,11 +779,14 @@ public sealed partial class BuildingBlocks : Component
             _hasClock = false;
             return;
         }
-        if (AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
+        if (!DemoViewport.Enabled && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
         {
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;

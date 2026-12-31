@@ -113,6 +113,7 @@ public sealed partial class AgentTimeline : Component
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -975,6 +976,7 @@ public sealed partial class AgentTimeline : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -987,6 +989,13 @@ public sealed partial class AgentTimeline : Component
         {
             return;
         }
+
+        // A simulated stream keeps its own event clock. It can skip painting
+        // while offscreen and recover its position from UTC on the next frame.
+        if (DemoViewport.Enabled && (!_isLive || _run?.IsSimulatedStream == true) &&
+            !_isPlayingExplicit && !_plot.IsScrubberDragging &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;

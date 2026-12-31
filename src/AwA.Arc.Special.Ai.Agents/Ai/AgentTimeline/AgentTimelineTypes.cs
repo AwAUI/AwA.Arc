@@ -188,6 +188,8 @@ public readonly record struct AgentTimelinePlaybackEvent(AgentTimelinePlaybackAc
 /// </summary>
 public sealed class AgentTimelineRun
 {
+    internal bool IsSimulatedStream { get; init; }
+
     /// <summary>An empty run with zero agents, spans, and handoffs.</summary>
     public static AgentTimelineRun Empty { get; } = new();
 

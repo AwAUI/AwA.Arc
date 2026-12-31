@@ -165,6 +165,7 @@ public sealed partial class AgentStatus : Component
     private bool _hasClock;
     private double _tickAccum;
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private bool _frameTimerIsFast;
     private IDisposable? _settleTimer;
     private IDisposable? _openedTimer;
@@ -1656,6 +1657,7 @@ public sealed partial class AgentStatus : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1666,6 +1668,13 @@ public sealed partial class AgentStatus : Component
     {
         _frameTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
+
+        if (DemoViewport.Enabled &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+        {
+            _hasClock = false;
+            return;
+        }
 
         var now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : 0.016;

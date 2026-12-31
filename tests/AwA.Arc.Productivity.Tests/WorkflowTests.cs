@@ -214,6 +214,45 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public void WorkflowCanvas_OffscreenEdgesAndRunningBadgesWaitForLayout()
+    {
+        const string name = "AwA.Arc.PauseOffscreenDemos";
+        bool previous = AppContext.TryGetSwitch(name, out bool value) && value;
+        AppContext.SetSwitch(name, true);
+        try
+        {
+            using var host = new ProductivityHost(1200, 360);
+            var chart = new WorkflowCanvas { Graph = CreateSamplePipeline(), Class = "w-full h-full" };
+            host.Mount(new Div
+            {
+                Style = "position: absolute; top: 550px; width: 1150px; height: 670px;",
+                Children = [chart],
+            });
+            void Advance()
+            {
+                host.Clock.Advance(TimeSpan.FromMilliseconds(150));
+                host.Frame();
+            }
+            Advance();
+            Assert.Equal(0, host.Clock.PendingCount);
+            host.Resize(1200, 1300);
+            Advance();
+            Assert.True(host.Clock.PendingCount >= 2); // Both edge pulses and the running node's icon.
+            host.Resize(1200, 360);
+            Advance();
+            Assert.Equal(0, host.Clock.PendingCount);
+            host.Root.Mount(new Div());
+            host.Resize(1200, 1300);
+            Advance();
+            Assert.Equal(0, host.Clock.PendingCount);
+        }
+        finally
+        {
+            AppContext.SetSwitch(name, previous);
+        }
+    }
+
+    [Fact]
     public void WorkflowCanvas_RunningEdgeAnimationPanZoomNodeDragAndMarquee_ZeroRebuilds()
     {
         using var host = new ProductivityHost(1200, 720);

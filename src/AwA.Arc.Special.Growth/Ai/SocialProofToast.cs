@@ -103,6 +103,7 @@ public sealed partial class SocialProofToast : Component
     private Size _lastSurfaceSize = new(SocialProofToastTokens.CornerWidth, SocialProofToastTokens.ReservedHeight(3));
 
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private AiVisibleTimer? _dwellTimer;
     private bool _hasClock;
@@ -1142,6 +1143,7 @@ public sealed partial class SocialProofToast : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         if (_dwellTimer is not null)
         {
             _remaining = Remaining;
@@ -1164,7 +1166,13 @@ public sealed partial class SocialProofToast : Component
         {
             return;
         }
-        if (AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        if (DemoViewport.Enabled && _events is not { Count: > 0 } && OnShown is null &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+        {
+            _hasClock = false;
+            return;
+        }
+        if (!DemoViewport.Enabled && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;

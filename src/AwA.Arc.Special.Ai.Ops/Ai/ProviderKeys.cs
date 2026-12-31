@@ -192,6 +192,7 @@ public sealed partial class ProviderKeys : Component
 
     // Runtime & clock state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1561,6 +1562,11 @@ public sealed partial class ProviderKeys : Component
 
     // ------------------------------------------------------------------ Single UIClock Frame Loop (zero idle timers)
 
+    // Hiding a skeleton must not extend a key reveal, undo window or pending verification.
+    private static bool HasDeadline(RowState row) =>
+        row.IsRevealed || row.PendingRemoval is not null || row.CopyFeedbackRemaining > 0.001 ||
+        row.RetestSimActive || row.FormSimActive || row.ConnectedHoldActive;
+
     private bool NeedsFrameLoop()
     {
         var motion = EffectiveMotionLevel;
@@ -1571,12 +1577,7 @@ public sealed partial class ProviderKeys : Component
         for (int i = 0; i < _rows.Count; i++)
         {
             var row = _rows[i];
-            if (row.IsRevealed
-                || row.PendingRemoval is not null
-                || row.CopyFeedbackRemaining > 0.001
-                || row.RetestSimActive
-                || row.FormSimActive
-                || row.ConnectedHoldActive
+            if (HasDeadline(row)
                 || row.DrawerSpring.IsAnimating
                 || row.InfoEngine.IsAnimating(motion)
                 || row.StatusEngine.IsAnimating(motion)
@@ -1619,6 +1620,7 @@ public sealed partial class ProviderKeys : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1632,6 +1634,10 @@ public sealed partial class ProviderKeys : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && _isLoading && !_rows.Exists(HasDeadline) &&
+            (_viewport ??= new(_rootRef, EnsureTimerState)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : 0.016;

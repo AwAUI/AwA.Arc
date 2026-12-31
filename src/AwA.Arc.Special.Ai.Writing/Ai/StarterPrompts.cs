@@ -225,6 +225,7 @@ public sealed partial class StarterPrompts : Component
 
     // Single shared UIClock frame loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -1545,6 +1546,7 @@ public sealed partial class StarterPrompts : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         if (_frameTimer is not null)
         {
             _frameTimer.Dispose();
@@ -1560,6 +1562,10 @@ public sealed partial class StarterPrompts : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && !_simulatedSendActive &&
+            (_viewport ??= new(_rootRef, EnsureLoopRunning)).WaitIfHidden(Root))
+            return;
 
         var clock = Root?.Clock;
         double dt = 0.016;

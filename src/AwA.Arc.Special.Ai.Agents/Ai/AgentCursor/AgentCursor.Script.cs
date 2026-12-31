@@ -37,6 +37,7 @@ public sealed partial class AgentCursor
 
     // Single UIClock frame loop (disposed immediately when idle / paused / settled / unmounted)
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -369,11 +370,15 @@ public sealed partial class AgentCursor
         {
             return;
         }
-        if (EffectiveSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        if (!DemoViewport.Enabled && EffectiveSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && _autoPlay && PlayingSimulation is not null && !IsHeldByPerson &&
+            (_viewport ??= new(_rootRef, UpdateFrameClock)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;
@@ -512,6 +517,7 @@ public sealed partial class AgentCursor
 
     private void StopFrameClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;

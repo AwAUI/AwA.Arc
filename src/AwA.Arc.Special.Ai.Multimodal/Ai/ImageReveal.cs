@@ -59,6 +59,7 @@ public sealed partial class ImageReveal : Component
     private ConcurrentQueue<(CancellationTokenSource Job, ImageRevealProgress Report)>? _pendingReports;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1565,6 +1566,7 @@ public sealed partial class ImageReveal : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1574,13 +1576,20 @@ public sealed partial class ImageReveal : Component
     {
         _timer = null;
         if (!IsMounted) return;
-        if (AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
+        if (!DemoViewport.Enabled && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate, out _timer))
         {
             _hasClock = false;
             return;
         }
 
         DrainPendingJobReports();
+
+        if (DemoViewport.Enabled && CurrentMode != Mode.Job &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+        {
+            _hasClock = false;
+            return;
+        }
 
         double dt = 1.0 / 60.0;
         if (Root?.Clock is { } clock)

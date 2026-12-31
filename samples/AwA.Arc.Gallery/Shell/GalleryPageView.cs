@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using AwA.Arc.Gallery.Catalog;
 using AwA.Arc.Gallery.Docs;
 using AwAUI.Svg;
@@ -30,13 +31,13 @@ public sealed partial class GalleryPageView : Component
     private ComponentPageSpec? _cachedSpec;
     private string? _cachedApiSlug;
     private IReadOnlyList<TableRow>? _cachedApiRows;
-    private IReadOnlyDictionary<string, Ref<Element>>? _sectionAnchors;
-    private IReadOnlyList<string>? _tocAnchorIds;
+    private Ref<Element>?[] _sectionAnchors = [];
 
     private readonly Ref<Element> _scrollViewportRef = new();
     private readonly Ref<Element> _scrollContentRef = new();
     private readonly ScrollController _scroll = new();
     private readonly State<int> _activeToc = new(0);
+    private readonly State<string?> _fallbackKey = new((string?)null);
     private readonly State<GalleryDocPage?> _asyncDoc = new((GalleryDocPage?)null);
 
     public GalleryEntry? Entry { get; set; }
@@ -50,8 +51,7 @@ public sealed partial class GalleryPageView : Component
         _cachedSpecSlug = null;
         _cachedApiRows = null;
         _cachedApiSlug = null;
-        _sectionAnchors = null;
-        _tocAnchorIds = null;
+        _sectionAnchors = [];
     }
 
     protected override Node Build()
@@ -100,8 +100,13 @@ public sealed partial class GalleryPageView : Component
             return null;
         }, $"{entry.Slug}|{requestedLang}");
 
+        // A provisional example would be laid out twice, often with a different
+        // summary height. Keep the title stable while the selected document is
+        // in flight. Offline or unusually slow hosts still get the built-in demo.
+        bool waiting = doc is null && GalleryAssets.NetworkLoader is not null
+            && _fallbackKey.Value != $"{entry.Slug}|{requestedLang}";
         string displayTitle = doc?.Title ?? entry.Title;
-        string displaySummary = doc?.Summary ?? entry.Summary;
+        string displaySummary = waiting ? uiText.LoadingText : doc?.Summary ?? entry.Summary;
 
         // 1. Breadcrumb: Components > Category > Title
         var breadcrumbItems = new NodeList();
@@ -109,7 +114,7 @@ public sealed partial class GalleryPageView : Component
         {
             Class = "text-[13px] text-muted hover:text-foreground transition-colors cursor-pointer bg-transparent border-0 p-0 outline-none",
             OnClick = _ => OnNavigate?.Invoke(entry.IsDoc ? GalleryRoute.ForDoc("getting-started") : GalleryRoute.ComponentsIndex),
-            Children = [new UIText(entry.IsDoc ? uiText.DocsCrumb : uiText.ComponentsCrumb)],
+            Children = [GalleryShell.ButtonText(entry.IsDoc ? uiText.DocsCrumb : uiText.ComponentsCrumb)],
         };
         rootCrumb.Attributes["type"] = "button";
         breadcrumbItems.Add(rootCrumb);
@@ -147,6 +152,24 @@ public sealed partial class GalleryPageView : Component
                 new UIText(displaySummary) { Class = "max-w-[680px] text-base leading-relaxed text-secondary" },
             ],
         };
+
+        if (waiting)
+        {
+            _sectionAnchors = [];
+            return new Div
+            {
+                Class = "flex flex-1 min-w-0 min-h-0 bg-background",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "mx-auto flex w-full max-w-[880px] flex-col px-8 lg:px-14 pt-9 pb-24",
+                        Children = [headerBlock],
+                    },
+                    new Div { Class = "gallery-toc-rail w-[196px] shrink-0" },
+                ],
+            };
+        }
 
         // 3. Install command + Ready status pill + Copy page / Copy code buttons
         // NuGet ids carry the AwAUI prefix, assembly names do not (Directory.Build.targets).
@@ -448,8 +471,12 @@ public sealed partial class GalleryPageView : Component
             }
         }
 
-        _sectionAnchors = anchors;
-        _tocAnchorIds = tocAnchorIds;
+        // Resolve ids once. Keep live refs so reflow (font load, demo resize) changes the offsets.
+        _sectionAnchors = new Ref<Element>?[tocAnchorIds.Count];
+        for (int i = 0; i < tocAnchorIds.Count; i++)
+        {
+            _sectionAnchors[i] = anchors.GetValueOrDefault(tocAnchorIds[i]);
+        }
 
         // Main scrollable document column (max-w 880px + px-8 lg:px-14 pt-9 pb-24 matching ArcGallery)
         var mainScroll = new Div
@@ -475,7 +502,7 @@ public sealed partial class GalleryPageView : Component
             ? new GalleryToc
             {
                 Sections = tocSections,
-                ActiveIndex = Math.Clamp(_activeToc.Value, 0, tocSections.Count - 1),
+                ActiveIndexState = _activeToc,
                 UiArcSlug = entry.ArcSlug,
                 HeadingText = uiText.OnThisPage,
                 BackToTopText = uiText.BackToTop,
@@ -495,19 +522,26 @@ public sealed partial class GalleryPageView : Component
         };
     }
 
-    private async System.Threading.Tasks.Task LoadDocAsync(GalleryEntry entry, string language, Func<bool> isCancelled)
+    private async Task LoadDocAsync(GalleryEntry entry, string language, Func<bool> isCancelled)
     {
-        var loaded = await GalleryDocs.GetAsync(entry, language);
-        if (!isCancelled() && loaded is not null)
+        string key = $"{entry.Slug}|{language}";
+        var load = GalleryDocs.GetAsync(entry, language);
+        if (!load.IsCompleted && await Task.WhenAny(load, Task.Delay(1200)) != load)
         {
-            _asyncDoc.Value = loaded;
+            if (isCancelled()) return;
+            _fallbackKey.Value = key;
         }
+        var loaded = await load;
+        if (isCancelled()) return;
+        if (loaded is null) _fallbackKey.Value = key;
+        else _asyncDoc.Value = loaded;
     }
 
     private void ScrollToSection(int index)
     {
         _activeToc.Value = index;
-        if (TryGetAnchorOffsetY(index, out float targetY))
+        if (_scrollContentRef.Current is { } content && content.GetBoundingClientRect() is { IsFinite: true } rect
+            && TryGetAnchorOffsetY(index, rect.Y, out float targetY))
         {
             _scroll.ScrollTo(0, Math.Max(0f, targetY - 24f));
         }
@@ -519,17 +553,21 @@ public sealed partial class GalleryPageView : Component
 
     private void HandleScroll(ScrollEvent e)
     {
-        if (_tocAnchorIds is null || _tocAnchorIds.Count == 0 || _sectionAnchors is null)
+        if (_sectionAnchors.Length == 0 || _scrollContentRef.Current is not { } content)
         {
             return;
         }
-        float offsetY = e.Offset.Y;
+        var contentRect = content.GetBoundingClientRect();
+        if (!contentRect.IsFinite) return;
+        float threshold = e.Offset.Y + 120f;
         int active = 0;
-        for (int i = 0; i < _tocAnchorIds.Count; i++)
+        // The last matching section wins, including when a heading has no anchor.
+        for (int i = _sectionAnchors.Length - 1; i > 0; i--)
         {
-            if (TryGetAnchorOffsetY(i, out float anchorY) && anchorY <= offsetY + 120f)
+            if (TryGetAnchorOffsetY(i, contentRect.Y, out float anchorY) && anchorY <= threshold)
             {
                 active = i;
+                break;
             }
         }
         if (active != _activeToc.Peek())
@@ -538,29 +576,19 @@ public sealed partial class GalleryPageView : Component
         }
     }
 
-    private bool TryGetAnchorOffsetY(int index, out float offsetY)
+    private bool TryGetAnchorOffsetY(int index, float contentY, out float offsetY)
     {
         offsetY = 0f;
-        if (_tocAnchorIds is null || _sectionAnchors is null || index < 0 || index >= _tocAnchorIds.Count)
-        {
-            return false;
-        }
-        string anchorId = _tocAnchorIds[index];
-        if (!_sectionAnchors.TryGetValue(anchorId, out var anchorRef) || anchorRef.Current is not { } anchorEl)
-        {
-            return false;
-        }
-        if (_scrollContentRef.Current is not { } contentEl)
+        if ((uint)index >= (uint)_sectionAnchors.Length || _sectionAnchors[index]?.Current is not { } anchorEl)
         {
             return false;
         }
         var anchorRect = anchorEl.GetBoundingClientRect();
-        var contentRect = contentEl.GetBoundingClientRect();
-        if (!anchorRect.IsFinite || !contentRect.IsFinite)
+        if (!anchorRect.IsFinite)
         {
             return false;
         }
-        offsetY = anchorRect.Y - contentRect.Y;
+        offsetY = anchorRect.Y - contentY;
         return true;
     }
 

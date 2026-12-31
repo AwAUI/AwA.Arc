@@ -146,6 +146,7 @@ public sealed partial class ReasoningBlock : Component
     internal bool ShowStepStatus { get; init; }
     private IDisposable? _tourTimer;
     private bool _manualExpansion;
+    private DemoViewport? _viewport;
     private IDisposable? _autoCollapseTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -1829,6 +1830,7 @@ public sealed partial class ReasoningBlock : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1842,11 +1844,15 @@ public sealed partial class ReasoningBlock : Component
             _hasClock = false;
             return;
         }
-        if (IsSimulating && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        if (!DemoViewport.Enabled && IsSimulating && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
         {
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && _autoPlay && IsSimulating &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

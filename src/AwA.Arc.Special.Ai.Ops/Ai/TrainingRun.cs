@@ -180,6 +180,7 @@ public sealed partial class TrainingRun : Component
     // Player & runtime state
     private TrainingRunPlayer? _player;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -1108,6 +1109,7 @@ public sealed partial class TrainingRun : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1121,11 +1123,17 @@ public sealed partial class TrainingRun : Component
             _hasClock = false;
             return;
         }
-        if (IsSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        if (!DemoViewport.Enabled && IsSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
         {
             _hasClock = false;
             return;
         }
+
+        // Fixed examples animate their spinner even without a simulation. Real
+        // status updates and deployment callbacks arrive outside this paint loop.
+        if (DemoViewport.Enabled &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
