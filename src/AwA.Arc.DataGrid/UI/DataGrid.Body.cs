@@ -173,6 +173,7 @@ public sealed partial class DataGrid
 
         var viewport = new Div
         {
+            Key = "__dg-viewport",
             Ref = _viewportRef,
             TabIndex = 0,
             Class = "relative w-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
@@ -1489,6 +1490,17 @@ public sealed partial class DataGrid
         };
         rowEl.Attributes["role"] = "row";
         rowEl.Attributes["data-slot"] = "arc-datagrid-row";
+        DataGridRowState rowState = store.GetRowState(row.Id);
+        if (rowState != DataGridRowState.Unchanged)
+        {
+            rowEl.Attributes["data-row-state"] = rowState switch
+            {
+                DataGridRowState.Added => "added",
+                DataGridRowState.Modified => "modified",
+                DataGridRowState.Deleted => "deleted",
+                _ => "unchanged",
+            };
+        }
         return rowEl;
     }
 
