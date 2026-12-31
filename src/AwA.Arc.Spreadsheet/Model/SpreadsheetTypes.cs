@@ -830,6 +830,7 @@ public enum SpreadsheetChangeReason
     Undo = 12,
     Redo = 13,
     Import = 14,
+    DataValidation = 15,
 }
 
 /// <summary>Workbook mutation notification payload.</summary>

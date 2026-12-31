@@ -111,6 +111,8 @@ public sealed partial class Spreadsheet
                         return;
                     }
                     CancelEdit();
+                    _listDropdownOpen.Value = false;
+                    _validationAlert.Value = null;
                     wb.ActiveSheetIndex = idx;
                     _viewportRef.Current?.ScrollController.JumpTo(0, 0);
                     _selection.Clamp(wb.ActiveSheet);

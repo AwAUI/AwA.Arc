@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
@@ -13,12 +14,12 @@ public sealed partial class Spreadsheet
     // window and compare rendered values, since cells can change in place.
     private readonly record struct CellAppearance(double Width, double Height, double? StickyLeft,
         bool FrozenEdge, bool Lines, bool Selected, bool Active, bool FillCorner, bool Locked,
-        bool Error, bool Numeric, string Text, SpreadsheetCellStyle? Style);
+        bool Error, bool Numeric, bool HasListTrigger, bool ListOpen, string Text, SpreadsheetCellStyle? Style);
 
     private sealed record CachedCell(CellAppearance Appearance, Div Node);
 
     private sealed record CachedRow(Div Node, double Height, bool Selected, double? Top, double Width, bool FrozenBand,
-        int FrozenColumns, double LeftSpacer, double RightSpacer);
+        int FrozenColumns, double LeftSpacer, double RightSpacer, bool HasOpenDropdown);
 
     private readonly record struct HeaderWindow(int Version, double DefaultWidth, int Columns, int Frozen,
         int First, int Last, int SelectionStart, int SelectionEnd);
@@ -49,7 +50,8 @@ public sealed partial class Spreadsheet
         double vpWidth,
         double gridHeight,
         bool editing,
-        bool editingInBar)
+        bool editingInBar,
+        bool listDropdownOpen)
     {
         if (!ReferenceEquals(_cachedSheet, sheet))
         {
@@ -128,7 +130,7 @@ public sealed partial class Spreadsheet
             {
                 frozenNodes.Add(BuildSheetRow(
                     wb, sheet, r, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol,
-                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar,
+                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar, listDropdownOpen,
                     topPx: null, isFrozenRow: true, isLastFrozenRow: r == frozenRows - 1));
             }
             var frozenBand = new Div
@@ -155,7 +157,7 @@ public sealed partial class Spreadsheet
                 double rowTop = _rowOffsets[r] - bodyTopOffset;
                 bodyKids.Add(BuildSheetRow(
                     wb, sheet, r, frozenCols, stickyColLeft, firstScrollCol, lastScrollCol,
-                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar,
+                    leftSpacerW, rightSpacerW, totalW, selNorm, active, editing, editingInBar, listDropdownOpen,
                     topPx: rowTop, isFrozenRow: false, isLastFrozenRow: false));
             }
 
@@ -176,7 +178,7 @@ public sealed partial class Spreadsheet
                 double mergedH = MergedHeight(mr);
                 var overlayCell = BuildCellNode(
                     wb, sheet, mr.StartRow, mr.StartColumn, mergedW, mergedH, mr, selNorm, active,
-                    editing, editingInBar, stickyLeft: null, isLastFrozenCol: false, isOverlayAnchor: true);
+                    editing, editingInBar, listDropdownOpen, stickyLeft: null, isLastFrozenCol: false, isOverlayAnchor: true);
                 overlayCell.Style = (overlayCell.Style.Text ?? string.Empty) +
                     FormattableString.Invariant($" position: absolute; left: {anchorX:0.##}px; top: {anchorY:0.##}px; z-index: 5;");
                 if (frozen) frozenNodes!.Add(overlayCell);
@@ -343,6 +345,7 @@ public sealed partial class Spreadsheet
         SpreadsheetAddress active,
         bool editing,
         bool editingInBar,
+        bool listDropdownOpen,
         double? topPx,
         bool isFrozenRow,
         bool isLastFrozenRow)
@@ -350,6 +353,7 @@ public sealed partial class Spreadsheet
         double h = sheet.GetRowHeight(row);
         bool rowSelected = row >= selNorm.MinRow && row <= selNorm.MaxRow;
         bool frozenBand = isFrozenRow && !isLastFrozenRow;
+        bool rowHasOpenDropdown = listDropdownOpen && active.Row == row && !editing;
         _visibleRows.TryGetValue(row, out var cached);
         var kids = new NodeList(1 + frozenCols + Math.Max(0, lastScrollCol - firstScrollCol + 1)
             + (leftSpacerW > 0 ? 1 : 0) + (rightSpacerW > 0 ? 1 : 0));
@@ -375,7 +379,7 @@ public sealed partial class Spreadsheet
             }
 
             kids.Add(BuildCellNode(
-                wb, sheet, row, col, cw, h, merge, selNorm, active, editing, editingInBar,
+                wb, sheet, row, col, cw, h, merge, selNorm, active, editing, editingInBar, listDropdownOpen,
                 stickyLeft, lastFrozen, isOverlayAnchor: false));
         }
 
@@ -402,7 +406,8 @@ public sealed partial class Spreadsheet
         // Compare the actual descriptors, including focus, fill handles and selection.
         // A new editor, merged range or changed cell prevents reusing the old row.
         if (cached is not null && cached.Top == topPx && cached.Width == totalW &&
-            cached.FrozenBand == frozenBand && cached.Node.Children.Count == kids.Count)
+            cached.FrozenBand == frozenBand && cached.HasOpenDropdown == rowHasOpenDropdown &&
+            cached.Node.Children.Count == kids.Count)
         {
             var old = cached.Node.Children;
             int i = 0;
@@ -415,6 +420,7 @@ public sealed partial class Spreadsheet
         }
 
         string posCls = topPx.HasValue ? "absolute left-0 right-0 flex overflow-visible" : "relative flex w-full overflow-visible";
+        if (rowHasOpenDropdown) posCls += " z-40";
         string style = topPx.HasValue
             ? FormattableString.Invariant($"top: {topPx.Value:0.##}px; height: {h:0.##}px; min-width: {totalW:0.##}px;")
             : FormattableString.Invariant($"height: {h:0.##}px; min-width: {totalW:0.##}px;");
@@ -433,7 +439,7 @@ public sealed partial class Spreadsheet
         rowNode.Attributes["role"] = "row";
         rowNode.Attributes["aria-rowindex"] = (row + 1).ToString(CultureInfo.InvariantCulture);
         _nextRows.Add(row, new CachedRow(rowNode, h, rowSelected, topPx, totalW, frozenBand,
-            frozenCols, leftSpacerW, rightSpacerW));
+            frozenCols, leftSpacerW, rightSpacerW, rowHasOpenDropdown));
         return rowNode;
     }
 
@@ -476,6 +482,7 @@ public sealed partial class Spreadsheet
         SpreadsheetAddress active,
         bool editing,
         bool editingInBar,
+        bool listDropdownOpen,
         double? stickyLeft,
         bool isLastFrozenCol,
         bool isOverlayAnchor)
@@ -488,6 +495,11 @@ public sealed partial class Spreadsheet
         bool isError = cell is { Value.IsError: true };
         bool isLocked = ReadOnly || sheet.IsCellReadOnly(row, col);
         bool showInlineEditor = isActive && editing && !editingInBar && !isLocked;
+        SpreadsheetDataValidationEntry? listRule = isActive && !isLocked && !showInlineEditor
+            ? sheet.GetPrimaryListValidation(addr)
+            : null;
+        bool hasListTrigger = listRule is not null;
+        bool showListPopover = hasListTrigger && listDropdownOpen;
 
         double renderW = merge.HasValue ? MergedWidth(merge.Value) : slotWidth;
         double renderH = merge.HasValue ? MergedHeight(merge.Value) : slotHeight;
@@ -498,11 +510,11 @@ public sealed partial class Spreadsheet
         string display = cell?.ToDisplayString(EffectiveCulture) ?? string.Empty;
         bool numeric = cell is { Value.IsNumeric: true };
         // Merged overlays are positioned by the caller. Never cache those
-        // mutable descriptors or keep a live editor after it loses focus.
-        bool cacheable = !merge.HasValue && !showInlineEditor;
+        // mutable descriptors or keep a live editor/open dropdown after it changes.
+        bool cacheable = !merge.HasValue && !showInlineEditor && !showListPopover;
         var appearance = new CellAppearance(slotWidth, slotHeight, stickyLeft, isLastFrozenCol,
             sheet.GridLinesVisible, isInSelection, isActive, isFillCorner, isLocked,
-            isError, numeric, display, st);
+            isError, numeric, hasListTrigger, showListPopover, display, st);
         if (cacheable && _visibleCells.TryGetValue(addr, out var cached) && cached.Appearance == appearance)
         {
             _nextCells.Add(addr, cached);
@@ -564,7 +576,7 @@ public sealed partial class Spreadsheet
         string bgCls = isError
             ? "bg-danger-subtle/40"
             : (isInSelection && !isActive ? "bg-accent-subtle/60" : "bg-surface");
-        string activeCls = isActive ? "arc-ss-cell-active z-10" : string.Empty;
+        string activeCls = isActive ? (showListPopover ? "arc-ss-cell-active z-50" : "arc-ss-cell-active z-10") : string.Empty;
         string borderCls = sheet.GridLinesVisible ? "border-r border-b border-border-subtle" : string.Empty;
         string frozenCls = stickyLeft.HasValue ? "sticky z-15" : "relative";
         string freezeEdge = isLastFrozenCol ? "arc-ss-frozen-col-edge" : string.Empty;
@@ -573,6 +585,30 @@ public sealed partial class Spreadsheet
         if (showInlineEditor)
         {
             contentKids.Add(new SpreadsheetEditView { Content = () => BuildInlineEditor(addr) });
+        }
+        else if (hasListTrigger)
+        {
+            contentKids.Add(new UIText(display)
+            {
+                Class = $"flex-1 min-w-0 text-xs leading-tight {(st?.WrapText == true ? "whitespace-pre-wrap break-words" : "truncate")} tabular-nums{textCls}",
+            });
+
+            var triggerBtn = new UIButton
+            {
+                Class = "arc-ss-btn ml-1 inline-flex size-4 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-muted text-secondary hover:bg-accent-subtle hover:text-accent cursor-pointer",
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    _listDropdownOpen.Value = !_listDropdownOpen.Peek();
+                },
+                Children = [ArcSpreadsheetParts.Glyph(ArcIcons.ChevronDown, "size-2.5")],
+            };
+            triggerBtn.Attributes["type"] = "button";
+            triggerBtn.Attributes["aria-label"] = $"Open list for {addr.ToA1()}";
+            triggerBtn.Attributes["aria-expanded"] = showListPopover ? "true" : "false";
+            triggerBtn.Attributes["data-slot"] = "arc-spreadsheet-list-trigger";
+            contentKids.Add(triggerBtn);
         }
         else
         {
@@ -616,13 +652,19 @@ public sealed partial class Spreadsheet
             };
         }
 
+        var cellChildren = new NodeList { outerContent };
+        if (showListPopover && listRule is not null)
+        {
+            cellChildren.Add(BuildListDropdownPopover(wb, sheet, addr, listRule.Rule, display));
+        }
+
         var cellDiv = new Div
         {
             Class = $"arc-ss-cell {frozenCls} {freezeEdge} shrink-0 overflow-visible {borderCls} {bgCls} {activeCls}",
             Style = styleParts.ToString(),
             OnPointerDown = e => HandleCellPointerDown(e, wb, sheet, row, col),
             OnPointerEnter = _ => HandleCellPointerEnter(sheet, row, col),
-            Children = [outerContent],
+            Children = cellChildren,
         };
         cellDiv.Attributes["role"] = "gridcell";
         cellDiv.Attributes["data-slot"] = "arc-spreadsheet-cell";
@@ -679,6 +721,60 @@ public sealed partial class Spreadsheet
         editor.Attributes["aria-label"] = $"Edit {addr.ToA1()}";
         editor.Attributes["data-slot"] = "arc-spreadsheet-inline-editor";
         return editor;
+    }
+
+    private Node BuildListDropdownPopover(
+        SpreadsheetWorkbook wb,
+        SpreadsheetSheet sheet,
+        SpreadsheetAddress addr,
+        SpreadsheetDataValidation rule,
+        string currentDisplay)
+    {
+        IReadOnlyList<string> options = wb.ResolveDataValidationListOptions(sheet, rule);
+        var listKids = new NodeList(Math.Max(1, options.Count));
+        if (options.Count == 0)
+        {
+            listKids.Add(new UIText("No options") { Class = "px-2 py-1 text-[11px] text-muted" });
+        }
+        else
+        {
+            for (int i = 0; i < options.Count; i++)
+            {
+                string opt = options[i];
+                bool selected = string.Equals(opt, currentDisplay, StringComparison.OrdinalIgnoreCase);
+                var item = new UIButton(opt)
+                {
+                    Class = selected
+                        ? "flex h-6 w-full items-center rounded-control border-0 bg-accent-subtle px-2 text-left text-xs font-medium text-accent cursor-pointer"
+                        : "flex h-6 w-full items-center rounded-control border-0 bg-transparent px-2 text-left text-xs text-foreground hover:bg-surface-muted cursor-pointer",
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        _listDropdownOpen.Value = false;
+                        wb.TrySetCellInput(sheet, addr, opt, out SpreadsheetDataValidationResult validation);
+                        if (validation.IsValid) _validationAlert.Value = null;
+                        _viewportRef.Current?.Focus();
+                    },
+                };
+                item.Attributes["type"] = "button";
+                item.Attributes["role"] = "option";
+                item.Attributes["aria-selected"] = selected ? "true" : "false";
+                item.Attributes["data-slot"] = "arc-spreadsheet-list-option";
+                listKids.Add(item);
+            }
+        }
+
+        var popover = new Div
+        {
+            Class = "absolute left-0 top-full z-50 mt-0.5 flex min-w-[140px] max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-panel border border-border bg-surface p-1 shadow-floating",
+            OnPointerDown = e => e.StopPropagation(),
+            Children = listKids,
+        };
+        popover.Attributes["role"] = "listbox";
+        popover.Attributes["aria-label"] = $"Allowed values for {addr.ToA1()}";
+        popover.Attributes["data-slot"] = "arc-spreadsheet-list-dropdown";
+        return popover;
     }
 
     private static Node HorizontalSpacer(double width)

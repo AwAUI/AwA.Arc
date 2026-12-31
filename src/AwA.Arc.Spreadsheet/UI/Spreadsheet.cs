@@ -41,6 +41,8 @@ public sealed partial class Spreadsheet : Component
     private readonly State<string?> _renamingSheetId = new((string?)null);
     private readonly State<string> _renameDraft = new(string.Empty);
     private readonly State<string?> _statusMessage = new((string?)null);
+    private readonly State<SpreadsheetDataValidationViolation?> _validationAlert = new((SpreadsheetDataValidationViolation?)null);
+    private readonly State<bool> _listDropdownOpen = new(false);
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _viewportRef = new();
@@ -107,6 +109,13 @@ public sealed partial class Spreadsheet : Component
 
     public Action<SpreadsheetSelection>? OnSelectionChanged { get; set; }
 
+    /// <summary>Invoked when a cell edit, paste, fill, or clear violates a data validation rule.</summary>
+    public Action<SpreadsheetDataValidationResult>? OnValidationFailed { get; set; }
+
+    public SpreadsheetDataValidationViolation? ActiveValidationAlert => _validationAlert.Peek();
+
+    public void DismissValidationAlert() => _validationAlert.Value = null;
+
     public string? Class { get; set; }
 
     [CaptureUnmatchedAttributes]
@@ -133,9 +142,11 @@ public sealed partial class Spreadsheet : Component
         if (_boundWorkbook is not null)
         {
             _boundWorkbook.Changed -= HandleWorkbookChanged;
+            _boundWorkbook.ValidationFailed -= HandleWorkbookValidationFailed;
         }
         _boundWorkbook = target;
         _boundWorkbook.Changed += HandleWorkbookChanged;
+        _boundWorkbook.ValidationFailed += HandleWorkbookValidationFailed;
         _selection.Clamp(target.ActiveSheet);
     }
 
@@ -143,6 +154,23 @@ public sealed partial class Spreadsheet : Component
     {
         _selection.Clamp(ActiveSheet);
         OnWorkbookChanged?.Invoke(evt);
+        BumpRevision();
+    }
+
+    private void HandleWorkbookValidationFailed(SpreadsheetDataValidationResult result)
+    {
+        SpreadsheetDataValidationViolation? primary = result.PrimaryViolation;
+        if (primary is not null)
+        {
+            if (primary.ShowAlert)
+            {
+                _validationAlert.Value = primary;
+            }
+            _statusMessage.Value = string.IsNullOrEmpty(primary.Title)
+                ? primary.Message
+                : $"{primary.Title}: {primary.Message}";
+        }
+        OnValidationFailed?.Invoke(result);
         BumpRevision();
     }
 
@@ -154,6 +182,7 @@ public sealed partial class Spreadsheet : Component
         if (_boundWorkbook is not null)
         {
             _boundWorkbook.Changed -= HandleWorkbookChanged;
+            _boundWorkbook.ValidationFailed -= HandleWorkbookValidationFailed;
             _boundWorkbook = null;
         }
         base.OnUnmount();
@@ -295,7 +324,7 @@ public sealed partial class Spreadsheet : Component
         if (_clipboard is not null && (sysText is null || string.Equals(sysText, _clipboard.Text, StringComparison.Ordinal)))
         {
             pasted = ActiveWorkbook.PastePayload(sheet, dest, _clipboard);
-            if (_clipboard.IsCut) _clipboard = null;
+            if (pasted.HasValue && _clipboard.IsCut) _clipboard = null;
         }
         else if (!string.IsNullOrEmpty(sysText))
         {
@@ -304,9 +333,10 @@ public sealed partial class Spreadsheet : Component
 
         if (pasted.HasValue)
         {
+            if (ActiveWorkbook.LastValidationResult.IsValid) _validationAlert.Value = null;
             _selection.SelectRange(sheet, pasted.Value);
             OnSelectionChanged?.Invoke(_selection);
-            _statusMessage.Value = $"Pasted {pasted.Value.ToA1()}";
+            if (ActiveWorkbook.LastValidationResult.IsValid) _statusMessage.Value = $"Pasted {pasted.Value.ToA1()}";
             BumpRevision();
         }
     }
@@ -319,7 +349,11 @@ public sealed partial class Spreadsheet : Component
     {
         if (ReadOnly || ActiveSheet.ReadOnly) return 0;
         int filled = ActiveWorkbook.FillDown(ActiveSheet, _selection.Range);
-        if (filled > 0) _statusMessage.Value = $"Filled {filled} cell(s)";
+        if (filled > 0 && ActiveWorkbook.LastValidationResult.IsValid)
+        {
+            _validationAlert.Value = null;
+            _statusMessage.Value = $"Filled {filled} cell(s)";
+        }
         return filled;
     }
 
@@ -409,6 +443,8 @@ public sealed partial class Spreadsheet : Component
     public void BeginEdit(string? initialDraft = null, bool inFormulaBar = false)
     {
         if (ReadOnly || ActiveSheet.IsCellReadOnly(_selection.ActiveCell.Row, _selection.ActiveCell.Column)) return;
+        _listDropdownOpen.Value = false;
+        _validationAlert.Value = null;
         _editDraft.Value = initialDraft ?? ActiveSheet.GetRawInput(_selection.ActiveCell.Row, _selection.ActiveCell.Column);
         _editingInFormulaBar.Value = inFormulaBar;
         _editing.Value = true;
@@ -435,7 +471,17 @@ public sealed partial class Spreadsheet : Component
         _editing.Value = false;
         _editingInFormulaBar.Value = false;
 
-        ActiveWorkbook.SetCellInput(ActiveSheet, addr, draft);
+        ActiveWorkbook.TrySetCellInput(ActiveSheet, addr, draft, out SpreadsheetDataValidationResult validation);
+        if (validation.IsBlocked)
+        {
+            OnSelectionChanged?.Invoke(_selection);
+            BumpRevision();
+            return;
+        }
+        if (validation.IsValid)
+        {
+            _validationAlert.Value = null;
+        }
         if (moveDown) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Enter);
         else if (moveRight) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Tab);
         else if (moveLeft) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.ShiftTab);
@@ -525,8 +571,9 @@ public sealed partial class Spreadsheet : Component
         while (dst.Sheets.Count > 1) dst.DeleteSheet(dst.Sheets[^1]);
         SpreadsheetSheet first = dst.Sheets[0];
         SpreadsheetRange? used = first.GetUsedRange();
-        if (used.HasValue) dst.ClearRange(first, used.Value, recordHistory: false);
+        if (used.HasValue) dst.ClearRange(first, used.Value, recordHistory: false, validate: false);
         dst.UnmergeCells(first, new SpreadsheetRange(new SpreadsheetAddress(0, 0), new SpreadsheetAddress(first.RowCount - 1, first.ColumnCount - 1)), recordHistory: false);
+        first.ClearDataValidationsInternal();
         first.SetFreezePanes(0, 0);
 
         for (int s = 0; s < snap.Sheets.Count; s++)
@@ -551,6 +598,17 @@ public sealed partial class Spreadsheet : Component
             {
                 SpreadsheetMergeSnapshot ms = ss.Merges[m];
                 sheet.AddMergeInternal(new SpreadsheetMergeRange(ms.StartRow, ms.StartColumn, ms.RowSpan, ms.ColSpan));
+            }
+            for (int v = 0; v < ss.DataValidations.Count; v++)
+            {
+                SpreadsheetDataValidationSnapshot dv = ss.DataValidations[v];
+                var range = new SpreadsheetRange(new SpreadsheetAddress(dv.StartRow, dv.StartColumn), new SpreadsheetAddress(dv.EndRow, dv.EndColumn)).Normalize();
+                if (!range.Start.IsValid || !range.End.IsValid) continue;
+                string id = !string.IsNullOrWhiteSpace(dv.Id) ? dv.Id.Trim() : dst.NextValidationId(sheet);
+                int order = dv.Order > 0 ? dv.Order : dst.NextValidationOrder();
+                var entry = new SpreadsheetDataValidationEntry(id, range, dv.ToRule(), order);
+                sheet.AddDataValidationInternal(entry);
+                dst.SyncValidationSequences(entry.Id, entry.Order);
             }
             for (int i = 0; i < ss.Cells.Count; i++)
             {
@@ -606,10 +664,13 @@ public sealed partial class Spreadsheet : Component
         string? renamingSheetId = _renamingSheetId.Value;
         string renameDraft = _renameDraft.Value;
         string? statusMsg = _statusMessage.Value;
+        SpreadsheetDataValidationViolation? validationAlert = _validationAlert.Value;
+        bool listDropdownOpen = _listDropdownOpen.Value;
 
         SpreadsheetWorkbook wb = ActiveWorkbook;
         SpreadsheetSheet sheet = wb.ActiveSheet;
         EnsureAxisCaches(sheet);
+        SpreadsheetDataValidationPrompt? activePrompt = sheet.GetDataValidationPrompt(_selection.ActiveCell);
 
         double vpWidth = EffectiveViewportWidth;
         double gridHeight = Math.Max(160.0, Height - (ShowToolbar ? 40.0 : 0.0) - (ShowFormulaBar ? 34.0 : 0.0) - (ShowSheetTabs ? 32.0 : 0.0) - (ShowStatusBar ? 28.0 : 0.0));
@@ -627,7 +688,15 @@ public sealed partial class Spreadsheet : Component
                     _nameBoxFocused.Value, _nameBoxDraft.Value),
             });
         }
-        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar));
+        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar, listDropdownOpen));
+        if (validationAlert is not null)
+        {
+            children.Add(BuildValidationAlertBar(validationAlert));
+        }
+        if (activePrompt.HasValue)
+        {
+            children.Add(BuildValidationPromptBar(activePrompt.Value));
+        }
         if (ShowSheetTabs)
         {
             children.Add(BuildSheetTabs(wb, renamingSheetId, renameDraft));
@@ -720,6 +789,79 @@ public sealed partial class Spreadsheet : Component
             ],
         };
         bar.Attributes["data-slot"] = "arc-spreadsheet-statusbar";
+        return bar;
+    }
+
+    private Node BuildValidationAlertBar(SpreadsheetDataValidationViolation alert)
+    {
+        (AwAUI.Svg.SvgDocument icon, string toneCls, string severityAttr) = alert.Severity switch
+        {
+            SpreadsheetDataValidationErrorStyle.Warning => (ArcIcons.TriangleAlert, "border-warning/30 bg-warning-subtle/60 text-warning", "warning"),
+            SpreadsheetDataValidationErrorStyle.Info => (ArcIcons.Info, "border-accent/30 bg-accent-subtle/60 text-accent", "info"),
+            _ => (ArcIcons.CircleAlert, "border-danger/30 bg-danger-subtle/60 text-danger", "stop"),
+        };
+
+        var msgKids = new NodeList
+        {
+            ArcSpreadsheetParts.Glyph(icon, "size-3.5 shrink-0"),
+        };
+        if (!string.IsNullOrEmpty(alert.Title))
+        {
+            msgKids.Add(new Span(alert.Title) { Class = "text-[11px] font-semibold shrink-0" });
+        }
+        if (!string.IsNullOrEmpty(alert.Message))
+        {
+            msgKids.Add(new UIText(alert.Message) { Class = "text-[11px] text-foreground truncate min-w-0" });
+        }
+
+        var dismissBtn = new UIButton
+        {
+            Class = "arc-ss-btn inline-flex size-5 shrink-0 items-center justify-center rounded-control border-0 bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => _validationAlert.Value = null,
+            Children = [ArcSpreadsheetParts.Glyph(ArcIcons.X, "size-3")],
+        };
+        dismissBtn.Attributes["type"] = "button";
+        dismissBtn.Attributes["aria-label"] = "Dismiss validation alert";
+
+        var bar = new Div
+        {
+            Class = $"flex min-h-7 items-center justify-between gap-2 border-t px-3 py-1 {toneCls}",
+            Children =
+            [
+                new Div { Class = "flex items-center gap-1.5 min-w-0", Children = msgKids },
+                dismissBtn,
+            ],
+        };
+        bar.Attributes["role"] = "alert";
+        bar.Attributes["data-slot"] = "arc-spreadsheet-validation-alert";
+        bar.Attributes["data-severity"] = severityAttr;
+        bar.Attributes["data-rule-id"] = alert.RuleId;
+        return bar;
+    }
+
+    private static Node BuildValidationPromptBar(SpreadsheetDataValidationPrompt prompt)
+    {
+        var kids = new NodeList
+        {
+            ArcSpreadsheetParts.Glyph(ArcIcons.Info, "size-3.5 shrink-0 text-accent"),
+        };
+        if (!string.IsNullOrEmpty(prompt.Title))
+        {
+            kids.Add(new Span(prompt.Title) { Class = "text-[11px] font-semibold text-foreground shrink-0" });
+        }
+        if (!string.IsNullOrEmpty(prompt.Message))
+        {
+            kids.Add(new UIText(prompt.Message) { Class = "text-[11px] text-secondary truncate min-w-0" });
+        }
+
+        var bar = new Div
+        {
+            Class = "flex min-h-7 items-center gap-1.5 border-t border-border-subtle bg-accent-subtle/40 px-3 py-1",
+            Children = kids,
+        };
+        bar.Attributes["role"] = "note";
+        bar.Attributes["data-slot"] = "arc-spreadsheet-validation-prompt";
+        bar.Attributes["data-rule-id"] = prompt.RuleId;
         return bar;
     }
 

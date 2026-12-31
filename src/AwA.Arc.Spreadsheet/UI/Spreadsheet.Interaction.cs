@@ -18,13 +18,18 @@ public sealed partial class Spreadsheet
         _fgPaletteOpen.Value = false;
         _bgPaletteOpen.Value = false;
         _exportMenuOpen.Value = false;
+        _listDropdownOpen.Value = false;
+
+        var addr = sheet.ResolveAnchor(row, col);
+        if (_selection.ActiveCell != addr)
+        {
+            _validationAlert.Value = null;
+        }
 
         if (_editing.Peek() && (_selection.ActiveCell.Row != row || _selection.ActiveCell.Column != col))
         {
             CommitEdit();
         }
-
-        var addr = sheet.ResolveAnchor(row, col);
         double nowMs = Root?.Clock is { } clk ? clk.Now.TotalMilliseconds : Environment.TickCount64;
         bool isDoubleClick = _lastClickAddr.HasValue && _lastClickAddr.Value == addr && (nowMs - _lastClickMs) < 360.0;
         _lastClickMs = nowMs;
@@ -199,7 +204,11 @@ public sealed partial class Spreadsheet
             if (filled > 0)
             {
                 _selection.SelectRange(sheet, dst);
-                _statusMessage.Value = $"Filled {filled} cell(s)";
+                if (wb.LastValidationResult.IsValid)
+                {
+                    _validationAlert.Value = null;
+                    _statusMessage.Value = $"Filled {filled} cell(s)";
+                }
                 OnSelectionChanged?.Invoke(_selection);
             }
         }
@@ -318,6 +327,8 @@ public sealed partial class Spreadsheet
         if (navigation is { } key)
         {
             e.PreventDefault();
+            _listDropdownOpen.Value = false;
+            _validationAlert.Value = null;
             bool extend = shift && e.Key is not ("Tab" or "Enter");
             _selection.Navigate(sheet, key, extend, ctrl, pageSize);
             RevealCell(sheet, extend ? _selection.Extent : _selection.ActiveCell,
@@ -339,13 +350,19 @@ public sealed partial class Spreadsheet
                 {
                     e.PreventDefault();
                     int cleared = wb.ClearRange(sheet, _selection.Range);
-                    if (cleared > 0) _statusMessage.Value = $"Cleared {cleared} cell(s)";
+                    if (cleared > 0 && wb.LastValidationResult.IsValid)
+                    {
+                        _validationAlert.Value = null;
+                        _statusMessage.Value = $"Cleared {cleared} cell(s)";
+                    }
                 }
                 return;
             case "Escape":
                 _fgPaletteOpen.Value = false;
                 _bgPaletteOpen.Value = false;
                 _exportMenuOpen.Value = false;
+                _listDropdownOpen.Value = false;
+                _validationAlert.Value = null;
                 _selection.SelectCell(sheet, _selection.ActiveCell.Row, _selection.ActiveCell.Column);
                 BumpRevision();
                 return;
