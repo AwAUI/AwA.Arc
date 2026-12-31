@@ -34,6 +34,8 @@ public sealed partial class DataGrid : Component
     private readonly DataGridSelection _selection = new();
     private readonly DataGridEditSession _editSession = new();
     private readonly DataGridFindController _findController = new();
+    private readonly Dictionary<string, IReadOnlyList<string>> _lookupRecentKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<string>> _lookupFavoriteKeys = new(StringComparer.Ordinal);
 
     // Core query/view state
     private readonly State<string> _searchQuery = new(string.Empty);

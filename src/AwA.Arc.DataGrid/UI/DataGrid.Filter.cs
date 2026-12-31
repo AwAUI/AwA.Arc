@@ -89,7 +89,7 @@ public sealed partial class DataGrid
                 }
                 else
                 {
-                    displayByKey[key] = key.Length == 0 ? "(Empty)" : DataGridValueFormat.Format(vals[r], col, EffectiveCulture);
+                    displayByKey[key] = key.Length == 0 ? "(Empty)" : DataGridValueFormat.Format(vals[r], col, store.Rows[r], EffectiveCulture);
                 }
             }
         }

@@ -1340,7 +1340,7 @@ public sealed partial class DataGrid
             DataGridColumn col = visibleCols[c];
             double colW = layout.ColumnWidths[c];
             object? val = store.GetValue(row.Id, col.Key);
-            string formatted = DataGridValueFormat.Format(val, col, EffectiveCulture);
+            string formatted = DataGridValueFormat.Format(val, col, row, EffectiveCulture);
 
             bool mergedHidden = false;
             if (bodyLineIdx >= 0 && mergeMaps is not null && mergeMaps.TryGetValue(col.Key, out var spanArr) && bodyLineIdx < spanArr.Length)

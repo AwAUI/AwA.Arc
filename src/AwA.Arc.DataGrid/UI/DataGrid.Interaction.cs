@@ -10,6 +10,11 @@ public sealed partial class DataGrid
 {
     private readonly Ref<Element> _inlineInput = new();
 
+    private bool IsActiveEditLookupPicker(DataGridStore store)
+        => _editSession.IsEditing
+           && _editSession.ColumnKey is { } key
+           && store.GetColumn(key)?.LookupEditor is not null;
+
     private void BeginCellEdit(
         DataGridStore store,
         DataGridView view,
@@ -20,12 +25,19 @@ public sealed partial class DataGrid
     {
         if (_editSession.IsEditing && (_editSession.DisplayRowIndex != rowIdx || _editSession.VisibleColumnIndex != colIdx))
         {
-            if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+            if (IsActiveEditLookupPicker(store))
             {
-                BumpRevision();
-                return;
+                _editSession.Cancel();
             }
-            RefreshValidationStateIfNeeded(store);
+            else
+            {
+                if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+                {
+                    BumpRevision();
+                    return;
+                }
+                RefreshValidationStateIfNeeded(store);
+            }
         }
 
         _selection.SelectCell(rowIdx, colIdx);
@@ -54,8 +66,49 @@ public sealed partial class DataGrid
     {
         if (!_editSession.IsEditing) return;
         _editSession.Cancel();
-        _viewportRef.Current?.Focus();
+        RestoreGridViewportFocus(force: false);
         BumpRevision();
+    }
+
+    private void RestoreGridViewportFocus(bool force)
+    {
+        if (force || ShouldRestoreViewportFocus())
+        {
+            _viewportRef.Current?.Focus();
+        }
+        Root?.RequestAfterLayout(() =>
+        {
+            if (!_editSession.IsEditing &&
+                _viewportRef.Current is { IsAttached: true } vp &&
+                (force || ShouldRestoreViewportFocus()))
+            {
+                vp.Focus();
+            }
+        });
+    }
+
+    private bool ShouldRestoreViewportFocus()
+    {
+        Element? focused = Root?.FocusManager.FocusedElement;
+        if (focused is null || !focused.IsAttached)
+        {
+            return true;
+        }
+        if (ReferenceEquals(focused, _viewportRef.Current))
+        {
+            return true;
+        }
+        // If focus is currently on an attached element inside an editor slot that is unmounting or closing,
+        // or on the lookup trigger/search/modal, restore focus to the grid viewport.
+        for (Element? cur = focused; cur is not null; cur = cur.Parent as Element)
+        {
+            string? slot = cur.GetAttribute("data-slot");
+            if (slot is "arc-datagrid-cell" or "arc-datagrid-lookup-editor" or "arc-lookup-trigger" or "arc-lookup-content" or "arc-lookup-modal")
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void HandleCellPointerDown(PointerEvent e, DataGridStore store, DataGridView view, int rowIdx, int colIdx)
@@ -65,20 +118,28 @@ public sealed partial class DataGrid
         // Let the mounted editor handle caret placement without restarting its draft.
         if (_editSession.IsEditing && _editSession.DisplayRowIndex == rowIdx && _editSession.VisibleColumnIndex == colIdx) return;
 
-        // Commit any open edit in another cell first (block switching when invalid)
+        // Commit any open edit in another cell first (block switching when invalid).
+        // Lookup picker editors only commit on explicit selection/Confirm; outside clicks cancel without mutating.
         if (_editSession.IsEditing)
         {
-            if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+            if (IsActiveEditLookupPicker(store))
             {
-                e.PreventDefault();
-                BumpRevision();
-                Root?.RequestAfterLayout(() =>
-                {
-                    if (_editSession.IsEditing && _inlineInput.Current is { IsAttached: true } el) el.Focus();
-                });
-                return;
+                _editSession.Cancel();
             }
-            RefreshValidationStateIfNeeded(store);
+            else
+            {
+                if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+                {
+                    e.PreventDefault();
+                    BumpRevision();
+                    Root?.RequestAfterLayout(() =>
+                    {
+                        if (_editSession.IsEditing && _inlineInput.Current is { IsAttached: true } el) el.Focus();
+                    });
+                    return;
+                }
+                RefreshValidationStateIfNeeded(store);
+            }
         }
 
         var addr = new DataGridCellAddress(rowIdx, colIdx);
@@ -666,7 +727,7 @@ public sealed partial class DataGrid
             _selection.Navigate(navKey, view.DisplayRows.Count, view.VisibleColumns.Count);
         }
 
-        _viewportRef.Current?.Focus();
+        RestoreGridViewportFocus(force: true);
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }

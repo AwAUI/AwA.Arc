@@ -416,7 +416,7 @@ public sealed class DataGridStore
         {
             return string.Empty;
         }
-        return DataGridValueFormat.Format(GetValue(rowIndex, columnIndex), _columns[columnIndex], culture);
+        return DataGridValueFormat.Format(GetValue(rowIndex, columnIndex), _columns[columnIndex], _rows[rowIndex], culture);
     }
 
     public string GetFormattedValue(string rowId, string columnKey, CultureInfo? culture = null)
@@ -650,6 +650,126 @@ public sealed class DataGridStore
         RaiseChangeSetChanged();
         Changed?.Invoke();
         return applied.Count;
+    }
+
+    /// <summary>
+    /// Validates every cell update upfront (row/column existence, editability, value normalization,
+    /// column validation rules, and optional <see cref="RowValidator"/>) and applies all changes together
+    /// as a single atomic Undo/Redo command. If any update fails validation, no cells are mutated.
+    /// </summary>
+    public DataGridValidationResult SetCellsAtomic(
+        IReadOnlyList<(string RowId, string ColumnKey, object? NewValue)> updates,
+        DataGridChangeReason reason = DataGridChangeReason.Edit,
+        string? description = null,
+        DataGridCellRange? selectionRange = null,
+        bool recordUndo = true)
+    {
+        if (updates is null || updates.Count == 0)
+        {
+            return DataGridValidationResult.Ok;
+        }
+
+        bool enforceEditable = reason is DataGridChangeReason.Edit or DataGridChangeReason.Paste
+            or DataGridChangeReason.Fill or DataGridChangeReason.Clear or DataGridChangeReason.Cut;
+
+        var staged = new List<(int RowIndex, int ColIndex, string RowId, string ColKey, object? Normalized)>(updates.Count);
+        var indexByCell = new Dictionary<(int RowIndex, int ColIndex), int>(updates.Count);
+
+        for (int i = 0; i < updates.Count; i++)
+        {
+            var (rowId, colKey, rawVal) = updates[i];
+            int r = IndexOfRow(rowId);
+            if (r < 0)
+            {
+                return DataGridValidationResult.Error($"Row '{rowId}' not found.");
+            }
+            int c = IndexOfColumn(colKey);
+            if (c < 0)
+            {
+                return DataGridValidationResult.Error($"Unknown column '{colKey}'.");
+            }
+
+            DataGridColumn col = _columns[c];
+            if (enforceEditable && !col.Editable)
+            {
+                return DataGridValidationResult.Error($"Column '{col.Header}' is read-only.");
+            }
+
+            object? normalized = DataGridValueParser.Normalize(rawVal, col.ColumnType);
+            DataGridValidationResult validation = ValidateCell(colKey, normalized);
+            if (!validation.IsValid)
+            {
+                return validation;
+            }
+
+            var cellKey = (r, c);
+            if (indexByCell.TryGetValue(cellKey, out int existingIdx))
+            {
+                staged[existingIdx] = (r, c, rowId, colKey, normalized);
+            }
+            else
+            {
+                indexByCell[cellKey] = staged.Count;
+                staged.Add((r, c, rowId, colKey, normalized));
+            }
+        }
+
+        if (RowValidator is { } rowValidator)
+        {
+            var candidateRows = new Dictionary<int, DataGridRow>();
+            for (int i = 0; i < staged.Count; i++)
+            {
+                var item = staged[i];
+                if (!candidateRows.TryGetValue(item.RowIndex, out DataGridRow? candidate))
+                {
+                    candidate = _rows[item.RowIndex].Clone();
+                    candidateRows[item.RowIndex] = candidate;
+                }
+                candidate[item.ColKey] = item.Normalized;
+            }
+
+            foreach (DataGridRow candidate in candidateRows.Values)
+            {
+                IReadOnlyList<DataGridCellError>? rowErrors = rowValidator(candidate);
+                if (rowErrors is { Count: > 0 })
+                {
+                    return DataGridValidationResult.Error(rowErrors[0].Message);
+                }
+            }
+        }
+
+        var applied = new List<DataGridCellChange>(staged.Count);
+        for (int i = 0; i < staged.Count; i++)
+        {
+            var item = staged[i];
+            object? prev = GetValue(item.RowIndex, item.ColIndex);
+            if (Equals(prev, item.Normalized))
+            {
+                continue;
+            }
+
+            WriteCellRaw(item.RowIndex, item.ColIndex, item.Normalized);
+            applied.Add(new DataGridCellChange(item.RowId, item.ColKey, prev, item.Normalized));
+        }
+
+        if (applied.Count == 0)
+        {
+            return DataGridValidationResult.Ok;
+        }
+
+        if (recordUndo)
+        {
+            _undoStack.Push(new DataGridCommand(
+                description ?? $"{reason} {applied.Count} cells",
+                reason,
+                applied,
+                selectionRange: selectionRange));
+        }
+
+        Version++;
+        CellsChanged?.Invoke(applied, reason);
+        Changed?.Invoke();
+        return DataGridValidationResult.Ok;
     }
 
     /// <summary>Clears all editable cells within <paramref name="range"/> in <paramref name="view"/> as one undo step.</summary>
