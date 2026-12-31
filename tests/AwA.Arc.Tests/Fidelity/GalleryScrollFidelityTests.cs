@@ -28,6 +28,12 @@ public sealed class GalleryScrollFidelityTests
         using var host = new ArcTestHost(width: 1552, height: 856);
         host.Mount(new GalleryShell { InitialPage = "agent-timeline" });
         host.AdvanceClock(150);
+        var playgroundButton = host.FindAll(e => e.Tag == "button" && e.GetAttribute("aria-label") == "Playground").FirstOrDefault();
+        if (playgroundButton is not null)
+        {
+            host.Click(playgroundButton);
+            host.AdvanceClock(800);
+        }
         var panel = host.FindBySlot("gallery-playground-panel");
         Assert.NotNull(panel);
         var trigger = Assert.Single(host.FindAllBySlot("arc-select-trigger"),

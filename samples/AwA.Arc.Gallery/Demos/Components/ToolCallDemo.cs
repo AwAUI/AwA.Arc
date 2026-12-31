@@ -255,7 +255,7 @@ public static partial class ToolCallDemo
                     ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName} · {args.Item?.TitleFor(args.Item.Status)}",
                     ToolCallSimulationPhase.CallFailed => "Export failed. Click Retry to continue.",
                     ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval. Click Allow or Deny.",
-                    ToolCallSimulationPhase.Finished => "Turn complete.",
+                    ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
                     _ => _note.Peek(),
                 };
             }
