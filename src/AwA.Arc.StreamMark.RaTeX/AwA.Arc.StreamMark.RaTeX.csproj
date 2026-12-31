@@ -5,7 +5,7 @@
     <PackageId>AwAUI.Arc.StreamMark.RaTeX</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Description>LaTeX math for AwA.Arc.StreamMark via the RaTeX native engine and embedded KaTeX OpenType fonts rendered natively on AwAUI. Install a platform native runtime package (e.g. AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64) for native layout.</Description>
+    <Description>LaTeX math for AwAUI.Markdown (StreamMark) via the RaTeX native engine and embedded KaTeX OpenType fonts rendered natively on AwAUI. Install a platform native runtime package (e.g. AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64) for native layout.</Description>
   </PropertyGroup>
 
   <!-- The NetWasm Gallery uses StreamMark's source fallback. Keep that
@@ -17,7 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
+    <PackageReference Include="AwAUI.Markdown" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,23 +2,12 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.StreamMark</AssemblyName>
     <RootNamespace>StreamMark</RootNamespace>
+    <PackageId>AwAUI.Arc.StreamMark</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Description>StreamMark: streaming Markdown rendering for AwAUI, built for AI chat. Includes the zero-dependency incremental core (append-only source buffer, incomplete-markdown repair, segmenter, block model, HTML/CSS subset, Unified Diff, pacing) and self-drawn AwAUI controls (MarkdownView, MarkdownStream, virtualizing TranscriptView, selection, search, navigation, image pipeline, plugins).</Description>
+    <Description>Arc compatibility &amp; theme-bridge package for AwAUI.Markdown (StreamMark). Type-forwards all StreamMark.* types to AwAUI.Markdown and provides ArcTheme extensions (StreamMarkTheme.FromArcTheme / BindToArcTheme / StreamMarkThemeScope ambient theme resolution).</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
-    <PackageReference Include="AwAUI.UI" />
-    <PackageReference Include="AwAUI.Controls" />
-    <PackageReference Include="AwAUI.Graphics" />
-    <PackageReference Include="AwAUI.Text" />
-    <PackageReference Include="AwAUI.Svg" />
-    <PackageReference Include="AwAUI.Imaging" />
-  </ItemGroup>
-  <ItemGroup>
-    <InternalsVisibleTo Include="AwA.Arc.Markdown" />
-    <InternalsVisibleTo Include="AwA.Arc.StreamMark.Mermaid" />
-    <InternalsVisibleTo Include="AwA.Arc.StreamMark.RaTeX" />
-    <InternalsVisibleTo Include="AwA.Arc.Chat" />
-    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+    <PackageReference Include="AwAUI.Markdown" />
   </ItemGroup>
 </Project>

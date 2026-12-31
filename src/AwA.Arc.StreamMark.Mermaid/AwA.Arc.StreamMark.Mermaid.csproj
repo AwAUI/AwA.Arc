@@ -4,15 +4,11 @@
     <RootNamespace>StreamMark.Mermaid</RootNamespace>
     <PackageId>AwAUI.Arc.StreamMark.Mermaid</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Description>Zero-dependency pure-managed Mermaid diagram engine (24 diagram types) for AwA.Arc.StreamMark rendered natively through AwAUI.Svg without Mermaider, Skia, or a browser.</Description>
+    <Description>Compatibility package that type-forwards StreamMark.Mermaid.* to AwAUI.Markdown.Mermaid.</Description>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <InternalsVisibleTo Include="AwA.Arc.Tests" />
-    <InternalsVisibleTo Include="AwA.Arc.StreamMark.Mermaid.Tests" />
+    <PackageReference Include="AwAUI.Markdown" />
+    <PackageReference Include="AwAUI.Markdown.Mermaid" />
   </ItemGroup>
 </Project>

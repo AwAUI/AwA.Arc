@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices.JavaScript;
 using System.Threading.Tasks;
-using AwA.Arc.Gallery.NetWasm.Bridge;
+using AwAUI.Browser.Interop;
 
 namespace AwAUI.Rhi.WebGL.Interop;
 
@@ -21,6 +21,9 @@ internal static partial class WebGLInterop
     public static partial int Create(int canvasHandle, string vertexSource, string fragmentSource,
         bool alpha, bool antialias, bool preserveDrawingBuffer,
         string perspectiveVertexSource, string perspectiveFragmentSource);
+
+    [JSImport("initTriangleMesh", ModuleName)]
+    public static partial int InitTriangleMesh(int canvasHandle, string vertexSource, string fragmentSource);
 
     [JSImport("maxTextureSize", ModuleName)]
     public static partial int MaxTextureSize(int canvasHandle);

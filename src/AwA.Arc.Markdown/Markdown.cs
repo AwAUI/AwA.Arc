@@ -600,14 +600,9 @@ public class Markdown : Component
 
         if (_attached)
         {
-            BlockView.SuppressStateWriteDepth++;
-            try
+            using (BlockView.SuppressStateWrites())
             {
                 SyncSourceIfChanged(initial: false);
-            }
-            finally
-            {
-                BlockView.SuppressStateWriteDepth--;
             }
         }
 

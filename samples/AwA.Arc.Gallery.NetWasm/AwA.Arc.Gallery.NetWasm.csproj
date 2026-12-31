@@ -55,9 +55,9 @@
     <RuntimeHostConfigurationOption Include="AwA.Arc.PauseOffscreenDemos" Value="true" Trim="true" />
   </ItemGroup>
 
-  <!-- 页面宿主没有 wasi:sockets：裁掉 StreamMark 图片下载的 SocketsHttpHandler 分支，否则 markdown bundle 无法启动 -->
+  <!-- 页面宿主没有 wasi:sockets：裁掉 AwAUI.Markdown 图片下载的 SocketsHttpHandler 分支，否则 markdown bundle 无法启动 -->
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="AwA.Arc.StreamMark.UseSocketsHttpHandler" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.Markdown.UseSocketsHttpHandler" Value="false" Trim="true" />
   </ItemGroup>
 
   <!-- NuGet adds transitive references at build time. All paths to the font

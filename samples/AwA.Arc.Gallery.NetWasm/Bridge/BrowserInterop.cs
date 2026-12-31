@@ -1,7 +1,6 @@
 using System;
 using System.Runtime.InteropServices.JavaScript;
 using System.Threading.Tasks;
-using AwA.Arc.Gallery.NetWasm.Bridge;
 
 namespace AwAUI.Browser.Interop;
 

@@ -16949,8 +16949,6 @@ These public component classes are part of this item's composition pattern. They
 
 Full type: `StreamMark.AwAUI.MarkdownView`
 
-渲染单个 Markdown 文档（非虚拟化，高度随内容增长）。 支持静态 Markdown 文本、增量 Document 与流式 Stream， 以及选区、查找、目录/锚点/源码同步导航、阅读锚点、全文无闪烁刷新 RefreshMarkdown、交互式任务复选框与右键菜单。
-
 No public Arc-declared properties were extracted for this composition part.
 
 ## Implementation notes
