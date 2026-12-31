@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-31T02:06:47.0868710Z",
-  "version": "0.4.0",
+  "generatedAt": "2026-12-31T04:04:29.5232320Z",
+  "version": "0.4.1",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -5200,7 +5200,7 @@
         "radial-menu"
       ],
       "childrenItems": [],
-      "implementationNotes": "Action dropdown menu with Arc elevated surface, danger tinting, shortcut hints, and Escape/outside-click dismiss.",
+      "implementationNotes": "Action dropdown menu with Arc elevated surface, recursive submenus, danger tinting, shortcut hints, and Escape/outside-click dismiss.",
       "guidance": "Group destructive commands beneath an ArcMenuItem.Separator() and set Danger = true so they stand apart visually.",
       "api": [
         {
@@ -5289,7 +5289,7 @@
         {
           "name": "ArcMenuItem",
           "kind": "record",
-          "description": "Data model for an item or separator inside Arc dropdown, context, and user menus.",
+          "description": "Data model for an item, submenu parent, or separator inside Arc dropdown, context, and user menus.",
           "members": [
             {
               "name": "Id",
@@ -5330,6 +5330,16 @@
               "name": "OnClick",
               "type": "Action?",
               "description": "Callback invoked when the item is activated."
+            },
+            {
+              "name": "Children",
+              "type": "IReadOnlyList\u003CArcMenuItem\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "HasChildren",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         }
@@ -5473,7 +5483,7 @@
         {
           "name": "ArcMenuItem",
           "kind": "record",
-          "description": "Data model for an item or separator inside Arc dropdown, context, and user menus.",
+          "description": "Data model for an item, submenu parent, or separator inside Arc dropdown, context, and user menus.",
           "members": [
             {
               "name": "Id",
@@ -5514,6 +5524,16 @@
               "name": "OnClick",
               "type": "Action?",
               "description": "Callback invoked when the item is activated."
+            },
+            {
+              "name": "Children",
+              "type": "IReadOnlyList\u003CArcMenuItem\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "HasChildren",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         }
@@ -5660,7 +5680,7 @@
         {
           "name": "ArcMenuItem",
           "kind": "record",
-          "description": "Data model for an item or separator inside Arc dropdown, context, and user menus.",
+          "description": "Data model for an item, submenu parent, or separator inside Arc dropdown, context, and user menus.",
           "members": [
             {
               "name": "Id",
@@ -5701,6 +5721,16 @@
               "name": "OnClick",
               "type": "Action?",
               "description": "Callback invoked when the item is activated."
+            },
+            {
+              "name": "Children",
+              "type": "IReadOnlyList\u003CArcMenuItem\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "HasChildren",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         }
@@ -14798,6 +14828,14 @@
           "description": "When in Dropdown mode, shows a button allowing the user to expand the picker into a Modal dialog."
         },
         {
+          "name": "ContextChangePolicy",
+          "type": "LookupContextChangePolicy",
+          "defaultValue": "LookupContextChangePolicy.Keep",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Policy governing existing selections and modal drafts when QueryContext changes (default Keep)."
+        },
+        {
           "name": "DebounceMs",
           "type": "int",
           "defaultValue": "150",
@@ -14990,6 +15028,14 @@
           "description": "Local item collection for filtering, recents, and favorites."
         },
         {
+          "name": "QueryContext",
+          "type": "IReadOnlyDictionary\u003Cstring, string\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "Optional contextual filter key/value pairs passed to LoadAsync and ContextFilter."
+        },
+        {
           "name": "RecentKeys",
           "type": "IReadOnlyList\u003Cstring\u003E?",
           "defaultValue": "null",
@@ -15004,6 +15050,14 @@
           "access": "set",
           "kind": "data",
           "description": "Controlled selected keys (Multiple mode)."
+        },
+        {
+          "name": "ContextFilter",
+          "type": "Func\u003CLookupItem, IReadOnlyDictionary\u003Cstring, string\u003E, bool\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional local contextual filter predicate evaluated against the active QueryContext snapshot."
         },
         {
           "name": "FavoriteKeysChanged",
@@ -15182,6 +15236,31 @@
               "name": "ValueAccessor",
               "type": "Func\u003CLookupItem, string\u003E?",
               "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            }
+          ]
+        },
+        {
+          "name": "LookupContextChangePolicy",
+          "kind": "enum",
+          "description": "Policy governing existing selections and modal drafts when QueryContext changes.",
+          "members": [
+            {
+              "name": "Keep",
+              "type": "",
+              "description": "Preserve existing selections and modal drafts unchanged (default).",
+              "value": "0"
+            },
+            {
+              "name": "ClearInvalid",
+              "type": "",
+              "description": "Clear only selected values and modal drafts that no longer match the new context (in local mode via ContextFilter and current Items; in remote mode via ContextFilter when supplied, or clearing all stale remote keys otherwise).",
+              "value": "1"
+            },
+            {
+              "name": "ClearAll",
+              "type": "",
+              "description": "Unconditionally clear selected values and modal drafts whenever QueryContext changes.",
+              "value": "2"
             }
           ]
         },
@@ -19007,6 +19086,14 @@
           "description": "Controlled selected date. Leave null for uncontrolled mode."
         },
         {
+          "name": "HolidayProvider",
+          "type": "Func\u003CDateOnly, CalendarHolidayInfo\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional callback supplying holiday or schedule metadata for each visible calendar day. Leave \u0060null\u0060 for standard rendering without holiday markers."
+        },
+        {
           "name": "SelectedDateChanged",
           "type": "Action\u003CDateOnly\u003E?",
           "defaultValue": "null",
@@ -19024,7 +19111,55 @@
         }
       ],
       "supportingComponents": [],
-      "models": [],
+      "models": [
+        {
+          "name": "CalendarHolidayInfo",
+          "kind": "record",
+          "description": "Holiday or schedule metadata displayed for a specific Calendar day cell.",
+          "members": [
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "ShortLabel",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Kind",
+              "type": "CalendarHolidayKind",
+              "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CalendarHolidayKind",
+          "kind": "enum",
+          "description": "Semantic classification of a holiday or schedule adjustment rendered on a Calendar day cell.",
+          "members": [
+            {
+              "name": "Holiday",
+              "type": "",
+              "description": "A statutory or public holiday (for example, New Year\u0027s Day or National Day).",
+              "value": "0"
+            },
+            {
+              "name": "RestDay",
+              "type": "",
+              "description": "A non-working rest or compensatory day off.",
+              "value": "1"
+            },
+            {
+              "name": "Workday",
+              "type": "",
+              "description": "A scheduled working day that overrides a normal weekend or holiday (for example, a make-up workday).",
+              "value": "2"
+            }
+          ]
+        }
+      ],
       "examples": [
         {
           "title": "Single date",
@@ -19148,6 +19283,14 @@
           "description": "Control height preset: Small, Medium, or Large."
         },
         {
+          "name": "HolidayProvider",
+          "type": "Func\u003CDateOnly, CalendarHolidayInfo\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional callback supplying holiday or schedule metadata forwarded to the popover Calendar. Leave \u0060null\u0060 for standard rendering."
+        },
+        {
           "name": "SelectedDateChanged",
           "type": "Action\u003CDateOnly\u003E?",
           "defaultValue": "null",
@@ -19166,6 +19309,53 @@
       ],
       "supportingComponents": [],
       "models": [
+        {
+          "name": "CalendarHolidayInfo",
+          "kind": "record",
+          "description": "Holiday or schedule metadata displayed for a specific Calendar day cell.",
+          "members": [
+            {
+              "name": "Label",
+              "type": "string",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "ShortLabel",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Kind",
+              "type": "CalendarHolidayKind",
+              "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "CalendarHolidayKind",
+          "kind": "enum",
+          "description": "Semantic classification of a holiday or schedule adjustment rendered on a Calendar day cell.",
+          "members": [
+            {
+              "name": "Holiday",
+              "type": "",
+              "description": "A statutory or public holiday (for example, New Year\u0027s Day or National Day).",
+              "value": "0"
+            },
+            {
+              "name": "RestDay",
+              "type": "",
+              "description": "A non-working rest or compensatory day off.",
+              "value": "1"
+            },
+            {
+              "name": "Workday",
+              "type": "",
+              "description": "A scheduled working day that overrides a normal weekend or holiday (for example, a make-up workday).",
+              "value": "2"
+            }
+          ]
+        },
         {
           "name": "ControlSize",
           "kind": "enum",
@@ -56382,7 +56572,7 @@
         {
           "name": "ArcMenuItem",
           "kind": "record",
-          "description": "Data model for an item or separator inside Arc dropdown, context, and user menus.",
+          "description": "Data model for an item, submenu parent, or separator inside Arc dropdown, context, and user menus.",
           "members": [
             {
               "name": "Id",
@@ -56423,6 +56613,16 @@
               "name": "OnClick",
               "type": "Action?",
               "description": "Callback invoked when the item is activated."
+            },
+            {
+              "name": "Children",
+              "type": "IReadOnlyList\u003CArcMenuItem\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "HasChildren",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         },
@@ -65174,6 +65374,14 @@
           "description": "Optional custom detail lines template."
         },
         {
+          "name": "HeaderSectionTemplate",
+          "type": "Func\u003CRecordEditorHeaderContext, Node\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional custom header fields template receiving effective field states and rule diagnostics."
+        },
+        {
           "name": "HeaderTemplate",
           "type": "Func\u003CRecordDocument, RecordEditorMode, Node\u003E?",
           "defaultValue": "null",
@@ -65310,6 +65518,14 @@
           "description": "Optional custom recalculation callback invoked after any header/line mutation."
         },
         {
+          "name": "OnRuleDiagnosticsChanged",
+          "type": "Action\u003CIReadOnlyList\u003CFieldRuleDiagnostic\u003E\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional callback invoked whenever conditional rule diagnostics change."
+        },
+        {
           "name": "OnSaveAsync",
           "type": "Func\u003CRecordDocument, CancellationToken, Task\u003CRecordSaveResult\u003E\u003E?",
           "defaultValue": "null",
@@ -65366,6 +65582,14 @@
           "description": "Read-only errors state exposed by the component."
         },
         {
+          "name": "HeaderFieldStates",
+          "type": "IReadOnlyDictionary\u003Cstring, EffectiveFieldState\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Current effective states for header fields after evaluating conditional rules."
+        },
+        {
           "name": "IsDirty",
           "type": "bool",
           "defaultValue": "not extracted",
@@ -65382,6 +65606,14 @@
           "description": "Read-only is unsaved prompt open state exposed by the component."
         },
         {
+          "name": "RuleDiagnostics",
+          "type": "IReadOnlyList\u003CFieldRuleDiagnostic\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Structured diagnostics reported by header and detail conditional field rules."
+        },
+        {
           "name": "SaveState",
           "type": "RecordSaveState",
           "defaultValue": "not extracted",
@@ -65392,6 +65624,127 @@
       ],
       "supportingComponents": [],
       "models": [
+        {
+          "name": "EffectiveFieldState",
+          "kind": "struct",
+          "description": "Public struct used by the component API.",
+          "members": [
+            {
+              "name": "Visible",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Enabled",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Required",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "ReadOnly",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "ClearWhenHidden",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsEditable",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "FieldConditionalRule",
+          "kind": "class",
+          "description": "Declarative, NativeAOT-serializable conditional field rule shared by both \u0060FormSchema\u0060/\u0060FormSchemaRenderer\u0060 and RecordEditor (header fields and detail columns).",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string?",
+              "description": "Optional stable rule identifier included in diagnostics."
+            },
+            {
+              "name": "When",
+              "type": "FieldConditionGroup?",
+              "description": "Declarative AND/OR condition group evaluated against current field values."
+            },
+            {
+              "name": "Then",
+              "type": "FieldRuleEffect",
+              "description": "State overrides applied when the rule condition evaluates to true."
+            },
+            {
+              "name": "Else",
+              "type": "FieldRuleEffect?",
+              "description": "Optional state overrides applied when the rule condition evaluates to false."
+            },
+            {
+              "name": "ClearWhenHidden",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Dependencies",
+              "type": "List\u003Cstring\u003E?",
+              "description": "Optional explicit dependency field keys (useful with non-serializable Predicate callbacks so the engine can compute topological order, detect cycles, and perform incremental re-evaluation)."
+            },
+            {
+              "name": "Predicate",
+              "type": "Func\u003CFieldRuleEvaluationContext, bool\u003E?",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            }
+          ]
+        },
+        {
+          "name": "FieldRuleDiagnostic",
+          "kind": "record",
+          "description": "Structured diagnostic emitted when compiling or evaluating conditional field rules.",
+          "members": [
+            {
+              "name": "Code",
+              "type": "FieldRuleDiagnosticCode",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Severity",
+              "type": "FieldRuleDiagnosticSeverity",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "FieldKey",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Message",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "RuleId",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "ReferencedField",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "CyclePath",
+              "type": "IReadOnlyList\u003Cstring\u003E?",
+              "description": "Collection data supplied by the consuming application."
+            }
+          ]
+        },
         {
           "name": "LookupColumn",
           "kind": "record",
@@ -65510,6 +65863,31 @@
               "name": "SetValue",
               "type": "Action\u003Cobject\u003E",
               "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "FieldState",
+              "type": "EffectiveFieldState",
+              "description": "Effective field state resolved after evaluating declarative conditional rules."
+            },
+            {
+              "name": "RuleDiagnostics",
+              "type": "IReadOnlyList\u003CFieldRuleDiagnostic\u003E",
+              "description": "Structured diagnostics reported by the conditional rule engine."
+            },
+            {
+              "name": "IsVisible",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsDisabled",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsRequired",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         },
@@ -65552,6 +65930,26 @@
               "name": "ReadOnly",
               "type": "bool",
               "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Visible",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Enabled",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "ClearWhenHidden",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Rules",
+              "type": "IReadOnlyList\u003CFieldConditionalRule\u003E?",
+              "description": "Collection data supplied by the consuming application."
             },
             {
               "name": "DefaultValue",
@@ -65763,6 +66161,58 @@
               "name": "DuplicateLine",
               "type": "Action\u003Cint\u003E",
               "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "HeaderFieldStates",
+              "type": "IReadOnlyDictionary\u003Cstring, EffectiveFieldState\u003E",
+              "description": "Effective states of header fields."
+            },
+            {
+              "name": "DetailFieldStates",
+              "type": "IReadOnlyList\u003CIReadOnlyDictionary\u003Cstring, EffectiveFieldState\u003E\u003E",
+              "description": "Effective states of detail columns for each line row."
+            },
+            {
+              "name": "RuleDiagnostics",
+              "type": "IReadOnlyList\u003CFieldRuleDiagnostic\u003E",
+              "description": "Structured diagnostics reported by the conditional rule engine."
+            }
+          ]
+        },
+        {
+          "name": "RecordEditorHeaderContext",
+          "kind": "record",
+          "description": "Context passed to HeaderSectionTemplate.",
+          "members": [
+            {
+              "name": "Document",
+              "type": "RecordDocument",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Mode",
+              "type": "RecordEditorMode",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "IsReadOnly",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "FieldStates",
+              "type": "IReadOnlyDictionary\u003Cstring, EffectiveFieldState\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "RuleDiagnostics",
+              "type": "IReadOnlyList\u003CFieldRuleDiagnostic\u003E",
+              "description": "Structured diagnostics reported by the conditional rule engine."
+            },
+            {
+              "name": "SetHeaderValue",
+              "type": "Action\u003Cstring, object\u003E",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
             }
           ]
         },
@@ -65884,6 +66334,31 @@
               "name": "SetValue",
               "type": "Action\u003Cobject\u003E",
               "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "FieldState",
+              "type": "EffectiveFieldState",
+              "description": "Effective field state resolved after evaluating declarative conditional rules."
+            },
+            {
+              "name": "RuleDiagnostics",
+              "type": "IReadOnlyList\u003CFieldRuleDiagnostic\u003E",
+              "description": "Structured diagnostics reported by the conditional rule engine."
+            },
+            {
+              "name": "IsVisible",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsDisabled",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsRequired",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         },
@@ -65926,6 +66401,26 @@
               "name": "ReadOnly",
               "type": "bool",
               "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Visible",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Enabled",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "ClearWhenHidden",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "Rules",
+              "type": "IReadOnlyList\u003CFieldConditionalRule\u003E?",
+              "description": "Collection data supplied by the consuming application."
             },
             {
               "name": "Span",
@@ -67482,6 +67977,30 @@
       "implementationNotes": "Framed Arc desktop application window shell combining TitleBar, optional sidebar, scrollable content body, and optional status bar footer with minimize/maximize/close state transitions.",
       "api": [
         {
+          "name": "CanClose",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the close caption button in the title bar (default true)."
+        },
+        {
+          "name": "CanMaximize",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the maximize/restore caption button in the title bar (default true)."
+        },
+        {
+          "name": "CanMinimize",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the minimize caption button in the title bar (default true)."
+        },
+        {
           "name": "CaptionStyle",
           "type": "WindowCaptionStyle",
           "defaultValue": "Windows",
@@ -67496,6 +68015,22 @@
           "access": "set",
           "kind": "configuration",
           "description": "Initial uncontrolled window state (default Normal)."
+        },
+        {
+          "name": "EnableCaptionButtonsWindowRegion",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Forwarded to EnableCaptionButtonsWindowRegion to emit \u0060data-window-region\u0060 on caption buttons (default true)."
+        },
+        {
+          "name": "EnableWindowRegion",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Forwarded to EnableWindowRegion to emit \u0060data-window-region=\u0022caption\u0022\u0060 on the title bar (default true)."
         },
         {
           "name": "Icon",
@@ -67723,6 +68258,30 @@
       "implementationNotes": "Custom window title bar with leading icon/slot, title \u0026amp; subtitle, optional centered content slot, trailing action controls, and integrated WindowCaptionButtons.",
       "api": [
         {
+          "name": "CanClose",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the close caption button when ShowCaptionButtons is true (default true)."
+        },
+        {
+          "name": "CanMaximize",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the maximize/restore caption button when ShowCaptionButtons is true (default true)."
+        },
+        {
+          "name": "CanMinimize",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Shows the minimize caption button when ShowCaptionButtons is true (default true)."
+        },
+        {
           "name": "CaptionStyle",
           "type": "WindowCaptionStyle",
           "defaultValue": "Windows",
@@ -67737,6 +68296,22 @@
           "access": "set",
           "kind": "configuration",
           "description": "Compact height variant (36px vs 44px)."
+        },
+        {
+          "name": "EnableCaptionButtonsWindowRegion",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Forwarded to EnableWindowRegion so minimize/maximize/close buttons emit \u0060data-window-region\u0060 hit-test attributes (default true)."
+        },
+        {
+          "name": "EnableWindowRegion",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Emits \u0060data-window-region=\u0022caption\u0022\u0060 on the title bar root element for \u0060WindowDecorations.ExtendClientArea\u0060 dragging and double-click maximize (default true)."
         },
         {
           "name": "Icon",
@@ -67777,6 +68352,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Primary window title."
+        },
+        {
+          "name": "UseHostWindowActions",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When true (default), caption button clicks without an explicit OnMinimize, OnMaximizeRestore, or OnClose callback fall back to HostWindow (\u0060Minimize()\u0060, \u0060ToggleMaximize()\u0060, \u0060Close()\u0060). Explicit callbacks always take precedence."
         },
         {
           "name": "Actions",
@@ -67955,6 +68538,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Shows the minimize button when true (default true)."
+        },
+        {
+          "name": "EnableWindowRegion",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Emits \u0060data-window-region\u0060 attributes (\u0060\u0022minimize\u0022\u0060, \u0060\u0022maximize\u0022\u0060, \u0060\u0022close\u0022\u0060) on the caption buttons for \u0060WindowDecorations.ExtendClientArea\u0060 hit-testing (default true)."
         },
         {
           "name": "IsMaximized",
@@ -73747,6 +74338,14 @@
           "description": "Invoked when a new edge is created interactively by dragging between ports."
         },
         {
+          "name": "OnEdgeReconnected",
+          "type": "Action\u003CWorkflowEdge\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when an existing edge is reconnected interactively by dragging one of its endpoint handles."
+        },
+        {
           "name": "OnNodeClick",
           "type": "Action\u003CWorkflowNode\u003E?",
           "defaultValue": "null",
@@ -74013,6 +74612,11 @@
                   "name": "OnEdgeConnected",
                   "type": "Action\u003CWorkflowEdge\u003E?",
                   "description": "Invoked when a new edge is created interactively by dragging between ports."
+                },
+                {
+                  "name": "OnEdgeReconnected",
+                  "type": "Action\u003CWorkflowEdge\u003E?",
+                  "description": "Invoked when an existing edge is reconnected interactively by dragging one of its endpoint handles."
                 },
                 {
                   "name": "OnSelectionChanged",
@@ -74814,6 +75418,11 @@
                   "name": "OnEdgeConnected",
                   "type": "Action\u003CWorkflowEdge\u003E?",
                   "description": "Invoked when a new edge is created interactively by dragging between ports."
+                },
+                {
+                  "name": "OnEdgeReconnected",
+                  "type": "Action\u003CWorkflowEdge\u003E?",
+                  "description": "Invoked when an existing edge is reconnected interactively by dragging one of its endpoint handles."
                 },
                 {
                   "name": "OnSelectionChanged",
@@ -76975,6 +77584,14 @@
           "description": "Invoked after cells changes; inspect the delegate signature for the updated value or event payload."
         },
         {
+          "name": "OnChangeSetChanged",
+          "type": "Action\u003CDataGridChangeSet\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked after change set changes; inspect the delegate signature for the updated value or event payload."
+        },
+        {
           "name": "OnExportPdf",
           "type": "Action\u003Cbyte[]\u003E?",
           "defaultValue": "null",
@@ -77109,6 +77726,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Read-only find controller state exposed by the component."
+        },
+        {
+          "name": "HasChanges",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only has changes state exposed by the component."
         },
         {
           "name": "LastCenterColumnWindow",
@@ -77440,6 +78065,54 @@
               "type": "",
               "description": "",
               "value": "9"
+            },
+            {
+              "name": "Reject",
+              "type": "",
+              "description": "",
+              "value": "10"
+            }
+          ]
+        },
+        {
+          "name": "DataGridChangeSet",
+          "kind": "class",
+          "description": "Immutable AOT-safe snapshot of all pending row-level changes (Added, Modified, and Deleted) in a DataGridStore.",
+          "members": [
+            {
+              "name": "Changes",
+              "type": "IReadOnlyList\u003CDataGridRowChange\u003E",
+              "description": "All pending row changes (Added, Modified, and Deleted)."
+            },
+            {
+              "name": "Added",
+              "type": "IReadOnlyList\u003CDataGridRowChange\u003E",
+              "description": "Rows inserted since the last baseline load or acceptance."
+            },
+            {
+              "name": "Modified",
+              "type": "IReadOnlyList\u003CDataGridRowChange\u003E",
+              "description": "Baseline rows whose current cell values differ from their baseline values."
+            },
+            {
+              "name": "Deleted",
+              "type": "IReadOnlyList\u003CDataGridRowChange\u003E",
+              "description": "Baseline rows removed since the last baseline load or acceptance."
+            },
+            {
+              "name": "Count",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "HasChanges",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsEmpty",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         },
@@ -77607,6 +78280,11 @@
               "name": "LookupProvider",
               "type": "Func\u003Cstring, IReadOnlyList\u003Cstring\u003E\u003E?",
               "description": "Optional callback providing filtered options for Lookup inline editors."
+            },
+            {
+              "name": "LookupEditor",
+              "type": "DataGridLookupEditorOptions?",
+              "description": "Optional rich Lookup picker configuration for Lookup columns. When set, editing opens the full Lookup Dropdown or Modal picker with multi-column search, local or async remote paging, display label resolution, and atomic multi-field writeback. When null, Lookup falls back to LookupProvider."
             },
             {
               "name": "InputMask",
@@ -78560,6 +79238,178 @@
           ]
         },
         {
+          "name": "DataGridLookupEditorOptions",
+          "kind": "class",
+          "description": "Rich Lookup picker configuration attached to a DataGridColumn via LookupEditor. Reuses the standalone Lookup component and models (LookupColumn, LookupItem, LookupMode, LookupSelectionMode, LookupAsyncLoader) from \u0060AwA.Arc.Primitives\u0060.",
+          "members": [
+            {
+              "name": "Columns",
+              "type": "IReadOnlyList\u003CLookupColumn\u003E?",
+              "description": "Table columns rendered inside the Lookup picker (defaults to Code, Name, Mnemonic)."
+            },
+            {
+              "name": "Mode",
+              "type": "LookupMode",
+              "description": "Presentation surface mode: Dropdown (default) or Modal."
+            },
+            {
+              "name": "AllowExpandToModal",
+              "type": "bool",
+              "description": "When in Dropdown mode, shows a button to expand the picker into a modal dialog."
+            },
+            {
+              "name": "Items",
+              "type": "IReadOnlyList\u003CLookupItem\u003E?",
+              "description": "Local item source used when LoadAsync is null, and for display/recent/favorite label resolution."
+            },
+            {
+              "name": "LoadAsync",
+              "type": "LookupAsyncLoader?",
+              "description": "Optional async remote page loader with debounced cancellable server paging."
+            },
+            {
+              "name": "MnemonicMatcher",
+              "type": "Func\u003CLookupItem, string, bool\u003E?",
+              "description": "Optional custom mnemonic/pinyin-initials match callback forwarded to MnemonicMatcher."
+            },
+            {
+              "name": "SelectionMode",
+              "type": "LookupSelectionMode",
+              "description": "Selection cardinality: Single (default) stores Key as a string. In Multiple mode, selected keys are encoded as a delimited string using MultiValueSeparator (default \u0060\u0022,\u0022\u0060) unless custom FormatMultiValues / ParseMultiValues codecs are supplied. Use Modal for batched multi-select confirmation."
+            },
+            {
+              "name": "MultiValueSeparator",
+              "type": "string",
+              "description": "Delimiter used to encode/decode multiple selected keys when SelectionMode is Multiple (default \u0060\u0022,\u0022\u0060)."
+            },
+            {
+              "name": "ParseMultiValues",
+              "type": "Func\u003Cobject, IReadOnlyList\u003Cstring\u003E\u003E?",
+              "description": "Optional custom decoder converting a stored cell value into selected keys in Multiple mode."
+            },
+            {
+              "name": "FormatMultiValues",
+              "type": "Func\u003CIReadOnlyList\u003Cstring\u003E, object\u003E?",
+              "description": "Optional custom encoder converting selected keys into the stored cell value in Multiple mode."
+            },
+            {
+              "name": "RecentKeys",
+              "type": "IReadOnlyList\u003Cstring\u003E?",
+              "description": "Recent item keys forwarded to Lookup. When RecentKeysChanged is set, acts as controlled state; otherwise seeds the column\u0027s initial recent items."
+            },
+            {
+              "name": "RecentKeysChanged",
+              "type": "Action\u003CIReadOnlyList\u003Cstring\u003E\u003E?",
+              "description": "Callback invoked when recent item keys update."
+            },
+            {
+              "name": "MaxRecentItems",
+              "type": "int",
+              "description": "Maximum number of recent items tracked (default 5)."
+            },
+            {
+              "name": "ShowRecent",
+              "type": "bool",
+              "description": "Shows the Recent filter tab inside the picker (default true)."
+            },
+            {
+              "name": "FavoriteKeys",
+              "type": "IReadOnlyList\u003Cstring\u003E?",
+              "description": "Favorite item keys forwarded to Lookup. When FavoriteKeysChanged is set, acts as controlled state; otherwise seeds the column\u0027s initial favorite items."
+            },
+            {
+              "name": "FavoriteKeysChanged",
+              "type": "Action\u003CIReadOnlyList\u003Cstring\u003E\u003E?",
+              "description": "Callback invoked when favorite item keys toggle."
+            },
+            {
+              "name": "ShowFavorites",
+              "type": "bool",
+              "description": "Shows favorite star toggles and the Favorites filter tab inside the picker (default true)."
+            },
+            {
+              "name": "DebounceMs",
+              "type": "int",
+              "description": "Debounce delay in milliseconds for async remote queries (default 150ms; 0 runs immediately)."
+            },
+            {
+              "name": "PageSize",
+              "type": "int",
+              "description": "Items per page (default 10; 0 or negative disables local pagination)."
+            },
+            {
+              "name": "MaxVisibleChips",
+              "type": "int",
+              "description": "Maximum chips shown in Multiple mode trigger before folding into \u0022\u002BN\u0022."
+            },
+            {
+              "name": "IsClearable",
+              "type": "bool",
+              "description": "Shows a clear button in the lookup trigger when a selection exists (default true)."
+            },
+            {
+              "name": "QuickCreateLabel",
+              "type": "string",
+              "description": "Label for the quick-create footer button displayed when OnQuickCreate is set."
+            },
+            {
+              "name": "OnQuickCreate",
+              "type": "Action\u003Cstring\u003E?",
+              "description": "Optional quick-create callback receiving the current search query."
+            },
+            {
+              "name": "QuickCreateSlot",
+              "type": "Func\u003Cstring, Node\u003E?",
+              "description": "Optional custom quick-create node factory receiving the current search query."
+            },
+            {
+              "name": "Placeholder",
+              "type": "string",
+              "description": "Trigger placeholder text when no record is selected."
+            },
+            {
+              "name": "SearchPlaceholder",
+              "type": "string",
+              "description": "Search input placeholder inside the picker."
+            },
+            {
+              "name": "EmptyText",
+              "type": "string",
+              "description": "Empty state text shown when no items match."
+            },
+            {
+              "name": "ModalTitle",
+              "type": "string",
+              "description": "Title displayed in the modal header when Mode is Modal or expanded."
+            },
+            {
+              "name": "DisplayResolver",
+              "type": "Func\u003Cobject, LookupItem, string\u003E?",
+              "description": "Optional display label resolver receiving the stored cell value (e.g. primary key) and the resolved LookupItem (when known from Items or prior selection). Returns the label displayed in non-editing cells so labels resolve cleanly even after reload without opening the picker."
+            },
+            {
+              "name": "FormatDisplay",
+              "type": "Func\u003CDataGridRow, object, LookupItem, string\u003E?",
+              "description": "Optional row-aware display formatter receiving the DataGridRow, stored cell value, and resolved LookupItem (if known). Takes precedence over DisplayResolver when returning a non-null string."
+            },
+            {
+              "name": "ReturnFieldMap",
+              "type": "IReadOnlyDictionary\u003Cstring, string\u003E?",
+              "description": "Declarative multi-field writeback mapping from a LookupItem source field (\u0060\u0022key\u0022\u0060, \u0060\u0022code\u0022\u0060, \u0060\u0022name\u0022\u0060, \u0060\u0022mnemonic\u0022\u0060, \u0060\u0022description\u0022\u0060, or a key in Fields) to a target Key in the same DataGridRow. All mapped columns commit atomically with the primary cell as a single Undo/Redo transaction."
+            },
+            {
+              "name": "OnLookupSelected",
+              "type": "Action\u003CDataGridLookupSelectionContext\u003E?",
+              "description": "Optional custom writeback callback invoked when a lookup selection is committed. Call SetField(string, object?) to write related columns atomically with the primary cell in a single Undo/Redo transaction, or Reject(string) to cancel the commit without mutating the row."
+            },
+            {
+              "name": "ClearMappedFieldsOnClear",
+              "type": "bool",
+              "description": "When true (default), clearing a single-value lookup also clears columns targeted by ReturnFieldMap (writing ) in the same atomic transaction."
+            }
+          ]
+        },
+        {
           "name": "DataGridPageOrientation",
           "kind": "enum",
           "description": "Page orientation for print preview and PDF export.",
@@ -78713,6 +79563,38 @@
           ]
         },
         {
+          "name": "DataGridRowChange",
+          "kind": "record",
+          "description": "Immutable AOT-safe snapshot describing a single row\u0027s pending change relative to the store\u0027s baseline.",
+          "members": [
+            {
+              "name": "RowId",
+              "type": "string",
+              "description": "Unique stable identifier of the changed row."
+            },
+            {
+              "name": "State",
+              "type": "DataGridRowState",
+              "description": "Row change state (Added, Modified, or Deleted)."
+            },
+            {
+              "name": "OriginalValues",
+              "type": "IReadOnlyDictionary\u003Cstring, object\u003E",
+              "description": "Normalized baseline cell values for Modified and Deleted rows; empty for Added rows."
+            },
+            {
+              "name": "CurrentValues",
+              "type": "IReadOnlyDictionary\u003Cstring, object\u003E",
+              "description": "Normalized current cell values for Added and Modified rows; empty for Deleted rows."
+            },
+            {
+              "name": "ModifiedColumns",
+              "type": "IReadOnlyList\u003Cstring\u003E",
+              "description": "Column keys whose normalized current value differs from OriginalValues. Populated for Modified rows; empty for Added and Deleted rows."
+            }
+          ]
+        },
+        {
           "name": "DataGridRowPinSide",
           "kind": "enum",
           "description": "Vertical pinning edge of a DataGridRow.",
@@ -78818,7 +79700,7 @@
         {
           "name": "DataGridStore",
           "kind": "class",
-          "description": "High-performance mutable backing store for DataGrid with lazy column-major value caching, cell validation, clipboard paste, smart fill handle execution, and full Undo/Redo command history.",
+          "description": "High-performance mutable backing store for DataGrid with lazy column-major value caching, cell validation, clipboard paste, smart fill handle execution, row-level change tracking, and full Undo/Redo command history.",
           "members": [
             {
               "name": "Columns",
@@ -78839,6 +79721,11 @@
               "name": "RowCount",
               "type": "int",
               "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "HasChanges",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             },
             {
               "name": "Version",
@@ -85515,7 +86402,7 @@
           "defaultValue": "Internal",
           "access": "set",
           "kind": "configuration",
-          "description": "External workbook model backing sheets, formulas, merges, and history."
+          "description": "External workbook model backing sheets, formulas, merges, validations, and history."
         },
         {
           "name": "OnCopyText",
@@ -85582,6 +86469,14 @@
           "description": "Invoked after selection changes; inspect the delegate signature for the updated value or event payload."
         },
         {
+          "name": "OnValidationFailed",
+          "type": "Action\u003CSpreadsheetDataValidationResult\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Callback fired whenever a cell edit, paste, fill, or clear fails data validation."
+        },
+        {
           "name": "OnWorkbookChanged",
           "type": "Action\u003CSpreadsheetChangeEvent\u003E?",
           "defaultValue": "null",
@@ -85628,6 +86523,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Read-only active sheet state exposed by the component."
+        },
+        {
+          "name": "ActiveValidationAlert",
+          "type": "SpreadsheetDataValidationViolation?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active validation alert state exposed by the component."
         },
         {
           "name": "ActiveWorkbook",
@@ -85810,6 +86713,91 @@
               "type": "",
               "description": "",
               "value": "14"
+            },
+            {
+              "name": "DataValidation",
+              "type": "",
+              "description": "",
+              "value": "15"
+            }
+          ]
+        },
+        {
+          "name": "SpreadsheetDataValidationResult",
+          "kind": "class",
+          "description": "Aggregated result of validating one or more candidate cell writes.",
+          "members": [
+            {
+              "name": "Violations",
+              "type": "IReadOnlyList\u003CSpreadsheetDataValidationViolation\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
+              "name": "IsValid",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsBlocked",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "PrimaryViolation",
+              "type": "SpreadsheetDataValidationViolation?",
+              "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "SpreadsheetDataValidationViolation",
+          "kind": "record",
+          "description": "Public record used by the component API.",
+          "members": [
+            {
+              "name": "SheetId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Address",
+              "type": "SpreadsheetAddress",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "RuleId",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Rule",
+              "type": "SpreadsheetDataValidation",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Severity",
+              "type": "SpreadsheetDataValidationErrorStyle",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Title",
+              "type": "string",
+              "description": "Display title shown in the UI."
+            },
+            {
+              "name": "Message",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "CandidateInput",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "ShowAlert",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
             }
           ]
         },
@@ -85995,6 +86983,11 @@
               "description": "Collection data supplied by the consuming application."
             },
             {
+              "name": "DataValidations",
+              "type": "IReadOnlyList\u003CSpreadsheetDataValidationEntry\u003E",
+              "description": "Collection data supplied by the consuming application."
+            },
+            {
               "name": "ColumnWidths",
               "type": "IReadOnlyDictionary\u003Cint, double\u003E",
               "description": "Collection data supplied by the consuming application."
@@ -86087,6 +87080,67 @@
               "name": "LastRecalculatedCells",
               "type": "IReadOnlyList\u003CSpreadsheetSheetCellRef\u003E",
               "description": "Exact cells evaluated during the most recent recalculation pass (diagnostics \u0026amp; tests)."
+            },
+            {
+              "name": "LastValidationResult",
+              "type": "SpreadsheetDataValidationResult",
+              "description": "Most recent data validation evaluation outcome for a write attempt."
+            },
+            {
+              "name": "LastImportDiagnostics",
+              "type": "IReadOnlyList\u003CSpreadsheetXlsxDiagnostic\u003E",
+              "description": "Diagnostics emitted during the most recent OOXML (.xlsx) import."
+            }
+          ]
+        },
+        {
+          "name": "SpreadsheetXlsxDiagnostic",
+          "kind": "record",
+          "description": "Public record used by the component API.",
+          "members": [
+            {
+              "name": "Severity",
+              "type": "SpreadsheetXlsxDiagnosticSeverity",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Code",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Message",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "SheetName",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Reference",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "SpreadsheetXlsxDiagnosticSeverity",
+          "kind": "enum",
+          "description": "Severity of an OOXML (.xlsx) import/export diagnostic.",
+          "members": [
+            {
+              "name": "Warning",
+              "type": "",
+              "description": "",
+              "value": "0"
+            },
+            {
+              "name": "Error",
+              "type": "",
+              "description": "",
+              "value": "1"
             }
           ]
         }
@@ -86097,6 +87151,12 @@
           "description": "Excel-compatible formula engine with dependency graph, cycle detection, frozen panes, merged cells, sheet tabs, undo/redo, and zero-dependency XLSX/CSV/JSON export.",
           "cSharp": "using AwA.Arc.Spreadsheet;\n\nArcSpreadsheetControls.Register();\nvar wb = new SpreadsheetWorkbook(\u0022Q4 Budget\u0022);\nwb.ActiveSheet.SetFreezePanes(1, 1);\nwb.SetCellInput(\u0022A1\u0022, \u0022Category\u0022);\nwb.SetCellInput(\u0022B1\u0022, \u0022Planned\u0022);\nwb.SetCellInput(\u0022B2\u0022, \u002212000\u0022);\nwb.SetCellInput(\u0022B3\u0022, \u0022=SUM(B2:B2)\u0022);\n\nnew Spreadsheet { Workbook = wb, Height = 460f };\n",
           "isHero": true
+        },
+        {
+          "title": "Data validation rules",
+          "description": "Attach List (inline or cross-sheet range), WholeNumber, Decimal, Date, TextLength, and CustomFormula rules with input prompts, in-cell dropdown pickers, Stop rejection across edits/paste/fill, undo/redo, and JSON/XLSX round-trip.",
+          "cSharp": "var wb = new SpreadsheetWorkbook(\u0022Orders\u0022);\nvar sheet = wb.ActiveSheet;\nwb.AddDataValidation(\n    sheet,\n    new SpreadsheetRange(new SpreadsheetAddress(1, 2), new SpreadsheetAddress(9, 2)),\n    SpreadsheetDataValidation.List([\u0022Draft\u0022, \u0022Pending\u0022, \u0022Approved\u0022, \u0022Rejected\u0022]) with\n    {\n        ShowInputMessage = true,\n        InputTitle = \u0022Order Status\u0022,\n        InputMessage = \u0022Choose Draft, Pending, Approved, or Rejected.\u0022,\n        ErrorTitle = \u0022Invalid Status\u0022,\n    });\nwb.AddDataValidation(\n    sheet,\n    new SpreadsheetRange(new SpreadsheetAddress(1, 3), new SpreadsheetAddress(9, 3)),\n    SpreadsheetDataValidation.WholeNumber(SpreadsheetDataValidationOperator.Between, 1, 50, allowBlank: false));\n",
+          "isHero": false
         }
       ],
       "sourceFiles": [

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Primitives`
 - Gallery: https://awaui.com/arc/core/record-editor
 - Canonical markdown: https://awaui.com/arc/components/record-editor.md
-- Generated from AwA.Arc `0.4.0`
+- Generated from AwA.Arc `0.4.1`
 
 ## Agent selection contract
 
@@ -87,6 +87,7 @@ new RecordEditor
 | `Totals` | `IReadOnlyList<RecordTotalDefinition>` | `[]` | `set` | `data` | Summary rows with optional currency and Chinese uppercase output. |
 | `ActionBarTemplate` | `Func<RecordEditorActionsContext, Node>?` | `null` | `set` | `callback` | Optional custom action bar template. |
 | `DetailTemplate` | `Func<RecordEditorDetailContext, Node>?` | `null` | `set` | `callback` | Optional custom detail lines template. |
+| `HeaderSectionTemplate` | `Func<RecordEditorHeaderContext, Node>?` | `null` | `set` | `callback` | Optional custom header fields template receiving effective field states and rule diagnostics. |
 | `HeaderTemplate` | `Func<RecordDocument, RecordEditorMode, Node>?` | `null` | `set` | `callback` | Optional custom header fields template. |
 | `LineCloner` | `Func<IRecordData, IRecordData>?` | `null` | `set` | `callback` | Cloner invoked when duplicating an existing detail line. |
 | `LineFactory` | `Func<IRecordData>?` | `null` | `set` | `callback` | Factory invoked when inserting a new detail line. |
@@ -104,6 +105,7 @@ new RecordEditor
 | `OnNavigatePrev` | `Action?` | `null` | `set` | `callback` | Optional callback invoked after Prev navigation passes the unsaved-changes guard. |
 | `OnReady` | `Action<RecordEditor>?` | `null` | `set` | `callback` | Optional callback invoked once mounted and ready. |
 | `OnRecalculate` | `Action<RecordDocument>?` | `null` | `set` | `callback` | Optional custom recalculation callback invoked after any header/line mutation. |
+| `OnRuleDiagnosticsChanged` | `Action<IReadOnlyList<FieldRuleDiagnostic>>?` | `null` | `set` | `callback` | Optional callback invoked whenever conditional rule diagnostics change. |
 | `OnSaveAsync` | `Func<RecordDocument, CancellationToken, Task<RecordSaveResult>>?` | `null` | `set` | `callback` | Async persistence handler. |
 | `StatusBarTemplate` | `Func<RecordEditorStatusContext, Node>?` | `null` | `set` | `callback` | Optional custom status bar template. |
 | `TotalsTemplate` | `Func<RecordEditorTotalsContext, Node>?` | `null` | `set` | `callback` | Optional custom totals summary template. |
@@ -111,8 +113,10 @@ new RecordEditor
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Errors` | `IReadOnlyList<RecordValidationError>` | `not extracted` | `get` | `read-only` | Read-only errors state exposed by the component. |
+| `HeaderFieldStates` | `IReadOnlyDictionary<string, EffectiveFieldState>` | `not extracted` | `get` | `read-only` | Current effective states for header fields after evaluating conditional rules. |
 | `IsDirty` | `bool` | `not extracted` | `get` | `read-only` | Read-only is dirty state exposed by the component. |
 | `IsUnsavedPromptOpen` | `bool` | `not extracted` | `get` | `read-only` | Read-only is unsaved prompt open state exposed by the component. |
+| `RuleDiagnostics` | `IReadOnlyList<FieldRuleDiagnostic>` | `not extracted` | `get` | `read-only` | Structured diagnostics reported by header and detail conditional field rules. |
 | `SaveState` | `RecordSaveState` | `not extracted` | `get` | `read-only` | Read-only save state state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
@@ -120,6 +124,47 @@ Shared shell properties use AwA.Arc conventions: `Class` merges utility classes,
 ## Supporting API models
 
 These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `EffectiveFieldState` (struct)
+
+Public struct used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Visible` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Enabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Required` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `ReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `ClearWhenHidden` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsEditable` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `FieldConditionalRule` (class)
+
+Declarative, NativeAOT-serializable conditional field rule shared by both `FormSchema`/`FormSchemaRenderer` and RecordEditor (header fields and detail columns).
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string?` | `` | Optional stable rule identifier included in diagnostics. |
+| `When` | `FieldConditionGroup?` | `` | Declarative AND/OR condition group evaluated against current field values. |
+| `Then` | `FieldRuleEffect` | `` | State overrides applied when the rule condition evaluates to true. |
+| `Else` | `FieldRuleEffect?` | `` | Optional state overrides applied when the rule condition evaluates to false. |
+| `ClearWhenHidden` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Dependencies` | `List<string>?` | `` | Optional explicit dependency field keys (useful with non-serializable Predicate callbacks so the engine can compute topological order, detect cycles, and perform incremental re-evaluation). |
+| `Predicate` | `Func<FieldRuleEvaluationContext, bool>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+
+### `FieldRuleDiagnostic` (record)
+
+Structured diagnostic emitted when compiling or evaluating conditional field rules.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Code` | `FieldRuleDiagnosticCode` | `` | Structured data supplied by the consuming application. |
+| `Severity` | `FieldRuleDiagnosticSeverity` | `` | Structured data supplied by the consuming application. |
+| `FieldKey` | `string` | `` | Text data supplied by the consuming application. |
+| `Message` | `string` | `` | Text data supplied by the consuming application. |
+| `RuleId` | `string?` | `` | Text data supplied by the consuming application. |
+| `ReferencedField` | `string?` | `` | Text data supplied by the consuming application. |
+| `CyclePath` | `IReadOnlyList<string>?` | `` | Collection data supplied by the consuming application. |
 
 ### `LookupColumn` (record)
 
@@ -161,6 +206,11 @@ Context passed to custom detail cell templates.
 | `IsReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Error` | `string?` | `` | Text data supplied by the consuming application. |
 | `SetValue` | `Action<object>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `FieldState` | `EffectiveFieldState` | `` | Effective field state resolved after evaluating declarative conditional rules. |
+| `RuleDiagnostics` | `IReadOnlyList<FieldRuleDiagnostic>` | `` | Structured diagnostics reported by the conditional rule engine. |
+| `IsVisible` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsDisabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsRequired` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 
 ### `RecordDetailColumnDefinition` (class)
 
@@ -175,6 +225,10 @@ Detail line column definition for RecordEditor.
 | `AlignEnd` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Required` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `ReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Visible` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Enabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `ClearWhenHidden` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Rules` | `IReadOnlyList<FieldConditionalRule>?` | `` | Collection data supplied by the consuming application. |
 | `DefaultValue` | `object?` | `` | Structured data supplied by the consuming application. |
 | `Options` | `IReadOnlyList<SelectOption>?` | `` | Collection data supplied by the consuming application. |
 | `LookupItems` | `IReadOnlyList<LookupItem>?` | `` | Collection data supplied by the consuming application. |
@@ -234,6 +288,22 @@ Context passed to DetailTemplate.
 | `InsertLine` | `Action<int?>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 | `DeleteLine` | `Action<int>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 | `DuplicateLine` | `Action<int>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `HeaderFieldStates` | `IReadOnlyDictionary<string, EffectiveFieldState>` | `` | Effective states of header fields. |
+| `DetailFieldStates` | `IReadOnlyList<IReadOnlyDictionary<string, EffectiveFieldState>>` | `` | Effective states of detail columns for each line row. |
+| `RuleDiagnostics` | `IReadOnlyList<FieldRuleDiagnostic>` | `` | Structured diagnostics reported by the conditional rule engine. |
+
+### `RecordEditorHeaderContext` (record)
+
+Context passed to HeaderSectionTemplate.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Document` | `RecordDocument` | `` | Structured data supplied by the consuming application. |
+| `Mode` | `RecordEditorMode` | `` | Structured data supplied by the consuming application. |
+| `IsReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `FieldStates` | `IReadOnlyDictionary<string, EffectiveFieldState>` | `` | Collection data supplied by the consuming application. |
+| `RuleDiagnostics` | `IReadOnlyList<FieldRuleDiagnostic>` | `` | Structured diagnostics reported by the conditional rule engine. |
+| `SetHeaderValue` | `Action<string, object>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 
 ### `RecordEditorMode` (enum)
 
@@ -280,6 +350,11 @@ Context passed to custom header field templates.
 | `IsReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Error` | `string?` | `` | Text data supplied by the consuming application. |
 | `SetValue` | `Action<object>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `FieldState` | `EffectiveFieldState` | `` | Effective field state resolved after evaluating declarative conditional rules. |
+| `RuleDiagnostics` | `IReadOnlyList<FieldRuleDiagnostic>` | `` | Structured diagnostics reported by the conditional rule engine. |
+| `IsVisible` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsDisabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsRequired` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 
 ### `RecordFieldDefinition` (class)
 
@@ -294,6 +369,10 @@ Header/master field schema definition for RecordEditor.
 | `Description` | `string?` | `` | Human-readable descriptive text. |
 | `Required` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `ReadOnly` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Visible` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Enabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `ClearWhenHidden` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Rules` | `IReadOnlyList<FieldConditionalRule>?` | `` | Collection data supplied by the consuming application. |
 | `Span` | `int` | `` | Numeric value supplied by the consuming application. |
 | `Options` | `IReadOnlyList<SelectOption>?` | `` | Collection data supplied by the consuming application. |
 | `LookupItems` | `IReadOnlyList<LookupItem>?` | `` | Collection data supplied by the consuming application. |
@@ -451,4 +530,4 @@ new RecordEditor
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.1. Do not edit this file directly; update the generator or its curated metadata.

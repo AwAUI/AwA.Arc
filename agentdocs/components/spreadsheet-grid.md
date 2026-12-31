@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.DataGrid`
 - Gallery: https://awaui.com/arc/core/spreadsheet-grid
 - Canonical markdown: https://awaui.com/arc/components/spreadsheet-grid.md
-- Generated from AwA.Arc `0.4.0`
+- Generated from AwA.Arc `0.4.1`
 
 ## Agent selection contract
 
@@ -96,6 +96,7 @@ new AwA.Arc.DataGrid.DataGrid
 | `LayoutTemplate` | `Func<DataGridRow, DataGridView, Node>?` | `null` | `set` | `callback` | Invoked when the layout template event occurs; inspect the delegate signature for its event payload. |
 | `NewRowFactory` | `Func<DataGridStore, DataGridRow>?` | `null` | `set` | `callback` | Invoked when the new row factory event occurs; inspect the delegate signature for its event payload. |
 | `OnCellsChanged` | `Action<IReadOnlyList<DataGridCellChange>, DataGridChangeReason>?` | `null` | `set` | `callback` | Invoked after cells changes; inspect the delegate signature for the updated value or event payload. |
+| `OnChangeSetChanged` | `Action<DataGridChangeSet>?` | `null` | `set` | `callback` | Invoked after change set changes; inspect the delegate signature for the updated value or event payload. |
 | `OnExportPdf` | `Action<byte[]>?` | `null` | `set` | `callback` | Invoked when the export pdf event occurs; inspect the delegate signature for its event payload. |
 | `OnExportText` | `Action<DataGridExportFormat, string>?` | `null` | `set` | `callback` | Invoked when the export text event occurs; inspect the delegate signature for its event payload. |
 | `OnExportXlsx` | `Action<byte[]>?` | `null` | `set` | `callback` | Invoked when the export xlsx event occurs; inspect the delegate signature for its event payload. |
@@ -113,6 +114,7 @@ new AwA.Arc.DataGrid.DataGrid
 | `CurrentLayout` | `DataGridViewportLayout` | `not extracted` | `get` | `read-only` | Read-only current layout state exposed by the component. |
 | `CurrentView` | `DataGridView` | `not extracted` | `get` | `read-only` | Read-only current view state exposed by the component. |
 | `FindController` | `DataGridFindController` | `not extracted` | `get` | `read-only` | Read-only find controller state exposed by the component. |
+| `HasChanges` | `bool` | `not extracted` | `get` | `read-only` | Read-only has changes state exposed by the component. |
 | `LastCenterColumnWindow` | `ValueTuple<int, int, double, double>` | `not extracted` | `get` | `read-only` | Read-only last center column window state exposed by the component. |
 | `Selection` | `DataGridSelection` | `not extracted` | `get` | `read-only` | Read-only selection state exposed by the component. |
 | `ViewMode` | `DataGridViewMode` | `not extracted` | `get` | `read-only` | Read-only view mode state exposed by the component. |
@@ -224,6 +226,21 @@ Reason why cells or rows were mutated.
 | `Replace` | `` | `7` |  |
 | `Undo` | `` | `8` |  |
 | `Redo` | `` | `9` |  |
+| `Reject` | `` | `10` |  |
+
+### `DataGridChangeSet` (class)
+
+Immutable AOT-safe snapshot of all pending row-level changes (Added, Modified, and Deleted) in a DataGridStore.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Changes` | `IReadOnlyList<DataGridRowChange>` | `` | All pending row changes (Added, Modified, and Deleted). |
+| `Added` | `IReadOnlyList<DataGridRowChange>` | `` | Rows inserted since the last baseline load or acceptance. |
+| `Modified` | `IReadOnlyList<DataGridRowChange>` | `` | Baseline rows whose current cell values differ from their baseline values. |
+| `Deleted` | `IReadOnlyList<DataGridRowChange>` | `` | Baseline rows removed since the last baseline load or acceptance. |
+| `Count` | `int` | `` | Numeric value supplied by the consuming application. |
+| `HasChanges` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsEmpty` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 
 ### `DataGridColumn` (class)
 
@@ -263,6 +280,7 @@ Column definition for DataGrid and DataGridStore.
 | `NumberMin` | `decimal?` | `` | Optional minimum allowed value for numeric stepper editors. |
 | `NumberMax` | `decimal?` | `` | Optional maximum allowed value for numeric stepper editors. |
 | `LookupProvider` | `Func<string, IReadOnlyList<string>>?` | `` | Optional callback providing filtered options for Lookup inline editors. |
+| `LookupEditor` | `DataGridLookupEditorOptions?` | `` | Optional rich Lookup picker configuration for Lookup columns. When set, editing opens the full Lookup Dropdown or Modal picker with multi-column search, local or async remote paging, display label resolution, and atomic multi-field writeback. When null, Lookup falls back to LookupProvider. |
 | `InputMask` | `string?` | `` | Optional input mask for Masked editors (e.g. `"(###) ###-####"`). |
 | `SparklineMode` | `DataGridSparklineMode` | `` | Sparkline rendering mode for Sparkline columns. |
 | `SparklineColor` | `string?` | `` | Optional stroke/fill CSS color for sparklines. |
@@ -543,6 +561,46 @@ Serializable snapshot of a grid's user layout: column order, widths, visibility,
 | `ViewMode` | `DataGridViewMode` | `` | Structured data supplied by the consuming application. |
 | `Density` | `DataGridDensity` | `` | Structured data supplied by the consuming application. |
 
+### `DataGridLookupEditorOptions` (class)
+
+Rich Lookup picker configuration attached to a DataGridColumn via LookupEditor. Reuses the standalone Lookup component and models (LookupColumn, LookupItem, LookupMode, LookupSelectionMode, LookupAsyncLoader) from `AwA.Arc.Primitives`.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Columns` | `IReadOnlyList<LookupColumn>?` | `` | Table columns rendered inside the Lookup picker (defaults to Code, Name, Mnemonic). |
+| `Mode` | `LookupMode` | `` | Presentation surface mode: Dropdown (default) or Modal. |
+| `AllowExpandToModal` | `bool` | `` | When in Dropdown mode, shows a button to expand the picker into a modal dialog. |
+| `Items` | `IReadOnlyList<LookupItem>?` | `` | Local item source used when LoadAsync is null, and for display/recent/favorite label resolution. |
+| `LoadAsync` | `LookupAsyncLoader?` | `` | Optional async remote page loader with debounced cancellable server paging. |
+| `MnemonicMatcher` | `Func<LookupItem, string, bool>?` | `` | Optional custom mnemonic/pinyin-initials match callback forwarded to MnemonicMatcher. |
+| `SelectionMode` | `LookupSelectionMode` | `` | Selection cardinality: Single (default) stores Key as a string. In Multiple mode, selected keys are encoded as a delimited string using MultiValueSeparator (default `","`) unless custom FormatMultiValues / ParseMultiValues codecs are supplied. Use Modal for batched multi-select confirmation. |
+| `MultiValueSeparator` | `string` | `` | Delimiter used to encode/decode multiple selected keys when SelectionMode is Multiple (default `","`). |
+| `ParseMultiValues` | `Func<object, IReadOnlyList<string>>?` | `` | Optional custom decoder converting a stored cell value into selected keys in Multiple mode. |
+| `FormatMultiValues` | `Func<IReadOnlyList<string>, object>?` | `` | Optional custom encoder converting selected keys into the stored cell value in Multiple mode. |
+| `RecentKeys` | `IReadOnlyList<string>?` | `` | Recent item keys forwarded to Lookup. When RecentKeysChanged is set, acts as controlled state; otherwise seeds the column's initial recent items. |
+| `RecentKeysChanged` | `Action<IReadOnlyList<string>>?` | `` | Callback invoked when recent item keys update. |
+| `MaxRecentItems` | `int` | `` | Maximum number of recent items tracked (default 5). |
+| `ShowRecent` | `bool` | `` | Shows the Recent filter tab inside the picker (default true). |
+| `FavoriteKeys` | `IReadOnlyList<string>?` | `` | Favorite item keys forwarded to Lookup. When FavoriteKeysChanged is set, acts as controlled state; otherwise seeds the column's initial favorite items. |
+| `FavoriteKeysChanged` | `Action<IReadOnlyList<string>>?` | `` | Callback invoked when favorite item keys toggle. |
+| `ShowFavorites` | `bool` | `` | Shows favorite star toggles and the Favorites filter tab inside the picker (default true). |
+| `DebounceMs` | `int` | `` | Debounce delay in milliseconds for async remote queries (default 150ms; 0 runs immediately). |
+| `PageSize` | `int` | `` | Items per page (default 10; 0 or negative disables local pagination). |
+| `MaxVisibleChips` | `int` | `` | Maximum chips shown in Multiple mode trigger before folding into "+N". |
+| `IsClearable` | `bool` | `` | Shows a clear button in the lookup trigger when a selection exists (default true). |
+| `QuickCreateLabel` | `string` | `` | Label for the quick-create footer button displayed when OnQuickCreate is set. |
+| `OnQuickCreate` | `Action<string>?` | `` | Optional quick-create callback receiving the current search query. |
+| `QuickCreateSlot` | `Func<string, Node>?` | `` | Optional custom quick-create node factory receiving the current search query. |
+| `Placeholder` | `string` | `` | Trigger placeholder text when no record is selected. |
+| `SearchPlaceholder` | `string` | `` | Search input placeholder inside the picker. |
+| `EmptyText` | `string` | `` | Empty state text shown when no items match. |
+| `ModalTitle` | `string` | `` | Title displayed in the modal header when Mode is Modal or expanded. |
+| `DisplayResolver` | `Func<object, LookupItem, string>?` | `` | Optional display label resolver receiving the stored cell value (e.g. primary key) and the resolved LookupItem (when known from Items or prior selection). Returns the label displayed in non-editing cells so labels resolve cleanly even after reload without opening the picker. |
+| `FormatDisplay` | `Func<DataGridRow, object, LookupItem, string>?` | `` | Optional row-aware display formatter receiving the DataGridRow, stored cell value, and resolved LookupItem (if known). Takes precedence over DisplayResolver when returning a non-null string. |
+| `ReturnFieldMap` | `IReadOnlyDictionary<string, string>?` | `` | Declarative multi-field writeback mapping from a LookupItem source field (`"key"`, `"code"`, `"name"`, `"mnemonic"`, `"description"`, or a key in Fields) to a target Key in the same DataGridRow. All mapped columns commit atomically with the primary cell as a single Undo/Redo transaction. |
+| `OnLookupSelected` | `Action<DataGridLookupSelectionContext>?` | `` | Optional custom writeback callback invoked when a lookup selection is committed. Call SetField(string, object?) to write related columns atomically with the primary cell in a single Undo/Redo transaction, or Reject(string) to cancel the commit without mutating the row. |
+| `ClearMappedFieldsOnClear` | `bool` | `` | When true (default), clearing a single-value lookup also clears columns targeted by ReturnFieldMap (writing ) in the same atomic transaction. |
+
 ### `DataGridPageOrientation` (enum)
 
 Page orientation for print preview and PDF export.
@@ -600,6 +658,18 @@ Row record for DataGrid and DataGridStore, supporting keyed cell values and vert
 | `PinSide` | `DataGridRowPinSide` | `` | Vertical pinning side for frozen top/bottom rows. |
 | `Values` | `IReadOnlyDictionary<string, object>` | `` | Collection data supplied by the consuming application. |
 
+### `DataGridRowChange` (record)
+
+Immutable AOT-safe snapshot describing a single row's pending change relative to the store's baseline.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `RowId` | `string` | `` | Unique stable identifier of the changed row. |
+| `State` | `DataGridRowState` | `` | Row change state (Added, Modified, or Deleted). |
+| `OriginalValues` | `IReadOnlyDictionary<string, object>` | `` | Normalized baseline cell values for Modified and Deleted rows; empty for Added rows. |
+| `CurrentValues` | `IReadOnlyDictionary<string, object>` | `` | Normalized current cell values for Added and Modified rows; empty for Deleted rows. |
+| `ModifiedColumns` | `IReadOnlyList<string>` | `` | Column keys whose normalized current value differs from OriginalValues. Populated for Modified rows; empty for Added and Deleted rows. |
+
 ### `DataGridRowPinSide` (enum)
 
 Vertical pinning edge of a DataGridRow.
@@ -644,7 +714,7 @@ Rendering style for Sparkline cells.
 
 ### `DataGridStore` (class)
 
-High-performance mutable backing store for DataGrid with lazy column-major value caching, cell validation, clipboard paste, smart fill handle execution, and full Undo/Redo command history.
+High-performance mutable backing store for DataGrid with lazy column-major value caching, cell validation, clipboard paste, smart fill handle execution, row-level change tracking, and full Undo/Redo command history.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
@@ -652,6 +722,7 @@ High-performance mutable backing store for DataGrid with lazy column-major value
 | `Rows` | `IReadOnlyList<DataGridRow>` | `` | Collection data supplied by the consuming application. |
 | `ColumnCount` | `int` | `` | Numeric value supplied by the consuming application. |
 | `RowCount` | `int` | `` | Numeric value supplied by the consuming application. |
+| `HasChanges` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Version` | `int` | `` | Monotonically incremented on any structural or data mutation. |
 | `StructureVersion` | `int` | `` | Monotonically incremented when row or column collections change. |
 | `CanUndo` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
@@ -790,4 +861,4 @@ new AwA.Arc.DataGrid.DataGrid
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.1. Do not edit this file directly; update the generator or its curated metadata.

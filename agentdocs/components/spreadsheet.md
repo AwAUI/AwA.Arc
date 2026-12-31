@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Spreadsheet`
 - Gallery: https://awaui.com/arc/studio/spreadsheet
 - Canonical markdown: https://awaui.com/arc/components/spreadsheet.md
-- Generated from AwA.Arc `0.4.0`
+- Generated from AwA.Arc `0.4.1`
 
 ## Agent selection contract
 
@@ -68,7 +68,7 @@ new Spreadsheet { Workbook = wb, Height = 460f };
 | `ShowStatusBar` | `bool` | `true` | `set` | `configuration` | Controls whether the status bar is visible. |
 | `ShowToolbar` | `bool` | `true` | `set` | `configuration` | Controls whether the toolbar is visible. |
 | `ViewportWidth` | `double` | `Auto` | `set` | `configuration` | Optional explicit grid viewport width. |
-| `Workbook` | `SpreadsheetWorkbook?` | `Internal` | `set` | `configuration` | External workbook model backing sheets, formulas, merges, and history. |
+| `Workbook` | `SpreadsheetWorkbook?` | `Internal` | `set` | `configuration` | External workbook model backing sheets, formulas, merges, validations, and history. |
 | `OnCopyText` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the copy text event occurs; inspect the delegate signature for its event payload. |
 | `OnExportCsv` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the export csv event occurs; inspect the delegate signature for its event payload. |
 | `OnExportJson` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the export json event occurs; inspect the delegate signature for its event payload. |
@@ -77,12 +77,14 @@ new Spreadsheet { Workbook = wb, Height = 460f };
 | `OnImportRequested` | `Action?` | `null` | `set` | `callback` | Invoked when the import requested event occurs; inspect the delegate signature for its event payload. |
 | `OnPasteTextRequested` | `Func<string>?` | `null` | `set` | `callback` | Invoked when the paste text requested event occurs; inspect the delegate signature for its event payload. |
 | `OnSelectionChanged` | `Action<SpreadsheetSelection>?` | `null` | `set` | `callback` | Invoked after selection changes; inspect the delegate signature for the updated value or event payload. |
+| `OnValidationFailed` | `Action<SpreadsheetDataValidationResult>?` | `null` | `set` | `callback` | Callback fired whenever a cell edit, paste, fill, or clear fails data validation. |
 | `OnWorkbookChanged` | `Action<SpreadsheetChangeEvent>?` | `null` | `set` | `callback` | Invoked after workbook changes; inspect the delegate signature for the updated value or event payload. |
 | `ReadSystemClipboard` | `Func<string>?` | `null` | `set` | `callback` | Invoked when the read system clipboard event occurs; inspect the delegate signature for its event payload. |
 | `WriteSystemClipboard` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the write system clipboard event occurs; inspect the delegate signature for its event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 | `ActiveSheet` | `SpreadsheetSheet` | `not extracted` | `get` | `read-only` | Read-only active sheet state exposed by the component. |
+| `ActiveValidationAlert` | `SpreadsheetDataValidationViolation?` | `not extracted` | `get` | `read-only` | Read-only active validation alert state exposed by the component. |
 | `ActiveWorkbook` | `SpreadsheetWorkbook` | `not extracted` | `get` | `read-only` | Read-only active workbook state exposed by the component. |
 | `CanRedo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can redo state exposed by the component. |
 | `CanUndo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can undo state exposed by the component. |
@@ -136,6 +138,34 @@ Category of workbook change notification.
 | `Undo` | `` | `12` |  |
 | `Redo` | `` | `13` |  |
 | `Import` | `` | `14` |  |
+| `DataValidation` | `` | `15` |  |
+
+### `SpreadsheetDataValidationResult` (class)
+
+Aggregated result of validating one or more candidate cell writes.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Violations` | `IReadOnlyList<SpreadsheetDataValidationViolation>` | `` | Collection data supplied by the consuming application. |
+| `IsValid` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsBlocked` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `PrimaryViolation` | `SpreadsheetDataValidationViolation?` | `` | Structured data supplied by the consuming application. |
+
+### `SpreadsheetDataValidationViolation` (record)
+
+Public record used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `SheetId` | `string` | `` | Text data supplied by the consuming application. |
+| `Address` | `SpreadsheetAddress` | `` | Structured data supplied by the consuming application. |
+| `RuleId` | `string` | `` | Text data supplied by the consuming application. |
+| `Rule` | `SpreadsheetDataValidation` | `` | Structured data supplied by the consuming application. |
+| `Severity` | `SpreadsheetDataValidationErrorStyle` | `` | Structured data supplied by the consuming application. |
+| `Title` | `string` | `` | Display title shown in the UI. |
+| `Message` | `string` | `` | Text data supplied by the consuming application. |
+| `CandidateInput` | `string` | `` | Text data supplied by the consuming application. |
+| `ShowAlert` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 
 ### `SpreadsheetHistory` (class)
 
@@ -195,6 +225,7 @@ Single worksheet with sparse cell storage, merged cell ranges, freeze panes, per
 | `FrozenColumns` | `int` | `` | Numeric value supplied by the consuming application. |
 | `PopulatedCellCount` | `int` | `` | Numeric value supplied by the consuming application. |
 | `MergedRanges` | `IReadOnlyList<SpreadsheetMergeRange>` | `` | Collection data supplied by the consuming application. |
+| `DataValidations` | `IReadOnlyList<SpreadsheetDataValidationEntry>` | `` | Collection data supplied by the consuming application. |
 | `ColumnWidths` | `IReadOnlyDictionary<int, double>` | `` | Collection data supplied by the consuming application. |
 | `RowHeights` | `IReadOnlyDictionary<int, double>` | `` | Collection data supplied by the consuming application. |
 | `RowCount` | `int` | `` | Visible grid row count (at least DefaultSheetRows, expands with content). |
@@ -225,6 +256,29 @@ Multi-sheet calculable workbook holding worksheets, formula dependency graph, bo
 | `TodayProvider` | `Func<DateTime>` | `` | Optional injectable clock used by the `TODAY()` formula function (defaults to local date). |
 | `LastRecalculatedCount` | `int` | `` | Count of formula cells evaluated during the most recent recalculation pass. |
 | `LastRecalculatedCells` | `IReadOnlyList<SpreadsheetSheetCellRef>` | `` | Exact cells evaluated during the most recent recalculation pass (diagnostics &amp; tests). |
+| `LastValidationResult` | `SpreadsheetDataValidationResult` | `` | Most recent data validation evaluation outcome for a write attempt. |
+| `LastImportDiagnostics` | `IReadOnlyList<SpreadsheetXlsxDiagnostic>` | `` | Diagnostics emitted during the most recent OOXML (.xlsx) import. |
+
+### `SpreadsheetXlsxDiagnostic` (record)
+
+Public record used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Severity` | `SpreadsheetXlsxDiagnosticSeverity` | `` | Structured data supplied by the consuming application. |
+| `Code` | `string` | `` | Text data supplied by the consuming application. |
+| `Message` | `string` | `` | Text data supplied by the consuming application. |
+| `SheetName` | `string?` | `` | Text data supplied by the consuming application. |
+| `Reference` | `string?` | `` | Text data supplied by the consuming application. |
+
+### `SpreadsheetXlsxDiagnosticSeverity` (enum)
+
+Severity of an OOXML (.xlsx) import/export diagnostic.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Warning` | `` | `0` |  |
+| `Error` | `` | `1` |  |
 
 ## Implementation notes
 
@@ -271,10 +325,33 @@ wb.SetCellInput("B3", "=SUM(B2:B2)");
 new Spreadsheet { Workbook = wb, Height = 460f };
 ````
 
+### Data validation rules
+
+Attach List (inline or cross-sheet range), WholeNumber, Decimal, Date, TextLength, and CustomFormula rules with input prompts, in-cell dropdown pickers, Stop rejection across edits/paste/fill, undo/redo, and JSON/XLSX round-trip.
+
+````csharp
+var wb = new SpreadsheetWorkbook("Orders");
+var sheet = wb.ActiveSheet;
+wb.AddDataValidation(
+    sheet,
+    new SpreadsheetRange(new SpreadsheetAddress(1, 2), new SpreadsheetAddress(9, 2)),
+    SpreadsheetDataValidation.List(["Draft", "Pending", "Approved", "Rejected"]) with
+    {
+        ShowInputMessage = true,
+        InputTitle = "Order Status",
+        InputMessage = "Choose Draft, Pending, Approved, or Rejected.",
+        ErrorTitle = "Invalid Status",
+    });
+wb.AddDataValidation(
+    sheet,
+    new SpreadsheetRange(new SpreadsheetAddress(1, 3), new SpreadsheetAddress(9, 3)),
+    SpreadsheetDataValidation.WholeNumber(SpreadsheetDataValidationOperator.Between, 1, 50, allowBlank: false));
+````
+
 ## Source and validation
 
 - `src/AwA.Arc.Spreadsheet/UI/Spreadsheet.cs`
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.1. Do not edit this file directly; update the generator or its curated metadata.

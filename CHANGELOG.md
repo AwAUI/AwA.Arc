@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+**AwA.Arc 0.4.1 补丁版**，一次性解决 10 个社区功能与优化议题（`#78`、`#81`、`#82`、`#117`、`#118`、`#120`、`#125`–`#128`），全面补齐 ERP 与桌面端高频能力：电子表格数据校验与 XLSX 往返、`WorkflowCanvas` 交互式边重连、`Calendar`/`DatePicker` 节假日显示、`StreamMark.Mermaid` 流程图去波浪路由与中英混排自动换行、`TitleBar` 扩展客户区与宿主窗口状态联动、`ContextMenu`/`DropdownMenu` 递归多级子菜单、`DataGrid` 行级变更追踪与完整 `Lookup` 列编辑器、`Lookup` 上下文级联筛选与重查，以及 `FormSchema`/`RecordEditor` 共享声明式条件字段状态引擎；同步更新全量 547 份 `agentdocs/` 至 `0.4.1`。没有破坏性公开 API 变更。
+
+### 新特性
+
+- **电子表格数据校验规则（#78，`AwA.Arc.Spreadsheet`）**：新增 NativeAOT 安全的 `SpreadsheetDataValidation` 模型与纯求值器，支持全部 6 类规则（`List` 内联及同表/跨表区域引用、`WholeNumber`、`Decimal`、`Date`、`TextLength`、`CustomFormula`）、`AllowBlank`、输入提示、错误告警与 `Stop` 级拦截；覆盖单元格编辑、粘贴、填充与清空等批量写入并接入 Undo/Redo；支持 JSON 快照与 OOXML XLSX `<dataValidations>` 往返及诊断输出；新增单元格内下拉选择器、提示/错误横幅与 Gallery 交互示例。
+- **`WorkflowCanvas` 交互式边重连（#81，`AwA.Arc.Workflow`）**：选中连线后在源/目标两端渲染随缩放与平移精准定位的可拖拽句柄，拖动任一端进入重连草稿模式并淡化原边，复用端口吸附与校验规则拒绝非法方向、类型不匹配、自环、重复边与成环连接，松开后通过 `WorkflowGraph.ReconnectEdge` 原子提交并保留边的身份、元数据与选中态；新增可选 `OnEdgeReconnected` 回调，支持 `Escape`/取消/锁定/换图安全回滚。
+- **`Calendar` 与 `DatePicker` 节假日显示（#82，`AwA.Arc.Primitives`）**：新增 `CalendarHolidayKind`（`Holiday` / `RestDay` / `Workday`）、`CalendarHolidayInfo` 与 `HolidayProvider` 参数（`DatePicker` 自动透传至弹层日历），支持自定义紧凑角标与默认语义标记、悬浮/焦点完整名称及无障碍朗读、明暗主题语义色与动态属性刷新，不硬编码地区节假日表且不改变默认可选择性。
+- **`TitleBar` 与 `WindowCaptionButtons` 扩展客户区支持（#118，`AwA.Arc.Primitives`）**：`TitleBar` 透传 `CanMinimize`/`CanMaximize`/`CanClose`，新增 `EnableWindowRegion`（输出 `data-window-region="caption"`）、`EnableCaptionButtonsWindowRegion`（输出 `minimize`/`maximize`/`close`）与 `UseHostWindowActions`（未显式传入回调时自动调用 `HostWindow` 原生最小化/最大化切换/关闭），并自动订阅 `HostWindow.StateChanged` 同步最大化/还原图标与 `data-window-state`。
+- **`ContextMenu` 与 `DropdownMenu` 多级递归子菜单（#120，`AwA.Arc.Primitives`）**：统一菜单项子菜单模型与共享渲染表面 `ArcMenuSurface`，支持任意深度递归嵌套、右箭头指示、悬停展开与同级切换、视口边界碰撞自动左翻与纵向约束，以及完整键盘导航（`ArrowRight`/`ArrowLeft`/`Escape` 逐级展开收起）与 ARIA 语义。
+- **`DataGrid` 行级变更追踪与 ChangeSet API（#125，`AwA.Arc.DataGrid`）**：新增 `DataGridRowState`（`Unchanged`/`Modified`/`Added`/`Deleted`）、`DataGridRowChange` 与 `DataGridChangeSet`；在 `DataGridStore` 与 `DataGrid` 暴露 `GetRowState`、`HasChanges`、`GetChanges`、`AcceptChanges`/`RejectChanges`（全量与按行）、`LoadRows` 基线加载与 `ChangeSetChanged` 事件，行元素输出 `data-row-state`；编辑还原回基线自动恢复 `Unchanged`，并与 Undo/Redo、排序、筛选、分组、虚拟化及远程分页加载保持一致。
+- **`DataGrid` 完整 `Lookup` 列编辑器（#126，`AwA.Arc.DataGrid`）**：新增 `DataGridLookupEditorOptions` 与 `DataGridColumn.LookupEditor`，直接复用 `AwA.Arc.Primitives.Lookup`（Dropdown/Modal 面板、多列、本地与异步远程防抖分页取消、最近/收藏/快速新建、显示标签解析与 `ReturnFieldMap`/`OnLookupSelected` 多字段原子回写）；新增 `DataGridStore.SetCellsAtomic` 实现全量预校验、单步 Undo/Redo 与行级变更状态联动，完全向后兼容既有 `LookupProvider`。
+- **`Lookup` 上下文级联筛选与依赖重查（#127，`AwA.Arc.Primitives`）**：扩展 `LookupQuery.Context`（保留原有三参构造源码兼容），新增 `Lookup.QueryContext`、`ContextFilter`、`Refresh()`/`Reload()` 与 `ClearSelectionOnContextChange` 策略；上下文变更时自动取消在途请求、重置到第 0 页、忽略过期响应与错误，并确定性清理失效单选/多选及弹窗草稿。
+- **`FormSchema` 与 `RecordEditor` 声明式条件字段状态（#128，`AwA.Arc.Primitives` / `AwA.Arc.Pro`）**：新增共享 NativeAOT 安全的 `FieldConditionalRule` / `FieldRuleEngine`（支持 AND/OR 嵌套条件组、12 种运算符、`Visible`/`Enabled`/`Required`/`ReadOnly`、`ClearWhenHidden`、非序列化宿主谓词及循环/无效引用诊断）；`FormSchema` 支持 JSON 往返并透传至 `ToRecordFieldDefinitions()`；`FormSchemaRenderer` 与 `RecordEditor`（支持表头字段及 `row.*`/`header.*`/`$lineIndex`/`$lineCount` 明细行上下文）增量更新受影响字段，隐藏字段自动跳过校验与提交并清理失效错误。
+
+### 修复与改进
+
+- **`StreamMark.Mermaid` 流程图连线路由、标签换行与默认样式优化（#117，`AwA.Arc.StreamMark.Mermaid`）**：合并近似共线路径点并消除短折点导致的连续贝塞尔 S 形波浪线（`RoundedEdges=true` 改为对真实拐角施加受限小半径圆角），优化多条失败分支回连同一节点时的通道路由；新增 `MermaidRenderOptions.MaxNodeLabelWidth` 支持中英混排自动换行并保留显式 `<br>`；为边标签胶囊增加清晰描边与文字对比，并打磨浅色/深色默认与 `Native` 主题视觉协调度。
+
+### 验证范围
+
+- 在 macOS（Apple Silicon）上完成 `AwA.Arc.slnx` 双目标（`net10.0` + `net11.0`）Release 构建（0 警告、0 错误）、6 个修改包的 NativeAOT/Trim 分析器校验（0 警告、0 错误），全部 12 组单元测试 **4,366 / 4,366 通过**（新增 115 项测试），并重新生成全量 547 份 `agentdocs/`。Windows / Linux 全量测试、AOT/Trim 校验与 NetWasm 构建均已通过 GitHub CI 绿灯验证。
+
 ## [0.4.0] - 2026-12-31
 
 **AwA.Arc 0.4.0 正式版**，全面升级至 **`AwAUI 0.4.0`**；新增独立组件包 **`AwA.Arc.EclipseToggle`**；完成全部 51 个 AI 与 Growth 特殊组件的对标打磨与可见性运动控制；落地基于 `DemoViewport` 的视口外演示时钟挂起及 NetWasm Gallery 裁剪、分包、双语路由索引与离线文档能力；整合大量生产力套件、表格、终端、Markdown 拖选自动滚动与基础控件修复；同步重新生成全量 547 份 `agentdocs/` 至 `0.4.0`。
