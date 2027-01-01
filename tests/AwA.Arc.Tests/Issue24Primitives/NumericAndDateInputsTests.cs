@@ -245,13 +245,13 @@ public sealed class NumericAndDateInputsTests
 
         using var host = new ArcTestHost(width: 720f, height: 520f);
         DatePeriod? picked = null;
-        var currentYear = DateOnly.FromDateTime(DateTime.Today).Year;
+        var currentFiscalYear = DatePeriodMath.GetFiscalYearForDate(DateOnly.FromDateTime(DateTime.Today), fiscalYearStartMonth: 4);
 
         host.Mount(new DatePeriodPicker
         {
             FiscalYearStartMonth = 4,
             DefaultGranularity = DatePeriodGranularity.Quarter,
-            ClosedPeriods = [new ClosedDatePeriod(new DateOnly(currentYear, 4, 1), new DateOnly(currentYear, 6, 30), "Closed Q1")],
+            ClosedPeriods = [new ClosedDatePeriod(new DateOnly(currentFiscalYear, 4, 1), new DateOnly(currentFiscalYear, 6, 30), "Closed Q1")],
             SelectedPeriodChanged = p => picked = p,
         });
 

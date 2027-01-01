@@ -4302,7 +4302,7 @@ public sealed partial class HelpCenter : Component
             };
         }
 
-        private static Div BuildSiteArticleRow(HelpCenter owner, HelpCenterArticle article, string subtext)
+        private static Div BuildSiteArticleRow(HelpCenter owner, HelpCenterArticle article, string subtext, bool gridItem = true)
         {
             var cat = owner.GetCategory(article.CategoryId);
             var brandDoc = BrandIconDoc(article.Brand);
@@ -4330,7 +4330,9 @@ public sealed partial class HelpCenter : Component
 
             return new Div
             {
-                Class = "w-full min-w-[260px] flex-1 basis-[340px] border-b border-border-subtle",
+                Class = gridItem
+                    ? "w-full min-w-[260px] flex-1 basis-[340px] border-b border-border-subtle"
+                    : "w-full border-b border-border-subtle",
                 Children = [btn],
             };
         }
@@ -4350,7 +4352,7 @@ public sealed partial class HelpCenter : Component
             backBtn.Attributes["data-slot"] = "arc-hc-site-back-home";
 
             var rows = new NodeList();
-            for (int i = 0; i < items.Count; i++) rows.Add(BuildSiteArticleRow(owner, items[i], items[i].Summary));
+            for (int i = 0; i < items.Count; i++) rows.Add(BuildSiteArticleRow(owner, items[i], items[i].Summary, gridItem: false));
 
             return new Div
             {
