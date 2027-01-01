@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2027-01-02
+
+**AwA.Arc 0.4.2 补丁版**，全面升级底层引擎至 **`AwAUI 0.4.3`**，将 `AwA.Arc.StreamMark` 与 `AwA.Arc.StreamMark.Mermaid` 切换为基于 `AwAUI.Markdown` / `AwAUI.Markdown.Mermaid` 的零破坏 `TypeForwardedTo` 兼容层，同步修复 `HelpCenter` 分类文章列表在纵向容器中的布局问题与跨年财年测试边界，并重新生成全量 547 份 `agentdocs/` 至 `0.4.2`。没有破坏性公开 API 变更。
+
+### 依赖与架构
+
+- **全面升级至 `AwAUI 0.4.3`**：[Directory.Packages.props](Directory.Packages.props) 中全部 22 个 `AwAUI.*` 依赖升级至 **`0.4.3`**，`.github/workflows/ci.yml` 的 NetWasm 检出标签同步更新至 **`v0.4.3`**。
+- **Markdown 与 Mermaid 引擎统一至 AwAUI**：`AwA.Arc.StreamMark` 与 `AwA.Arc.StreamMark.Mermaid` 改为零破坏 `TypeForwardedTo` 兼容垫片，直接由 `AwAUI.Markdown` / `AwAUI.Markdown.Mermaid` 驱动，同时完整保留 `StreamMarkTheme` 的 Arc 扩展与 `ArcTheme` 环境解析；`ArcCoalescedClock` 委托至 `AwAUI.UI.UICoalescedClock`；`AwA.Arc.StreamMark.RaTeX` 解除对 `AwA.Arc.Core` 的耦合；同步精简 `Gallery.NetWasm` 桥接与已迁移至 AwAUI 的重复引擎测试。
+- **文档同步**：更新 `Directory.Build.props` 版本号至 **`0.4.2`**，重新生成全量 **547** 份 `agentdocs/`。
+
+### 修复与性能
+
+- **`HelpCenter` 分类视图文章行布局修复（`AwA.Arc.Blocks.Screens.Support`）**：`BuildSiteArticleRow` 新增 `gridItem` 参数，仅在首页 `flex-row flex-wrap` 热门网格中应用 `min-w-[260px] flex-1 basis-[340px]`，在分类详情 `flex-col` 列表中改用 `w-full border-b border-border-subtle`，避免纵向主轴 `flex-basis: 340px` 撑高行高导致下方文章项滚出视口。
+- **`DatePeriodPicker` 跨年财年测试修复（`AwA.Arc.Tests`）**：`DatePeriodPicker_ComputesFiscalPeriods_SwitchesGranularity_And_BlocksClosedPeriods` 改用 `DatePeriodMath.GetFiscalYearForDate(..., fiscalYearStartMonth: 4)` 计算当前财年，修复每年 1–3 月自然年与 4 月起始财年不一致导致的断言失败。
+- **性能提升（受益于 `AwAUI 0.4.3`）**：在 Apple Silicon（macOS Arm64 / `.NET 11.0` Release）实测下，样式级联与主题切换耗时降低 **23%–51%**，动态宽度快路径（`LayoutEngine.TryCommitBlockWidth`）布局耗时降低 **65.2%**（2.88×），2x Retina Metal GPU 密集帧耗时降低 **14%–30%**，实时压测托管分配降低 **28.5%**，组件常驻堆内存降低 **3.2%–6.1%**。
+
+### 验证范围
+
+- 在 macOS（Apple Silicon）上完成 `AwA.Arc.slnx` 双目标（`net10.0` + `net11.0`）Release 构建（0 警告、0 错误），全量 12 组单元测试 **3,832 / 3,832 全部通过**，并完成全量 `agentdocs/` 重生成校验。
+
 ## [0.4.1] - 2026-12-31
 
 **AwA.Arc 0.4.1 补丁版**，一次性解决 10 个社区功能与优化议题（`#78`、`#81`、`#82`、`#117`、`#118`、`#120`、`#125`–`#128`），全面补齐 ERP 与桌面端高频能力：电子表格数据校验与 XLSX 往返、`WorkflowCanvas` 交互式边重连、`Calendar`/`DatePicker` 节假日显示、`StreamMark.Mermaid` 流程图去波浪路由与中英混排自动换行、`TitleBar` 扩展客户区与宿主窗口状态联动、`ContextMenu`/`DropdownMenu` 递归多级子菜单、`DataGrid` 行级变更追踪与完整 `Lookup` 列编辑器、`Lookup` 上下文级联筛选与重查，以及 `FormSchema`/`RecordEditor` 共享声明式条件字段状态引擎；同步更新全量 547 份 `agentdocs/` 至 `0.4.1`。没有破坏性公开 API 变更。
